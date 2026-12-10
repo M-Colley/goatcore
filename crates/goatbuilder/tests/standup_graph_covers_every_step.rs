@@ -9,7 +9,10 @@
 use std::path::{Path, PathBuf};
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 #[derive(Debug)]
@@ -48,11 +51,15 @@ fn steps(plan: &serde_json::Value) -> Vec<Step> {
     let rows = plan.as_array().cloned().unwrap_or_default();
     let mut out = Vec::new();
     for r in rows {
-        let (Some(name), Some(d)) = (r["name"].as_str(), r["detail"].as_str()) else { continue };
+        let (Some(name), Some(d)) = (r["name"].as_str(), r["detail"].as_str()) else {
+            continue;
+        };
         if name != "phase" && name != "leg" {
             continue;
         }
-        let Some(d) = d.strip_prefix("=== ").and_then(|d| d.strip_suffix(" ===")) else { continue };
+        let Some(d) = d.strip_prefix("=== ").and_then(|d| d.strip_suffix(" ===")) else {
+            continue;
+        };
         if let Some(rest) = d.strip_prefix("Phase ") {
             let (n, rest) = rest.split_once(' ').unwrap();
             let Ok(n) = n.parse() else { continue };
@@ -93,8 +100,16 @@ fn labelled(step: &str, node: &str) -> bool {
 
 fn recorded_plans() -> Vec<(String, serde_json::Value)> {
     let mut out = Vec::new();
-    for (file, all) in [("full-plans.golden.json", true), ("target-type-plans.golden.json", false)] {
-        let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(file)).unwrap();
+    for (file, all) in [
+        ("full-plans.golden.json", true),
+        ("target-type-plans.golden.json", false),
+    ] {
+        let text = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(file),
+        )
+        .unwrap();
         let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
         for (k, v) in doc.as_object().unwrap() {
             if all || k.starts_with("standup") {
@@ -119,7 +134,9 @@ fn every_recorded_step_is_one_node_of_the_graph() {
                 .iter()
                 .filter(|n| match &step {
                     Step::Phase(p, l) => n.leg.is_none() && n.phase == *p && labelled(l, &n.label),
-                    Step::Leg(leg, l) => n.leg.as_deref() == Some(leg.as_str()) && labelled(l, &n.label),
+                    Step::Leg(leg, l) => {
+                        n.leg.as_deref() == Some(leg.as_str()) && labelled(l, &n.label)
+                    }
                 })
                 .map(|n| n.id.as_str())
                 .collect();
@@ -131,20 +148,42 @@ fn every_recorded_step_is_one_node_of_the_graph() {
     assert!(seen > 300, "{seen} steps read");
     problems.sort();
     problems.dedup();
-    assert!(problems.is_empty(), "each step must match exactly one node:\n{}", problems.join("\n"));
+    assert!(
+        problems.is_empty(),
+        "each step must match exactly one node:\n{}",
+        problems.join("\n")
+    );
 }
 
 #[test]
 fn the_graph_file_passes_its_own_check() {
-    let o = std::process::Command::new("python3").arg(repo().join("ops/goatbuilder/standup-dag.py")).arg("--check").output().unwrap();
-    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let o = std::process::Command::new("python3")
+        .arg(repo().join("ops/goatbuilder/standup-dag.py"))
+        .arg("--check")
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 #[test]
 fn the_tag_and_row_readers_read_what_a_plan_prints() {
-    assert_eq!(untagged("[internet, joiner] [obs] mesh CoreDNS"), "mesh CoreDNS");
-    assert!(labelled("zagros's relays: the zagros-b backend", "*'s relays: the "));
-    assert!(!labelled("zagros's relays: the zagros-b backend", "relays: the "));
+    assert_eq!(
+        untagged("[internet, joiner] [obs] mesh CoreDNS"),
+        "mesh CoreDNS"
+    );
+    assert!(labelled(
+        "zagros's relays: the zagros-b backend",
+        "*'s relays: the "
+    ));
+    assert!(!labelled(
+        "zagros's relays: the zagros-b backend",
+        "relays: the "
+    ));
     let plan = serde_json::json!([
         {"name": "phase", "detail": "=== Phase 7 [A] [internet] relay tier (goat-relay + coturn + rathole + TLS renewal) ==="},
         {"name": "leg", "detail": "=== Observability leg \"host\" [A ∥] observability host: baseline + LUKS, then utility (Forgejo) ==="},
@@ -153,8 +192,14 @@ fn the_tag_and_row_readers_read_what_a_plan_prints() {
     assert_eq!(
         steps(&plan),
         vec![
-            Step::Phase(7, "relay tier (goat-relay + coturn + rathole + TLS renewal)".into()),
-            Step::Leg("obs-host".into(), "observability host: baseline + LUKS, then utility (Forgejo)".into())
+            Step::Phase(
+                7,
+                "relay tier (goat-relay + coturn + rathole + TLS renewal)".into()
+            ),
+            Step::Leg(
+                "obs-host".into(),
+                "observability host: baseline + LUKS, then utility (Forgejo)".into()
+            )
         ]
     );
 }
@@ -165,8 +210,16 @@ fn the_tag_and_row_readers_read_what_a_plan_prints() {
 fn every_recorded_join_node_phase_is_a_node_of_its_graph() {
     let text = std::fs::read_to_string(repo().join("ops/goatbuilder/join-node-dag.yaml")).unwrap();
     let doc: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
-    let phases: Vec<u64> = doc["steps"].as_sequence().unwrap().iter().map(|s| s["phase"].as_u64().unwrap()).collect();
-    let golden = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/target-type-plans.golden.json")).unwrap();
+    let phases: Vec<u64> = doc["steps"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(|s| s["phase"].as_u64().unwrap())
+        .collect();
+    let golden = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/target-type-plans.golden.json"),
+    )
+    .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&golden).unwrap();
     let mut seen = 0;
     for (k, v) in doc.as_object().unwrap() {
@@ -174,8 +227,19 @@ fn every_recorded_join_node_phase_is_a_node_of_its_graph() {
             continue;
         }
         for r in v.as_array().cloned().unwrap_or_default() {
-            let Some(d) = r["detail"].as_str().and_then(|d| d.strip_prefix("=== Phase ")) else { continue };
-            let Some(n) = d.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()) else { continue };
+            let Some(d) = r["detail"]
+                .as_str()
+                .and_then(|d| d.strip_prefix("=== Phase "))
+            else {
+                continue;
+            };
+            let Some(n) = d
+                .split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u64>().ok())
+            else {
+                continue;
+            };
             seen += 1;
             assert!(phases.contains(&n), "{k}: phase {n} has no node");
         }

@@ -142,7 +142,15 @@ pub struct Survey {
     pub goatnets: Vec<GoatnetRead>,
 }
 
-fn f(scope: &str, kind: &str, severity: &str, goatnet: Option<&str>, component: Option<&str>, detail: String, fix: Option<String>) -> Finding {
+fn f(
+    scope: &str,
+    kind: &str,
+    severity: &str,
+    goatnet: Option<&str>,
+    component: Option<&str>,
+    detail: String,
+    fix: Option<String>,
+) -> Finding {
     Finding {
         scope: scope.into(),
         kind: kind.into(),
@@ -162,7 +170,10 @@ fn name(g: &str) -> String {
 fn version_of(s: &str) -> String {
     let t = s.trim();
     let t = t.rsplit('/').next().unwrap_or(t);
-    let t = t.trim_start_matches("goat-cli-v").trim_start_matches("goat ").trim_start_matches('v');
+    let t = t
+        .trim_start_matches("goat-cli-v")
+        .trim_start_matches("goat ")
+        .trim_start_matches('v');
     t.split_whitespace().next().unwrap_or("").to_string()
 }
 
@@ -196,7 +207,12 @@ impl Ctr {
 /// The digests a container runs: its registry digests for its own image name,
 /// else the digest in the ref it was created from.
 fn container_digests(c: &inspect::Container, name: &str) -> Vec<String> {
-    let mut v: Vec<String> = c.repo_digests.iter().filter(|r| inspect::image_name(r) == name).map(|r| inspect::digest(r).to_string()).collect();
+    let mut v: Vec<String> = c
+        .repo_digests
+        .iter()
+        .filter(|r| inspect::image_name(r) == name)
+        .map(|r| inspect::digest(r).to_string())
+        .collect();
     if v.is_empty() && c.image.contains("@sha256:") {
         v.push(inspect::digest(&c.image).to_string());
     }
@@ -205,7 +221,11 @@ fn container_digests(c: &inspect::Container, name: &str) -> Vec<String> {
 
 /// `container management-a`, or `container management-b (exited)` when it is not running.
 fn label(c: &inspect::Container) -> String {
-    if c.state.is_empty() || c.state == "running" { format!("container {}", c.name) } else { format!("container {} ({})", c.name, c.state) }
+    if c.state.is_empty() || c.state == "running" {
+        format!("container {}", c.name)
+    } else {
+        format!("container {} ({})", c.name, c.state)
+    }
 }
 
 fn container_view(h: Option<&HostFacts>, declared: &str) -> Ctr {
@@ -213,14 +233,28 @@ fn container_view(h: Option<&HostFacts>, declared: &str) -> Ctr {
     if crate::pins::is_release_ref(declared) {
         return Ctr::Unread;
     }
-    let Some(cs) = h.and_then(|h| h.containers.as_ref()) else { return Ctr::Unread };
+    let Some(cs) = h.and_then(|h| h.containers.as_ref()) else {
+        return Ctr::Unread;
+    };
     let name = inspect::image_name(declared);
     let want = inspect::digest(declared);
-    let all: Vec<&inspect::Container> = cs.iter().filter(|c| inspect::image_name(&c.image) == name || c.repo_digests.iter().any(|r| inspect::image_name(r) == name)).collect();
+    let all: Vec<&inspect::Container> = cs
+        .iter()
+        .filter(|c| {
+            inspect::image_name(&c.image) == name
+                || c.repo_digests
+                    .iter()
+                    .any(|r| inspect::image_name(r) == name)
+        })
+        .collect();
     // A running container from the image is the component; a stopped one beside
     // it is a leftover. Stopped containers are judged only when none runs: the
     // warm standby that keeps its stack stopped.
-    let running: Vec<&inspect::Container> = all.iter().copied().filter(|c| c.state.is_empty() || c.state == "running").collect();
+    let running: Vec<&inspect::Container> = all
+        .iter()
+        .copied()
+        .filter(|c| c.state.is_empty() || c.state == "running")
+        .collect();
     let mine = if running.is_empty() { all } else { running };
     if mine.is_empty() {
         return Ctr::None;
@@ -228,14 +262,35 @@ fn container_view(h: Option<&HostFacts>, declared: &str) -> Ctr {
     // A declaration pinned by tag alone (no digest) is met by a container
     // created from that same name and tag.
     let pinned = declared.contains("@sha256:");
-    let tag = |r: &str| r.split('@').next().unwrap_or(r).rsplit('/').next().unwrap_or(r).to_string();
-    let meets = |c: &inspect::Container| if pinned { container_digests(c, name).iter().any(|d| d == want) } else { tag(&c.image) == tag(declared) };
+    let tag = |r: &str| {
+        r.split('@')
+            .next()
+            .unwrap_or(r)
+            .rsplit('/')
+            .next()
+            .unwrap_or(r)
+            .to_string()
+    };
+    let meets = |c: &inspect::Container| {
+        if pinned {
+            container_digests(c, name).iter().any(|d| d == want)
+        } else {
+            tag(&c.image) == tag(declared)
+        }
+    };
     let off: Vec<String> = mine
         .iter()
         .filter(|c| !meets(c))
         .map(|c| {
-            let d = container_digests(c, name).first().cloned().unwrap_or_else(|| c.image.clone());
-            format!("{} runs {}", label(c), d.chars().take(19).collect::<String>())
+            let d = container_digests(c, name)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| c.image.clone());
+            format!(
+                "{} runs {}",
+                label(c),
+                d.chars().take(19).collect::<String>()
+            )
         })
         .collect();
     if off.is_empty() {
@@ -247,14 +302,26 @@ fn container_view(h: Option<&HostFacts>, declared: &str) -> Ctr {
 
 /// Findings, matrix and summary from what was read. `rungs` is the ladder's
 /// (rung name, goatnet) in order; a goatnet off the ladder has no rung.
-pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, String)]) -> (Vec<Finding>, Vec<MatrixRow>, Summary) {
+pub fn analyze(
+    reads: &[GoatnetRead],
+    ladder: &[LadderRow],
+    rungs: &[(String, String)],
+) -> (Vec<Finding>, Vec<MatrixRow>, Summary) {
     let mut out: Vec<Finding> = Vec::new();
     let rung_of = |g: &str| rungs.iter().find(|(_, n)| n == g).map(|(r, _)| r.clone());
 
     for r in reads {
         let gn = name(&r.goatnet);
         if let Some(e) = &r.error {
-            out.push(f("intra", "unread", "unknown", Some(&gn), None, format!("{gn} could not be read: {e}"), Some(format!("goatbuilder doctor --env {}", r.goatnet))));
+            out.push(f(
+                "intra",
+                "unread",
+                "unknown",
+                Some(&gn),
+                None,
+                format!("{gn} could not be read: {e}"),
+                Some(format!("goatbuilder doctor --env {}", r.goatnet)),
+            ));
             continue;
         }
         // Declared against running, host by host: the ledger's newest row, and
@@ -267,24 +334,47 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
         for d in &r.rows {
             let ctr = container_view(r.hosts.get(&d.host), &d.declared);
             if d.state == "unreachable" {
-                unread.entry(d.host.clone()).or_default().push(d.component.clone());
+                unread
+                    .entry(d.host.clone())
+                    .or_default()
+                    .push(d.component.clone());
                 continue;
             }
             if d.state == "not-provisioned" {
-                unprovisioned.entry(d.group.clone()).or_insert_with(|| (d.running.clone(), Vec::new())).1.push(d.component.clone());
+                unprovisioned
+                    .entry(d.group.clone())
+                    .or_insert_with(|| (d.running.clone(), Vec::new()))
+                    .1
+                    .push(d.component.clone());
                 continue;
             }
             if let ("no-ledger", Ctr::Same(_)) = (d.state.as_str(), &ctr) {
-                unledgered.entry(d.host.clone()).or_default().push(d.component.clone());
+                unledgered
+                    .entry(d.host.clone())
+                    .or_default()
+                    .push(d.component.clone());
                 continue;
             }
             let deploy = Some(if r.no_play.contains(&d.component) {
                 format!("{} has no deploy play goatbuilder can run: declare deploy_playbook for it in ops/pins/fleet-pins.yaml, or converge it with its standup phase", d.component)
             } else {
-                format!("goatbuilder deploy --component {} --env {}", d.component, r.goatnet)
+                format!(
+                    "goatbuilder deploy --component {} --env {}",
+                    d.component, r.goatnet
+                )
             });
             let decl = inspect::short(&d.declared);
-            let mut push = |kind: &str, sev: &str, detail: String, fix: Option<String>| out.push(f("intra", kind, sev, Some(&gn), Some(&d.component), detail, fix));
+            let mut push = |kind: &str, sev: &str, detail: String, fix: Option<String>| {
+                out.push(f(
+                    "intra",
+                    kind,
+                    sev,
+                    Some(&gn),
+                    Some(&d.component),
+                    detail,
+                    fix,
+                ))
+            };
             match (d.state.as_str(), &ctr) {
                 ("same", Ctr::Differs(names)) => push("ledger-vs-container", "drift", format!("{}: the ledger names {decl}, but {names}", d.host), deploy),
                 ("same", _) => {}
@@ -318,7 +408,22 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
             }
         }
         for (h, comps) in unread {
-            out.push(f("intra", "unknown", "unknown", Some(&gn), None, format!("{h} could not be read: {} component(s) unverified ({})", comps.len(), comps.join(", ")), Some(format!("goatbuilder doctor --env {}   (the transport reached no such host)", r.goatnet))));
+            out.push(f(
+                "intra",
+                "unknown",
+                "unknown",
+                Some(&gn),
+                None,
+                format!(
+                    "{h} could not be read: {} component(s) unverified ({})",
+                    comps.len(),
+                    comps.join(", ")
+                ),
+                Some(format!(
+                    "goatbuilder doctor --env {}   (the transport reached no such host)",
+                    r.goatnet
+                )),
+            ));
         }
         // Declared, never built: the inventory itself says so. Named, never counted
         // as consistent and never as unread.
@@ -346,28 +451,63 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
         }
         // Hosts of one goatnet that run different refs of one component.
         let mut by_comp: BTreeMap<&str, BTreeMap<String, Vec<&str>>> = BTreeMap::new();
-        for d in r.rows.iter().filter(|d| matches!(d.state.as_str(), "same" | "drift") && !matches!(container_view(r.hosts.get(&d.host), &d.declared), Ctr::None)) {
-            by_comp.entry(&d.component).or_default().entry(inspect::digest(&d.running).to_string()).or_default().push(&d.host);
+        for d in r.rows.iter().filter(|d| {
+            matches!(d.state.as_str(), "same" | "drift")
+                && !matches!(container_view(r.hosts.get(&d.host), &d.declared), Ctr::None)
+        }) {
+            by_comp
+                .entry(&d.component)
+                .or_default()
+                .entry(inspect::digest(&d.running).to_string())
+                .or_default()
+                .push(&d.host);
         }
         for (comp, refs) in by_comp {
             if refs.len() > 1 {
                 let parts: Vec<String> = refs
                     .iter()
                     .map(|(dg, hosts)| {
-                        let full = r.rows.iter().find(|d| d.component == comp && inspect::digest(&d.running) == dg).map(|d| inspect::short(&d.running)).unwrap_or_else(|| dg.clone());
+                        let full = r
+                            .rows
+                            .iter()
+                            .find(|d| d.component == comp && inspect::digest(&d.running) == dg)
+                            .map(|d| inspect::short(&d.running))
+                            .unwrap_or_else(|| dg.clone());
                         format!("{} on {}", full, hosts.join(", "))
                     })
                     .collect();
-                out.push(f("intra", "hosts-disagree", "drift", Some(&gn), Some(comp), format!("hosts disagree: {}", parts.join("; ")), Some(format!("goatbuilder deploy --component {comp} --env {}", r.goatnet))));
+                out.push(f(
+                    "intra",
+                    "hosts-disagree",
+                    "drift",
+                    Some(&gn),
+                    Some(comp),
+                    format!("hosts disagree: {}", parts.join("; ")),
+                    Some(format!(
+                        "goatbuilder deploy --component {comp} --env {}",
+                        r.goatnet
+                    )),
+                ));
             }
         }
         // What goat-get hosts serve, against what main declares for their group,
         // read from the host's version.json where its ledger records no payload
         // yet (a ledger that does is judged above).
-        let ledger_answered: BTreeSet<&str> = r.rows.iter().filter(|d| d.component == "goat-get" && matches!(d.state.as_str(), "same" | "served-drift")).map(|d| d.host.as_str()).collect();
+        let ledger_answered: BTreeSet<&str> = r
+            .rows
+            .iter()
+            .filter(|d| {
+                d.component == "goat-get" && matches!(d.state.as_str(), "same" | "served-drift")
+            })
+            .map(|d| d.host.as_str())
+            .collect();
         let mut served_cli: Option<String> = None;
         for (h, hf) in &r.hosts {
-            let want = if ledger_answered.contains(h.as_str()) { None } else { r.declared_served.get(&hf.group) };
+            let want = if ledger_answered.contains(h.as_str()) {
+                None
+            } else {
+                r.declared_served.get(&hf.group)
+            };
             if let Some(want) = want {
                 for (what, tag) in want {
                     match hf.served.get(what) {
@@ -392,13 +532,21 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
         }
         // The goat CLI on each host against the one this goatnet serves (or,
         // when no host of it serves one, the one main declares).
-        let reference = served_cli.clone().or_else(|| r.declared_served.values().find_map(|m| m.get("goat-cli").cloned()));
+        let reference = served_cli.clone().or_else(|| {
+            r.declared_served
+                .values()
+                .find_map(|m| m.get("goat-cli").cloned())
+        });
         if let Some(reference) = reference {
             let want = version_of(&reference);
             for (h, hf) in &r.hosts {
                 if let Some(have) = &hf.goat_cli {
                     if version_of(have) != want {
-                        let src = if served_cli.is_some() { format!("{gn} serves") } else { "main declares".to_string() };
+                        let src = if served_cli.is_some() {
+                            format!("{gn} serves")
+                        } else {
+                            "main declares".to_string()
+                        };
                         out.push(f(
                             "intra",
                             "goat-cli-host",
@@ -415,14 +563,24 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
     }
 
     // Across goatnets: the ladder's own grade for each declared difference.
-    let (dev, prod) = (rungs.first().map(|r| r.0.clone()), rungs.last().map(|r| r.0.clone()));
+    let (dev, prod) = (
+        rungs.first().map(|r| r.0.clone()),
+        rungs.last().map(|r| r.0.clone()),
+    );
     let mut in_flight = 0;
     let mut prod_differs = 0;
     for l in ladder {
         for (pair, grade) in &l.pairs {
             if grade == "UNDECLARED-SKEW" {
                 let (lo, hi) = pair.split_once("->").unwrap_or((pair, ""));
-                let v = |r: &str| l.declared.get(r).cloned().flatten().map(|x| inspect::short(&x)).unwrap_or_else(|| "absent".into());
+                let v = |r: &str| {
+                    l.declared
+                        .get(r)
+                        .cloned()
+                        .flatten()
+                        .map(|x| inspect::short(&x))
+                        .unwrap_or_else(|| "absent".into())
+                };
                 out.push(f(
                     "inter",
                     "undeclared-skew",
@@ -434,7 +592,16 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
                 ));
             }
         }
-        if let (Some(dv), Some(pv)) = (dev.as_ref().and_then(|d| l.declared.get(d)).cloned().flatten(), prod.as_ref().and_then(|p| l.declared.get(p)).cloned().flatten()) {
+        if let (Some(dv), Some(pv)) = (
+            dev.as_ref()
+                .and_then(|d| l.declared.get(d))
+                .cloned()
+                .flatten(),
+            prod.as_ref()
+                .and_then(|p| l.declared.get(p))
+                .cloned()
+                .flatten(),
+        ) {
             if inspect::digest(&dv) != inspect::digest(&pv) {
                 prod_differs += 1;
                 let declared = l.pairs.values().all(|g| g != "UNDECLARED-SKEW");
@@ -446,8 +613,16 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
                         "declared",
                         None,
                         Some(&l.component),
-                        format!("prod declares {}, dev declares {} — {}", inspect::short(&pv), inspect::short(&dv), plain_grade(&l.grade)),
-                        Some(format!("goatbuilder promote review   ({} moves when its record graduates)", l.component)),
+                        format!(
+                            "prod declares {}, dev declares {} — {}",
+                            inspect::short(&pv),
+                            inspect::short(&dv),
+                            plain_grade(&l.grade)
+                        ),
+                        Some(format!(
+                            "goatbuilder promote review   ({} moves when its record graduates)",
+                            l.component
+                        )),
                     ));
                 }
             }
@@ -455,7 +630,10 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
     }
 
     // The matrix: one row per component, one cell per goatnet.
-    let mut comps: BTreeSet<String> = reads.iter().flat_map(|r| r.rows.iter().map(|d| d.component.clone())).collect();
+    let mut comps: BTreeSet<String> = reads
+        .iter()
+        .flat_map(|r| r.rows.iter().map(|d| d.component.clone()))
+        .collect();
     comps.extend(ladder.iter().map(|l| l.component.clone()));
     let mut matrix = Vec::new();
     for c in &comps {
@@ -464,26 +642,44 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
         for r in reads {
             let rows: Vec<&Drift> = r.rows.iter().filter(|d| &d.component == c).collect();
             let cell = if r.error.is_some() {
-                Cell { declared: String::new(), state: "unknown".into(), hosts: 0, read: 0 }
+                Cell {
+                    declared: String::new(),
+                    state: "unknown".into(),
+                    hosts: 0,
+                    read: 0,
+                }
             } else if rows.is_empty() {
-                let declared = rung_of(&r.goatnet).and_then(|rg| lr.and_then(|l| l.declared.get(&rg).cloned().flatten()));
-                Cell { declared: declared.map(|d| inspect::short(&d)).unwrap_or_default(), state: "absent".into(), hosts: 0, read: 0 }
+                let declared = rung_of(&r.goatnet)
+                    .and_then(|rg| lr.and_then(|l| l.declared.get(&rg).cloned().flatten()));
+                Cell {
+                    declared: declared.map(|d| inspect::short(&d)).unwrap_or_default(),
+                    state: "absent".into(),
+                    hosts: 0,
+                    read: 0,
+                }
             } else {
                 // A host's state for the matrix: the ledger, corrected by its containers.
                 let host_state = |d: &&Drift| -> &'static str {
-                    match (d.state.as_str(), container_view(r.hosts.get(&d.host), &d.declared)) {
+                    match (
+                        d.state.as_str(),
+                        container_view(r.hosts.get(&d.host), &d.declared),
+                    ) {
                         ("same", Ctr::Differs(_)) => "drift",
                         ("same", _) => "same",
                         ("drift" | "served-drift", _) => "drift",
                         ("served-unknown", _) => "unknown",
                         ("no-ledger" | "other-image", Ctr::Same(_)) => "same",
-                        ("no-ledger" | "other-image", Ctr::Differs(_)) | ("no-ledger", Ctr::None) => "drift",
+                        ("no-ledger" | "other-image", Ctr::Differs(_))
+                        | ("no-ledger", Ctr::None) => "drift",
                         ("no-coverage", _) => "no-coverage",
                         _ => "unknown",
                     }
                 };
                 let states: Vec<&str> = rows.iter().map(host_state).collect();
-                let read = states.iter().filter(|s| matches!(**s, "same" | "drift")).count();
+                let read = states
+                    .iter()
+                    .filter(|s| matches!(**s, "same" | "drift"))
+                    .count();
                 let state = if states.iter().all(|s| *s == "same") {
                     "same"
                 } else if states.iter().all(|s| *s == "no-coverage") {
@@ -497,11 +693,20 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
                 } else {
                     "unknown"
                 };
-                Cell { declared: inspect::short(&rows[0].declared), state: state.into(), hosts: rows.len(), read }
+                Cell {
+                    declared: inspect::short(&rows[0].declared),
+                    state: state.into(),
+                    hosts: rows.len(),
+                    read,
+                }
             };
             cells.insert(name(&r.goatnet), cell);
         }
-        matrix.push(MatrixRow { component: c.clone(), ladder_grade: lr.map(|l| l.grade.clone()).unwrap_or_default(), cells });
+        matrix.push(MatrixRow {
+            component: c.clone(),
+            ladder_grade: lr.map(|l| l.grade.clone()).unwrap_or_default(),
+            cells,
+        });
     }
 
     let prod_g = rungs.last().map(|r| r.1.clone());
@@ -512,7 +717,12 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
         unknown: out.iter().filter(|x| x.severity == "unknown").count(),
         declared_in_flight: in_flight,
         prod_differs_from_dev: prod_differs,
-        prod_running_off_declared: reads.iter().filter(|r| Some(&r.goatnet) == prod_g.as_ref()).flat_map(|r| r.rows.iter()).filter(|d| d.state == "drift").count(),
+        prod_running_off_declared: reads
+            .iter()
+            .filter(|r| Some(&r.goatnet) == prod_g.as_ref())
+            .flat_map(|r| r.rows.iter())
+            .filter(|d| d.state == "drift")
+            .count(),
     };
     (out, matrix, summary)
 }
@@ -522,22 +732,47 @@ pub fn analyze(reads: &[GoatnetRead], ladder: &[LadderRow], rungs: &[(String, St
 // ---------------------------------------------------------------------------
 
 fn yaml(path: &Path) -> Result<serde_yaml::Value> {
-    let text = std::fs::read_to_string(path).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
-    serde_yaml::from_str(&text).map_err(|e| goat_errors::coded("GB-326", format!("{} is not YAML: {e}", path.display())).into())
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
+    serde_yaml::from_str(&text).map_err(|e| {
+        goat_errors::coded("GB-326", format!("{} is not YAML: {e}", path.display())).into()
+    })
 }
 
 /// A top-level `key: value` line of a vars file, unquoted.
 fn var_line(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let line = text.lines().find(|l| l.starts_with(&format!("{key}:")))?;
-    let v = line[key.len() + 1..].split(" #").next().unwrap_or("").trim().trim_matches('"').trim_matches('\'').to_string();
-    if v.is_empty() { None } else { Some(v) }
+    let v = line[key.len() + 1..]
+        .split(" #")
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
 }
 
 /// A role variable as a member group sees it: its group_vars, then the role default.
 fn group_var(repo: &Path, group: &str, role: &str, key: &str) -> Option<String> {
-    let gv = repo.join("ops/ansible/group_vars").join(group).join("vars.yml");
-    var_line(&gv, key).or_else(|| var_line(&repo.join("ops/ansible/roles").join(role).join("defaults/main.yml"), key))
+    let gv = repo
+        .join("ops/ansible/group_vars")
+        .join(group)
+        .join("vars.yml");
+    var_line(&gv, key).or_else(|| {
+        var_line(
+            &repo
+                .join("ops/ansible/roles")
+                .join(role)
+                .join("defaults/main.yml"),
+            key,
+        )
+    })
 }
 
 /// What main declares goat-get serves, for each member group of a goatnet.
@@ -548,7 +783,8 @@ fn declared_served(repo: &Path, members: &[String]) -> BTreeMap<String, BTreeMap
         if let Some(t) = group_var(repo, g, "goat-get", "goat_get_release_tag") {
             m.insert("goat-cli".to_string(), t);
         }
-        if group_var(repo, g, "goat-get", "goat_get_goatbuilder_enabled").as_deref() == Some("true") {
+        if group_var(repo, g, "goat-get", "goat_get_goatbuilder_enabled").as_deref() == Some("true")
+        {
             if let Some(t) = group_var(repo, g, "goat-get", "goat_get_goatbuilder_release_tag") {
                 m.insert("goatbuilder".to_string(), t);
             }
@@ -561,21 +797,43 @@ fn declared_served(repo: &Path, members: &[String]) -> BTreeMap<String, BTreeMap
 /// The `goatnets:` maps of fleet-pins.yaml and, when it exists, the lite sidecar
 /// ops/pins/lite-pins.yaml (ADR 1213) — the union `goatbuilder pins` works on.
 fn goatnet_tables(repo: &Path) -> Vec<serde_yaml::Value> {
-    ["ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml"].iter().filter_map(|rel| yaml(&repo.join(rel)).ok()).collect()
+    ["ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml"]
+        .iter()
+        .filter_map(|rel| yaml(&repo.join(rel)).ok())
+        .collect()
 }
 
 fn members_of(repo: &Path, goatnet: &str) -> Vec<String> {
     goatnet_tables(repo)
         .iter()
-        .find_map(|p| p.get("goatnets").and_then(|g| g.get(goatnet)).and_then(|g| g.get("members")).and_then(|m| m.as_sequence()).cloned())
-        .map(|s| s.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .find_map(|p| {
+            p.get("goatnets")
+                .and_then(|g| g.get(goatnet))
+                .and_then(|g| g.get("members"))
+                .and_then(|m| m.as_sequence())
+                .cloned()
+        })
+        .map(|s| {
+            s.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn all_goatnets(repo: &Path) -> Vec<String> {
     goatnet_tables(repo)
         .iter()
-        .flat_map(|p| p.get("goatnets").and_then(|g| g.as_mapping()).map(|m| m.keys().filter_map(|k| k.as_str().map(String::from)).collect::<Vec<_>>()).unwrap_or_default())
+        .flat_map(|p| {
+            p.get("goatnets")
+                .and_then(|g| g.as_mapping())
+                .map(|m| {
+                    m.keys()
+                        .filter_map(|k| k.as_str().map(String::from))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
         .collect()
 }
 
@@ -589,7 +847,18 @@ fn ladder(repo: &Path) -> Result<(Rungs, Vec<LadderRow>)> {
     let rungs: Vec<(String, String)> = st
         .live
         .iter()
-        .map(|r| (r.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(), r.get("goatnet").and_then(|v| v.as_str()).unwrap_or("").to_string()))
+        .map(|r| {
+            (
+                r.get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                r.get("goatnet")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        })
         .collect();
     let rows = st
         .rows
@@ -606,12 +875,23 @@ fn ladder(repo: &Path) -> Result<(Rungs, Vec<LadderRow>)> {
                 }
             }
             let pairs = match row.get("pairs") {
-                Some(Value::Object(p)) => p.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect(),
+                Some(Value::Object(p)) => p
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                    .collect(),
                 _ => BTreeMap::new(),
             };
             LadderRow {
-                component: row.get("component").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                grade: row.get("grade").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                component: row
+                    .get("component")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                grade: row
+                    .get("grade")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 declared,
                 pairs,
             }
@@ -623,10 +903,21 @@ fn ladder(repo: &Path) -> Result<(Rungs, Vec<LadderRow>)> {
 fn read_goatnet(repo: &Path, goatnet: &str, rung: Option<String>) -> GoatnetRead {
     let t0 = Instant::now();
     let members = members_of(repo, goatnet);
-    let mut r = GoatnetRead { goatnet: goatnet.to_string(), rung, declared_served: declared_served(repo, &members), ..Default::default() };
+    let mut r = GoatnetRead {
+        goatnet: goatnet.to_string(),
+        rung,
+        declared_served: declared_served(repo, &members),
+        ..Default::default()
+    };
     match inspect::collect_full(repo, goatnet, None) {
         Ok((rows, transport, hosts)) => {
-            r.no_play = rows.iter().map(|d| d.component.clone()).collect::<BTreeSet<_>>().into_iter().filter(|c| crate::push::resolve(repo, c, goatnet, None).is_err()).collect();
+            r.no_play = rows
+                .iter()
+                .map(|d| d.component.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter(|c| crate::push::resolve(repo, c, goatnet, None).is_err())
+                .collect();
             r.rows = rows;
             r.transport = transport;
             r.hosts = hosts;
@@ -667,7 +958,9 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
                 s.spawn(move || read_goatnet(repo, g, rung))
             })
             .collect();
-        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        hs.into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
     });
     finish(reads, ladder_rows, rungs, t0, o)
 }
@@ -676,80 +969,202 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
 /// machine's newest record against the fixture's declaration.
 pub fn run_mock(f: &verbs::Fixture, o: &Options) -> Result<Report> {
     let t0 = Instant::now();
-    let mut path: Vec<(String, String)> = f.config.promotion.path.iter().filter_map(|s| s.environment.clone().map(|e| (s.name.clone(), e))).collect();
+    let mut path: Vec<(String, String)> = f
+        .config
+        .promotion
+        .path
+        .iter()
+        .filter_map(|s| s.environment.clone().map(|e| (s.name.clone(), e)))
+        .collect();
     if path.is_empty() {
-        path = f.config.environments.iter().map(|e| (e.name.clone(), e.name.clone())).collect();
+        path = f
+            .config
+            .environments
+            .iter()
+            .map(|e| (e.name.clone(), e.name.clone()))
+            .collect();
     }
-    let envs: Vec<String> = if o.envs.is_empty() { path.iter().map(|p| p.1.clone()).collect() } else { o.envs.to_vec() };
+    let envs: Vec<String> = if o.envs.is_empty() {
+        path.iter().map(|p| p.1.clone()).collect()
+    } else {
+        o.envs.to_vec()
+    };
     let scope = crate::standup::class_scope(&f.root);
     let mut reads = Vec::new();
     for env in &envs {
-        let mut r = GoatnetRead { goatnet: env.clone(), rung: path.iter().find(|p| &p.1 == env).map(|p| p.0.clone()), transport: "fixture".into(), ..Default::default() };
+        let mut r = GoatnetRead {
+            goatnet: env.clone(),
+            rung: path.iter().find(|p| &p.1 == env).map(|p| p.0.clone()),
+            transport: "fixture".into(),
+            ..Default::default()
+        };
         for comp in f.config.components.keys() {
-            let Ok(declared) = f.declared_ref(env, comp) else { continue };
-            let machines = scope.as_ref().and_then(|s| s.get(comp)).cloned().unwrap_or_else(|| f.converger.machines(env));
+            let Ok(declared) = f.declared_ref(env, comp) else {
+                continue;
+            };
+            let machines = scope
+                .as_ref()
+                .and_then(|s| s.get(comp))
+                .cloned()
+                .unwrap_or_else(|| f.converger.machines(env));
             for m in machines {
                 let (running, state, ts, action) = match f.converger.read_record(env, &m, comp) {
                     Ok(Some(rec)) => {
-                        let st = if inspect::digest(&rec.reference) == inspect::digest(&declared) { "same" } else { "drift" };
-                        (rec.reference.clone(), st.to_string(), rec.ts.clone(), rec.action.clone())
+                        let st = if inspect::digest(&rec.reference) == inspect::digest(&declared) {
+                            "same"
+                        } else {
+                            "drift"
+                        };
+                        (
+                            rec.reference.clone(),
+                            st.to_string(),
+                            rec.ts.clone(),
+                            rec.action.clone(),
+                        )
                     }
-                    Ok(None) => (String::new(), "no-ledger".to_string(), String::new(), String::new()),
-                    Err(_) => (String::new(), "unreachable".to_string(), String::new(), String::new()),
+                    Ok(None) => (
+                        String::new(),
+                        "no-ledger".to_string(),
+                        String::new(),
+                        String::new(),
+                    ),
+                    Err(_) => (
+                        String::new(),
+                        "unreachable".to_string(),
+                        String::new(),
+                        String::new(),
+                    ),
                 };
-                r.rows.push(Drift { component: comp.clone(), group: env.clone(), host: m.clone(), declared: declared.clone(), running, state, row_ts: ts, action, read_failed: false });
+                r.rows.push(Drift {
+                    component: comp.clone(),
+                    group: env.clone(),
+                    host: m.clone(),
+                    declared: declared.clone(),
+                    running,
+                    state,
+                    row_ts: ts,
+                    action,
+                    read_failed: false,
+                });
             }
         }
         reads.push(r);
     }
     // The fixture's ladder: open candidate refs in `declared/ladder-records.yaml`
     // (component → [ref]) declare a difference; any other difference is undeclared.
-    let open: BTreeMap<String, Vec<String>> = std::fs::read_to_string(f.root.join("declared/ladder-records.yaml"))
-        .ok()
-        .and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
-        .and_then(|v| v.get("open").cloned())
-        .and_then(|v| serde_yaml::from_value(v).ok())
-        .unwrap_or_default();
+    let open: BTreeMap<String, Vec<String>> =
+        std::fs::read_to_string(f.root.join("declared/ladder-records.yaml"))
+            .ok()
+            .and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
+            .and_then(|v| v.get("open").cloned())
+            .and_then(|v| serde_yaml::from_value(v).ok())
+            .unwrap_or_default();
     let mut ladder_rows = Vec::new();
     for comp in f.config.components.keys() {
         let mut declared = BTreeMap::new();
         for (rung, env) in &path {
             declared.insert(rung.clone(), f.declared_ref(env, comp).ok());
         }
-        let vals: Vec<(String, String)> = path.iter().filter_map(|(rung, _)| declared.get(rung).cloned().flatten().map(|v| (rung.clone(), v))).collect();
+        let vals: Vec<(String, String)> = path
+            .iter()
+            .filter_map(|(rung, _)| {
+                declared
+                    .get(rung)
+                    .cloned()
+                    .flatten()
+                    .map(|v| (rung.clone(), v))
+            })
+            .collect();
         let mut pairs = BTreeMap::new();
         for w in vals.windows(2) {
             let g = if w[0].1 == w[1].1 {
                 "aligned"
-            } else if open.get(comp).map(|refs| refs.iter().any(|x| x == &w[0].1 || x == &w[1].1)).unwrap_or(false) {
+            } else if open
+                .get(comp)
+                .map(|refs| refs.iter().any(|x| x == &w[0].1 || x == &w[1].1))
+                .unwrap_or(false)
+            {
                 "candidate"
             } else {
                 "UNDECLARED-SKEW"
             };
             pairs.insert(format!("{}->{}", w[0].0, w[1].0), g.to_string());
         }
-        let grade = ["UNDECLARED-SKEW", "candidate"].iter().find(|g| pairs.values().any(|v| v == *g)).map(|g| g.to_string()).unwrap_or_else(|| if vals.len() < 2 { "single-rung".into() } else { "aligned".into() });
-        ladder_rows.push(LadderRow { component: comp.clone(), grade, declared, pairs });
+        let grade = ["UNDECLARED-SKEW", "candidate"]
+            .iter()
+            .find(|g| pairs.values().any(|v| v == *g))
+            .map(|g| g.to_string())
+            .unwrap_or_else(|| {
+                if vals.len() < 2 {
+                    "single-rung".into()
+                } else {
+                    "aligned".into()
+                }
+            });
+        ladder_rows.push(LadderRow {
+            component: comp.clone(),
+            grade,
+            declared,
+            pairs,
+        });
     }
     finish(reads, ladder_rows, path, t0, o)
 }
 
-fn finish(reads: Vec<GoatnetRead>, ladder_rows: Vec<LadderRow>, rungs: Vec<(String, String)>, t0: Instant, o: &Options) -> Result<Report> {
+fn finish(
+    reads: Vec<GoatnetRead>,
+    ladder_rows: Vec<LadderRow>,
+    rungs: Vec<(String, String)>,
+    t0: Instant,
+    o: &Options,
+) -> Result<Report> {
     if !reads.is_empty() && reads.iter().all(|r| r.error.is_some()) {
-        let why: Vec<String> = reads.iter().map(|r| format!("{}: {}", name(&r.goatnet), r.error.clone().unwrap_or_default())).collect();
-        return Err(goat_errors::coded("GB-070", format!("no goatnet could be read — {}", why.join("; "))).into());
+        let why: Vec<String> = reads
+            .iter()
+            .map(|r| {
+                format!(
+                    "{}: {}",
+                    name(&r.goatnet),
+                    r.error.clone().unwrap_or_default()
+                )
+            })
+            .collect();
+        return Err(goat_errors::coded(
+            "GB-070",
+            format!("no goatnet could be read — {}", why.join("; ")),
+        )
+        .into());
     }
     let (mut findings, matrix, summary) = analyze(&reads, &ladder_rows, &rungs);
     findings.retain(|x| (o.intra && x.scope == "intra") || (o.inter && x.scope == "inter"));
     let elapsed = (t0.elapsed().as_millis() as f64) / 1000.0;
     let order: Vec<String> = reads.iter().map(|r| name(&r.goatnet)).collect();
-    let survey = Survey { schema: SCHEMA, generated_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(), budget_secs: BUDGET_SECS, elapsed_secs: elapsed, order, summary, findings, matrix, goatnets: reads };
+    let survey = Survey {
+        schema: SCHEMA,
+        generated_at: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        budget_secs: BUDGET_SECS,
+        elapsed_secs: elapsed,
+        order,
+        summary,
+        findings,
+        matrix,
+        goatnets: reads,
+    };
     if let Some(p) = o.html {
-        std::fs::write(p, html(&survey)).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
+        std::fs::write(p, html(&survey))
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
     }
     match o.output {
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&survey).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?),
-        OutputFormat::Yaml => println!("{}", serde_yaml::to_string(&survey).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?),
+        OutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&survey)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        ),
+        OutputFormat::Yaml => println!(
+            "{}",
+            serde_yaml::to_string(&survey)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        ),
         // One trailing newline, so the next prompt is on its own line.
         OutputFormat::Table => println!("{}", table(&survey, o.intra, o.inter, o.html).trim_end()),
     }
@@ -767,7 +1182,11 @@ fn finish(reads: Vec<GoatnetRead>, ladder_rows: Vec<LadderRow>, rungs: Vec<(Stri
 
 fn pad(s: &str, w: usize) -> String {
     let n = s.chars().count();
-    if n >= w { s.to_string() } else { format!("{s}{}", " ".repeat(w - n)) }
+    if n >= w {
+        s.to_string()
+    } else {
+        format!("{s}{}", " ".repeat(w - n))
+    }
 }
 
 /// The declared value as a reader compares it: the tag, or the digest's first 12.
@@ -797,7 +1216,13 @@ fn mark(c: &Cell) -> String {
 }
 
 pub fn table(s: &Survey, intra: bool, inter: bool, html: Option<&Path>) -> String {
-    table_for(s, intra, inter, html, std::io::IsTerminal::is_terminal(&std::io::stdout()))
+    table_for(
+        s,
+        intra,
+        inter,
+        html,
+        std::io::IsTerminal::is_terminal(&std::io::stdout()),
+    )
 }
 
 /// What running on a machine differs from what main declares, as table cells.
@@ -808,15 +1233,43 @@ fn drift_row(x: &Finding) -> Option<Vec<String>> {
         return None;
     }
     let state = x.severity.clone();
-    let cells = [x.goatnet.clone().unwrap_or_default(), x.component.clone().unwrap_or_default(), machine.to_string()];
-    Some([vec![state], cells.to_vec(), vec![crate::verbs::version_of(running), crate::verbs::version_of(declared)]].concat())
+    let cells = [
+        x.goatnet.clone().unwrap_or_default(),
+        x.component.clone().unwrap_or_default(),
+        machine.to_string(),
+    ];
+    Some(
+        [
+            vec![state],
+            cells.to_vec(),
+            vec![
+                crate::verbs::version_of(running),
+                crate::verbs::version_of(declared),
+            ],
+        ]
+        .concat(),
+    )
 }
 
 /// Rows for a machine that couldn't be read: one per component it left unverified.
 fn unread_rows(x: &Finding) -> Option<Vec<Vec<String>>> {
     let (machine, rest) = x.detail.split_once(" could not be read: ")?;
     let inside = rest.rsplit_once('(')?.1.strip_suffix(')')?;
-    Some(inside.split(", ").map(|c| vec!["unknown".to_string(), x.goatnet.clone().unwrap_or_default(), c.to_string(), machine.to_string(), "unreadable".to_string(), "-".to_string()]).collect())
+    Some(
+        inside
+            .split(", ")
+            .map(|c| {
+                vec![
+                    "unknown".to_string(),
+                    x.goatnet.clone().unwrap_or_default(),
+                    c.to_string(),
+                    machine.to_string(),
+                    "unreadable".to_string(),
+                    "-".to_string(),
+                ]
+            })
+            .collect(),
+    )
 }
 
 /// A finding between goatnets in plain words.
@@ -825,7 +1278,13 @@ fn across_line(x: &Finding) -> String {
     let v = crate::verbs::version_of;
     let component = x.component.clone().unwrap_or_default();
     match re.captures(&x.detail) {
-        Some(m) => format!("{component}: {} declares {}, {} declares {}. No open release covers the difference.", &m[1], v(&m[2]), &m[3], v(&m[4])),
+        Some(m) => format!(
+            "{component}: {} declares {}, {} declares {}. No open release covers the difference.",
+            &m[1],
+            v(&m[2]),
+            &m[3],
+            v(&m[4])
+        ),
         None => format!("{component}: {}", x.detail.replace(" \u{2014} ", ": ")),
     }
 }
@@ -854,29 +1313,74 @@ fn fix_lines(fs: &[&Finding]) -> (Vec<String>, Vec<String>) {
 fn survey_page(s: &Survey, intra: bool, inter: bool) -> String {
     use crate::tutor::fill;
     let color = crate::output::want_color(crate::output::ColorChoice::Auto);
-    let bold = |t: &str| if color { format!("\x1b[1m{t}\x1b[0m") } else { t.to_string() };
+    let bold = |t: &str| {
+        if color {
+            format!("\x1b[1m{t}\x1b[0m")
+        } else {
+            t.to_string()
+        }
+    };
     let m = &s.summary;
     let mut o = format!("{} {}\n", bold("Survey:"), s.order.join(", "));
     o.push_str(&format!("{}\n", fill("This only reads: nothing here changed anything. What you could do about it is at the end.", "", "")));
-    let machines = if m.unknown == 1 { "1 machine could not be read".to_string() } else { format!("{} machines could not be read", m.unknown) };
-    let line = format!("{} components read in {:.1} s. {} versions differ from main, and {machines}.", m.components, s.elapsed_secs, m.drift);
+    let machines = if m.unknown == 1 {
+        "1 machine could not be read".to_string()
+    } else {
+        format!("{} machines could not be read", m.unknown)
+    };
+    let line = format!(
+        "{} components read in {:.1} s. {} versions differ from main, and {machines}.",
+        m.components, s.elapsed_secs, m.drift
+    );
     o.push_str(&fill(&line, "", ""));
     let inside: Vec<&Finding> = s.findings.iter().filter(|x| x.scope == "intra").collect();
     let across: Vec<&Finding> = s.findings.iter().filter(|x| x.scope == "inter").collect();
     if intra && !inside.is_empty() {
         let mut rows: Vec<Vec<String>> = inside.iter().filter_map(|x| drift_row(x)).collect();
         rows.extend(inside.iter().filter_map(|x| unread_rows(x)).flatten());
-        o.push_str(&format!("\n{}\n", bold(&format!("Machines to look at ({}):", rows.len()))));
-        o.push_str(&crate::output::columns(&["STATE", "GOATNET", "COMPONENT", "MACHINE", "RUNNING", "DECLARED"], &rows, color));
+        o.push_str(&format!(
+            "\n{}\n",
+            bold(&format!("Machines to look at ({}):", rows.len()))
+        ));
+        o.push_str(&crate::output::columns(
+            &[
+                "STATE",
+                "GOATNET",
+                "COMPONENT",
+                "MACHINE",
+                "RUNNING",
+                "DECLARED",
+            ],
+            &rows,
+            color,
+        ));
         o.push('\n');
-        for x in inside.iter().filter(|x| drift_row(x).is_none() && unread_rows(x).is_none()) {
-            let at = [x.goatnet.clone(), x.component.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-            o.push_str(&fill(&format!("{}: {at}: {}", x.severity, x.detail.replace(" \u{2014} ", ": ")), "", "  "));
+        for x in inside
+            .iter()
+            .filter(|x| drift_row(x).is_none() && unread_rows(x).is_none())
+        {
+            let at = [x.goatnet.clone(), x.component.clone()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+            o.push_str(&fill(
+                &format!(
+                    "{}: {at}: {}",
+                    x.severity,
+                    x.detail.replace(" \u{2014} ", ": ")
+                ),
+                "",
+                "  ",
+            ));
         }
     }
     if inter {
         if !across.is_empty() {
-            o.push_str(&format!("\n{}\n", bold(&format!("Differences between goatnets ({}):", across.len()))));
+            o.push_str(&format!(
+                "\n{}\n",
+                bold(&format!("Differences between goatnets ({}):", across.len()))
+            ));
             for x in &across {
                 o.push_str(&fill(&across_line(x), "", "  "));
             }
@@ -888,7 +1392,11 @@ fn survey_page(s: &Survey, intra: bool, inter: bool) -> String {
                 let mut row = vec![r.component.clone()];
                 for g in &s.order {
                     let c = r.cells.get(g).cloned().unwrap_or_default();
-                    let cell = if c.state == "absent" && c.declared.is_empty() { "-".to_string() } else { format!("{}{}", tag_of(&c.declared), mark(&c).to_lowercase()) };
+                    let cell = if c.state == "absent" && c.declared.is_empty() {
+                        "-".to_string()
+                    } else {
+                        format!("{}{}", tag_of(&c.declared), mark(&c).to_lowercase())
+                    };
                     row.push(cell);
                 }
                 row.push(plain_grade(&r.ladder_grade));
@@ -899,12 +1407,18 @@ fn survey_page(s: &Survey, intra: bool, inter: bool) -> String {
         let mut titles: Vec<&str> = vec!["COMPONENT"];
         titles.extend(upper.iter().map(String::as_str));
         titles.push("RELEASE");
-        o.push_str(&format!("\n{}\n", crate::output::columns(&titles, &rows, color)));
+        o.push_str(&format!(
+            "\n{}\n",
+            crate::output::columns(&titles, &rows, color)
+        ));
     }
     let all: Vec<&Finding> = s.findings.iter().collect();
     let (commands, adopts) = fix_lines(&all);
     if !commands.is_empty() {
-        o.push_str(&format!("\n{}\n", bold("To fix these on a real goatnet, you would run:")));
+        o.push_str(&format!(
+            "\n{}\n",
+            bold("To fix these on a real goatnet, you would run:")
+        ));
         for c in &commands {
             o.push_str(&format!("  {}\n", bold(c)));
         }
@@ -948,7 +1462,10 @@ fn table_for(s: &Survey, intra: bool, inter: bool, html: Option<&Path>, terminal
         "  {} drift · {} unknown · {} declared and in flight · prod declares a different ref from dev for {} component(s) · {} prod host-component(s) off what prod declares\n\n",
         m.drift, m.unknown, m.declared_in_flight, m.prod_differs_from_dev, m.prod_running_off_declared
     ));
-    for (scope, title, on) in [("intra", "Inside each goatnet", intra), ("inter", "Across goatnets", inter)] {
+    for (scope, title, on) in [
+        ("intra", "Inside each goatnet", intra),
+        ("inter", "Across goatnets", inter),
+    ] {
         if !on {
             continue;
         }
@@ -960,7 +1477,11 @@ fn table_for(s: &Survey, intra: bool, inter: bool, html: Option<&Path>, terminal
                 "unknown" => "UNKNOWN",
                 _ => "DECLARED",
             };
-            let at = [x.goatnet.clone(), x.component.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let at = [x.goatnet.clone(), x.component.clone()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
             o.push_str(&format!("  {tag} {at}: {}\n", x.detail));
             if let Some(fix) = &x.fix {
                 o.push_str(&format!("          → {fix}\n"));
@@ -969,33 +1490,77 @@ fn table_for(s: &Survey, intra: bool, inter: bool, html: Option<&Path>, terminal
         o.push('\n');
     }
     if inter {
-        let w0 = s.matrix.iter().map(|r| r.component.len()).max().unwrap_or(9).max(9);
+        let w0 = s
+            .matrix
+            .iter()
+            .map(|r| r.component.len())
+            .max()
+            .unwrap_or(9)
+            .max(9);
         let cw = 30;
-        o.push_str(&format!("{}  {}  ladder\n", pad("component", w0), s.order.iter().map(|g| pad(g, cw)).collect::<Vec<_>>().join("")));
+        o.push_str(&format!(
+            "{}  {}  ladder\n",
+            pad("component", w0),
+            s.order
+                .iter()
+                .map(|g| pad(g, cw))
+                .collect::<Vec<_>>()
+                .join("")
+        ));
         for r in &s.matrix {
             let cells: Vec<String> = s
                 .order
                 .iter()
                 .map(|g| {
                     let c = r.cells.get(g).cloned().unwrap_or_default();
-                    let v = if c.state == "absent" && c.declared.is_empty() { "—".to_string() } else { format!("{}{}", tag_of(&c.declared), mark(&c)) };
+                    let v = if c.state == "absent" && c.declared.is_empty() {
+                        "—".to_string()
+                    } else {
+                        format!("{}{}", tag_of(&c.declared), mark(&c))
+                    };
                     pad(&v, cw)
                 })
                 .collect();
-            o.push_str(&format!("{}  {}  {}\n", pad(&r.component, w0), cells.join(""), r.ladder_grade));
+            o.push_str(&format!(
+                "{}  {}  {}\n",
+                pad(&r.component, w0),
+                cells.join(""),
+                r.ladder_grade
+            ));
         }
         o.push('\n');
     }
     for g in &s.goatnets {
-        let cli: BTreeSet<String> = g.hosts.values().filter_map(|h| h.goat_cli.clone()).map(|v| version_of(&v)).collect();
-        let served: BTreeSet<String> = g.hosts.values().filter_map(|h| h.served.get("goat-cli").cloned()).collect();
+        let cli: BTreeSet<String> = g
+            .hosts
+            .values()
+            .filter_map(|h| h.goat_cli.clone())
+            .map(|v| version_of(&v))
+            .collect();
+        let served: BTreeSet<String> = g
+            .hosts
+            .values()
+            .filter_map(|h| h.served.get("goat-cli").cloned())
+            .collect();
         o.push_str(&format!(
             "{}: read via {} in {:.1} s; goat CLI on hosts: {}; goat-get serves: {}\n",
             name(&g.goatnet),
-            if g.error.is_some() { "— (unread)".to_string() } else { g.transport.clone() },
+            if g.error.is_some() {
+                "— (unread)".to_string()
+            } else {
+                g.transport.clone()
+            },
             g.elapsed_secs,
-            if cli.is_empty() { "—".into() } else { cli.into_iter().collect::<Vec<_>>().join(", ") },
-            if served.is_empty() { "—".into() } else { served.into_iter().collect::<Vec<_>>().join(", ") }
+            if cli.is_empty() {
+                "—".into()
+            } else {
+                cli.into_iter().collect::<Vec<_>>().join(", ")
+            },
+            if served.is_empty() {
+                "—".into()
+            } else {
+                served.into_iter().collect::<Vec<_>>().join(", ")
+            }
         ));
     }
     if let Some(p) = html {
@@ -1005,7 +1570,10 @@ fn table_for(s: &Survey, intra: bool, inter: bool, html: Option<&Path>, terminal
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// A self-contained, theme-aware page: the findings first, then the matrix.
@@ -1024,7 +1592,11 @@ pub fn html(s: &Survey) -> String {
             esc(x.fix.as_deref().unwrap_or(""))
         ));
     }
-    let head: String = s.order.iter().map(|g| format!("<th>{}</th>", esc(g))).collect();
+    let head: String = s
+        .order
+        .iter()
+        .map(|g| format!("<th>{}</th>", esc(g)))
+        .collect();
     let mut rows_m = String::new();
     for r in &s.matrix {
         let cells: String = s
@@ -1032,15 +1604,34 @@ pub fn html(s: &Survey) -> String {
             .iter()
             .map(|g| {
                 let c = r.cells.get(g).cloned().unwrap_or_default();
-                format!("<td class=\"{}\" title=\"{}\">{}<small>{}</small></td>", esc(&c.state), esc(&c.declared), esc(&tag_of(&c.declared)), esc(&mark(&c)))
+                format!(
+                    "<td class=\"{}\" title=\"{}\">{}<small>{}</small></td>",
+                    esc(&c.state),
+                    esc(&c.declared),
+                    esc(&tag_of(&c.declared)),
+                    esc(&mark(&c))
+                )
             })
             .collect();
-        rows_m.push_str(&format!("<tr><th scope=\"row\">{}</th>{cells}<td>{}</td></tr>\n", esc(&r.component), esc(&r.ladder_grade)));
+        rows_m.push_str(&format!(
+            "<tr><th scope=\"row\">{}</th>{cells}<td>{}</td></tr>\n",
+            esc(&r.component),
+            esc(&r.ladder_grade)
+        ));
     }
     let mut rows_g = String::new();
     for g in &s.goatnets {
-        let cli: BTreeSet<String> = g.hosts.values().filter_map(|h| h.goat_cli.clone()).map(|v| version_of(&v)).collect();
-        let served: BTreeSet<String> = g.hosts.values().filter_map(|h| h.served.get("goat-cli").cloned()).collect();
+        let cli: BTreeSet<String> = g
+            .hosts
+            .values()
+            .filter_map(|h| h.goat_cli.clone())
+            .map(|v| version_of(&v))
+            .collect();
+        let served: BTreeSet<String> = g
+            .hosts
+            .values()
+            .filter_map(|h| h.served.get("goat-cli").cloned())
+            .collect();
         rows_g.push_str(&format!(
             "<tr><th scope=\"row\">{}</th><td>{}</td><td>{}</td><td>{:.1} s</td><td>{}</td><td>{}</td></tr>\n",
             esc(&name(&g.goatnet)),
@@ -1112,7 +1703,11 @@ small {{ margin-left:4px }}
 
 /// Where `--html` writes when given a directory.
 pub fn html_path(p: &Path) -> PathBuf {
-    if p.is_dir() { p.join("survey.html") } else { p.to_path_buf() }
+    if p.is_dir() {
+        p.join("survey.html")
+    } else {
+        p.to_path_buf()
+    }
 }
 
 #[cfg(test)]
@@ -1120,53 +1715,118 @@ mod tests {
     use super::*;
 
     fn d(c: &str, host: &str, declared: &str, running: &str, state: &str) -> Drift {
-        Drift { component: c.into(), group: "g_hosts".into(), host: host.into(), declared: declared.into(), running: running.into(), state: state.into(), row_ts: String::new(), action: "deploy".into(), read_failed: false }
+        Drift {
+            component: c.into(),
+            group: "g_hosts".into(),
+            host: host.into(),
+            declared: declared.into(),
+            running: running.into(),
+            state: state.into(),
+            row_ts: String::new(),
+            action: "deploy".into(),
+            read_failed: false,
+        }
     }
     const A: &str = "ghcr.io/o/portal:v2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const B: &str = "ghcr.io/o/portal:v1@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     fn rungs() -> Vec<(String, String)> {
-        vec![("dev".into(), "dev_g".into()), ("prod".into(), "prod_g".into())]
+        vec![
+            ("dev".into(), "dev_g".into()),
+            ("prod".into(), "prod_g".into()),
+        ]
     }
 
     #[test]
     fn a_host_off_its_declaration_and_hosts_that_disagree_are_drift() {
-        let r = GoatnetRead { goatnet: "dev_g".into(), rows: vec![d("portal", "a", A, A, "same"), d("portal", "b", A, B, "drift")], ..Default::default() };
+        let r = GoatnetRead {
+            goatnet: "dev_g".into(),
+            rows: vec![
+                d("portal", "a", A, A, "same"),
+                d("portal", "b", A, B, "drift"),
+            ],
+            ..Default::default()
+        };
         let (f, m, s) = analyze(&[r], &[], &rungs());
-        assert!(f.iter().any(|x| x.kind == "undeclared-drift" && x.detail.starts_with("b runs portal:v1")));
+        assert!(f
+            .iter()
+            .any(|x| x.kind == "undeclared-drift" && x.detail.starts_with("b runs portal:v1")));
         assert!(f.iter().any(|x| x.kind == "hosts-disagree"));
         assert_eq!(m[0].cells["dev-g"].state, "mixed");
         assert_eq!(s.drift, 2);
     }
 
     fn ctr(name: &str, image: &str, state: &str) -> inspect::Container {
-        inspect::Container { name: name.into(), image: image.into(), repo_digests: vec![image.into()], state: state.into() }
+        inspect::Container {
+            name: name.into(),
+            image: image.into(),
+            repo_digests: vec![image.into()],
+            state: state.into(),
+        }
     }
 
     fn host(cs: Vec<inspect::Container>) -> BTreeMap<String, HostFacts> {
-        [("a".to_string(), HostFacts { group: "g_hosts".into(), containers: Some(cs), ..Default::default() })].into()
+        [(
+            "a".to_string(),
+            HostFacts {
+                group: "g_hosts".into(),
+                containers: Some(cs),
+                ..Default::default()
+            },
+        )]
+        .into()
     }
 
     #[test]
     fn a_ledger_the_containers_contradict_is_drift() {
-        let r = GoatnetRead { goatnet: "dev_g".into(), rows: vec![d("portal", "a", A, A, "same")], hosts: host(vec![ctr("portal", B, "running")]), ..Default::default() };
+        let r = GoatnetRead {
+            goatnet: "dev_g".into(),
+            rows: vec![d("portal", "a", A, A, "same")],
+            hosts: host(vec![ctr("portal", B, "running")]),
+            ..Default::default()
+        };
         let (f, m, _) = analyze(&[r], &[], &rungs());
-        let x = f.iter().find(|x| x.kind == "ledger-vs-container").expect("ledger-vs-container");
-        assert!(x.detail.contains("container portal runs sha256:bbbbbbbbbbbb"), "{}", x.detail);
+        let x = f
+            .iter()
+            .find(|x| x.kind == "ledger-vs-container")
+            .expect("ledger-vs-container");
+        assert!(
+            x.detail
+                .contains("container portal runs sha256:bbbbbbbbbbbb"),
+            "{}",
+            x.detail
+        );
         assert_eq!(m[0].cells["dev-g"].state, "drift");
     }
 
     #[test]
     fn a_stopped_standby_on_the_declared_digest_is_consistent_and_one_off_it_is_drift() {
-        let ok = GoatnetRead { goatnet: "prod_g".into(), rows: vec![d("portal", "a", A, "", "no-ledger")], hosts: host(vec![ctr("portal-b", A, "exited")]), ..Default::default() };
+        let ok = GoatnetRead {
+            goatnet: "prod_g".into(),
+            rows: vec![d("portal", "a", A, "", "no-ledger")],
+            hosts: host(vec![ctr("portal-b", A, "exited")]),
+            ..Default::default()
+        };
         let (f, m, _) = analyze(&[ok], &[], &rungs());
         assert!(f.iter().all(|x| x.kind == "no-ledger"), "{f:?}");
         assert!(f[0].detail.contains("portal"));
         assert_eq!(m[0].cells["prod-g"].state, "same");
-        let off = GoatnetRead { goatnet: "prod_g".into(), rows: vec![d("portal", "a", A, "", "no-ledger")], hosts: host(vec![ctr("portal-b", B, "exited")]), ..Default::default() };
+        let off = GoatnetRead {
+            goatnet: "prod_g".into(),
+            rows: vec![d("portal", "a", A, "", "no-ledger")],
+            hosts: host(vec![ctr("portal-b", B, "exited")]),
+            ..Default::default()
+        };
         let (f, _, _) = analyze(&[off], &[], &rungs());
-        let x = f.iter().find(|x| x.kind == "undeclared-drift").expect("drift");
-        assert!(x.detail.contains("container portal-b (exited) runs"), "{}", x.detail);
+        let x = f
+            .iter()
+            .find(|x| x.kind == "undeclared-drift")
+            .expect("drift");
+        assert!(
+            x.detail.contains("container portal-b (exited) runs"),
+            "{}",
+            x.detail
+        );
     }
 
     #[test]
@@ -1174,7 +1834,10 @@ mod tests {
         let r = GoatnetRead {
             goatnet: "dev_g".into(),
             rows: vec![d("portal", "a", A, A, "same")],
-            hosts: host(vec![ctr("portal", A, "running"), ctr("rig-portal", B, "exited")]),
+            hosts: host(vec![
+                ctr("portal", A, "running"),
+                ctr("rig-portal", B, "exited"),
+            ]),
             ..Default::default()
         };
         let (f, m, _) = analyze(&[r], &[], &rungs());
@@ -1185,8 +1848,18 @@ mod tests {
     #[test]
     fn a_tag_only_declaration_is_met_by_a_container_from_that_tag() {
         let tagged = "ghcr.io/o/grant-keyd:sha-0751afc";
-        let c = inspect::Container { name: "grant-keyd".into(), image: tagged.into(), repo_digests: vec![format!("ghcr.io/o/grant-keyd@sha256:{}", "5".repeat(64))], state: "running".into() };
-        let r = GoatnetRead { goatnet: "dev_g".into(), rows: vec![d("grant-keyd", "a", tagged, tagged, "same")], hosts: host(vec![c]), ..Default::default() };
+        let c = inspect::Container {
+            name: "grant-keyd".into(),
+            image: tagged.into(),
+            repo_digests: vec![format!("ghcr.io/o/grant-keyd@sha256:{}", "5".repeat(64))],
+            state: "running".into(),
+        };
+        let r = GoatnetRead {
+            goatnet: "dev_g".into(),
+            rows: vec![d("grant-keyd", "a", tagged, tagged, "same")],
+            hosts: host(vec![c]),
+            ..Default::default()
+        };
         let (f, m, _) = analyze(&[r], &[], &rungs());
         assert!(f.is_empty(), "{f:?}");
         assert_eq!(m[0].cells["dev-g"].state, "same");
@@ -1194,22 +1867,35 @@ mod tests {
 
     #[test]
     fn declared_with_no_ledger_and_no_container_is_not_running() {
-        let r = GoatnetRead { goatnet: "dev_g".into(), rows: vec![d("portal", "a", A, "", "no-ledger")], hosts: host(vec![]), ..Default::default() };
+        let r = GoatnetRead {
+            goatnet: "dev_g".into(),
+            rows: vec![d("portal", "a", A, "", "no-ledger")],
+            hosts: host(vec![]),
+            ..Default::default()
+        };
         let (f, _, _) = analyze(&[r], &[], &rungs());
-        assert!(f.iter().any(|x| x.kind == "not-running" && x.severity == "drift"));
+        assert!(f
+            .iter()
+            .any(|x| x.kind == "not-running" && x.severity == "drift"));
     }
 
     #[test]
     fn an_unreachable_host_is_one_finding_and_its_cells_say_how_many_were_read() {
         let r = GoatnetRead {
             goatnet: "dev_g".into(),
-            rows: vec![d("portal", "a", A, A, "same"), d("portal", "b", A, "", "unreachable"), d("router", "b", A, "", "unreachable")],
+            rows: vec![
+                d("portal", "a", A, A, "same"),
+                d("portal", "b", A, "", "unreachable"),
+                d("router", "b", A, "", "unreachable"),
+            ],
             ..Default::default()
         };
         let (f, m, _) = analyze(&[r], &[], &rungs());
         let u: Vec<_> = f.iter().filter(|x| x.severity == "unknown").collect();
         assert_eq!(u.len(), 1);
-        assert!(u[0].detail.starts_with("b could not be read: 2 component(s) unverified"));
+        assert!(u[0]
+            .detail
+            .starts_with("b could not be read: 2 component(s) unverified"));
         let portal = m.iter().find(|r| r.component == "portal").unwrap();
         assert_eq!(portal.cells["dev-g"].state, "partial");
         assert_eq!(mark(&portal.cells["dev-g"]), " (1/2 read)");
@@ -1217,8 +1903,16 @@ mod tests {
 
     #[test]
     fn an_unread_host_or_goatnet_is_unknown_never_consistent() {
-        let a = GoatnetRead { goatnet: "dev_g".into(), rows: vec![d("portal", "a", A, "", "unreachable")], ..Default::default() };
-        let b = GoatnetRead { goatnet: "prod_g".into(), error: Some("door to prod_g did not open".into()), ..Default::default() };
+        let a = GoatnetRead {
+            goatnet: "dev_g".into(),
+            rows: vec![d("portal", "a", A, "", "unreachable")],
+            ..Default::default()
+        };
+        let b = GoatnetRead {
+            goatnet: "prod_g".into(),
+            error: Some("door to prod_g did not open".into()),
+            ..Default::default()
+        };
         let (f, m, s) = analyze(&[a, b], &[], &rungs());
         assert_eq!(s.unknown, 2);
         assert_eq!(m[0].cells["dev-g"].state, "unknown");
@@ -1229,15 +1923,31 @@ mod tests {
     #[test]
     fn served_payload_and_host_goat_cli_are_compared_with_what_is_declared() {
         let mut hosts = BTreeMap::new();
-        hosts.insert("m1".to_string(), HostFacts { group: "g_hosts".into(), goat_cli: Some("0.5.6".into()), served: [("goat-cli".to_string(), "goat-cli-v0.5.6".to_string())].into(), goat_get: true, ..Default::default() });
+        hosts.insert(
+            "m1".to_string(),
+            HostFacts {
+                group: "g_hosts".into(),
+                goat_cli: Some("0.5.6".into()),
+                served: [("goat-cli".to_string(), "goat-cli-v0.5.6".to_string())].into(),
+                goat_get: true,
+                ..Default::default()
+            },
+        );
         let r = GoatnetRead {
             goatnet: "prod_g".into(),
             hosts,
-            declared_served: [("g_hosts".to_string(), [("goat-cli".to_string(), "goat-cli-v0.5.14".to_string())].into())].into(),
+            declared_served: [(
+                "g_hosts".to_string(),
+                [("goat-cli".to_string(), "goat-cli-v0.5.14".to_string())].into(),
+            )]
+            .into(),
             ..Default::default()
         };
         let (f, _, _) = analyze(&[r], &[], &rungs());
-        let sp = f.iter().find(|x| x.kind == "served-payload").expect("served drift");
+        let sp = f
+            .iter()
+            .find(|x| x.kind == "served-payload")
+            .expect("served drift");
         assert_eq!(sp.detail, "m1 serves goat-cli-v0.5.6 (its version.json; the ledger records no payload yet); main declares goat-cli-v0.5.14");
         // The host's CLI matches what its own goatnet serves: no goat-cli-host finding.
         assert!(!f.iter().any(|x| x.kind == "goat-cli-host"));
@@ -1246,12 +1956,29 @@ mod tests {
     #[test]
     fn a_serving_ledger_that_records_its_payload_is_the_verdict_not_version_json() {
         let mut hosts = BTreeMap::new();
-        hosts.insert("m1".to_string(), HostFacts { group: "g_hosts".into(), served: [("goat-cli".to_string(), "goat-cli-v0.5.6".to_string())].into(), goat_get: true, ..Default::default() });
+        hosts.insert(
+            "m1".to_string(),
+            HostFacts {
+                group: "g_hosts".into(),
+                served: [("goat-cli".to_string(), "goat-cli-v0.5.6".to_string())].into(),
+                goat_get: true,
+                ..Default::default()
+            },
+        );
         let r = GoatnetRead {
             goatnet: "prod_g".into(),
-            rows: vec![Drift { running: "served payload DRIFT: goat-cli goat-cli-v0.5.6, declared goat-cli-v0.5.14".into(), ..d("goat-get", "m1", A, A, "served-drift") }],
+            rows: vec![Drift {
+                running:
+                    "served payload DRIFT: goat-cli goat-cli-v0.5.6, declared goat-cli-v0.5.14"
+                        .into(),
+                ..d("goat-get", "m1", A, A, "served-drift")
+            }],
             hosts,
-            declared_served: [("g_hosts".to_string(), [("goat-cli".to_string(), "goat-cli-v0.5.14".to_string())].into())].into(),
+            declared_served: [(
+                "g_hosts".to_string(),
+                [("goat-cli".to_string(), "goat-cli-v0.5.14".to_string())].into(),
+            )]
+            .into(),
             ..Default::default()
         };
         let (f, m, _) = analyze(&[r], &[], &rungs());
@@ -1264,11 +1991,34 @@ mod tests {
     #[test]
     fn a_host_goat_cli_behind_what_its_goatnet_serves_is_drift() {
         let mut hosts = BTreeMap::new();
-        hosts.insert("m1".to_string(), HostFacts { group: "g".into(), goat_cli: Some("0.5.14".into()), served: [("goat-cli".to_string(), "goat-cli-v0.5.14".to_string())].into(), goat_get: true, ..Default::default() });
-        hosts.insert("m2".to_string(), HostFacts { group: "g".into(), goat_cli: Some("0.4.41".into()), ..Default::default() });
-        let r = GoatnetRead { goatnet: "dev_g".into(), hosts, ..Default::default() };
+        hosts.insert(
+            "m1".to_string(),
+            HostFacts {
+                group: "g".into(),
+                goat_cli: Some("0.5.14".into()),
+                served: [("goat-cli".to_string(), "goat-cli-v0.5.14".to_string())].into(),
+                goat_get: true,
+                ..Default::default()
+            },
+        );
+        hosts.insert(
+            "m2".to_string(),
+            HostFacts {
+                group: "g".into(),
+                goat_cli: Some("0.4.41".into()),
+                ..Default::default()
+            },
+        );
+        let r = GoatnetRead {
+            goatnet: "dev_g".into(),
+            hosts,
+            ..Default::default()
+        };
         let (f, _, _) = analyze(&[r], &[], &rungs());
-        let x = f.iter().find(|x| x.kind == "goat-cli-host").expect("goat-cli-host");
+        let x = f
+            .iter()
+            .find(|x| x.kind == "goat-cli-host")
+            .expect("goat-cli-host");
         assert_eq!(x.detail, "m2 runs goat 0.4.41; dev-g serves 0.5.14");
     }
 
@@ -1277,12 +2027,24 @@ mod tests {
         let mk = |c: &str, grade: &str| LadderRow {
             component: c.into(),
             grade: grade.into(),
-            declared: [("dev".to_string(), Some(A.to_string())), ("prod".to_string(), Some(B.to_string()))].into(),
+            declared: [
+                ("dev".to_string(), Some(A.to_string())),
+                ("prod".to_string(), Some(B.to_string())),
+            ]
+            .into(),
             pairs: [("dev->prod".to_string(), grade.to_string())].into(),
         };
-        let (f, _, s) = analyze(&[], &[mk("portal", "candidate"), mk("router", "UNDECLARED-SKEW")], &rungs());
-        assert!(f.iter().any(|x| x.kind == "prod-differs" && x.severity == "declared" && x.component.as_deref() == Some("portal")));
-        assert!(f.iter().any(|x| x.kind == "undeclared-skew" && x.component.as_deref() == Some("router")));
+        let (f, _, s) = analyze(
+            &[],
+            &[mk("portal", "candidate"), mk("router", "UNDECLARED-SKEW")],
+            &rungs(),
+        );
+        assert!(f.iter().any(|x| x.kind == "prod-differs"
+            && x.severity == "declared"
+            && x.component.as_deref() == Some("portal")));
+        assert!(f
+            .iter()
+            .any(|x| x.kind == "undeclared-skew" && x.component.as_deref() == Some("router")));
         assert_eq!(s.prod_differs_from_dev, 2);
         assert_eq!(s.declared_in_flight, 1);
         assert_eq!(s.drift, 1);
@@ -1299,9 +2061,23 @@ mod tests {
 
     #[test]
     fn the_html_report_is_self_contained_and_escapes() {
-        let r = GoatnetRead { goatnet: "dev_g".into(), rows: vec![d("por<tal", "a", A, B, "drift")], ..Default::default() };
+        let r = GoatnetRead {
+            goatnet: "dev_g".into(),
+            rows: vec![d("por<tal", "a", A, B, "drift")],
+            ..Default::default()
+        };
         let (findings, matrix, summary) = analyze(std::slice::from_ref(&r), &[], &rungs());
-        let s = Survey { schema: SCHEMA, generated_at: "t".into(), budget_secs: 90, elapsed_secs: 1.0, order: vec!["dev-g".into()], summary, findings, matrix, goatnets: vec![r] };
+        let s = Survey {
+            schema: SCHEMA,
+            generated_at: "t".into(),
+            budget_secs: 90,
+            elapsed_secs: 1.0,
+            order: vec!["dev-g".into()],
+            summary,
+            findings,
+            matrix,
+            goatnets: vec![r],
+        };
         let h = html(&s);
         assert!(h.contains("por&lt;tal") && !h.contains("por<tal"));
         assert!(!h.contains("<script") && !h.contains("http://") && !h.contains("https://"));
@@ -1310,11 +2086,48 @@ mod tests {
 
     #[test]
     fn a_ledger_row_with_no_container_is_stale_not_running() {
-        let r = GoatnetRead { goatnet: "prod_g".into(), rows: vec![d("portal", "b", A, B, "drift"), d("portal", "a", A, A, "same")], hosts: [("a".to_string(), HostFacts { group: "g_hosts".into(), containers: Some(vec![ctr("portal", A, "running")]), ..Default::default() }), ("b".to_string(), HostFacts { group: "g_hosts".into(), containers: Some(vec![]), ..Default::default() })].into(), ..Default::default() };
+        let r = GoatnetRead {
+            goatnet: "prod_g".into(),
+            rows: vec![
+                d("portal", "b", A, B, "drift"),
+                d("portal", "a", A, A, "same"),
+            ],
+            hosts: [
+                (
+                    "a".to_string(),
+                    HostFacts {
+                        group: "g_hosts".into(),
+                        containers: Some(vec![ctr("portal", A, "running")]),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "b".to_string(),
+                    HostFacts {
+                        group: "g_hosts".into(),
+                        containers: Some(vec![]),
+                        ..Default::default()
+                    },
+                ),
+            ]
+            .into(),
+            ..Default::default()
+        };
         let (f, _, _) = analyze(&[r], &[], &rungs());
-        let x = f.iter().find(|x| x.kind == "stale-ledger").expect("stale-ledger");
-        assert!(x.detail.contains("no container from that image"), "{}", x.detail);
-        assert!(!f.iter().any(|x| x.kind == "undeclared-drift" || x.kind == "hosts-disagree"), "{f:?}");
+        let x = f
+            .iter()
+            .find(|x| x.kind == "stale-ledger")
+            .expect("stale-ledger");
+        assert!(
+            x.detail.contains("no container from that image"),
+            "{}",
+            x.detail
+        );
+        assert!(
+            !f.iter()
+                .any(|x| x.kind == "undeclared-drift" || x.kind == "hosts-disagree"),
+            "{f:?}"
+        );
     }
 }
 
@@ -1322,22 +2135,55 @@ mod tests {
 mod page_tests {
     use super::*;
 
-    fn finding(scope: &str, severity: &str, component: Option<&str>, detail: &str, fix: Option<&str>) -> Finding {
-        f(scope, "kind", severity, Some("dev"), component, detail.to_string(), fix.map(String::from))
+    fn finding(
+        scope: &str,
+        severity: &str,
+        component: Option<&str>,
+        detail: &str,
+        fix: Option<&str>,
+    ) -> Finding {
+        f(
+            scope,
+            "kind",
+            severity,
+            Some("dev"),
+            component,
+            detail.to_string(),
+            fix.map(String::from),
+        )
     }
 
     #[test]
     fn a_page_says_what_each_finding_means_and_marks_the_fixes_as_real_ones() {
-        let unread = finding("intra", "unknown", None, "dev-edge-a could not be read: 2 component(s) unverified (db-schema, portal)", None);
+        let unread = finding(
+            "intra",
+            "unknown",
+            None,
+            "dev-edge-a could not be read: 2 component(s) unverified (db-schema, portal)",
+            None,
+        );
         let rows = unread_rows(&unread).unwrap();
-        assert_eq!(rows[0], ["unknown", "dev", "db-schema", "dev-edge-a", "unreadable", "-"]);
+        assert_eq!(
+            rows[0],
+            [
+                "unknown",
+                "dev",
+                "db-schema",
+                "dev-edge-a",
+                "unreadable",
+                "-"
+            ]
+        );
         assert_eq!(rows[1][2], "portal");
         let across = finding("inter", "drift", Some("portal"), "dev declares portal:v1.4.0@sha256:3c, preprod declares portal:v1.3.2@sha256:9f; no open ladder record covers the difference", None);
         assert_eq!(across_line(&across), "portal: dev declares v1.4.0, preprod declares v1.3.2. No open release covers the difference.");
         let a = finding("intra", "drift", Some("portal"), "x", Some("goatbuilder deploy --component portal --env dev   (or declare what runs: goatbuilder adopt --env dev)"));
         let b = finding("intra", "drift", Some("portal"), "y", Some("goatbuilder deploy --component portal --env dev   (or declare what runs: goatbuilder adopt --env dev)"));
         let (commands, adopts) = fix_lines(&[&a, &b]);
-        assert_eq!(commands, ["goatbuilder deploy --component portal --env dev"]);
+        assert_eq!(
+            commands,
+            ["goatbuilder deploy --component portal --env dev"]
+        );
         assert_eq!(adopts, ["goatbuilder adopt --env dev"]);
     }
 }

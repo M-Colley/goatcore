@@ -59,7 +59,10 @@ fn tree(root: &Path) {
     }
     std::fs::write(
         root.join("ops/pins/fleet-pins.yaml"),
-        format!("goatnets:\n  zagros:\n    members: [{}]\ncomponents:\n{COMPONENTS}", GROUPS.join(", ")),
+        format!(
+            "goatnets:\n  zagros:\n    members: [{}]\ncomponents:\n{COMPONENTS}",
+            GROUPS.join(", ")
+        ),
     )
     .unwrap();
     std::fs::write(
@@ -114,11 +117,18 @@ fn a_network_jump_group_carries_the_spire_and_herd_connector_pins_alone_on_both_
         got.sort();
         assert_eq!(
             got,
-            ["herd_connector_image", "spire_agent_image", "spire_server_image"],
+            [
+                "herd_connector_image",
+                "spire_agent_image",
+                "spire_server_image"
+            ],
             "{}: {nj}",
             root.display()
         );
-        assert!(vars(&pins(root, "zagros_hosts")).contains(&"zenoh_router_image"), "the core group still carries the goatnet's other components");
+        assert!(
+            vars(&pins(root, "zagros_hosts")).contains(&"zenoh_router_image"),
+            "the core group still carries the goatnet's other components"
+        );
     }
     for g in GROUPS {
         assert_eq!(pins(&rust, g), pins(&py, g), "{g}");

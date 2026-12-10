@@ -60,10 +60,17 @@ pub(crate) fn python_probed() -> (String, Vec<String>) {
         return ("python3".into(), ran);
     }
     let mut head = Cmd::new("sh");
-    head.args(["-c", "head -1 \"$(command -v ansible-playbook)\" 2>/dev/null"]);
+    head.args([
+        "-c",
+        "head -1 \"$(command -v ansible-playbook)\" 2>/dev/null",
+    ]);
     ran.push(head.line());
     if let Ok(o) = head.output() {
-        let line = String::from_utf8_lossy(&o.stdout).trim().trim_start_matches("#!").trim().to_string();
+        let line = String::from_utf8_lossy(&o.stdout)
+            .trim()
+            .trim_start_matches("#!")
+            .trim()
+            .to_string();
         let interp = line.split_whitespace().last().unwrap_or("").to_string();
         if !interp.is_empty() && has_yaml(&interp, &mut ran) {
             return (interp, ran);
@@ -76,7 +83,9 @@ pub(crate) fn python_probed() -> (String, Vec<String>) {
 pub fn command(repo: &Path, site: &str) -> Vec<String> {
     vec![
         python(),
-        repo.join("ops/goatbuilder/endstate/endstate.py").display().to_string(),
+        repo.join("ops/goatbuilder/endstate/endstate.py")
+            .display()
+            .to_string(),
         "grade".into(),
         site.into(),
     ]
@@ -84,21 +93,43 @@ pub fn command(repo: &Path, site: &str) -> Vec<String> {
 
 pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let root = o.root.map(absolute).unwrap_or_else(|| repo.to_path_buf());
-    if !root.join(format!("ops/ansible/group_vars/{}_hosts", o.site.replace('-', "_"))).is_dir() {
+    if !root
+        .join(format!(
+            "ops/ansible/group_vars/{}_hosts",
+            o.site.replace('-', "_")
+        ))
+        .is_dir()
+    {
         return Err(goat_errors::coded(
             "GB-066",
-            format!("no goatnet site named `{}`: ops/ansible/group_vars/{}_hosts/ does not exist", o.site, o.site.replace('-', "_")),
+            format!(
+                "no goatnet site named `{}`: ops/ansible/group_vars/{}_hosts/ does not exist",
+                o.site,
+                o.site.replace('-', "_")
+            ),
         )
         .into());
     }
-    let scratch = std::env::temp_dir().join(format!("goatbuilder-endstate-{}-{}", o.site, std::process::id()));
+    let scratch = std::env::temp_dir().join(format!(
+        "goatbuilder-endstate-{}-{}",
+        o.site,
+        std::process::id()
+    ));
     let mut assay_rows: Option<PathBuf> = o.assay_rows.map(Path::to_path_buf);
     if assay_rows.is_none() && o.run_assay {
         let rows = scratch.with_extension("assay.jsonl");
         // The assay's own verdict is not this verb's: its rows feed the functional grade.
         if let Err(e) = crate::assay::run(
             repo,
-            &crate::assay::Options { site: o.site, plan: false, only: None, vars: &[], json_out: Some(&rows), values: None, stream: false },
+            &crate::assay::Options {
+                site: o.site,
+                plan: false,
+                only: None,
+                vars: &[],
+                json_out: Some(&rows),
+                values: None,
+                stream: false,
+            },
         ) {
             // The assay's own words can be a python traceback's worth of path:
             // wrapped, like everything else a person reads.
@@ -110,7 +141,12 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     }
     let grades = scratch.with_extension("json");
     let mut argv = command(repo, o.site);
-    argv.extend(["--root".into(), root.display().to_string(), "--json-out".into(), grades.display().to_string()]);
+    argv.extend([
+        "--root".into(),
+        root.display().to_string(),
+        "--json-out".into(),
+        grades.display().to_string(),
+    ]);
     if let Some(f) = o.facts {
         argv.extend(["--facts".into(), absolute(f).display().to_string()]);
     }
@@ -133,7 +169,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     } else {
         cmd.stdout(Stdio::from(std::io::stderr())).status()
     }
-        .map_err(|e| goat_errors::coded("GB-066", format!("cannot run python3: {e}")))?;
+    .map_err(|e| goat_errors::coded("GB-066", format!("cannot run python3: {e}")))?;
     let text = std::fs::read_to_string(&grades).unwrap_or_default();
     let _ = std::fs::remove_file(&grades);
     let _ = std::fs::remove_file(scratch.with_extension("assay.jsonl"));
@@ -144,9 +180,18 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             Some(c) => format!("exit {c}"),
             None => "it was killed".to_string(),
         };
-        return Err(goat_errors::coded("GB-066", format!("the end state could not be graded ({how})")).into());
+        return Err(goat_errors::coded(
+            "GB-066",
+            format!("the end state could not be graded ({how})"),
+        )
+        .into());
     }
-    let g: serde_json::Value = serde_json::from_str(&text).map_err(|e| goat_errors::coded("GB-066", format!("the end state could not be graded: its output is not JSON ({e})")))?;
+    let g: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+        goat_errors::coded(
+            "GB-066",
+            format!("the end state could not be graded: its output is not JSON ({e})"),
+        )
+    })?;
     let mut r = report(o.site, &g, !o.stream);
     if page {
         println!("{}", grades_page(&g, o.strict));
@@ -154,7 +199,14 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         let orphans = g["orphans"].as_array().map_or(0, |a| a.len());
         println!("\nResult: {} passed, {} failed, {} unknown, {} with nothing to read, {orphans} orphans.", n("PASS"), n("FAIL"), n("UNKNOWN"), n("UNOBSERVED"));
         if r.exit != 0 {
-            println!("endstate: not clean{}", if o.strict { ": --strict counts anything not proven" } else { "" });
+            println!(
+                "endstate: not clean{}",
+                if o.strict {
+                    ": --strict counts anything not proven"
+                } else {
+                    ""
+                }
+            );
         }
         r.printed = true; // the rows stay for the tutor's log
     }
@@ -162,7 +214,9 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
 }
 
 fn absolute(p: &Path) -> PathBuf {
-    std::env::current_dir().map(|d| d.join(p)).unwrap_or_else(|_| p.to_path_buf())
+    std::env::current_dir()
+        .map(|d| d.join(p))
+        .unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// Grades that do not make a site red: a GAP is declared and not yet built at
@@ -173,10 +227,19 @@ const GOOD: &[&str] = &["PASS", "N/A", "UNOBSERVED", "GAP"];
 /// reason once. The script's own text stays what a pipe and the gate see.
 fn grades_page(g: &serde_json::Value, strict: bool) -> String {
     use crate::tutor::fill;
-    let text = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let text = |v: &serde_json::Value, k: &str| {
+        v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
     let cols = ["active", "deployed", "healthy", "functional"];
     // Presence and secrets carry no column, but their reasons still print.
-    let graded = ["presence", "active", "deployed", "healthy", "functional", "secrets"];
+    let graded = [
+        "presence",
+        "active",
+        "deployed",
+        "healthy",
+        "functional",
+        "secrets",
+    ];
     let mut rows = Vec::new();
     let mut reasons: std::collections::BTreeMap<(String, String), Vec<String>> = Default::default();
     for r in g["services"].as_array().into_iter().flatten() {
@@ -188,7 +251,10 @@ fn grades_page(g: &serde_json::Value, strict: bool) -> String {
         for k in graded {
             let st = text(&r[k], "status");
             if st != "PASS" && st != "N/A" && !st.is_empty() {
-                reasons.entry((st.clone(), format!("{k}: {}", text(&r[k], "why")))).or_default().push(service.clone());
+                reasons
+                    .entry((st.clone(), format!("{k}: {}", text(&r[k], "why"))))
+                    .or_default()
+                    .push(service.clone());
             }
         }
         for k in cols {
@@ -197,26 +263,66 @@ fn grades_page(g: &serde_json::Value, strict: bool) -> String {
         }
         let edges = r["edges"].as_array().cloned().unwrap_or_default();
         let good = edges.iter().filter(|e| text(e, "status") == "PASS").count();
-        for e in edges.iter().filter(|e| text(e, "status") != "PASS" && text(e, "status") != "N/A") {
-            reasons.entry((text(e, "status"), format!("{}: {}", text(e, "edge"), text(e, "why")))).or_default().push(service.clone());
+        for e in edges
+            .iter()
+            .filter(|e| text(e, "status") != "PASS" && text(e, "status") != "N/A")
+        {
+            reasons
+                .entry((
+                    text(e, "status"),
+                    format!("{}: {}", text(e, "edge"), text(e, "why")),
+                ))
+                .or_default()
+                .push(service.clone());
         }
         row.push(format!("{good}/{}", edges.len()));
         rows.push(row);
     }
     let mut out = format!("End state: {} ({})\n\n", text(g, "site"), text(g, "shape"));
     out.push_str("This only reads. Nothing changed, and there is nothing to run.\n\n");
-    out.push_str(&crate::output::columns(&["SERVICE", "RUNNING", "DEPLOYED", "HEALTHY", "WORKS", "CONNECTIONS"], &rows, false));
+    out.push_str(&crate::output::columns(
+        &[
+            "SERVICE",
+            "RUNNING",
+            "DEPLOYED",
+            "HEALTHY",
+            "WORKS",
+            "CONNECTIONS",
+        ],
+        &rows,
+        false,
+    ));
     let say = |why: &str| {
-        why.replace("the service writes no deploy ledger", "it keeps no deploy record")
-            .replace("no acceptance row exercises it", "no test covers it")
-            .replace("no health signal: no docker healthcheck and no isitup row with a health path", "it has no health check")
-            .replace("no deploy play is known for it (catalog `play:`), so its secrets cannot be derived", "no deploy playbook is known, so goatbuilder can't tell which secrets it needs")
+        why.replace(
+            "the service writes no deploy ledger",
+            "it keeps no deploy record",
+        )
+        .replace("no acceptance row exercises it", "no test covers it")
+        .replace(
+            "no health signal: no docker healthcheck and no isitup row with a health path",
+            "it has no health check",
+        )
+        .replace(
+            "no deploy play is known for it (catalog `play:`), so its secrets cannot be derived",
+            "no deploy playbook is known, so goatbuilder can't tell which secrets it needs",
+        )
     };
     let who = |names: &Vec<String>| format!(" ({})", names.join(", "));
     fn label(check: &str) -> &str {
-        match check { "presence" => "Present", "active" => "Running", "deployed" => "Deployed", "healthy" => "Healthy", "functional" => "Works", "secrets" => "Secrets", other => other }
+        match check {
+            "presence" => "Present",
+            "active" => "Running",
+            "deployed" => "Deployed",
+            "healthy" => "Healthy",
+            "functional" => "Works",
+            "secrets" => "Secrets",
+            other => other,
+        }
     }
-    let unobserved: Vec<_> = reasons.iter().filter(|((s, _), _)| s == "UNOBSERVED").collect();
+    let unobserved: Vec<_> = reasons
+        .iter()
+        .filter(|((s, _), _)| s == "UNOBSERVED")
+        .collect();
     if !unobserved.is_empty() {
         out.push_str(if strict {
             "\n\nUNOBSERVED means there was nothing to read. --strict counts that as not proven. Here's why:\n"
@@ -225,25 +331,57 @@ fn grades_page(g: &serde_json::Value, strict: bool) -> String {
         });
         for ((_, why), names) in &unobserved {
             let (check, reason) = why.split_once(": ").unwrap_or(("", why));
-            out.push_str(fill(&format!("{}: {}{}", label(check), say(reason), who(names)), "  ", "    ").trim_end());
+            out.push_str(
+                fill(
+                    &format!("{}: {}{}", label(check), say(reason), who(names)),
+                    "  ",
+                    "    ",
+                )
+                .trim_end(),
+            );
             out.push('\n');
         }
     }
-    let failed: Vec<_> = reasons.iter().filter(|((s, _), _)| s != "UNOBSERVED").collect();
+    let failed: Vec<_> = reasons
+        .iter()
+        .filter(|((s, _), _)| s != "UNOBSERVED")
+        .collect();
     if !failed.is_empty() {
         out.push_str("\n\nProblems:\n");
         for ((status, why), names) in &failed {
             let (check, reason) = why.split_once(": ").unwrap_or(("", why));
-            out.push_str(fill(&format!("{status} {}: {}{}", label(check), say(reason), who(names)), "  ", "    ").trim_end());
+            out.push_str(
+                fill(
+                    &format!("{status} {}: {}{}", label(check), say(reason), who(names)),
+                    "  ",
+                    "    ",
+                )
+                .trim_end(),
+            );
             out.push('\n');
         }
     }
     for o in g["orphans"].as_array().into_iter().flatten() {
-        out.push_str(fill(&format!("orphan {} {}: {}", text(o, "kind"), text(o, "name"), text(o, "why")), "  ", "    ").trim_end());
+        out.push_str(
+            fill(
+                &format!(
+                    "orphan {} {}: {}",
+                    text(o, "kind"),
+                    text(o, "name"),
+                    text(o, "why")
+                ),
+                "  ",
+                "    ",
+            )
+            .trim_end(),
+        );
         out.push('\n');
     }
     if let Some(u) = g["unreachable"].as_array().filter(|u| !u.is_empty()) {
-        let names: Vec<String> = u.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+        let names: Vec<String> = u
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect();
         out.push_str(&format!("  unreachable: {}\n", names.join(", ")));
     }
     out.trim_end().to_string()
@@ -265,23 +403,48 @@ mod page_tests {
         assert!(page.starts_with("End state: alpha (single-host)"), "{page}");
         let lines: Vec<&str> = page.lines().collect();
         assert!(lines[2].starts_with("This only reads."), "{page}");
-        assert_eq!(lines[4].split_whitespace().collect::<Vec<_>>(), ["SERVICE", "RUNNING", "DEPLOYED", "HEALTHY", "WORKS", "CONNECTIONS"]);
-        assert_eq!(lines[5].split_whitespace().collect::<Vec<_>>(), ["app", "PASS", "PASS", "UNOBSERVED", "PASS", "1/1"]);
+        assert_eq!(
+            lines[4].split_whitespace().collect::<Vec<_>>(),
+            [
+                "SERVICE",
+                "RUNNING",
+                "DEPLOYED",
+                "HEALTHY",
+                "WORKS",
+                "CONNECTIONS"
+            ]
+        );
+        assert_eq!(
+            lines[5].split_whitespace().collect::<Vec<_>>(),
+            ["app", "PASS", "PASS", "UNOBSERVED", "PASS", "1/1"]
+        );
         assert!(!page.contains("gone"), "{page}");
         assert_eq!(page.matches("no signal").count(), 1, "{page}");
-        assert!(page.contains("UNOBSERVED means there was nothing to read"), "{page}");
+        assert!(
+            page.contains("UNOBSERVED means there was nothing to read"),
+            "{page}"
+        );
         assert!(page.contains("Healthy: no signal (app, db)"), "{page}");
         assert!(!page.contains("Why each grade"), "{page}");
-        assert!(page.contains("FAIL Present: declarations disagree (ghost)"), "a presence failure must print, named: {page}");
+        assert!(
+            page.contains("FAIL Present: declarations disagree (ghost)"),
+            "a presence failure must print, named: {page}"
+        );
         let ghost = page.lines().find(|l| l.starts_with("ghost")).unwrap();
-        assert_eq!(ghost.split_whitespace().collect::<Vec<_>>(), ["ghost", "-", "-", "-", "-", "0/0"], "{page}");
+        assert_eq!(
+            ghost.split_whitespace().collect::<Vec<_>>(),
+            ["ghost", "-", "-", "-", "-", "0/0"],
+            "{page}"
+        );
     }
 }
 
 /// One check per declared-present service (and per orphan) in json/yaml; the
 /// verdict alone in table mode, where the script already printed every grade.
 pub fn report(site: &str, g: &serde_json::Value, with_rows: bool) -> Report {
-    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let s = |v: &serde_json::Value, k: &str| {
+        v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
     let mut checks = Vec::new();
     if with_rows {
         for r in g["services"].as_array().into_iter().flatten() {
@@ -299,7 +462,12 @@ pub fn report(site: &str, g: &serde_json::Value, with_rows: bool) -> Report {
             for e in r["edges"].as_array().into_iter().flatten() {
                 let es = s(e, "status");
                 if !GOOD.contains(&es.as_str()) {
-                    bad.push(format!("{} {}: {}", s(e, "edge"), s(e, "status"), s(e, "why")));
+                    bad.push(format!(
+                        "{} {}: {}",
+                        s(e, "edge"),
+                        s(e, "status"),
+                        s(e, "why")
+                    ));
                 }
             }
             let name = s(r, "service");
@@ -311,7 +479,12 @@ pub fn report(site: &str, g: &serde_json::Value, with_rows: bool) -> Report {
             });
         }
         for o in g["orphans"].as_array().into_iter().flatten() {
-            checks.push(Check { name: format!("orphan:{}:{}", s(o, "kind"), s(o, "name")), ok: false, detail: s(o, "why"), fix: None });
+            checks.push(Check {
+                name: format!("orphan:{}:{}", s(o, "kind"), s(o, "name")),
+                ok: false,
+                detail: s(o, "why"),
+                fix: None,
+            });
         }
     }
     let c = &g["counts"];
@@ -330,8 +503,13 @@ pub fn report(site: &str, g: &serde_json::Value, with_rows: bool) -> Report {
     checks.push(Check {
         name: "endstate".into(),
         ok,
-        detail: if ok { detail } else { format!("{detail} (GB-068)") },
-        fix: (!ok).then(|| format!("goatbuilder endstate {site}   (each failing grade with its reason)")),
+        detail: if ok {
+            detail
+        } else {
+            format!("{detail} (GB-068)")
+        },
+        fix: (!ok)
+            .then(|| format!("goatbuilder endstate {site}   (each failing grade with its reason)")),
     });
     let mut report = Report::new("endstate", checks, EXIT_NOT_CONVERGED);
     if !ok {
@@ -346,7 +524,9 @@ mod tests {
     use super::*;
 
     fn fixture(case: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/fixtures/endstate").join(case)
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/goatbuilder/fixtures/endstate")
+            .join(case)
     }
 
     fn grade(case: &str, site: &str) -> Report {
@@ -369,26 +549,48 @@ mod tests {
         let r = grade("single-host", "alpha");
         assert!(r.ok, "{:?}", r.checks);
         assert_eq!(r.exit, crate::EXIT_OK);
-        assert!(r.checks.iter().any(|c| c.name == "endstate" && c.detail.contains("single-host")));
+        assert!(r
+            .checks
+            .iter()
+            .any(|c| c.name == "endstate" && c.detail.contains("single-host")));
     }
 
     #[test]
     fn declared_absent_services_are_not_graded_or_orphaned() {
         let r = grade("no-grafana-no-sandbox", "beta");
         assert!(r.ok, "{:?}", r.checks);
-        assert!(!r.checks.iter().any(|c| c.name == "service:grafana" || c.name == "service:sandbox"));
+        assert!(!r
+            .checks
+            .iter()
+            .any(|c| c.name == "service:grafana" || c.name == "service:sandbox"));
     }
 
     #[test]
     fn orphans_broken_edges_and_contradictions_are_exit_3() {
         let r = grade("orphans-and-breaks", "gamma");
         assert_eq!(r.exit, EXIT_NOT_CONVERGED);
-        let names: Vec<&str> = r.checks.iter().filter(|c| !c.ok).map(|c| c.name.as_str()).collect();
-        for want in ["service:app", "service:core", "service:prometheus", "orphan:container:leftover", "orphan:oidc-client:stale-client", "orphan:spiffe-entry:/ghost"] {
+        let names: Vec<&str> = r
+            .checks
+            .iter()
+            .filter(|c| !c.ok)
+            .map(|c| c.name.as_str())
+            .collect();
+        for want in [
+            "service:app",
+            "service:core",
+            "service:prometheus",
+            "orphan:container:leftover",
+            "orphan:oidc-client:stale-client",
+            "orphan:spiffe-entry:/ghost",
+        ] {
             assert!(names.contains(&want), "{want} not in {names:?}");
         }
         let core = r.checks.iter().find(|c| c.name == "service:core").unwrap();
-        assert!(core.detail.contains("not registered in Hydra"), "{}", core.detail);
+        assert!(
+            core.detail.contains("not registered in Hydra"),
+            "{}",
+            core.detail
+        );
     }
 
     #[test]
@@ -402,16 +604,35 @@ mod tests {
     fn an_audit_spool_declared_on_with_no_container_fails_active() {
         let r = grade("audit-spool-on-not-running", "epsilon");
         assert_eq!(r.exit, EXIT_NOT_CONVERGED);
-        let spool = r.checks.iter().find(|c| c.name == "service:audit-spool").expect("graded");
+        let spool = r
+            .checks
+            .iter()
+            .find(|c| c.name == "service:audit-spool")
+            .expect("graded");
         assert!(!spool.ok, "{}", spool.detail);
-        assert!(spool.detail.contains("no container audit-subscriber"), "{}", spool.detail);
+        assert!(
+            spool.detail.contains("no container audit-subscriber"),
+            "{}",
+            spool.detail
+        );
     }
 
     #[test]
     fn an_unknown_site_is_refused_before_anything_runs() {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let o = Options { site: "no-such-site", facts: None, assay_rows: None, run_assay: false, strict: false, root: None, stream: false };
+        let o = Options {
+            site: "no-such-site",
+            facts: None,
+            assay_rows: None,
+            run_assay: false,
+            strict: false,
+            root: None,
+            stream: false,
+        };
         let e = run(&repo, &o).unwrap_err().to_string();
-        assert!(e.contains("GB-066") || e.contains("no goatnet site named"), "{e}");
+        assert!(
+            e.contains("GB-066") || e.contains("no goatnet site named"),
+            "{e}"
+        );
     }
 }

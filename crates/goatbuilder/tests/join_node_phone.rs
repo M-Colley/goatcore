@@ -379,7 +379,10 @@ fn site(prepared: bool) -> Site {
 
     // ansible-inventory answers the joining node's resolved values for phase
     // 13's federation gate: none beyond the founder's.
-    executable(&root.join("bin/ansible-inventory"), "#!/bin/sh\nprintf '{}\\n'\n");
+    executable(
+        &root.join("bin/ansible-inventory"),
+        "#!/bin/sh\nprintf '{}\\n'\n",
+    );
 
     // ---- ssh ----
     // With -F it carries the connection as ssh does: through the file's proxy
@@ -436,7 +439,9 @@ fn site(prepared: bool) -> Site {
     // founder in phase 3; the stand-in records it.
     executable(
         &checkout.join("ops/scripts/join-site-secrets.py"),
-        &format!("import sys\nopen('{l}', 'a').write('secrets ' + ' '.join(sys.argv[1:]) + '\\n')\n"),
+        &format!(
+            "import sys\nopen('{l}', 'a').write('secrets ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        ),
     );
     // The fresh-source check join-node runs once before its first play: it
     // judges the checkout current and names the trunk it judged (with-aws
@@ -505,7 +510,10 @@ fn goatbuilder(s: &Site, args: &[&str]) -> (Output, serde_json::Value) {
         .env("DELTA_PG_PASS", "pg-stand-in")
         .env("DELTA_SPIRE_DB_PASS", "spire-db-stand-in")
         // The platform-admin roster the host baseline seeds (GB-477 refuses an empty one).
-        .env("PLATFORM_ADMIN_SSH_PUBKEYS", "ssh-ed25519 stand-in-key admin@example.org")
+        .env(
+            "PLATFORM_ADMIN_SSH_PUBKEYS",
+            "ssh-ed25519 stand-in-key admin@example.org",
+        )
         // The founder's management API token, which the mesh DNS step reads.
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
         // The other secrets phase 13 passes through lookup("env") (GB-478 refuses one that would be empty).
@@ -724,9 +732,18 @@ fn a_phone_joins_over_usb_from_phase_1_to_15() {
     the_joiners_gaps_are_the_admin_surfaces("delta", &log);
     // The fresh-source check ran once, before the first play, and every play
     // was judged against the trunk it pinned.
-    assert_eq!(log.lines().filter(|l| l.starts_with("fresh-source ")).count(), 1, "{log}");
+    assert_eq!(
+        log.lines()
+            .filter(|l| l.starts_with("fresh-source "))
+            .count(),
+        1,
+        "{log}"
+    );
     let seen = std::fs::read_to_string(s.root.join("state/preflight-trunk")).unwrap_or_default();
-    assert!(!seen.is_empty() && seen.lines().all(|t| t == FRESH_TRUNK), "{seen}");
+    assert!(
+        !seen.is_empty() && seen.lines().all(|t| t == FRESH_TRUNK),
+        "{seen}"
+    );
 
     // H4: the VM was prepared by the real guest script.
     let config: serde_json::Value = serde_json::from_str(
@@ -1063,9 +1080,13 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .find(|l| l.starts_with("acceptance "))
         .unwrap_or_else(|| panic!("phase 15 ran no acceptance:\n{log}"));
     let words: Vec<&str> = run.split(' ').collect();
-    let at = words.iter().position(|w| *w == "--endstate").unwrap_or_else(|| panic!("{run}"));
+    let at = words
+        .iter()
+        .position(|w| *w == "--endstate")
+        .unwrap_or_else(|| panic!("{run}"));
     let model = words[at + 1];
-    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(model).unwrap()).unwrap();
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(model).unwrap()).unwrap();
     let gaps: std::collections::BTreeSet<&str> = doc["services"]
         .as_object()
         .unwrap()
@@ -1075,12 +1096,21 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .collect();
     assert_eq!(
         gaps,
-        ["id-admin-console", "netbird-dashboard", "onboard-runner", "portal"]
-            .into_iter()
-            .collect(),
+        [
+            "id-admin-console",
+            "netbird-dashboard",
+            "onboard-runner",
+            "portal"
+        ]
+        .into_iter()
+        .collect(),
         "{doc}"
     );
-    let yaml = std::process::Command::new("python3").args(["-c", "import yaml"]).status().map(|s| s.success()).unwrap_or(false);
+    let yaml = std::process::Command::new("python3")
+        .args(["-c", "import yaml"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
     if !yaml {
         eprintln!("skipped: the acceptance runner needs python3 with PyYAML");
         return;
@@ -1096,7 +1126,11 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .output()
         .unwrap();
     let plan = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{plan}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{plan}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let line = plan
         .lines()
         .find(|l| l.contains("gaps here, declared and not yet built at this site:"))

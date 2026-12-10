@@ -36,16 +36,16 @@
 //! `FED_VERBS=goat` runs them as `goat federate <verb>` in a shell instead,
 //! as before, on both avenues.
 
+pub mod runenv;
 /// `goatbuilder federate init|lint|compose|diff|verify|apply` (the six verbs).
 pub mod verbs;
-pub mod runenv;
 
 use std::path::Path;
 
 pub mod backout;
-pub mod rotation;
 pub mod ca_rotation;
 pub mod ca_stages;
+pub mod rotation;
 
 use anyhow::Result;
 
@@ -56,33 +56,33 @@ use crate::config;
 pub mod measure;
 use crate::{Check, Report, EXIT_OK, EXIT_REFUSED};
 
-pub mod alloc;
-pub mod declaration;
-pub mod federation_toml;
-pub mod declared;
-pub mod forwarder;
-pub mod hostalloc;
-pub mod edge_delivery;
-pub mod probe_env;
-pub mod hostfw;
-pub mod peering_files;
+pub mod acceptance;
+mod acl_entries;
 mod admit;
 mod admit_leaf;
-mod acl_entries;
 mod admit_role;
+pub mod alloc;
 mod confirm;
-pub mod acceptance;
+pub mod declaration;
+pub mod declared;
 pub mod deploy;
 pub mod directory;
+pub mod edge_delivery;
+pub mod federation_toml;
+pub mod forwarder;
 pub mod handoff;
-pub mod site_values;
-pub mod switches;
-pub mod site_hosts;
+pub mod hostalloc;
+pub mod hostfw;
 pub mod lock;
+pub mod peering_files;
+pub mod probe_env;
 pub mod prompt;
 mod run;
+pub mod site_hosts;
+pub mod site_values;
 pub mod state;
 pub mod status;
+pub mod switches;
 pub use admit::Admission;
 pub use confirm::Values;
 pub use run::Surface;
@@ -142,24 +142,42 @@ fn shell_words(words: &[String]) -> String {
     words
         .iter()
         .enumerate()
-        .map(|(i, w)| if i == 0 || w.starts_with("--") { w.clone() } else { format!("'{w}'") })
+        .map(|(i, w)| {
+            if i == 0 || w.starts_with("--") {
+                w.clone()
+            } else {
+                format!("'{w}'")
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
 fn row(name: &str, detail: String) -> Check {
-    Check { name: name.into(), ok: true, detail, fix: None }
+    Check {
+        name: name.into(),
+        ok: true,
+        detail,
+        fix: None,
+    }
 }
 
 pub(crate) fn env_or(name: &str, default: String) -> String {
-    runenv::var(name).ok().filter(|v| !v.is_empty()).unwrap_or(default)
+    runenv::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or(default)
 }
 
 /// `$(command -v goat || echo goat)`.
 fn goat_bin() -> String {
     env_or("GOAT_BIN", {
         let path = runenv::var("PATH").unwrap_or_default();
-        path.split(':').map(|d| Path::new(d).join("goat")).find(|p| p.is_file()).map(|p| p.display().to_string()).unwrap_or_else(|| "goat".to_string())
+        path.split(':')
+            .map(|d| Path::new(d).join("goat"))
+            .find(|p| p.is_file())
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "goat".to_string())
     })
 }
 
@@ -168,7 +186,9 @@ fn goat_bin() -> String {
 /// could run as code (docs/design/goatbuilder-output.md, rule 6). A transport
 /// kind or a `sovereign=key` line never needs more than this.
 fn shell_safe(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._:+/=-".contains(c))
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:+/=-".contains(c))
 }
 
 /// The directory step (ops/federation/standup/directory.py), run inside
@@ -184,11 +204,18 @@ fn directory_step() -> Option<(String, Option<String>, Option<String>)> {
     let id = env_or("FED_COUNTERPARTY_ID", String::new());
     let ca = env_or("FED_CA_CERT", String::new());
     let next = env_or("FED_NEXT_CA_CERT", String::new());
-    let plain = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || "._:/?=&%~+@-".contains(c));
+    let plain = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:/?=&%~+@-".contains(c))
+    };
     if !(plain(&url) && plain(&pkg) && plain(&id) && plain(&ca) && plain(&next)) {
         return None;
     }
-    Some((url, Some(pkg).filter(|v| !v.is_empty()), Some(id).filter(|v| !v.is_empty())))
+    Some((
+        url,
+        Some(pkg).filter(|v| !v.is_empty()),
+        Some(id).filter(|v| !v.is_empty()),
+    ))
 }
 
 /// Whether phase 5 asks the directory step for one package per counterparty
@@ -208,7 +235,13 @@ fn per_counterparty_by_default() -> bool {
 
 /// Phase 5's label and body: the script's words, and the switch the script
 /// leaves off.
-fn exchange(r: &str, ours: &str, work: &str, counterparty: &str, keyring: &str) -> (&'static str, String) {
+fn exchange(
+    r: &str,
+    ours: &str,
+    work: &str,
+    counterparty: &str,
+    keyring: &str,
+) -> (&'static str, String) {
     let directory_label = "exchange through the directory; read the key and CA fingerprint aloud";
     let (label, head) = if env_or("FED_NO_DIRECTORY", String::new()) == "1" {
         (
@@ -253,7 +286,15 @@ fn exchange(r: &str, ours: &str, work: &str, counterparty: &str, keyring: &str) 
 /// for each, so the step places that set and no other (ADR 1242).
 fn directory_args(repo: &Path, work: &str, confirmed: &[String]) -> Option<Vec<String>> {
     let (url, pkg, id) = directory_step()?;
-    let mut a = vec![repo.join("ops/federation/standup/directory.py").display().to_string(), "--url".into(), url, "--ours".into(), format!("{work}/ours.canonical.json")];
+    let mut a = vec![
+        repo.join("ops/federation/standup/directory.py")
+            .display()
+            .to_string(),
+        "--url".into(),
+        url,
+        "--ours".into(),
+        format!("{work}/ours.canonical.json"),
+    ];
     if let Some(p) = pkg {
         a.extend(["--package-url".into(), p]);
     }
@@ -270,11 +311,19 @@ fn directory_args(repo: &Path, work: &str, confirmed: &[String]) -> Option<Vec<S
     if !next.is_empty() {
         a.extend(["--next-ca".into(), next]);
     }
-    a.extend(["--theirs".into(), env_or("FED_COUNTERPARTY", format!("{work}/theirs.canonical.json"))]);
+    a.extend([
+        "--theirs".into(),
+        env_or("FED_COUNTERPARTY", format!("{work}/theirs.canonical.json")),
+    ]);
     if let Some(i) = id {
         a.extend(["--their-id".into(), i]);
     }
-    a.extend(["--keyring".into(), env_or("FED_KEYRING", format!("{work}/keys.txt")), "--work".into(), work.to_string()]);
+    a.extend([
+        "--keyring".into(),
+        env_or("FED_KEYRING", format!("{work}/keys.txt")),
+        "--work".into(),
+        work.to_string(),
+    ]);
     if per_counterparty_by_default() {
         a.push("--per-counterparty".into());
     }
@@ -285,12 +334,27 @@ fn directory_args(repo: &Path, work: &str, confirmed: &[String]) -> Option<Vec<S
 }
 
 fn plan(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &str) -> Vec<Phase> {
-    plan_with(repo, o, work, edge_group, resume, verbs_in_process(), measure::driver_measures_over_ssh())
+    plan_with(
+        repo,
+        o,
+        work,
+        edge_group,
+        resume,
+        verbs_in_process(),
+        measure::driver_measures_over_ssh(),
+    )
 }
 
 /// `plan`, with the choice of who runs the federation verbs made by the caller.
 #[cfg(test)]
-fn plan_verbs(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &str, in_process: bool) -> Vec<Phase> {
+fn plan_verbs(
+    repo: &Path,
+    o: &Options,
+    work: &str,
+    edge_group: &str,
+    resume: &str,
+    in_process: bool,
+) -> Vec<Phase> {
     plan_with(repo, o, work, edge_group, resume, in_process, false)
 }
 
@@ -300,18 +364,37 @@ fn plan_verbs(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &s
 /// One peering play on `limit`, the command line every phase that runs a play
 /// uses: the deployment's inventory and this peering's own, the run's working
 /// folder, edge group and counterparty, and `extra` (`-e` words) before the play.
-pub(super) fn peering_play(repo: &Path, work: &str, edge_group: &str, limit: &str, extra: &str, name: &str) -> String {
+pub(super) fn peering_play(
+    repo: &Path,
+    work: &str,
+    edge_group: &str,
+    limit: &str,
+    extra: &str,
+    name: &str,
+) -> String {
     let r = repo.display().to_string();
     let aws = crate::settings::aws_profile(repo);
     let counterparty = env_or("FED_COUNTERPARTY", format!("{work}/theirs.canonical.json"));
     // This peering's own inventory file (`goatbuilder federate allocate`, when
     // not every peering declares hosts:), read beside the hand-written one.
     let own_inv = format!("inventory/peering-{edge_group}.ini");
-    let more_inv = if repo.join("ops/ansible").join(&own_inv).is_file() { format!(" -i {own_inv}") } else { String::new() };
+    let more_inv = if repo.join("ops/ansible").join(&own_inv).is_file() {
+        format!(" -i {own_inv}")
+    } else {
+        String::new()
+    };
     format!("cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws {aws} -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini{more_inv} --limit '{limit}' -e fed_edge_group='{edge_group}' -e fed_work='{work}' -e fed_counterparty='{counterparty}'{extra} {name}")
 }
 
-fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &str, in_process: bool, measure_ssh: bool) -> Vec<Phase> {
+fn plan_with(
+    repo: &Path,
+    o: &Options,
+    work: &str,
+    edge_group: &str,
+    resume: &str,
+    in_process: bool,
+    measure_ssh: bool,
+) -> Vec<Phase> {
     let r = repo.display().to_string();
     let goat = goat_bin();
     let signing = env_or("FED_SIGNING_KEY", String::new());
@@ -322,22 +405,47 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
     let applied = format!("{work}/applied");
     let pki = format!("{work}/pki");
     let as_arg = o.r#as.map(|a| format!(" --as '{a}'")).unwrap_or_default();
-    let p = |n: u32, kind: &'static str, label: &str, cmd: String| Phase { n, kind, label: label.to_string(), cmd, verb: None };
+    let p = |n: u32, kind: &'static str, label: &str, cmd: String| Phase {
+        n,
+        kind,
+        label: label.to_string(),
+        cmd,
+        verb: None,
+    };
     // A federation verb: `goat federate <words>` in a shell, or the same words
     // run in process and printed as `goatbuilder federate <words>`.
     let t = |n: u32, label: &str, env: Vec<(String, String)>, words: Vec<String>| {
         let prefix: String = env.iter().map(|(k, v)| format!("{k}='{v}' ")).collect();
         if in_process {
-            Phase { n, kind: "T", label: label.to_string(), cmd: format!("{prefix}goatbuilder federate {}", shell_words(&words)), verb: Some((env, words)) }
+            Phase {
+                n,
+                kind: "T",
+                label: label.to_string(),
+                cmd: format!("{prefix}goatbuilder federate {}", shell_words(&words)),
+                verb: Some((env, words)),
+            }
         } else {
-            Phase { n, kind: "T", label: label.to_string(), cmd: format!("{prefix}{goat} federate {}", shell_words(&words)), verb: None }
+            Phase {
+                n,
+                kind: "T",
+                label: label.to_string(),
+                cmd: format!("{prefix}{goat} federate {}", shell_words(&words)),
+                verb: None,
+            }
         }
     };
     let w = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<String>>();
-    let as_words: Vec<String> = o.r#as.map(|a| vec!["--as".to_string(), a.to_string()]).unwrap_or_default();
+    let as_words: Vec<String> = o
+        .r#as
+        .map(|a| vec!["--as".to_string(), a.to_string()])
+        .unwrap_or_default();
 
     let router_host = env_or("FED_ROUTER_DOCKER_HOST", String::new());
-    let init_env: Vec<(String, String)> = if router_host.is_empty() { Vec::new() } else { vec![("DOCKER_HOST".into(), router_host.clone())] };
+    let init_env: Vec<(String, String)> = if router_host.is_empty() {
+        Vec::new()
+    } else {
+        vec![("DOCKER_HOST".into(), router_host.clone())]
+    };
     let mut init_words = w(&["init", "--with-transport", "--with-data"]);
     // The package version the peering selects (FED_PACKAGE_VERSION, from
     // goatbuilder.yaml `peerings: package`). v1 adds nothing, so a v1 peering's
@@ -387,7 +495,10 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
     // with our id not known yet, every line does, and --party still holds
     // the agreement to the partner. A missing keyring is left for compose's
     // own refusal to name.
-    let partner = runenv::var("FED_COUNTERPARTY_ID").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| o.with.to_string());
+    let partner = runenv::var("FED_COUNTERPARTY_ID")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| o.with.to_string());
     let us = o.r#as.map(String::from).or_else(|| our_id(work));
     let mut compose_words = w(&["compose", &ours, &counterparty]);
     if let Ok(text) = std::fs::read_to_string(&keyring) {
@@ -418,17 +529,49 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
         compose_words.extend(w(&["--package-version", "v2"]));
     }
     compose_words.extend(w(&["--out", &agreement]));
-    ev.push(t(6, "compose — one agreement, one digest, no perspective", Vec::new(), compose_words));
-    ev.push(t(7, "verify the agreement from our side", Vec::new(), [w(&["verify", &agreement]), as_words.clone()].concat()));
-    ev.push(p(8, "T", "mint the peering leaf certificates from the agreement", format!("'{r}/ops/federation/standup/mint-peering-leaves.sh' '{agreement}' '{pki}'{as_arg}")));
-    ev.push(t(9, "apply — render the access rules and configuration", Vec::new(), [w(&["apply", &agreement]), as_words.clone(), w(&["--edge-group", edge_group, "--out", &applied, "--confirm"])].concat()));
+    ev.push(t(
+        6,
+        "compose — one agreement, one digest, no perspective",
+        Vec::new(),
+        compose_words,
+    ));
+    ev.push(t(
+        7,
+        "verify the agreement from our side",
+        Vec::new(),
+        [w(&["verify", &agreement]), as_words.clone()].concat(),
+    ));
+    ev.push(p(
+        8,
+        "T",
+        "mint the peering leaf certificates from the agreement",
+        format!(
+            "'{r}/ops/federation/standup/mint-peering-leaves.sh' '{agreement}' '{pki}'{as_arg}"
+        ),
+    ));
+    ev.push(t(
+        9,
+        "apply — render the access rules and configuration",
+        Vec::new(),
+        [
+            w(&["apply", &agreement]),
+            as_words.clone(),
+            w(&["--edge-group", edge_group, "--out", &applied, "--confirm"]),
+        ]
+        .concat(),
+    ));
     ev.push(p(10, "MANUAL", "review what apply rendered, and admit the edge on our core", format!(
             "Review {applied} against the agreement. The review is the control.\n     Check {work}/theirs-ca.pem against the fingerprint `apply` printed for the\n     counterparty, then place it where goat_zenoh_edge_partner_ca_path says.\n     Splice {applied}/ops/federation/acl/<them>-fragment.json5 into our core's\n     access control with roles/goat-zenoh/files/acl-assemble.py, and give the core\n     {pki}/core.pem and its key. The core has to admit the edge before phase 12's\n     inward-link check can pass, and only this party can change this party's core.")));
     // The transport the agreement chose, read from the agreement itself.
     let transport = std::fs::read_to_string(&agreement)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("transport").and_then(|t| t.get("kind")).and_then(|k| k.as_str()).map(String::from))
+        .and_then(|v| {
+            v.get("transport")
+                .and_then(|t| t.get("kind"))
+                .and_then(|k| k.as_str())
+                .map(String::from)
+        })
         .filter(|k| shell_safe(k))
         .unwrap_or_default();
     let transport_play = match transport.as_str() {
@@ -437,10 +580,23 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
         _ => None,
     };
     match transport_play {
-        Some(name) => ev.push(p(11, "A", &format!("open the {transport} transport"), play(name))),
+        Some(name) => ev.push(p(
+            11,
+            "A",
+            &format!("open the {transport} transport"),
+            play(name),
+        )),
         None => {
-            let shown = if transport.is_empty() { "unknown".to_string() } else { transport.clone() };
-            let unreadable = if transport.is_empty() { "<unreadable>".to_string() } else { transport.clone() };
+            let shown = if transport.is_empty() {
+                "unknown".to_string()
+            } else {
+                transport.clone()
+            };
+            let unreadable = if transport.is_empty() {
+                "<unreadable>".to_string()
+            } else {
+                transport.clone()
+            };
             ev.push(p(11, "GATE", &format!("open the transport — REFUSED, no play for '{shown}' (GB-553)"), format!(
                 "echo \"    The agreement selected transport '{unreadable}' and this repository\";\n     echo \"    has no play that stands one up: wireguard is peering-wg.yml, ipsec-fips is peering-edge.yml.\";\n     echo \"\";\n     echo \"    Do NOT substitute the other transport: a tunnel the two parties did not\";\n     echo \"    agree is exactly the drift between what was agreed and what got deployed\";\n     echo \"    that this flow exists to prevent.\";\n     false")));
         }
@@ -450,7 +606,11 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
     let distrusted: Vec<String> = env_or("FED_DISTRUSTED_PARTNER_CAS", String::new())
         .split(',')
         .map(|f| f.trim().to_ascii_lowercase())
-        .filter(|f| f.len() == 71 && f.starts_with("sha256:") && f[7..].chars().all(|c| c.is_ascii_hexdigit()))
+        .filter(|f| {
+            f.len() == 71
+                && f.starts_with("sha256:")
+                && f[7..].chars().all(|c| c.is_ascii_hexdigit())
+        })
         .collect();
     // The edge router and the republisher each owe their restart instead of
     // restarting in their own play (goat_peering_restart_together), and the
@@ -461,14 +621,50 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
     let distrusted_cas = if distrusted.is_empty() {
         String::new()
     } else {
-        let list = distrusted.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", ");
+        let list = distrusted
+            .iter()
+            .map(|f| format!("\"{f}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
         format!(" -e '{{\"goat_zenoh_edge_distrusted_cas\": [{list}]}}'")
     };
-    let edge_play = peering_play(repo, work, edge_group, edge_group, &format!("{distrusted_cas}{TOGETHER}"), "peering-zenoh-edge.yml");
-    let core_play = peering_play(repo, work, edge_group, &format!("{edge_group}:{core_group}"), TOGETHER, "peering-republisher.yml");
-    ev.push(p(12, "A", "deploy the sovereign edge router and the outbound republisher", format!("{edge_play} && {core_play}")));
-    ev.push(p(13, "A", "federate the SPIRE trust domains (ADR 1157 step 2)", play("peering-spire.yml")));
-    ev.push(p(14, "GATE", "acceptance — carries, refuses, and round-trips", format!("{}'{r}/ops/federation/standup/acceptance.sh' '{agreement}'{as_arg}", bilateral_env(work))));
+    let edge_play = peering_play(
+        repo,
+        work,
+        edge_group,
+        edge_group,
+        &format!("{distrusted_cas}{TOGETHER}"),
+        "peering-zenoh-edge.yml",
+    );
+    let core_play = peering_play(
+        repo,
+        work,
+        edge_group,
+        &format!("{edge_group}:{core_group}"),
+        TOGETHER,
+        "peering-republisher.yml",
+    );
+    ev.push(p(
+        12,
+        "A",
+        "deploy the sovereign edge router and the outbound republisher",
+        format!("{edge_play} && {core_play}"),
+    ));
+    ev.push(p(
+        13,
+        "A",
+        "federate the SPIRE trust domains (ADR 1157 step 2)",
+        play("peering-spire.yml"),
+    ));
+    ev.push(p(
+        14,
+        "GATE",
+        "acceptance — carries, refuses, and round-trips",
+        format!(
+            "{}'{r}/ops/federation/standup/acceptance.sh' '{agreement}'{as_arg}",
+            bilateral_env(work)
+        ),
+    ));
     let _ = resume;
     ev
 }
@@ -480,7 +676,11 @@ fn plan_with(repo: &Path, o: &Options, work: &str, edge_group: &str, resume: &st
 /// so phase 1's full result stays as it was. Nothing when the run did not ask
 /// for a derived session.
 fn clock_only(work: &str) -> String {
-    if runenv::var("FED_ACCEPTANCE_ATTEMPT").ok().filter(|v| !v.is_empty()).is_none() {
+    if runenv::var("FED_ACCEPTANCE_ATTEMPT")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .is_none()
+    {
         return String::new();
     }
     format!(" --only clock --result '{work}/preflight/clock-before-acceptance.json'")
@@ -491,7 +691,10 @@ fn clock_only(work: &str) -> String {
 /// the attempt, this binary as signer and verifier, and the peering's keyring,
 /// the keys phase 5 bound. Nothing when the run did not ask for it.
 fn bilateral_env(work: &str) -> String {
-    let Some(attempt) = runenv::var("FED_ACCEPTANCE_ATTEMPT").ok().filter(|v| !v.is_empty()) else {
+    let Some(attempt) = runenv::var("FED_ACCEPTANCE_ATTEMPT")
+        .ok()
+        .filter(|v| !v.is_empty())
+    else {
         return String::new();
     };
     let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
@@ -515,19 +718,30 @@ fn bilateral_env(work: &str) -> String {
 /// None when neither names a well-formed id.
 pub(crate) fn our_id(work: &str) -> Option<String> {
     let well_formed = |s: &String| {
-        (2..=32).contains(&s.len()) && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        (2..=32).contains(&s.len())
+            && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     };
     let declared = verbs::resolve_site(&verbs::SiteArgs::default())
         .ok()
         .and_then(|site| std::fs::read_to_string(site.declaration_path()).ok())
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
-        .and_then(|v| v.get("sovereign_id").and_then(|x| x.as_str()).map(String::from))
+        .and_then(|v| {
+            v.get("sovereign_id")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+        })
         .filter(well_formed);
     declared.or_else(|| {
         std::fs::read_to_string(format!("{work}/ours.canonical.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v.get("sovereign_id").and_then(|x| x.as_str()).map(String::from))
+            .and_then(|v| {
+                v.get("sovereign_id")
+                    .and_then(|x| x.as_str())
+                    .map(String::from)
+            })
             .filter(well_formed)
     })
 }
@@ -565,17 +779,37 @@ const ADMIT_PHASE: u32 = 10;
 /// folder shortened, then each phase's command verbatim and unwrapped, so a
 /// line pastes as the command it runs.
 #[cfg(test)]
-fn plan_view(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: &[Phase], listed: &[crate::inputs::Input]) -> String {
-    plan_view_of(repo, o, work, edge_group, phases, listed, |n| n >= o.from && n <= o.to)
+fn plan_view(
+    repo: &Path,
+    o: &Options,
+    work: &str,
+    edge_group: &str,
+    phases: &[Phase],
+    listed: &[crate::inputs::Input],
+) -> String {
+    plan_view_of(repo, o, work, edge_group, phases, listed, |n| {
+        n >= o.from && n <= o.to
+    })
 }
 
 /// [`plan_view`] of the phases `runs` names: a stage's own phases
 /// (`federate test --bilateral` runs phase 1 and phase 14), else `--from` to `--to`.
-fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: &[Phase], listed: &[crate::inputs::Input], runs: impl Fn(u32) -> bool) -> String {
+fn plan_view_of(
+    repo: &Path,
+    o: &Options,
+    work: &str,
+    edge_group: &str,
+    phases: &[Phase],
+    listed: &[crate::inputs::Input],
+    runs: impl Fn(u32) -> bool,
+) -> String {
     let home = runenv::var("HOME").unwrap_or_default();
     // The resolved path: with `-C ../..` the literal "../../" must not be
     // stripped from paths that merely contain it.
-    let repo_s = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf()).display().to_string();
+    let repo_s = std::fs::canonicalize(repo)
+        .unwrap_or_else(|_| repo.to_path_buf())
+        .display()
+        .to_string();
     let quoted = regex::Regex::new(r"'([A-Za-z0-9_./:@=+,~-]+)'").expect("regex");
     // A real folder name (never `.` or `..`) followed by `/../`.
     let updir = regex::Regex::new(r"(?:^|/|\s)[A-Za-z0-9_][A-Za-z0-9_.-]*/\.\./").expect("regex");
@@ -585,10 +819,19 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
         // a/b/../../c reads as c: fold each `dir/../` until none is left.
         while let Some(m) = updir.find(&s) {
             // keep the separator the match began with
-            let keep = s[m.start()..].chars().next().filter(|c| *c == '/' || c.is_whitespace()).map(String::from).unwrap_or_default();
+            let keep = s[m.start()..]
+                .chars()
+                .next()
+                .filter(|c| *c == '/' || c.is_whitespace())
+                .map(String::from)
+                .unwrap_or_default();
             s.replace_range(m.range(), &keep);
         }
-        if home.is_empty() { s } else { s.replace(&home, "~") }
+        if home.is_empty() {
+            s
+        } else {
+            s.replace(&home, "~")
+        }
     };
     fn kind(k: &'static str) -> &'static str {
         match k {
@@ -604,7 +847,12 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
     // labels the parity gate compares with the script.
     let step = |ph: &Phase| {
         if ph.n == 11 && agreement_known && ph.label.contains("REFUSED, no play for '") {
-            let chose = ph.label.split("no play for '").nth(1).and_then(|r| r.split('\'').next()).unwrap_or("?");
+            let chose = ph
+                .label
+                .split("no play for '")
+                .nth(1)
+                .and_then(|r| r.split('\'').next())
+                .unwrap_or("?");
             return format!("Open the connection: refused, the agreement chose '{chose}'");
         }
         let plain = purpose(ph.n);
@@ -613,18 +861,32 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
         }
         let l = ph.label.replace(" \u{2014} ", ": ");
         let mut c = l.chars();
-        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        c.next()
+            .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+            .unwrap_or_default()
     };
     let shown: Vec<&Phase> = phases.iter().filter(|p| runs(p.n)).collect();
     // The first person's step on the page, other than phase 10, which has its
     // own section below: goatbuilder runs it.
     let admit = |ph: &Phase| ph.n == ADMIT_PHASE && ph.kind == "MANUAL";
-    let hand_step = shown.iter().copied().find(|p| p.kind == "MANUAL" && !admit(p));
+    let hand_step = shown
+        .iter()
+        .copied()
+        .find(|p| p.kind == "MANUAL" && !admit(p));
     let color = std::io::IsTerminal::is_terminal(&std::io::stdout());
-    let bold = |t: &str| if color { format!("\x1b[1m{t}\x1b[0m") } else { t.to_string() };
+    let bold = |t: &str| {
+        if color {
+            format!("\x1b[1m{t}\x1b[0m")
+        } else {
+            t.to_string()
+        }
+    };
     let mut s = format!("{} federate {}\n", bold("Plan:"), o.with);
     s.push_str("Nothing has run. This only shows the steps, so there is nothing to do now.\n\n");
-    s.push_str(&format!("  Working folder:  {}\n  Router group:    {edge_group}\n\n", short(work)));
+    s.push_str(&format!(
+        "  Working folder:  {}\n  Router group:    {edge_group}\n\n",
+        short(work)
+    ));
     s.push_str("PHASE  TYPE     STEP\n");
     for ph in &shown {
         s.push_str(&format!("{:<6} {:<8} {}\n", ph.n, kind(ph.kind), step(ph)));
@@ -640,9 +902,23 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
         }
     }
     if let Some(ph) = hand_step {
-        let found = |re: &str| regex::Regex::new(re).ok().and_then(|r| r.captures(&ph.cmd).map(|m| short(&m[1])));
-        let (ours, theirs, keys) = (found(r"Send (\S+) (?:and|to)"), found(r"place (?:it|them) at:\s+(\S+)"), found(r"line, at:\s+(\S+)"));
-        s.push_str(&format!("\n{}\n", bold(&format!("What a real run would leave to you, at phase {}:", ph.n))));
+        let found = |re: &str| {
+            regex::Regex::new(re)
+                .ok()
+                .and_then(|r| r.captures(&ph.cmd).map(|m| short(&m[1])))
+        };
+        let (ours, theirs, keys) = (
+            found(r"Send (\S+) (?:and|to)"),
+            found(r"place (?:it|them) at:\s+(\S+)"),
+            found(r"line, at:\s+(\S+)"),
+        );
+        s.push_str(&format!(
+            "\n{}\n",
+            bold(&format!(
+                "What a real run would leave to you, at phase {}:",
+                ph.n
+            ))
+        ));
         match (ours, theirs, keys) {
             (Some(ours), Some(theirs), Some(keys)) => {
                 let steps: [(&str, Option<&str>, &str); 4] = [
@@ -676,7 +952,10 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
         }
     }
     if shown.iter().any(|p| admit(p)) {
-        s.push_str(&format!("\n{}\n", bold("At phase 10, goatbuilder runs this for you:")));
+        s.push_str(&format!(
+            "\n{}\n",
+            bold("At phase 10, goatbuilder runs this for you:")
+        ));
         s.push_str(&format!(
             "  goatbuilder federate plan {w}\n  goatbuilder federate deploy {w}\n  goatbuilder federate test {w}\n\n",
             w = o.with
@@ -693,7 +972,10 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
         ));
     }
     if shown.iter().any(|p| p.n == 1) {
-        s.push_str(&format!("\n{}\n", bold("Phase 1 checks these before anything changes:")));
+        s.push_str(&format!(
+            "\n{}\n",
+            bold("Phase 1 checks these before anything changes:")
+        ));
         for (id, what, _) in preflight::CHECKS {
             s.push_str(&format!("  {id:<15} {what}\n"));
         }
@@ -712,7 +994,12 @@ fn plan_view_of(repo: &Path, o: &Options, work: &str, edge_group: &str, phases: 
     // the later phases at the defaults.
     let again = |from: u32| {
         let mut c = format!("goatbuilder federate {} --from {from}", o.with);
-        for (flag, value) in [("--env", o.env), ("--as", o.r#as), ("--edge-group", o.edge_group), ("--work", o.work)] {
+        for (flag, value) in [
+            ("--env", o.env),
+            ("--as", o.r#as),
+            ("--edge-group", o.edge_group),
+            ("--work", o.work),
+        ] {
             if let Some(v) = value {
                 c.push_str(&format!(" {flag} {v}"));
             }
@@ -800,7 +1087,11 @@ fn refuse_two_drivers(cfg: &config::Config, o: &Options, runs: impl Fn(u32) -> b
 
 /// The same refusal for a stage that acts before its run starts (deploy
 /// approves its plan first), over the phases it will run.
-pub(crate) fn refuse_two_drivers_before(repo: &Path, o: &Options, runs: impl Fn(u32) -> bool) -> Result<()> {
+pub(crate) fn refuse_two_drivers_before(
+    repo: &Path,
+    o: &Options,
+    runs: impl Fn(u32) -> bool,
+) -> Result<()> {
     refuse_two_drivers(&config::load(&config_path(repo, o))?, o, runs)
 }
 
@@ -824,7 +1115,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     // cannot pick a different path on each avenue.
     let fed_verbs = env_or("FED_VERBS", String::new());
     if !matches!(fed_verbs.as_str(), "" | "goat" | "goatbuilder") {
-        return Err(goat_errors::coded("GB-240", format!("FED_VERBS is goat or goatbuilder, not '{fed_verbs}'")).into());
+        return Err(goat_errors::coded(
+            "GB-240",
+            format!("FED_VERBS is goat or goatbuilder, not '{fed_verbs}'"),
+        )
+        .into());
     }
     // `--mock <dir>` reads the flat `<dir>/goatbuilder.yaml`, the same fixture
     // shape standup opens; without it, the repository's own config.
@@ -833,14 +1128,33 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     measure::check_driver_measure()?;
     if let Some(env) = o.env {
         if !cfg.environments.iter().any(|e| e.name == env) {
-            return Err(goat_errors::coded("GB-241", format!("unknown environment \"{env}\"; declared: {:?}", cfg.environments.iter().map(|e| e.name.as_str()).collect::<Vec<_>>())).into());
+            return Err(goat_errors::coded(
+                "GB-241",
+                format!(
+                    "unknown environment \"{env}\"; declared: {:?}",
+                    cfg.environments
+                        .iter()
+                        .map(|e| e.name.as_str())
+                        .collect::<Vec<_>>()
+                ),
+            )
+            .into());
         }
     }
     // C1: an empty list declares nothing, so it refuses every name. It used to pass
     // every name, which made the check vacuous on the one config that declares no
     // peering: the repository's own.
-    if !cfg.peerings.iter().any(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true)) {
-        let declared = cfg.peerings.iter().map(|p| format!("{} on {}", p.with, p.environment)).collect::<Vec<_>>().join(", ");
+    if !cfg
+        .peerings
+        .iter()
+        .any(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true))
+    {
+        let declared = cfg
+            .peerings
+            .iter()
+            .map(|p| format!("{} on {}", p.with, p.environment))
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(goat_errors::coded("GB-149", format!("peering '{}' is not declared in {} peerings: (declared: {}) — declare it first (C1)", o.with, cfg_path.display(), if declared.is_empty() { "none" } else { &declared })).into());
     }
     // Two drivers: a run that would reach a phase after 2 needing the edge is
@@ -850,7 +1164,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     // 11 (the leaves, made on the edge, need new requests from it), or carry
     // the rotation into phase 11's play on the edge (ipsec-leaf, ipsec-ca),
     // which the hand-off's command does not: not built. Refused before it acts.
-    if s.rotate_leaves || s.rotate_carrier.is_some() || s.rotate_transport.is_some() || s.rotate_ipsec.is_some() {
+    if s.rotate_leaves
+        || s.rotate_carrier.is_some()
+        || s.rotate_transport.is_some()
+        || s.rotate_ipsec.is_some()
+    {
         let two = cfg
             .peerings
             .iter()
@@ -863,9 +1181,16 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     // THE PROFILE DIRECTORY, resolved once for this run, so preflight and every
     // `goat` call below agree (a run under sudo reads the invoking user's HOME).
     // Kept in the run's environment (runenv), never the process's.
-    if runenv::var("GOAT_PROFILE_DIR").map(|v| v.is_empty()).unwrap_or(true) {
+    if runenv::var("GOAT_PROFILE_DIR")
+        .map(|v| v.is_empty())
+        .unwrap_or(true)
+    {
         let home = runenv::var("HOME").unwrap_or_default();
-        let dir = if is_root() { "/root/.goat".to_string() } else { format!("{home}/.goat") };
+        let dir = if is_root() {
+            "/root/.goat".to_string()
+        } else {
+            format!("{home}/.goat")
+        };
         runenv::set("GOAT_PROFILE_DIR", dir);
     }
     // A peering's offer: may narrow federation.toml's release sets, never widen them.
@@ -878,18 +1203,35 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     // half. Mint and acceptance otherwise take the agreement's first party,
     // which is us only when we sort first. A mock plans the same commands
     // the script avenue prints, so it reads them too.
-    let our = if o.r#as.is_none() { our_id(&work) } else { None };
+    let our = if o.r#as.is_none() {
+        our_id(&work)
+    } else {
+        None
+    };
     let with_us;
     let o = if our.is_some() {
-        with_us = Options { r#as: our.as_deref(), ..*o };
+        with_us = Options {
+            r#as: our.as_deref(),
+            ..*o
+        };
         &with_us
     } else {
         o
     };
     let edge_group = run_edge_group(o);
-    let resume = format!("goatbuilder federate {}{}", o.with, o.env.map(|e| format!(" --env {e}")).unwrap_or_default());
+    let resume = format!(
+        "goatbuilder federate {}{}",
+        o.with,
+        o.env.map(|e| format!(" --env {e}")).unwrap_or_default()
+    );
     // Once `goatbuilder federate allocate` has recorded this peering, the run must use its values.
-    peering_files::driver_agrees(&cfg, cfg_path.parent().unwrap_or(repo), o, &work, &edge_group)?;
+    peering_files::driver_agrees(
+        &cfg,
+        cfg_path.parent().unwrap_or(repo),
+        o,
+        &work,
+        &edge_group,
+    )?;
     let executes = !o.dry_run && o.mock.is_none();
     // A deploy takes the peering's lock and runs the planner's live recheck
     // first, before the phase-1 inputs are exported below.
@@ -902,7 +1244,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     // Phase 1's inputs, derived from the deployment (federate/preflight.rs). A
     // real run exports each one the operator has not set, before the plan reads
     // them; a dry run lists them and changes no command (the parity gate).
-    let peering = cfg.peerings.iter().find(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true)).expect("C1 found it");
+    let peering = cfg
+        .peerings
+        .iter()
+        .find(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true))
+        .expect("C1 found it");
     // With what goatbuilder.yaml itself declares for the run merged in (federate/declared.rs).
     let inputs = preflight::derive_inputs(repo, &cfg, peering, &work, &edge_group, None);
     // Every value the run uses, with its source (gate row F2), read before the
@@ -933,7 +1279,13 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     }
     let mut phases = plan(repo, o, &work, &edge_group, &resume);
     // A peering a forwarder relays: the forwarder runs inside phase 2 (federate/forwarder.rs).
-    forwarder::splice(&mut phases, &cfg, cfg_path.parent().unwrap_or(repo), o, &edge_group)?;
+    forwarder::splice(
+        &mut phases,
+        &cfg,
+        cfg_path.parent().unwrap_or(repo),
+        o,
+        &edge_group,
+    )?;
     if s.rotate_leaves {
         rotation::leaves(&mut phases);
     }
@@ -953,7 +1305,13 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     } else {
         ""
     };
-    let mut checks = vec![row("banner", format!("federate: peering={}  work={work}  edge-group={edge_group}  {banner_mode}", o.with))];
+    let mut checks = vec![row(
+        "banner",
+        format!(
+            "federate: peering={}  work={work}  edge-group={edge_group}  {banner_mode}",
+            o.with
+        ),
+    )];
     // A plan or a mock runs nothing, and that includes making its working
     // directory -- on a real operator's machine this is /var/lib/goat-federation.
     if executes {
@@ -1000,7 +1358,10 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         if migration_stopped {
             break;
         }
-        let ph = replanned.as_ref().and_then(|v| v.iter().find(|p| p.n == planned.n)).unwrap_or(planned);
+        let ph = replanned
+            .as_ref()
+            .and_then(|v| v.iter().find(|p| p.n == planned.n))
+            .unwrap_or(planned);
         if !s.runs(ph.n, o.from, o.to) {
             continue;
         }
@@ -1011,8 +1372,16 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         // first phase from 5 this run reaches, when nothing in the run asks
         // about it (phase 5 with values asks, confirm::incoming).
         if ph.n >= 5 && !incoming_named && !s.values.active() {
-            if let Some(d) = run.as_ref().and_then(|r| confirm::incoming_waiting(&r.paths, &r.state)) {
-                checks.push(Check { name: "warn".into(), ok: true, detail: format!("WARN: {d}"), fix: None });
+            if let Some(d) = run
+                .as_ref()
+                .and_then(|r| confirm::incoming_waiting(&r.paths, &r.state))
+            {
+                checks.push(Check {
+                    name: "warn".into(),
+                    ok: true,
+                    detail: format!("WARN: {d}"),
+                    fix: None,
+                });
             }
             incoming_named = true;
         }
@@ -1035,7 +1404,10 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             checks.push(skipped);
             continue;
         }
-        checks.push(row("phase", format!("=== Phase {} [{}] {} ===", ph.n, ph.kind, ph.label)));
+        checks.push(row(
+            "phase",
+            format!("=== Phase {} [{}] {} ===", ph.n, ph.kind, ph.label),
+        ));
         // The row goes to -o json and the tutor's log: phase 3's DOCKER_HOST
         // (FED_ROUTER_DOCKER_HOST) is shown without its userinfo there.
         checks.push(row("cmd", crate::inputs::redact_userinfo(&ph.cmd)));
@@ -1047,7 +1419,10 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         crate::runner::phase(&ph.n.to_string(), &ph.label, purpose(ph.n));
         // A mock has no hosts. Recording the phase is the whole of what it does.
         if !executes {
-            checks.push(row("mock", format!("phase {} recorded against the fixture; not executed", ph.n)));
+            checks.push(row(
+                "mock",
+                format!("phase {} recorded against the fixture; not executed", ph.n),
+            ));
             continue;
         }
         if let Some(r) = run.as_mut() {
@@ -1071,7 +1446,12 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 } else {
                     format!("set goat_zenoh_edge_install_certs: true in ops/ansible/group_vars/{edge_group}/certs.yml (or under group_vars/peering_edges/ or group_vars/all/), run goatbuilder federate allocate when the deployment is rendered, then resume: {resume} --from 12")
                 };
-                checks.push(Check { name: "failed".into(), ok: false, detail: d.clone(), fix: Some(fix) });
+                checks.push(Check {
+                    name: "failed".into(),
+                    ok: false,
+                    detail: d.clone(),
+                    fix: Some(fix),
+                });
                 if let Some(r) = run.as_mut() {
                     r.end(ph, state::Outcome::Failed, &d);
                 }
@@ -1085,7 +1465,14 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         // 14 for a drill's probes, which acceptance.sh keeps apart from these.
         if ph.n == 14 && executes && !two_drivers {
             if let Some(d) = probe_env::before_phase_14(repo, peering, &work, &edge_group, o.r#as) {
-                checks.push(Check { name: "failed".into(), ok: false, detail: d.clone(), fix: Some(format!("set each value named, then resume: {resume} --from 14")) });
+                checks.push(Check {
+                    name: "failed".into(),
+                    ok: false,
+                    detail: d.clone(),
+                    fix: Some(format!(
+                        "set each value named, then resume: {resume} --from 14"
+                    )),
+                });
                 if let Some(r) = run.as_mut() {
                     r.end(ph, state::Outcome::Failed, &d);
                 }
@@ -1109,11 +1496,29 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             // Phases 12's, 13's and 14's imports are used only for the stop
             // they were imported for; otherwise a new hand-off is made below,
             // bound to what is here now.
-            if let (12..=14, Some((file, bound)), Some(r)) = (ph.n, imported.as_ref(), run.as_ref()) {
+            if let (12..=14, Some((file, bound)), Some(r)) = (ph.n, imported.as_ref(), run.as_ref())
+            {
                 let why = match handoff::check_imported(Path::new(&work), ph.n, file, bound) {
-                    Ok(doc) if ph.n == 12 => handoff::phase_12_current(&doc, &r.state, Path::new(&work), repo, &edge_group).err(),
-                    Ok(doc) if ph.n == 13 => handoff::phase_13_current(&doc, &r.state, Path::new(&work), repo, &edge_group).err(),
-                    Ok(_) => handoff::phase_14_current(file, bound, &r.state, Path::new(&work), repo).err(),
+                    Ok(doc) if ph.n == 12 => handoff::phase_12_current(
+                        &doc,
+                        &r.state,
+                        Path::new(&work),
+                        repo,
+                        &edge_group,
+                    )
+                    .err(),
+                    Ok(doc) if ph.n == 13 => handoff::phase_13_current(
+                        &doc,
+                        &r.state,
+                        Path::new(&work),
+                        repo,
+                        &edge_group,
+                    )
+                    .err(),
+                    Ok(_) => {
+                        handoff::phase_14_current(file, bound, &r.state, Path::new(&work), repo)
+                            .err()
+                    }
                     Err(c) => Some(c.detail),
                 };
                 if let Some(why) = why {
@@ -1126,17 +1531,35 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     // Measured here, phase 3 has no core half: refused below.
                     Ok(_) if ph.n == 3 && ph.verb.is_none() => {}
                     Ok(_) if ph.n == 3 => {
-                        let Some((env, words)) = &ph.verb else { unreachable!("checked above") };
+                        let Some((env, words)) = &ph.verb else {
+                            unreachable!("checked above")
+                        };
                         let mut words = words.clone();
-                        words.extend(["--side".to_string(), "core".into(), "--edge-half".into(), Path::new(&work).join(&file).display().to_string(), "--edge-half-sha256".into(), bound.trim_start_matches("sha256:").to_string()]);
-                        checks.push(row("handoff", format!("phase 3's edge half, imported at {bound}: its core half runs here")));
+                        words.extend([
+                            "--side".to_string(),
+                            "core".into(),
+                            "--edge-half".into(),
+                            Path::new(&work).join(&file).display().to_string(),
+                            "--edge-half-sha256".into(),
+                            bound.trim_start_matches("sha256:").to_string(),
+                        ]);
+                        checks.push(row(
+                            "handoff",
+                            format!(
+                                "phase 3's edge half, imported at {bound}: its core half runs here"
+                            ),
+                        ));
                         half = Some((env.clone(), words));
                     }
                     // Phase 12's core half: our core checked again against the
                     // record the stop carried, then the republisher on our core
                     // alone, after the edge router was read to run what is
                     // carried from here (phase_12_current, above).
-                    Ok(_) if ph.n == 12 => match handoff::phase_12_core_again(&ph.cmd, &std::path::absolute(&work).unwrap_or_else(|_| Path::new(&work).to_path_buf())) {
+                    Ok(_) if ph.n == 12 => match handoff::phase_12_core_again(
+                        &ph.cmd,
+                        &std::path::absolute(&work)
+                            .unwrap_or_else(|_| Path::new(&work).to_path_buf()),
+                    ) {
                         Some(c) => {
                             checks.push(row("handoff", format!("phase 12's edge router, imported at {bound}: every edge host runs it with the certificates carried from here; its core half runs here: the checks against our core again, compared with the record the stop carried, then the republisher on our core")));
                             core_cmd = Some(c);
@@ -1182,26 +1605,31 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     // lines for the ids this machine fired; nothing fires again.
                     Ok(_) if ph.n == 14 => {
                         checks.push(row("handoff", format!("phase 14's edge lines, imported at {bound}: the checks that read our edge's trace are decided here from them; no probe fires again")));
-                        core_cmd = Some(handoff::phase_14_core(&ph.cmd, Some(&Path::new(&work).join(&file))));
+                        core_cmd = Some(handoff::phase_14_core(
+                            &ph.cmd,
+                            Some(&Path::new(&work).join(&file)),
+                        ));
                     }
                     // Phase 2's core half: its play with the core half named,
                     // the SPIRE bundle export, which never reaches the edge.
-                    Ok(_) if ph.n == 2 => match handoff::phase_2_half(&ph.cmd, o.with, "core", None) {
-                        Ok(c) => {
-                            checks.push(row("handoff", format!("phase 2's edge half, imported at {bound}: its core half (the SPIRE bundle export) runs here")));
-                            core_cmd = Some(c);
-                        }
-                        Err(why) => {
-                            let refusal = handoff::phase_2_no_halves(why, &ph.cmd);
-                            let d = refusal.detail.clone();
-                            checks.push(refusal);
-                            if let Some(r) = run.as_mut() {
-                                r.end(ph, state::Outcome::Failed, &d);
+                    Ok(_) if ph.n == 2 => {
+                        match handoff::phase_2_half(&ph.cmd, o.with, "core", None) {
+                            Ok(c) => {
+                                checks.push(row("handoff", format!("phase 2's edge half, imported at {bound}: its core half (the SPIRE bundle export) runs here")));
+                                core_cmd = Some(c);
                             }
-                            exit = EXIT_REFUSED;
-                            break;
+                            Err(why) => {
+                                let refusal = handoff::phase_2_no_halves(why, &ph.cmd);
+                                let d = refusal.detail.clone();
+                                checks.push(refusal);
+                                if let Some(r) = run.as_mut() {
+                                    r.end(ph, state::Outcome::Failed, &d);
+                                }
+                                exit = EXIT_REFUSED;
+                                break;
+                            }
                         }
-                    },
+                    }
                     Ok(edge) => {
                         let problems = handoff::phase_1_edge_problems(&edge);
                         if !problems.is_empty() {
@@ -1242,23 +1670,35 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         // rather than started fresh.
         if two_drivers && s.edge.is_none() && ph.n == 8 {
             if let Some(r) = run.as_ref() {
-                let default = Path::new(&crate::settings::state_dir_abs(repo)).join(format!("{}-ca/{}-edge-leaf-keys.json", peering.site, o.with));
+                let default = Path::new(&crate::settings::state_dir_abs(repo)).join(format!(
+                    "{}-ca/{}-edge-leaf-keys.json",
+                    peering.site, o.with
+                ));
                 let marker = handoff::key_record_marker(&default);
                 let record = handoff::marked_record(&marker).and_then(|marked| {
-                    let record = handoff::key_record(peering.edge_key_record.as_deref(), default.clone(), Path::new(&work))?;
+                    let record = handoff::key_record(
+                        peering.edge_key_record.as_deref(),
+                        default.clone(),
+                        Path::new(&work),
+                    )?;
                     handoff::key_record_expected(
                         (!r.state.edge_key_record.is_empty())
                             .then(|| handoff::Marked {
                                 record: r.state.edge_key_record.clone(),
                                 len: r.state.edge_key_record_len,
-                                sha256: (!r.state.edge_key_record_sha256.is_empty()).then(|| r.state.edge_key_record_sha256.clone()),
+                                sha256: (!r.state.edge_key_record_sha256.is_empty())
+                                    .then(|| r.state.edge_key_record_sha256.clone()),
                             })
                             .as_ref(),
                         marked.as_ref(),
                         &record,
-                    ).map(|()| record)
+                    )
+                    .map(|()| record)
                 });
-                match record.and_then(|record| handoff::phase_8_requests(Path::new(&work), &r.state, &record).map(|flags| (flags, record))) {
+                match record.and_then(|record| {
+                    handoff::phase_8_requests(Path::new(&work), &r.state, &record)
+                        .map(|flags| (flags, record))
+                }) {
                     Ok((flags, record)) => {
                         signed_record = Some((record, marker));
                         checks.push(row("handoff", "phase 8 signs the edge's two certificate requests, imported in phase 2; their keys stay on the edge".into()));
@@ -1278,12 +1718,23 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         }
         // The edge's two leaf names, as phase 8 derives them from the agreement:
         // us from --as, them as the plan names the partner.
-        let them = runenv::var("FED_COUNTERPARTY_ID").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| o.with.to_string());
+        let them = runenv::var("FED_COUNTERPARTY_ID")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| o.with.to_string());
         let edge_cns = handoff::edge_leaf_cns(o.r#as.unwrap_or_default(), &them);
         let mut edge_cmd: Option<String> = None;
         if let Some(e) = &s.edge {
             if let Some(dir) = e.result.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| goat_errors::coded("GB-184", format!("cannot create the working folder {} for the edge result: {e}", dir.display())))?;
+                std::fs::create_dir_all(dir).map_err(|e| {
+                    goat_errors::coded(
+                        "GB-184",
+                        format!(
+                            "cannot create the working folder {} for the edge result: {e}",
+                            dir.display()
+                        ),
+                    )
+                })?;
             }
             // A play that writes nothing must not leave an earlier run's
             // result to be confirmed: the old one goes first, or nothing runs.
@@ -1298,13 +1749,23 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     let mut env = env.clone();
                     env.push((measure::PHASE3_IN_RUN.to_string(), "1".to_string()));
                     let mut words = words.clone();
-                    words.extend(["--side".to_string(), "edge".into(), "--half-out".into(), e.result.display().to_string()]);
+                    words.extend([
+                        "--side".to_string(),
+                        "edge".into(),
+                        "--half-out".into(),
+                        e.result.display().to_string(),
+                    ]);
                     half = Some((env, words));
                 }
                 _ if ph.n == 2 && o.r#as.is_none() => {
                     return Err(goat_errors::coded("GB-189", format!("--side edge --from 2: the edge's key requests are named with our sovereign id, and this run has none: give --as <our sovereign id>, as the controller's hand-off names it (goatbuilder federate {} --as <us> --side edge --from 2 --to 2 ...). Nothing ran on the edge", o.with)).into());
                 }
-                _ if ph.n == 2 => match handoff::phase_2_half(&ph.cmd, o.with, "edge", Some((&e.result, &edge_cns.0, &edge_cns.1))) {
+                _ if ph.n == 2 => match handoff::phase_2_half(
+                    &ph.cmd,
+                    o.with,
+                    "edge",
+                    Some((&e.result, &edge_cns.0, &edge_cns.1)),
+                ) {
                     Ok(c) => edge_cmd = Some(c),
                     Err(why) => {
                         let refusal = handoff::phase_2_no_halves(why, &ph.cmd);
@@ -1319,7 +1780,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 },
                 // Phase 11: the transport play, writing what the interface
                 // holds; the partner's package is the one carried here.
-                _ if ph.n == 11 => match handoff::phase_11_half(&ph.cmd, o.with, Some((&e.result, &Path::new(&work).join("theirs.canonical.json")))) {
+                _ if ph.n == 11 => match handoff::phase_11_half(
+                    &ph.cmd,
+                    o.with,
+                    Some((&e.result, &Path::new(&work).join("theirs.canonical.json"))),
+                ) {
                     Some(c) => edge_cmd = Some(c),
                     None => {
                         let refusal = handoff::phase_11_not_built(&ph.cmd);
@@ -1334,7 +1799,15 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 },
                 // Phase 12: the edge router play alone, told the edge holds its
                 // own keys, writing what each edge host's router runs with.
-                _ if ph.n == 12 => match handoff::phase_12_core_checked(&std::path::absolute(&work).unwrap_or_else(|_| Path::new(&work).to_path_buf())).map(|checked| handoff::phase_12_half(&ph.cmd, handoff::Half12::Edge(&e.result, o.with, &checked))) {
+                _ if ph.n == 12 => match handoff::phase_12_core_checked(
+                    &std::path::absolute(&work).unwrap_or_else(|_| Path::new(&work).to_path_buf()),
+                )
+                .map(|checked| {
+                    handoff::phase_12_half(
+                        &ph.cmd,
+                        handoff::Half12::Edge(&e.result, o.with, &checked),
+                    )
+                }) {
                     Ok(Some(c)) => edge_cmd = Some(c),
                     Err(why) => {
                         let refusal = Check { name: "handoff".into(), ok: false, detail: format!("{}: phase 12's edge run reads the grant the controller's core checks checked from the record carried, and {why}; nothing of phase 12 ran", handoff::NOT_THE_CONTROLLERS), fix: Some(format!("copy the hand-off's carried files from the controller as printed, then run its command again: goatbuilder federate {} --side edge --from 12 ...", o.with)) };
@@ -1359,22 +1832,39 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 },
                 // Phase 13: the SPIRE play's edge half alone, the forwards on
                 // the edge, writing what they hold.
-                _ if ph.n == 13 => match handoff::phase_13_half(&ph.cmd, handoff::Half13::Edge(&e.result, o.with)) {
-                    Some(c) => edge_cmd = Some(c),
-                    None => {
-                        let refusal = handoff::phase_13_not_built();
-                        let d = refusal.detail.clone();
-                        checks.push(refusal);
-                        if let Some(r) = run.as_mut() {
-                            r.end(ph, state::Outcome::Failed, &d);
+                _ if ph.n == 13 => {
+                    match handoff::phase_13_half(&ph.cmd, handoff::Half13::Edge(&e.result, o.with))
+                    {
+                        Some(c) => edge_cmd = Some(c),
+                        None => {
+                            let refusal = handoff::phase_13_not_built();
+                            let d = refusal.detail.clone();
+                            checks.push(refusal);
+                            if let Some(r) = run.as_mut() {
+                                r.end(ph, state::Outcome::Failed, &d);
+                            }
+                            exit = EXIT_REFUSED;
+                            break;
                         }
-                        exit = EXIT_REFUSED;
-                        break;
                     }
-                },
+                }
                 // Phase 14: our edge router's lines for the ids carried here.
-                _ if ph.n == 14 => edge_cmd = Some(handoff::phase_14_half(repo, o.with, &edge_group, Path::new(&work), &e.result)),
-                _ => edge_cmd = Some(format!("{} --side edge --result '{}'", ph.cmd, e.result.display())),
+                _ if ph.n == 14 => {
+                    edge_cmd = Some(handoff::phase_14_half(
+                        repo,
+                        o.with,
+                        &edge_group,
+                        Path::new(&work),
+                        &e.result,
+                    ))
+                }
+                _ => {
+                    edge_cmd = Some(format!(
+                        "{} --side edge --result '{}'",
+                        ph.cmd,
+                        e.result.display()
+                    ))
+                }
             }
         }
         if two_drivers && ph.n == 3 && ph.verb.is_none() {
@@ -1394,7 +1884,9 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
         if core_cmd.is_none() && s.edge.is_none() && two_drivers && ph.n == 14 {
             // An ids file left by an earlier run is removed before this one fires, so
             // only the ids this run writes are ever carried.
-            match handoff::clean_commit(repo).and_then(|c| handoff::clear_phase_14_ids(Path::new(&work)).map(|()| c)) {
+            match handoff::clean_commit(repo)
+                .and_then(|c| handoff::clear_phase_14_ids(Path::new(&work)).map(|()| c))
+            {
                 Ok(commit) => {
                     core_cmd = Some(handoff::phase_14_core(&ph.cmd, None));
                     deferred_14 = Some(commit);
@@ -1410,7 +1902,15 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 }
             }
         }
-        if core_cmd.is_none() && edge_cmd.is_none() && half.is_none() && two_drivers && matches!(handoff::side_of(ph.n), handoff::Side::Edge | handoff::Side::Both) {
+        if core_cmd.is_none()
+            && edge_cmd.is_none()
+            && half.is_none()
+            && two_drivers
+            && matches!(
+                handoff::side_of(ph.n),
+                handoff::Side::Edge | handoff::Side::Both
+            )
+        {
             if !handoff::hands_off(ph.n) {
                 let refusal = handoff::later_phase_not_built(ph.n);
                 let d = refusal.detail.clone();
@@ -1430,27 +1930,53 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             if ph.n == 12 {
                 let refusal = if handoff::phase_12_half(&ph.cmd, handoff::Half12::Core).is_none() {
                     Some(handoff::phase_12_not_built())
-                } else if let Some(refusal) = run.as_ref().and_then(|r| handoff::phase_12_changed_on_a_running_edge(&r.state, Path::new(&work))) {
+                } else if let Some(refusal) = run.as_ref().and_then(|r| {
+                    handoff::phase_12_changed_on_a_running_edge(&r.state, Path::new(&work))
+                }) {
                     Some(refusal)
-                } else if let Err(refusal) = handoff::phase_12_carry(Path::new(&work), &edge_group) {
+                } else if let Err(refusal) = handoff::phase_12_carry(Path::new(&work), &edge_group)
+                {
                     Some(refusal)
-                } else if let Err(refusal) = handoff::clear_phase_12_core_checks(&std::path::absolute(&work).unwrap_or_else(|_| Path::new(&work).to_path_buf())) {
+                } else if let Err(refusal) = handoff::clear_phase_12_core_checks(
+                    &std::path::absolute(&work).unwrap_or_else(|_| Path::new(&work).to_path_buf()),
+                ) {
                     Some(refusal)
                 } else {
                     // The checks against our core run here, which reaches it,
                     // before the stop: the edge driver does not.
-                    let cmd = handoff::phase_12_core_checks(&ph.cmd, &std::path::absolute(&work).unwrap_or_else(|_| Path::new(&work).to_path_buf()), handoff::PHASE_12_CORE_CHECKS).unwrap_or_default();
+                    let cmd = handoff::phase_12_core_checks(
+                        &ph.cmd,
+                        &std::path::absolute(&work)
+                            .unwrap_or_else(|_| Path::new(&work).to_path_buf()),
+                        handoff::PHASE_12_CORE_CHECKS,
+                    )
+                    .unwrap_or_default();
                     checks.push(row("handoff", format!("phase 12's checks against our core run here first (peering-zenoh-core-checks.yml on {}_core); the stop carries their record", o.with)));
-                    match runenv::command("bash").args(["-euo", "pipefail", "-c", &cmd]).current_dir(repo).status() {
-                        Ok(st) if st.success() => match handoff::phase_12_carry_checked(Path::new(&work), &edge_group) {
-                            Ok(c) => {
-                                carry = c;
-                                None
+                    match runenv::command("bash")
+                        .args(["-euo", "pipefail", "-c", &cmd])
+                        .current_dir(repo)
+                        .status()
+                    {
+                        Ok(st) if st.success() => {
+                            match handoff::phase_12_carry_checked(Path::new(&work), &edge_group) {
+                                Ok(c) => {
+                                    carry = c;
+                                    None
+                                }
+                                Err(refusal) => Some(handoff::phase_12_core_checks_failed(
+                                    format!("wrote no record that holds: {}", refusal.detail),
+                                    o.with,
+                                )),
                             }
-                            Err(refusal) => Some(handoff::phase_12_core_checks_failed(format!("wrote no record that holds: {}", refusal.detail), o.with)),
-                        },
-                        Ok(st) => Some(handoff::phase_12_core_checks_failed(format!("failed with exit {}", st.code().unwrap_or(1)), o.with)),
-                        Err(e) => Some(handoff::phase_12_core_checks_failed(format!("could not start ({e})"), o.with)),
+                        }
+                        Ok(st) => Some(handoff::phase_12_core_checks_failed(
+                            format!("failed with exit {}", st.code().unwrap_or(1)),
+                            o.with,
+                        )),
+                        Err(e) => Some(handoff::phase_12_core_checks_failed(
+                            format!("could not start ({e})"),
+                            o.with,
+                        )),
                     }
                 };
                 if let Some(refusal) = refusal {
@@ -1464,17 +1990,18 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 }
             }
             if ph.n == 13 {
-                let refusal = if handoff::phase_13_half(&ph.cmd, handoff::Half13::Core(None)).is_none() {
-                    Some(handoff::phase_13_not_built())
-                } else {
-                    match handoff::phase_13_carry(Path::new(&work), &edge_group) {
-                        Ok(c) => {
-                            carry = c;
-                            None
+                let refusal =
+                    if handoff::phase_13_half(&ph.cmd, handoff::Half13::Core(None)).is_none() {
+                        Some(handoff::phase_13_not_built())
+                    } else {
+                        match handoff::phase_13_carry(Path::new(&work), &edge_group) {
+                            Ok(c) => {
+                                carry = c;
+                                None
+                            }
+                            Err(refusal) => Some(refusal),
                         }
-                        Err(refusal) => Some(refusal),
-                    }
-                };
+                    };
                 if let Some(refusal) = refusal {
                     let d = refusal.detail.clone();
                     checks.push(refusal);
@@ -1489,7 +2016,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 let refusal = if handoff::phase_11_half(&ph.cmd, o.with, None).is_none() {
                     Some(handoff::phase_11_not_built(&ph.cmd))
                 } else {
-                    match handoff::phase_11_carry(Path::new(&work), &edge_group, &handoff::counterparty(Path::new(&work))) {
+                    match handoff::phase_11_carry(
+                        Path::new(&work),
+                        &edge_group,
+                        &handoff::counterparty(Path::new(&work)),
+                    ) {
                         Ok(c) => {
                             carry = c;
                             None
@@ -1549,12 +2080,27 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     } else {
                         None
                     };
-                    let stop = handoff::stop(o.with, ph.n, &commit, us.as_deref(), own.as_deref(), &carry, &scope);
+                    let stop = handoff::stop(
+                        o.with,
+                        ph.n,
+                        &commit,
+                        us.as_deref(),
+                        own.as_deref(),
+                        &carry,
+                        &scope,
+                    );
                     checks.extend(stop.rows);
                     if let Some(r) = run.as_mut() {
-                        r.end(ph, state::Outcome::Stopped, &format!("{}: waiting on the edge driver", handoff::WAITING));
+                        r.end(
+                            ph,
+                            state::Outcome::Stopped,
+                            &format!("{}: waiting on the edge driver", handoff::WAITING),
+                        );
                         if matches!(ph.n, 11..=13) {
-                            let pairs: Vec<(String, String)> = carry.iter().map(|c| (c.file.clone(), c.sha256.clone())).collect();
+                            let pairs: Vec<(String, String)> = carry
+                                .iter()
+                                .map(|c| (c.file.clone(), c.sha256.clone()))
+                                .collect();
                             r.bind_handoff(ph.n, &commit, &handoff::carried_digest(&pairs));
                         }
                         // Phase 12: the certificates the first stop hands out,
@@ -1593,8 +2139,20 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             if ph.n == 5 {
                 let ca_set = confirm::confirmed_ca_set(&s.values, run.as_ref().map(|r| &r.state));
                 let directory_ran = if let Some(args) = directory_args(repo, &work, &ca_set) {
-                    let _ = runenv::command("python3").args(&args).envs(s.previous_signing_key.iter().map(|p| ("FED_PREVIOUS_SIGNING_KEY", p))).current_dir(repo).status();
-                    checks.push(row("directory", "the directory step ran; it is advisory and its result changes no phase".into()));
+                    let _ = runenv::command("python3")
+                        .args(&args)
+                        .envs(
+                            s.previous_signing_key
+                                .iter()
+                                .map(|p| ("FED_PREVIOUS_SIGNING_KEY", p)),
+                        )
+                        .current_dir(repo)
+                        .status();
+                    checks.push(row(
+                        "directory",
+                        "the directory step ran; it is advisory and its result changes no phase"
+                            .into(),
+                    ));
                     true
                 } else {
                     false
@@ -1632,8 +2190,27 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 // The directory step again, its report on stderr (stdout
                 // carries -o json); success is judged by what it placed.
                 let ca_set = confirm::confirmed_ca_set(&s.values, Some(&r.state));
-                let rerun = || directory_args(repo, &work, &ca_set).map(|a| runenv::command("python3").args(&a).env("FED_DIRECTORY_PLACE_POINTER_PACKAGE", "1").current_dir(repo).stdout(std::process::Stdio::from(std::io::stderr())).status().is_ok()).unwrap_or(false);
-                if let Some(step) = confirm::pointer(&r.paths, s, &mut r.state, &r.id.clone(), Some(phase_started), &rerun) {
+                let rerun = || {
+                    directory_args(repo, &work, &ca_set)
+                        .map(|a| {
+                            runenv::command("python3")
+                                .args(&a)
+                                .env("FED_DIRECTORY_PLACE_POINTER_PACKAGE", "1")
+                                .current_dir(repo)
+                                .stdout(std::process::Stdio::from(std::io::stderr()))
+                                .status()
+                                .is_ok()
+                        })
+                        .unwrap_or(false)
+                };
+                if let Some(step) = confirm::pointer(
+                    &r.paths,
+                    s,
+                    &mut r.state,
+                    &r.id.clone(),
+                    Some(phase_started),
+                    &rerun,
+                ) {
                     checks.extend(step.rows);
                     match step.verdict {
                         confirm::Verdict::Continue => {}
@@ -1663,9 +2240,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                         // the phases after it are planned again from the new package.
                         // A re-binding of their signing key this run (ADR 1289) took
                         // --partner-key as the new key, and the keyring now holds it.
-                        confirm::Verdict::Continue if (s.values.partner_key.is_none() || confirm::rebound_in(&r.state, &r.id))
-                            && s.values.partner_ca_fingerprint.is_empty()
-                            && confirm::keys_unchanged(&r.paths, &r.state) =>
+                        confirm::Verdict::Continue
+                            if (s.values.partner_key.is_none()
+                                || confirm::rebound_in(&r.state, &r.id))
+                                && s.values.partner_ca_fingerprint.is_empty()
+                                && confirm::keys_unchanged(&r.paths, &r.state) =>
                         {
                             checks.push(row("confirm", "the keys confirmed before are unchanged for the new package: confirmation 1 is not asked again".into()));
                             r.end(ph, state::Outcome::Passed, "the partner's new package confirmed; the keys confirmed before are unchanged");
@@ -1695,7 +2274,18 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             // and carries on instead of stopping.
             if let (5, Some(r), true) = (ph.n, run.as_mut(), s.values.active()) {
                 let ca_set = confirm::confirmed_ca_set(&s.values, Some(&r.state));
-                let rerun = || directory_args(repo, &work, &ca_set).map(|a| runenv::command("python3").args(&a).current_dir(repo).stdout(std::process::Stdio::from(std::io::stderr())).status().is_ok()).unwrap_or(false);
+                let rerun = || {
+                    directory_args(repo, &work, &ca_set)
+                        .map(|a| {
+                            runenv::command("python3")
+                                .args(&a)
+                                .current_dir(repo)
+                                .stdout(std::process::Stdio::from(std::io::stderr()))
+                                .status()
+                                .is_ok()
+                        })
+                        .unwrap_or(false)
+                };
                 let step = confirm::exchange(&r.paths, s, &mut r.state, &r.id.clone(), &rerun);
                 checks.extend(step.rows);
                 match step.verdict {
@@ -1729,9 +2319,29 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 s.owe_core_restart = !two_drivers
                     && s.edge.is_none()
                     && s.runs(12, o.from, o.to)
-                    && phases.iter().any(|p| p.n == 12 && p.cmd.contains(" -e goat_peering_restart_together=true"));
-                let env_name = o.env.map(String::from).or_else(|| cfg.peerings.iter().find(|p| p.with == o.with).map(|p| p.environment.clone())).unwrap_or_default();
-                let step = admit::admit(repo, &r.paths, o.with, &env_name, &edge_group, s, &mut r.state, &r.id.clone());
+                    && phases.iter().any(|p| {
+                        p.n == 12 && p.cmd.contains(" -e goat_peering_restart_together=true")
+                    });
+                let env_name = o
+                    .env
+                    .map(String::from)
+                    .or_else(|| {
+                        cfg.peerings
+                            .iter()
+                            .find(|p| p.with == o.with)
+                            .map(|p| p.environment.clone())
+                    })
+                    .unwrap_or_default();
+                let step = admit::admit(
+                    repo,
+                    &r.paths,
+                    o.with,
+                    &env_name,
+                    &edge_group,
+                    s,
+                    &mut r.state,
+                    &r.id.clone(),
+                );
                 checks.extend(step.rows);
                 match step.verdict {
                     confirm::Verdict::Continue => {
@@ -1759,7 +2369,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 if s.hand_off_at_10 {
                     checks.push(row("note", format!("phase 10 by the command: making the plan for {}, then deploy asks to approve it and what our core admits, and runs 10 to 13; then acceptance", o.with)));
                     if let Some(r) = run.as_mut() {
-                        r.end(ph, state::Outcome::Stopped, "handed to plan, deploy and test");
+                        r.end(
+                            ph,
+                            state::Outcome::Stopped,
+                            "handed to plan, deploy and test",
+                        );
                     }
                     s.handed_off = true;
                     stopped = true;
@@ -1770,17 +2384,40 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             if named_the_command {
                 checks.push(row("note", format!("^ OPERATOR STEP — or by hand instead, the fallback: do the above, then re-run with --from {}", ph.n + 1)));
             } else {
-                checks.push(row("note", format!("^ OPERATOR STEP — do the above, then re-run with --from {}", ph.n + 1)));
+                checks.push(row(
+                    "note",
+                    format!(
+                        "^ OPERATOR STEP — do the above, then re-run with --from {}",
+                        ph.n + 1
+                    ),
+                ));
             }
             if let Some(again) = &s.again {
                 // Without a terminal the next run needs --yes as well (GB-008).
-                let yes = if prompt::Terminal::present() || again.contains(" --yes") { "" } else { " --yes" };
-                checks.push(row("note", format!("the command that carries on: {again} --from {}{yes}", ph.n + 1)));
+                let yes = if prompt::Terminal::present() || again.contains(" --yes") {
+                    ""
+                } else {
+                    " --yes"
+                };
+                checks.push(row(
+                    "note",
+                    format!(
+                        "the command that carries on: {again} --from {}{yes}",
+                        ph.n + 1
+                    ),
+                ));
             }
             if let Some(r) = run.as_mut() {
                 r.end(ph, state::Outcome::Stopped, "waiting for the operator step");
             }
-            crate::runner::stopped(&ph.n.to_string(), &ph.label, &format!("an operator step: do it as the run's table shows, then re-run with --from {}", ph.n + 1));
+            crate::runner::stopped(
+                &ph.n.to_string(),
+                &ph.label,
+                &format!(
+                    "an operator step: do it as the run's table shows, then re-run with --from {}",
+                    ph.n + 1
+                ),
+            );
             stopped = true;
             break;
         }
@@ -1792,9 +2429,22 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             (None, None) => {
                 // -e, like standup and join-node: a phase that is several statements
                 // stops at the first failure instead of running on past it.
-                let cmd = core_cmd.as_deref().or(edge_cmd.as_deref()).unwrap_or(&ph.cmd);
-                let status = runenv::command("bash").args(["-euo", "pipefail", "-c", cmd]).current_dir(repo).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start bash: {e}")))?;
-                if status.success() { 0 } else { status.code().unwrap_or(1) }
+                let cmd = core_cmd
+                    .as_deref()
+                    .or(edge_cmd.as_deref())
+                    .unwrap_or(&ph.cmd);
+                let status = runenv::command("bash")
+                    .args(["-euo", "pipefail", "-c", cmd])
+                    .current_dir(repo)
+                    .status()
+                    .map_err(|e| {
+                        goat_errors::coded("GB-320", format!("could not start bash: {e}"))
+                    })?;
+                if status.success() {
+                    0
+                } else {
+                    status.code().unwrap_or(1)
+                }
             }
         };
         if let Some(commit) = deferred_14.filter(|_| rc == handoff::PHASE_14_PENDING) {
@@ -1806,11 +2456,19 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                     if let Some(env) = o.env {
                         scope.extend(["--env".to_string(), env.to_string()]);
                     }
-                    let stop = handoff::stop(o.with, ph.n, &commit, us.as_deref(), None, &carry, &scope);
+                    let stop =
+                        handoff::stop(o.with, ph.n, &commit, us.as_deref(), None, &carry, &scope);
                     checks.extend(stop.rows);
                     if let Some(r) = run.as_mut() {
-                        r.end(ph, state::Outcome::Stopped, &format!("{}: waiting on the edge driver", handoff::WAITING));
-                        let pairs: Vec<(String, String)> = carry.iter().map(|c| (c.file.clone(), c.sha256.clone())).collect();
+                        r.end(
+                            ph,
+                            state::Outcome::Stopped,
+                            &format!("{}: waiting on the edge driver", handoff::WAITING),
+                        );
+                        let pairs: Vec<(String, String)> = carry
+                            .iter()
+                            .map(|c| (c.file.clone(), c.sha256.clone()))
+                            .collect();
                         r.bind_handoff(ph.n, &commit, &handoff::carried_digest(&pairs));
                         r.hand_off(ph.n, &stop.object);
                     }
@@ -1844,12 +2502,26 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 .rev()
                 .find(|c| c.phase.as_deref() == Some(phase_id.as_str()) && c.log.is_some())
                 .and_then(|c| c.log);
-            let output = log.as_deref().and_then(|l| std::fs::read_to_string(l).ok()).unwrap_or_default();
-            if let Some(f) = crate::explain_phase::failed_phase("federate", &phase_id, &output, log.as_deref()) {
-                checks.push(Check { name: "interpreted".into(), ok: false, detail: f.detail(), fix: Some(f.fix.clone()) });
+            let output = log
+                .as_deref()
+                .and_then(|l| std::fs::read_to_string(l).ok())
+                .unwrap_or_default();
+            if let Some(f) =
+                crate::explain_phase::failed_phase("federate", &phase_id, &output, log.as_deref())
+            {
+                checks.push(Check {
+                    name: "interpreted".into(),
+                    ok: false,
+                    detail: f.detail(),
+                    fix: Some(f.fix.clone()),
+                });
             }
             if let Some(r) = run.as_mut() {
-                r.end(ph, state::Outcome::Failed, &format!("GB-183: phase {} failed with exit {rc}", ph.n));
+                r.end(
+                    ph,
+                    state::Outcome::Failed,
+                    &format!("GB-183: phase {} failed with exit {rc}", ph.n),
+                );
             }
             exit = EXIT_REFUSED;
             break;
@@ -1860,7 +2532,11 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             checks.extend(back.rows);
             handed = Some(back.object);
             if let Some(r) = run.as_mut() {
-                r.end(ph, state::Outcome::Stopped, &format!("{}: waiting on the controller's import", handoff::WAITING));
+                r.end(
+                    ph,
+                    state::Outcome::Stopped,
+                    &format!("{}: waiting on the controller's import", handoff::WAITING),
+                );
             }
             stopped = true;
             break;
@@ -1885,8 +2561,17 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             if ph.n == 6 {
                 if let Err(e) = run::keep_composed(&r.paths) {
                     // The working folder cannot be written (GB-184), as for its lock and journal.
-                    let d = format!("phase 6 could not keep {} as {}/ours.composed.json: {e} (GB-184)", r.paths.ours.display(), r.paths.work.display());
-                    checks.push(Check { name: "failed".into(), ok: false, detail: d.clone(), fix: Some(format!("goatbuilder federate {} --from 6", o.with)) });
+                    let d = format!(
+                        "phase 6 could not keep {} as {}/ours.composed.json: {e} (GB-184)",
+                        r.paths.ours.display(),
+                        r.paths.work.display()
+                    );
+                    checks.push(Check {
+                        name: "failed".into(),
+                        ok: false,
+                        detail: d.clone(),
+                        fix: Some(format!("goatbuilder federate {} --from 6", o.with)),
+                    });
                     r.end(ph, state::Outcome::Failed, &d);
                     exit = EXIT_REFUSED;
                     break;
@@ -1964,10 +2649,24 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             // Phase 14's summary names a package still waiting unconfirmed, in
             // its journaled detail and as the run's last row (below), so a run
             // that reaches the end does not leave it in a row before the phase.
-            let waiting = (ph.n == 14).then(|| confirm::incoming_waiting(&r.paths, &r.state)).flatten();
-            r.end(ph, state::Outcome::Passed, &waiting.as_ref().map(|d| format!("WARN: {d}")).unwrap_or_default());
+            let waiting = (ph.n == 14)
+                .then(|| confirm::incoming_waiting(&r.paths, &r.state))
+                .flatten();
+            r.end(
+                ph,
+                state::Outcome::Passed,
+                &waiting
+                    .as_ref()
+                    .map(|d| format!("WARN: {d}"))
+                    .unwrap_or_default(),
+            );
             if let Some(d) = waiting {
-                at_end = Some(Check { name: "warn".into(), ok: true, detail: format!("WARN at phase 14: {d}"), fix: None });
+                at_end = Some(Check {
+                    name: "warn".into(),
+                    ok: true,
+                    detail: format!("WARN at phase 14: {d}"),
+                    fix: None,
+                });
             }
             for w in rotation::after_phase(s, ph.n, Path::new(&work)) {
                 checks.push(row("warning", w));
@@ -1981,7 +2680,13 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     }
     checks.extend(at_end);
     if let Some(r) = run.as_mut() {
-        checks.extend(r.finish(if exit != EXIT_OK { "failed" } else if stopped { "stopped" } else { "passed" }));
+        checks.extend(r.finish(if exit != EXIT_OK {
+            "failed"
+        } else if stopped {
+            "stopped"
+        } else {
+            "passed"
+        }));
     }
     let printed = o.dry_run && o.table;
     // The plan stands for every row but one: when the values this run uses
@@ -1991,7 +2696,18 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
     if printed {
         // The plan is the human answer; the rows still go to -o json and the
         // tutor's log, but are not printed again as a table.
-        print!("{}", plan_view_of(repo, o, &work, &edge_group, &phases, listed.as_deref().unwrap_or_default(), |n| s.runs(n, o.from, o.to)));
+        print!(
+            "{}",
+            plan_view_of(
+                repo,
+                o,
+                &work,
+                &edge_group,
+                &phases,
+                listed.as_deref().unwrap_or_default(),
+                |n| s.runs(n, o.from, o.to)
+            )
+        );
     }
     if o.dry_run {
         checks.extend(preflight::plan_rows(&inputs));
@@ -1999,7 +2715,12 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             Ok(l) => checks.extend(crate::inputs::rows(l)),
             Err(e) => {
                 view_rows = Some(checks.len());
-                checks.push(Check { name: "input".into(), ok: false, detail: format!("the values this run uses could not be listed: {e:#}"), fix: None });
+                checks.push(Check {
+                    name: "input".into(),
+                    ok: false,
+                    detail: format!("the values this run uses could not be listed: {e:#}"),
+                    fix: None,
+                });
             }
         }
         checks.push(row("footer", "PLAN ONLY — nothing above executed. Phases 5 and 10 are MANUAL and stop the run. Phase 5 stops until the partner's verifying key and CA fingerprint are confirmed: once their package is in place (by hand or from the directory), run the same command again, at a terminal or with --partner-key and --partner-ca-fingerprint, and it carries on from phase 5. Phase 10 resumes with --from 11. Acceptance criteria for every phase: docs/operations/sovereign-federation-runbook.md. The shape and why: https://github.com/usareur-af/goatdocs/blob/main/docs/design/staged-delivery-pattern.md".into()));
@@ -2029,12 +2750,19 @@ fn run_verb_in_process(dir: &Path, env: &[(String, String)], words: &[String]) -
     // process environment is never written. set_current_dir is still
     // process-global, so this stays one verb at a time; a driver that runs
     // verbs concurrently must pass the directory to the verb instead.
-    let saved_run: Vec<(String, Option<String>)> = env.iter().map(|(k, _)| (k.clone(), runenv::recorded(k))).collect();
+    let saved_run: Vec<(String, Option<String>)> = env
+        .iter()
+        .map(|(k, _)| (k.clone(), runenv::recorded(k)))
+        .collect();
     for (k, v) in env {
         runenv::set(k, v.clone());
     }
     let here = std::env::current_dir().ok();
-    let rc = guarded(|| std::env::set_current_dir(dir).map_err(anyhow::Error::from).and_then(|_| verbs::run_argv_to(words, &mut std::io::stderr())));
+    let rc = guarded(|| {
+        std::env::set_current_dir(dir)
+            .map_err(anyhow::Error::from)
+            .and_then(|_| verbs::run_argv_to(words, &mut std::io::stderr()))
+    });
     if let Some(h) = here {
         let _ = std::env::set_current_dir(h);
     }
@@ -2055,12 +2783,19 @@ type HalfWords = (Vec<(String, String)>, Vec<String>);
 /// --side edge|core`), in process as [`run_verb_in_process`] runs a verb,
 /// with its report on stderr: stdout carries the run's own report.
 fn run_half_in_process(dir: &Path, env: &[(String, String)], words: &[String]) -> i32 {
-    let saved_run: Vec<(String, Option<String>)> = env.iter().map(|(k, _)| (k.clone(), runenv::recorded(k))).collect();
+    let saved_run: Vec<(String, Option<String>)> = env
+        .iter()
+        .map(|(k, _)| (k.clone(), runenv::recorded(k)))
+        .collect();
     for (k, v) in env {
         runenv::set(k, v.clone());
     }
     let here = std::env::current_dir().ok();
-    let rc = guarded(|| std::env::set_current_dir(dir).map_err(anyhow::Error::from).and_then(|_| verbs::run_argv_to(words, &mut std::io::stderr())));
+    let rc = guarded(|| {
+        std::env::set_current_dir(dir)
+            .map_err(anyhow::Error::from)
+            .and_then(|_| verbs::run_argv_to(words, &mut std::io::stderr()))
+    });
     if let Some(h) = here {
         let _ = std::env::set_current_dir(h);
     }
@@ -2092,11 +2827,17 @@ fn guarded(f: impl FnOnce() -> Result<i32>) -> i32 {
 /// The working directory: `--work`, else `$FED_WORK`, else
 /// /var/lib/goat-federation/<peering>.
 pub fn work_dir(o: &Options) -> String {
-    o.work.map(String::from).unwrap_or_else(|| env_or("FED_WORK", format!("/var/lib/goat-federation/{}", o.with)))
+    o.work
+        .map(String::from)
+        .unwrap_or_else(|| env_or("FED_WORK", format!("/var/lib/goat-federation/{}", o.with)))
 }
 
 fn is_root() -> bool {
-    runenv::command("id").arg("-u").output().map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0").unwrap_or(false)
+    runenv::command("id")
+        .arg("-u")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -2123,17 +2864,38 @@ mod tests {
         let r = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "xab", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "xab",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let before = plan(r.path(), &o, &work_s, "xab_edge", "resume");
-        assert!(before.iter().all(|p| !p.cmd.contains("peering-xab_edge.ini")));
+        assert!(before
+            .iter()
+            .all(|p| !p.cmd.contains("peering-xab_edge.ini")));
         let inv = r.path().join("ops/ansible/inventory");
         std::fs::create_dir_all(&inv).unwrap();
         std::fs::write(inv.join("peering-xab_edge.ini"), "[xab_edge]\n").unwrap();
         let after = plan(r.path(), &o, &work_s, "xab_edge", "resume");
-        let plays: Vec<&Phase> = after.iter().filter(|p| p.cmd.contains("ansible-preflight.sh")).collect();
+        let plays: Vec<&Phase> = after
+            .iter()
+            .filter(|p| p.cmd.contains("ansible-preflight.sh"))
+            .collect();
         assert!(!plays.is_empty());
         for p in plays {
-            assert!(p.cmd.contains("-i inventory/peering-edges.ini -i inventory/peering-xab_edge.ini "), "{}", p.cmd);
+            assert!(
+                p.cmd
+                    .contains("-i inventory/peering-edges.ini -i inventory/peering-xab_edge.ini "),
+                "{}",
+                p.cmd
+            );
         }
     }
 
@@ -2145,17 +2907,52 @@ mod tests {
     fn an_agreement_value_never_reaches_the_shell() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        std::fs::write(work.path().join("agreement.json"), r#"{"transport":{"kind":"$(touch /tmp/gb-pwned)"}}"#).unwrap();
-        std::fs::write(work.path().join("keys.txt"), "alpha=QUJD\nbeta='; touch /tmp/gb-pwned; '\n").unwrap();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        std::fs::write(
+            work.path().join("agreement.json"),
+            r#"{"transport":{"kind":"$(touch /tmp/gb-pwned)"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            work.path().join("keys.txt"),
+            "alpha=QUJD\nbeta='; touch /tmp/gb-pwned; '\n",
+        )
+        .unwrap();
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let phases = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
         let by = |n: u32| phases.iter().find(|p| p.n == n).unwrap();
-        assert!(!by(11).cmd.contains("$(") && !by(11).cmd.contains("gb-pwned"), "{}", by(11).cmd);
+        assert!(
+            !by(11).cmd.contains("$(") && !by(11).cmd.contains("gb-pwned"),
+            "{}",
+            by(11).cmd
+        );
         assert!(by(11).label.contains("'unknown'"), "{}", by(11).label);
-        assert!(by(6).cmd.contains("--key 'alpha=QUJD'"), "a good key still passes: {}", by(6).cmd);
+        assert!(
+            by(6).cmd.contains("--key 'alpha=QUJD'"),
+            "a good key still passes: {}",
+            by(6).cmd
+        );
         assert!(!by(6).cmd.contains("gb-pwned"), "{}", by(6).cmd);
-        assert!(shell_safe("ipsec-fips") && shell_safe("wireguard") && shell_safe("alpha=QUJD+/=="));
-        assert!(!shell_safe("") && !shell_safe("a b") && !shell_safe("a'b") && !shell_safe("$(x)") && !shell_safe("`x`"));
+        assert!(
+            shell_safe("ipsec-fips") && shell_safe("wireguard") && shell_safe("alpha=QUJD+/==")
+        );
+        assert!(
+            !shell_safe("")
+                && !shell_safe("a b")
+                && !shell_safe("a'b")
+                && !shell_safe("$(x)")
+                && !shell_safe("`x`")
+        );
     }
 
     /// Phase 6 composes only between us and the peering's declared partner:
@@ -2165,13 +2962,37 @@ mod tests {
     fn phase_6_names_the_two_parties_and_passes_only_their_keys() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        std::fs::write(work.path().join("keys.txt"), "xaa=QUJD\nvelmara=QUJE\nxac=QUJF\n").unwrap();
-        let o = Options { with: "velmara", env: None, r#as: Some("xaa"), edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        std::fs::write(
+            work.path().join("keys.txt"),
+            "xaa=QUJD\nvelmara=QUJE\nxac=QUJF\n",
+        )
+        .unwrap();
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: Some("xaa"),
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let phases = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
         let six = &phases.iter().find(|p| p.n == 6).unwrap().cmd;
-        assert!(six.contains("--party 'xaa'") && six.contains("--party 'velmara'"), "{six}");
-        assert!(six.contains("--key 'xaa=QUJD'") && six.contains("--key 'velmara=QUJE'"), "{six}");
-        assert!(!six.contains("xac"), "a third party's key reached compose: {six}");
+        assert!(
+            six.contains("--party 'xaa'") && six.contains("--party 'velmara'"),
+            "{six}"
+        );
+        assert!(
+            six.contains("--key 'xaa=QUJD'") && six.contains("--key 'velmara=QUJE'"),
+            "{six}"
+        );
+        assert!(
+            !six.contains("xac"),
+            "a third party's key reached compose: {six}"
+        );
     }
 
     /// With our id not known (no --as, no declaration, no package of ours
@@ -2184,9 +3005,24 @@ mod tests {
         let work = tempfile::tempdir().unwrap();
         let ctx = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        std::fs::write(work.path().join("keys.txt"), "xaa=QUJD\nvelmara=QUJE\nxac=QUJF\n").unwrap();
+        std::fs::write(
+            work.path().join("keys.txt"),
+            "xaa=QUJD\nvelmara=QUJE\nxac=QUJF\n",
+        )
+        .unwrap();
         runenv::set("GOAT_CONTEXT_DIR", ctx.path().display().to_string());
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let phases = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
         runenv::unset("GOAT_CONTEXT_DIR");
         let six = &phases.iter().find(|p| p.n == 6).unwrap().cmd;
@@ -2204,7 +3040,18 @@ mod tests {
     fn rotating_the_leaves_asks_phase_8_to_replace_them_and_nothing_else() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let before = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
         let mut after = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
         rotation::leaves(&mut after);
@@ -2219,13 +3066,22 @@ mod tests {
         assert_eq!((o2.from, o2.to), (8, 14));
         assert!(s.rotate_leaves && !s.resume);
         assert_eq!(s.stage, "rotate");
-        assert_eq!(s.again.as_deref(), Some("goatbuilder federate rotate velmara leaves"));
+        assert_eq!(
+            s.again.as_deref(),
+            Some("goatbuilder federate rotate velmara leaves")
+        );
         // The carry-on after the phase-10 stop names --from 11: that start
         // reaches the run, and the leaves are not minted again.
         let (o3, s3) = rotation::leaves_run(&Options { from: 11, ..o });
         assert_eq!((o3.from, o3.to), (11, 14));
-        assert!(!s3.rotate_leaves, "phase 8 is not in the run, so nothing is re-minted");
-        assert!(s3.again.is_none(), "its stop and failure hints offer the plain resume, never rotate again");
+        assert!(
+            !s3.rotate_leaves,
+            "phase 8 is not in the run, so nothing is re-minted"
+        );
+        assert!(
+            s3.again.is_none(),
+            "its stop and failure hints offer the plain resume, never rotate again"
+        );
         // Once phase 8 has passed, the command that carries on is the plain
         // resume, so following a stop or a failure never mints another set.
         let mut s4 = rotation::leaves_run(&o).1;
@@ -2242,15 +3098,40 @@ mod tests {
     fn rotating_the_peering_key_changes_phase_2_of_the_real_plan_and_nothing_else() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let before = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
         let mut after = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
-        let t = rotation::Pending { id: "transport-1".into(), file: work.path().join(rotation::TRANSPORT_FILE) };
+        let t = rotation::Pending {
+            id: "transport-1".into(),
+            file: work.path().join(rotation::TRANSPORT_FILE),
+        };
         rotation::transport(&mut after, &t).unwrap();
         for (a, b) in before.iter().zip(after.iter()) {
             if a.n == 2 {
-                assert_eq!(b.cmd, a.cmd.replace(" -e fed_work='", " -e peering_wg_transport_rotation='transport-1' -e fed_work='"));
-                assert!(b.cmd.contains("peering_wg_transport_rotation='transport-1'"), "{}", b.cmd);
+                assert_eq!(
+                    b.cmd,
+                    a.cmd.replace(
+                        " -e fed_work='",
+                        " -e peering_wg_transport_rotation='transport-1' -e fed_work='"
+                    )
+                );
+                assert!(
+                    b.cmd
+                        .contains("peering_wg_transport_rotation='transport-1'"),
+                    "{}",
+                    b.cmd
+                );
             } else {
                 assert_eq!(a.cmd, b.cmd, "phase {}", a.n);
             }
@@ -2266,16 +3147,40 @@ mod tests {
         for transport in [None, Some("wireguard"), Some("ipsec-fips"), Some("quic")] {
             let work = tempfile::tempdir().unwrap();
             if let Some(t) = transport {
-                std::fs::write(work.path().join("agreement.json"), format!(r#"{{"transport":{{"kind":"{t}"}}}}"#)).unwrap();
+                std::fs::write(
+                    work.path().join("agreement.json"),
+                    format!(r#"{{"transport":{{"kind":"{t}"}}}}"#),
+                )
+                .unwrap();
             }
             let work_s = work.path().display().to_string();
-            let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+            let o = Options {
+                with: "velmara",
+                env: None,
+                r#as: None,
+                edge_group: None,
+                work: Some(&work_s),
+                mock: None,
+                from: 1,
+                to: 99,
+                dry_run: true,
+                table: false,
+            };
             let phases = plan(&repo(), &o, &work_s, "velmara_edge", "resume");
             assert_eq!(phases.len(), 14, "{transport:?}");
             for ph in &phases {
                 let e = goat_errors::phases::explain_phase("federate", &ph.n.to_string())
-                    .unwrap_or_else(|| panic!("federate phase {} ({}) has no phase-catalog entry", ph.n, ph.label));
-                assert!(!e.what.is_empty() && !e.why.is_empty() && !e.by_hand.is_empty(), "federate phase {}", ph.n);
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "federate phase {} ({}) has no phase-catalog entry",
+                            ph.n, ph.label
+                        )
+                    });
+                assert!(
+                    !e.what.is_empty() && !e.why.is_empty() && !e.by_hand.is_empty(),
+                    "federate phase {}",
+                    ph.n
+                );
             }
         }
     }
@@ -2290,54 +3195,94 @@ mod tests {
     #[test]
     fn the_catalog_by_hand_is_the_command_the_plan_runs() {
         let work = tempfile::tempdir().unwrap();
-        std::fs::write(work.path().join("agreement.json"), r#"{"transport":{"kind":"wireguard"}}"#).unwrap();
+        std::fs::write(
+            work.path().join("agreement.json"),
+            r#"{"transport":{"kind":"wireguard"}}"#,
+        )
+        .unwrap();
         std::fs::write(work.path().join("keys.txt"), "xaa=QUJD\nvelmara=QUJE\n").unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: Some("xaa"), edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: Some("xaa"),
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         // The checkout as it is, and one whose peering has its own inventory
         // file (allocate renders inventory/peering-<edge-group>.ini), which the
         // plays then read beside the hand-written one.
         let own = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(own.path().join("ops/ansible/inventory")).unwrap();
-        std::fs::write(own.path().join("ops/ansible/inventory/peering-velmara_edge.ini"), "").unwrap();
+        std::fs::write(
+            own.path()
+                .join("ops/ansible/inventory/peering-velmara_edge.ini"),
+            "",
+        )
+        .unwrap();
         for r in [repo(), own.path().to_path_buf()] {
-        let phases = plan(&r, &o, &work_s, "velmara_edge", "resume");
-        let root = format!("{}/", r.display());
-        let norm = |s: &str| -> String {
-            s.replace(&root, "").replace('\'', "").split_whitespace().collect::<Vec<_>>().join(" ")
-        };
-        let fill = |s: &str| -> String {
-            s.replace("<work>", &work_s)
-                .replace("<peering>", "velmara")
-                .replace("<edge-group>", "velmara_edge")
-                .replace("<core-group>", "velmara_core")
-                .replace("<counterparty-file>", &format!("{work_s}/theirs.canonical.json"))
-                .replace("<us>", "xaa")
-                .replace("<profile>", &crate::settings::aws_profile(&r))
-                .replace("<repository>", &r.display().to_string())
-                .replace("<keys>", "--key xaa=QUJD --key velmara=QUJE")
-                .replace("<declaration>", "")
-                .replace("<router>", "")
-        };
-        // `[...]` is optional: every combination of each part kept or left out.
-        fn readings(s: &str) -> Vec<String> {
-            let Some(i) = s.find('[') else { return vec![s.to_string()] };
-            let Some(j) = s[i..].find(']').map(|j| i + j) else { return vec![s.to_string()] };
-            let (head, part, tail) = (&s[..i], &s[i + 1..j], &s[j + 1..]);
-            readings(tail)
-                .into_iter()
-                .flat_map(|t| [format!("{head}{part}{t}"), format!("{head}{t}")])
-                .collect()
-        }
-        let mut wrong = Vec::new();
-        for ph in phases.iter().filter(|p| p.kind != "MANUAL") {
-            let e = goat_errors::phases::explain_phase("federate", &ph.n.to_string()).unwrap();
-            let want = norm(&ph.cmd);
-            if !readings(&fill(&e.by_hand)).iter().any(|b| norm(b) == want) {
-                wrong.push(format!("phase {}:\n    by_hand: {}\n    the plan: {want}", ph.n, norm(&fill(&e.by_hand))));
+            let phases = plan(&r, &o, &work_s, "velmara_edge", "resume");
+            let root = format!("{}/", r.display());
+            let norm = |s: &str| -> String {
+                s.replace(&root, "")
+                    .replace('\'', "")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let fill = |s: &str| -> String {
+                s.replace("<work>", &work_s)
+                    .replace("<peering>", "velmara")
+                    .replace("<edge-group>", "velmara_edge")
+                    .replace("<core-group>", "velmara_core")
+                    .replace(
+                        "<counterparty-file>",
+                        &format!("{work_s}/theirs.canonical.json"),
+                    )
+                    .replace("<us>", "xaa")
+                    .replace("<profile>", &crate::settings::aws_profile(&r))
+                    .replace("<repository>", &r.display().to_string())
+                    .replace("<keys>", "--key xaa=QUJD --key velmara=QUJE")
+                    .replace("<declaration>", "")
+                    .replace("<router>", "")
+            };
+            // `[...]` is optional: every combination of each part kept or left out.
+            fn readings(s: &str) -> Vec<String> {
+                let Some(i) = s.find('[') else {
+                    return vec![s.to_string()];
+                };
+                let Some(j) = s[i..].find(']').map(|j| i + j) else {
+                    return vec![s.to_string()];
+                };
+                let (head, part, tail) = (&s[..i], &s[i + 1..j], &s[j + 1..]);
+                readings(tail)
+                    .into_iter()
+                    .flat_map(|t| [format!("{head}{part}{t}"), format!("{head}{t}")])
+                    .collect()
             }
-        }
-        assert!(wrong.is_empty(), "by_hand is not the command the plan runs ({}):\n  {}", r.display(), wrong.join("\n  "));
+            let mut wrong = Vec::new();
+            for ph in phases.iter().filter(|p| p.kind != "MANUAL") {
+                let e = goat_errors::phases::explain_phase("federate", &ph.n.to_string()).unwrap();
+                let want = norm(&ph.cmd);
+                if !readings(&fill(&e.by_hand)).iter().any(|b| norm(b) == want) {
+                    wrong.push(format!(
+                        "phase {}:\n    by_hand: {}\n    the plan: {want}",
+                        ph.n,
+                        norm(&fill(&e.by_hand))
+                    ));
+                }
+            }
+            assert!(
+                wrong.is_empty(),
+                "by_hand is not the command the plan runs ({}):\n  {}",
+                r.display(),
+                wrong.join("\n  ")
+            );
         }
     }
 
@@ -2357,18 +3302,40 @@ mod tests {
             let work = tempfile::tempdir().unwrap();
             let work_s = work.path().display().to_string();
             let fx = fixture();
-            let o = Options { with: "hello-ally", env: None, r#as: Some("zagros"), edge_group: None, work: Some(&work_s), mock: Some(&fx), from: 1, to: 1, dry_run: true, table: false };
+            let o = Options {
+                with: "hello-ally",
+                env: None,
+                r#as: Some("zagros"),
+                edge_group: None,
+                work: Some(&work_s),
+                mock: Some(&fx),
+                from: 1,
+                to: 1,
+                dry_run: true,
+                table: false,
+            };
             let _ = federate(&repo(), &o);
-            preflight::export(&[preflight::Input { name: "FED_GB_ENV_PROBE", value: Some("x".into()), source: "test".into() }]);
+            preflight::export(&[preflight::Input {
+                name: "FED_GB_ENV_PROBE",
+                value: Some("x".into()),
+                source: "test".into(),
+            }]);
             // The run that exported it reads it.
             runenv::var("FED_GB_ENV_PROBE").ok()
         })
         .join()
         .unwrap();
-        assert_eq!(seen.as_deref(), Some("x"), "the exporting run reads its own value");
+        assert_eq!(
+            seen.as_deref(),
+            Some("x"),
+            "the exporting run reads its own value"
+        );
         let after: Vec<_> = names.iter().map(|n| runenv::var_os(n)).collect();
         assert_eq!(before, after, "the process environment is unchanged");
-        assert!(runenv::var("FED_GB_ENV_PROBE").is_err(), "and this thread does not see the other run's value");
+        assert!(
+            runenv::var("FED_GB_ENV_PROBE").is_err(),
+            "and this thread does not see the other run's value"
+        );
     }
 
     /// `federate test --bilateral` runs phase 1 (its clock check alone) and
@@ -2377,11 +3344,38 @@ mod tests {
     fn a_stage_plan_table_lists_only_the_stage_phases() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 14, to: 14, dry_run: true, table: true };
-        let phases = plan(&repo(), &o, &work_s, "velmara_edge", "goatbuilder federate velmara");
-        let view = plan_view_of(&repo(), &o, &work_s, "velmara_edge", &phases, &[], |n| n == 1 || n == 14);
-        let rows: Vec<&str> = view.lines().skip_while(|l| !l.starts_with("PHASE")).skip(1).take_while(|l| !l.is_empty()).collect();
-        let numbers: Vec<&str> = rows.iter().filter_map(|l| l.split_whitespace().next()).collect();
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 14,
+            to: 14,
+            dry_run: true,
+            table: true,
+        };
+        let phases = plan(
+            &repo(),
+            &o,
+            &work_s,
+            "velmara_edge",
+            "goatbuilder federate velmara",
+        );
+        let view = plan_view_of(&repo(), &o, &work_s, "velmara_edge", &phases, &[], |n| {
+            n == 1 || n == 14
+        });
+        let rows: Vec<&str> = view
+            .lines()
+            .skip_while(|l| !l.starts_with("PHASE"))
+            .skip(1)
+            .take_while(|l| !l.is_empty())
+            .collect();
+        let numbers: Vec<&str> = rows
+            .iter()
+            .filter_map(|l| l.split_whitespace().next())
+            .collect();
         assert_eq!(numbers, ["1", "14"], "{view}");
     }
 
@@ -2389,33 +3383,97 @@ mod tests {
     fn a_dry_run_prints_a_plan_table() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: true };
-        let phases = plan(&repo(), &o, &work_s, "velmara_edge", "goatbuilder federate velmara");
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: true,
+        };
+        let phases = plan(
+            &repo(),
+            &o,
+            &work_s,
+            "velmara_edge",
+            "goatbuilder federate velmara",
+        );
         let full = plan_view(&repo(), &o, &work_s, "velmara_edge", &phases, &[]);
         // The commands, verbatim: each phase that runs one, by its number.
-        let (head, rest) = full.split_once("What each phase runs:\n").expect("the commands section");
-        let (cmds, tail) = rest.split_once("\nWhat a real run would leave").map(|(c, t)| (c, format!("\nWhat a real run would leave{t}"))).unwrap_or((rest, String::new()));
+        let (head, rest) = full
+            .split_once("What each phase runs:\n")
+            .expect("the commands section");
+        let (cmds, tail) = rest
+            .split_once("\nWhat a real run would leave")
+            .map(|(c, t)| (c, format!("\nWhat a real run would leave{t}")))
+            .unwrap_or((rest, String::new()));
         for ph in phases.iter().filter(|p| p.kind != "MANUAL") {
-            assert!(cmds.contains(&format!("\n    {}\n", ph.cmd)), "phase {}'s command, verbatim:\n{cmds}", ph.n);
+            assert!(
+                cmds.contains(&format!("\n    {}\n", ph.cmd)),
+                "phase {}'s command, verbatim:\n{cmds}",
+                ph.n
+            );
         }
         // The prose around them reads as before.
         let view = format!("{head}{tail}");
         assert!(view.contains("PHASE  TYPE     STEP"), "{view}");
         assert!(!view.contains("==="), "{view}");
         assert!(!view.contains('\u{2014}'), "{view}");
-        assert!(view.contains("peering directory (saltlick)") && !view.contains("/../"), "{view}");
-        assert!(view.contains("depends on what phase 6 agrees") && !view.contains("REFUSED"), "{view}");
-        assert!(view.contains("Nothing has run. This only shows the steps"), "{view}");
-        for gone in ["counterparty", "out of band", "no perspective", "Mint", "fail-closed", "sovereign edge", "ansible-preflight", "Only ipsec-fips"] {
+        assert!(
+            view.contains("peering directory (saltlick)") && !view.contains("/../"),
+            "{view}"
+        );
+        assert!(
+            view.contains("depends on what phase 6 agrees") && !view.contains("REFUSED"),
+            "{view}"
+        );
+        assert!(
+            view.contains("Nothing has run. This only shows the steps"),
+            "{view}"
+        );
+        for gone in [
+            "counterparty",
+            "out of band",
+            "no perspective",
+            "Mint",
+            "fail-closed",
+            "sovereign edge",
+            "ansible-preflight",
+            "Only ipsec-fips",
+        ] {
             assert!(!view.contains(gone), "{gone}: {view}");
         }
-        assert!(view.contains("1. Phase 5 exchanges your half") && view.contains("Read your key and CA fingerprint aloud on one call"), "{view}");
-        assert!(!view.contains('\u{2717}'), "a plan owes nothing, so it marks nothing: {view}");
+        assert!(
+            view.contains("1. Phase 5 exchanges your half")
+                && view.contains("Read your key and CA fingerprint aloud on one call"),
+            "{view}"
+        );
+        assert!(
+            !view.contains('\u{2717}'),
+            "a plan owes nothing, so it marks nothing: {view}"
+        );
         // Every line fits 80 columns, but a line that names the working folder:
         // that is the test's temporary path, as long as the machine's TMPDIR.
-        assert!(view.lines().filter(|l| !l.trim_start().starts_with("Working folder:")).all(|l| l.chars().count() <= 80 || !l.trim().contains(' ')), "{view}");
-        let is_row = |l: &&str| l.split_whitespace().next().is_some_and(|w| w.parse::<u32>().is_ok());
-        assert_eq!(view.lines().filter(is_row).count(), 14, "one table row per phase:\n{view}");
+        assert!(
+            view.lines()
+                .filter(|l| !l.trim_start().starts_with("Working folder:"))
+                .all(|l| l.chars().count() <= 80 || !l.trim().contains(' ')),
+            "{view}"
+        );
+        let is_row = |l: &&str| {
+            l.split_whitespace()
+                .next()
+                .is_some_and(|w| w.parse::<u32>().is_ok())
+        };
+        assert_eq!(
+            view.lines().filter(is_row).count(),
+            14,
+            "one table row per phase:\n{view}"
+        );
     }
 
     /// Phase 10 stays a person's step in the plan's rows and the catalog (the
@@ -2428,29 +3486,73 @@ mod tests {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
         for from in [1, 6] {
-            let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from, to: 14, dry_run: true, table: false };
-            let phases = plan(&repo(), &o, &work_s, "velmara_edge", "goatbuilder federate velmara");
+            let o = Options {
+                with: "velmara",
+                env: None,
+                r#as: None,
+                edge_group: None,
+                work: Some(&work_s),
+                mock: None,
+                from,
+                to: 14,
+                dry_run: true,
+                table: false,
+            };
+            let phases = plan(
+                &repo(),
+                &o,
+                &work_s,
+                "velmara_edge",
+                "goatbuilder federate velmara",
+            );
             // The rows both avenues print, unchanged.
             let p10 = phases.iter().find(|p| p.n == 10).unwrap();
             assert_eq!(p10.kind, "MANUAL");
-            assert!(p10.label.starts_with("review what apply rendered"), "{}", p10.label);
+            assert!(
+                p10.label.starts_with("review what apply rendered"),
+                "{}",
+                p10.label
+            );
             assert!(p10.cmd.starts_with("Review "), "{}", p10.cmd);
             let view = plan_view(&repo(), &o, &work_s, "velmara_edge", &phases, &[]);
-            let row10 = view.lines().find(|l| l.split_whitespace().next() == Some("10")).unwrap_or_default();
+            let row10 = view
+                .lines()
+                .find(|l| l.split_whitespace().next() == Some("10"))
+                .unwrap_or_default();
             assert_eq!(row10.split_whitespace().nth(1), Some("manual"), "{view}");
-            let runs = view.find("At phase 10, goatbuilder runs this for you:").unwrap_or_else(|| panic!("from {from}: {view}"));
-            let plan_at = view[runs..].find("goatbuilder federate plan velmara").map(|i| i + runs);
-            let deploy_at = view[runs..].find("goatbuilder federate deploy velmara").map(|i| i + runs);
+            let runs = view
+                .find("At phase 10, goatbuilder runs this for you:")
+                .unwrap_or_else(|| panic!("from {from}: {view}"));
+            let plan_at = view[runs..]
+                .find("goatbuilder federate plan velmara")
+                .map(|i| i + runs);
+            let deploy_at = view[runs..]
+                .find("goatbuilder federate deploy velmara")
+                .map(|i| i + runs);
             let hand = view[runs..].find("By hand instead").map(|i| i + runs);
-            assert!(plan_at.is_some() && deploy_at.is_some() && hand.is_some(), "from {from}: {view}");
+            assert!(
+                plan_at.is_some() && deploy_at.is_some() && hand.is_some(),
+                "from {from}: {view}"
+            );
             assert!(plan_at < hand && deploy_at < hand, "from {from}: {view}");
-            assert!(!view.contains("The run stops at phase 10 for you"), "from {from}: {view}");
+            assert!(
+                !view.contains("The run stops at phase 10 for you"),
+                "from {from}: {view}"
+            );
         }
         let e = goat_errors::phases::explain_phase("federate", "10").expect("phase 10's entry");
         assert_eq!(e.kind, "MANUAL");
         assert!(e.runs.starts_with("goatbuilder runs it for you: goatbuilder federate plan <peering>, then goatbuilder federate deploy <peering> --approve-plan"), "{}", e.runs);
-        assert!(e.runs.contains("--approve-admission <digest>") && e.runs.contains("--from 11"), "{}", e.runs);
-        assert!(e.by_hand.contains("acl-assemble.py"), "the hand splice stays the fallback: {}", e.by_hand);
+        assert!(
+            e.runs.contains("--approve-admission <digest>") && e.runs.contains("--from 11"),
+            "{}",
+            e.runs
+        );
+        assert!(
+            e.by_hand.contains("acl-assemble.py"),
+            "the hand splice stays the fallback: {}",
+            e.by_hand
+        );
     }
 
     /// An agreement that chose a transport with no play: the page says refused,
@@ -2458,26 +3560,77 @@ mod tests {
     #[test]
     fn a_plan_with_a_refused_transport_says_so_on_the_page() {
         let work = tempfile::tempdir().unwrap();
-        std::fs::write(work.path().join("agreement.json"), r#"{"transport":{"kind":"quic"}}"#).unwrap();
+        std::fs::write(
+            work.path().join("agreement.json"),
+            r#"{"transport":{"kind":"quic"}}"#,
+        )
+        .unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
-        let phases = plan(&repo(), &o, &work_s, "velmara_edge", "goatbuilder federate velmara");
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
+        let phases = plan(
+            &repo(),
+            &o,
+            &work_s,
+            "velmara_edge",
+            "goatbuilder federate velmara",
+        );
         let view = plan_view(&repo(), &o, &work_s, "velmara_edge", &phases, &[]);
-        assert!(view.contains("refused, the agreement chose 'quic'"), "{view}");
+        assert!(
+            view.contains("refused, the agreement chose 'quic'"),
+            "{view}"
+        );
         assert!(view.contains("a real run stops at phase 11"), "{view}");
-        assert!(!view.contains("Open the connection the agreement chooses"), "{view}");
+        assert!(
+            !view.contains("Open the connection the agreement chooses"),
+            "{view}"
+        );
     }
 
     /// A wireguard agreement is not refused on the page.
     #[test]
     fn a_plan_with_a_wireguard_agreement_opens_it_on_the_page() {
         let work = tempfile::tempdir().unwrap();
-        std::fs::write(work.path().join("agreement.json"), r#"{"transport":{"kind":"wireguard"}}"#).unwrap();
+        std::fs::write(
+            work.path().join("agreement.json"),
+            r#"{"transport":{"kind":"wireguard"}}"#,
+        )
+        .unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
-        let phases = plan(&repo(), &o, &work_s, "velmara_edge", "goatbuilder federate velmara");
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
+        let phases = plan(
+            &repo(),
+            &o,
+            &work_s,
+            "velmara_edge",
+            "goatbuilder federate velmara",
+        );
         let view = plan_view(&repo(), &o, &work_s, "velmara_edge", &phases, &[]);
-        assert!(view.contains("Open the connection the agreement chooses") && !view.contains("Refused"), "{view}");
+        assert!(
+            view.contains("Open the connection the agreement chooses") && !view.contains("Refused"),
+            "{view}"
+        );
     }
 
     /// A peering that selects package v2 (FED_PACKAGE_VERSION, from
@@ -2488,7 +3641,18 @@ mod tests {
     fn a_v2_peering_emits_and_composes_v2_and_a_v1_plan_is_unchanged() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         runenv::unset("FED_PACKAGE_VERSION");
         let before = plan_with(&repo(), &o, &work_s, "edge-x", "resume", true, false);
         runenv::set("FED_PACKAGE_VERSION", "v1");
@@ -2499,12 +3663,25 @@ mod tests {
         let cmds = |ps: &[Phase]| ps.iter().map(|p| (p.n, p.cmd.clone())).collect::<Vec<_>>();
         assert_eq!(cmds(&before), cmds(&v1), "v1 changes nothing");
         for n in [3, 6] {
-            let (_, words) = v2.iter().find(|p| p.n == n).unwrap().verb.clone().expect("in process");
+            let (_, words) = v2
+                .iter()
+                .find(|p| p.n == n)
+                .unwrap()
+                .verb
+                .clone()
+                .expect("in process");
             let joined = words.join(" ");
-            assert!(joined.contains("--package-version v2"), "phase {n}: {joined}");
+            assert!(
+                joined.contains("--package-version v2"),
+                "phase {n}: {joined}"
+            );
             assert!(verbs::parses(&words), "phase {n}'s words parse: {joined}");
         }
-        for (a, b) in before.iter().zip(v2.iter()).filter(|(a, _)| a.n != 3 && a.n != 6) {
+        for (a, b) in before
+            .iter()
+            .zip(v2.iter())
+            .filter(|(a, _)| a.n != 3 && a.n != 6)
+        {
             assert_eq!((a.n, &a.cmd), (b.n, &b.cmd));
         }
     }
@@ -2517,7 +3694,18 @@ mod tests {
     fn phase_3_announces_our_next_ca_on_a_v2_peering_when_one_is_set() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let next = format!("sha256:{}", "2".repeat(64));
         let words = |v: &str, n: Option<&str>| {
             runenv::set("FED_PACKAGE_VERSION", v);
@@ -2526,13 +3714,27 @@ mod tests {
                 None => runenv::unset("FED_NEXT_CA_FINGERPRINT"),
             }
             let ps = plan_with(&repo(), &o, &work_s, "edge-x", "resume", true, false);
-            ps.iter().find(|p| p.n == 3).unwrap().verb.clone().expect("in process").1
+            ps.iter()
+                .find(|p| p.n == 3)
+                .unwrap()
+                .verb
+                .clone()
+                .expect("in process")
+                .1
         };
         let with = words("v2", Some(&next));
-        assert!(with.join(" ").contains(&format!("--next-ca-fingerprint {next}")), "{with:?}");
+        assert!(
+            with.join(" ")
+                .contains(&format!("--next-ca-fingerprint {next}")),
+            "{with:?}"
+        );
         assert!(verbs::parses(&with), "{with:?}");
-        assert!(!words("v2", None).join(" ").contains("--next-ca-fingerprint"));
-        assert!(!words("v1", Some(&next)).join(" ").contains("--next-ca-fingerprint"));
+        assert!(!words("v2", None)
+            .join(" ")
+            .contains("--next-ca-fingerprint"));
+        assert!(!words("v1", Some(&next))
+            .join(" ")
+            .contains("--next-ca-fingerprint"));
         runenv::unset("FED_PACKAGE_VERSION");
         runenv::unset("FED_NEXT_CA_FINGERPRINT");
     }
@@ -2545,18 +3747,41 @@ mod tests {
     fn phase_3_measures_over_ssh_when_chosen_and_nothing_else_moves() {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
-        let o = Options { with: "velmara", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         for in_process in [false, true] {
             let here = plan_with(&repo(), &o, &work_s, "edge-x", "resume", in_process, false);
             let ssh = plan_with(&repo(), &o, &work_s, "edge-x", "resume", in_process, true);
             let p3 = ssh.iter().find(|p| p.n == 3).unwrap();
             let (env, words) = p3.verb.as_ref().expect("phase 3 runs in process");
             assert!(env.is_empty(), "no DOCKER_HOST over SSH: {env:?}");
-            assert_eq!(p3.cmd, format!("goatbuilder federate {}", shell_words(words)));
+            assert_eq!(
+                p3.cmd,
+                format!("goatbuilder federate {}", shell_words(words))
+            );
             let joined = words.join(" ");
-            assert!(joined.starts_with("init --with-transport --with-data"), "{joined}");
-            assert!(joined.contains("--over-ssh velmara --ssh-edge-group edge-x"), "{joined}");
-            assert!(joined.ends_with(&format!("--repo {}", repo().display())), "{joined}");
+            assert!(
+                joined.starts_with("init --with-transport --with-data"),
+                "{joined}"
+            );
+            assert!(
+                joined.contains("--over-ssh velmara --ssh-edge-group edge-x"),
+                "{joined}"
+            );
+            assert!(
+                joined.ends_with(&format!("--repo {}", repo().display())),
+                "{joined}"
+            );
             for (a, b) in here.iter().zip(ssh.iter()).filter(|(a, _)| a.n != 3) {
                 assert_eq!((a.n, &a.cmd), (b.n, &b.cmd));
             }
@@ -2571,26 +3796,67 @@ mod tests {
         let work = tempfile::tempdir().unwrap();
         let work_s = work.path().display().to_string();
         std::fs::write(work.path().join("keys.txt"), "xaa=QUJD\n").unwrap();
-        let o = Options { with: "velmara", env: None, r#as: Some("xaa"), edge_group: None, work: Some(&work_s), mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "velmara",
+            env: None,
+            r#as: Some("xaa"),
+            edge_group: None,
+            work: Some(&work_s),
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let verbs = [3, 4, 6, 7, 9];
         let inproc = plan_verbs(&repo(), &o, &work_s, "velmara_edge", "resume", true);
         for ph in &inproc {
             if verbs.contains(&ph.n) {
-                let (env, words) = ph.verb.as_ref().unwrap_or_else(|| panic!("phase {} runs in process", ph.n));
+                let (env, words) = ph
+                    .verb
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("phase {} runs in process", ph.n));
                 let prefix: String = env.iter().map(|(k, v)| format!("{k}='{v}' ")).collect();
-                assert_eq!(ph.cmd, format!("{prefix}goatbuilder federate {}", shell_words(words)), "phase {}", ph.n);
+                assert_eq!(
+                    ph.cmd,
+                    format!("{prefix}goatbuilder federate {}", shell_words(words)),
+                    "phase {}",
+                    ph.n
+                );
             } else {
                 assert!(ph.verb.is_none(), "phase {} is not a verb", ph.n);
             }
         }
         let by = |n: u32| inproc.iter().find(|p| p.n == n).unwrap();
-        assert_eq!(by(4).verb.as_ref().unwrap().1, vec!["lint".to_string(), format!("{work_s}/ours.canonical.json")]);
+        assert_eq!(
+            by(4).verb.as_ref().unwrap().1,
+            vec!["lint".to_string(), format!("{work_s}/ours.canonical.json")]
+        );
         assert!(by(6).cmd.contains("--key 'xaa=QUJD'"), "{}", by(6).cmd);
-        assert!(by(9).cmd.ends_with(&format!("--as 'xaa' --edge-group 'velmara_edge' --out '{work_s}/applied' --confirm")), "{}", by(9).cmd);
+        assert!(
+            by(9).cmd.ends_with(&format!(
+                "--as 'xaa' --edge-group 'velmara_edge' --out '{work_s}/applied' --confirm"
+            )),
+            "{}",
+            by(9).cmd
+        );
         let spawned = plan_verbs(&repo(), &o, &work_s, "velmara_edge", "resume", false);
-        assert!(spawned.iter().all(|p| p.verb.is_none()), "the default runs every phase in a shell");
-        assert!(spawned.iter().find(|p| p.n == 4).unwrap().cmd.contains(" federate lint '"), "goat federate lint");
-        assert!(!spawned.iter().any(|p| p.cmd.contains("goatbuilder federate")));
+        assert!(
+            spawned.iter().all(|p| p.verb.is_none()),
+            "the default runs every phase in a shell"
+        );
+        assert!(
+            spawned
+                .iter()
+                .find(|p| p.n == 4)
+                .unwrap()
+                .cmd
+                .contains(" federate lint '"),
+            "goat federate lint"
+        );
+        assert!(!spawned
+            .iter()
+            .any(|p| p.cmd.contains("goatbuilder federate")));
     }
 
     /// The default runs the verbs in process; only FED_VERBS=goat spawns goat.
@@ -2598,7 +3864,10 @@ mod tests {
     fn the_verbs_run_in_process_unless_goat_is_chosen() {
         assert!(in_process_by(""), "unset is the default: in process");
         assert!(in_process_by("goatbuilder"));
-        assert!(!in_process_by("goat"), "FED_VERBS=goat keeps the previous path");
+        assert!(
+            !in_process_by("goat"),
+            "FED_VERBS=goat keeps the previous path"
+        );
     }
 
     /// A panic in an in-process verb exits 101 and a refused command line 2,
@@ -2607,7 +3876,13 @@ mod tests {
     fn an_in_process_panic_or_parse_error_becomes_an_exit_code() {
         assert_eq!(guarded(|| panic!("a verb panicked")), 101);
         assert_eq!(guarded(|| Ok(23)), 23);
-        assert_eq!(guarded(|| verbs::run_argv_to(&["lint".into(), "--no-such-flag".into()], &mut std::io::sink())), 2);
+        assert_eq!(
+            guarded(|| verbs::run_argv_to(
+                &["lint".into(), "--no-such-flag".into()],
+                &mut std::io::sink()
+            )),
+            2
+        );
         assert_eq!(guarded(|| Err(anyhow::anyhow!("a fault"))), 1);
     }
 
@@ -2628,19 +3903,45 @@ mod tests {
         // working directory, and other tests read it concurrently.
         let here = std::env::current_dir().unwrap();
         let v = repo().join("ops/federation/vectors");
-        let good = v.join("compose-full/package-xaa.canonical.json").display().to_string();
+        let good = v
+            .join("compose-full/package-xaa.canonical.json")
+            .display()
+            .to_string();
         let bad = v.join("malformed/no-signature.json").display().to_string();
         assert_eq!(run_verb_in_process(&here, &[], &["lint".into(), good]), 0);
         // The verb's own value is the run's, for the verb's duration: never the
         // process environment's, and gone afterwards.
         let key = "GOATBUILDER_TEST_VERB_ENV";
-        assert_eq!(run_verb_in_process(&here, &[(key.into(), "x".into())], &["lint".into(), bad]), 21);
-        assert!(runenv::var_os(key).is_none(), "the verb's environment leaked");
-        assert!(std::env::var_os(key).is_none(), "the verb's environment reached the process");
-        assert_eq!(run_verb_in_process(&here, &[], &["lint".into(), "/no/such/package".into()]), 1, "a fault exits 1, as in goat");
+        assert_eq!(
+            run_verb_in_process(&here, &[(key.into(), "x".into())], &["lint".into(), bad]),
+            21
+        );
+        assert!(
+            runenv::var_os(key).is_none(),
+            "the verb's environment leaked"
+        );
+        assert!(
+            std::env::var_os(key).is_none(),
+            "the verb's environment reached the process"
+        );
+        assert_eq!(
+            run_verb_in_process(&here, &[], &["lint".into(), "/no/such/package".into()]),
+            1,
+            "a fault exits 1, as in goat"
+        );
         // A relative path is relative to the directory the verb runs in (the
         // repository, in the driver), as it is for a shell phase.
-        assert_eq!(run_verb_in_process(&here, &[], &["lint".into(), "../../ops/federation/vectors/compose-full/package-xaa.canonical.json".into()]), 0);
+        assert_eq!(
+            run_verb_in_process(
+                &here,
+                &[],
+                &[
+                    "lint".into(),
+                    "../../ops/federation/vectors/compose-full/package-xaa.canonical.json".into()
+                ]
+            ),
+            0
+        );
     }
 
     fn fixture() -> std::path::PathBuf {
@@ -2655,39 +3956,103 @@ mod tests {
         let work = held.join("work");
         let work_s = work.display().to_string();
         let fx = fixture();
-        let o = Options { with: "hello-ally", env: None, r#as: None, edge_group: None, work: Some(&work_s), mock: Some(&fx), from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "hello-ally",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some(&work_s),
+            mock: Some(&fx),
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let r = federate(&repo(), &o).unwrap();
         assert_eq!(r.exit, EXIT_OK);
-        let phases: Vec<&str> = r.checks.iter().filter(|c| c.name == "phase").map(|c| c.detail.as_str()).collect();
+        let phases: Vec<&str> = r
+            .checks
+            .iter()
+            .filter(|c| c.name == "phase")
+            .map(|c| c.detail.as_str())
+            .collect();
         assert_eq!(phases.len(), 14, "{phases:?}");
         assert!(phases[0].starts_with("=== Phase 1 [GATE] peering preflight"));
         assert!(phases[1].starts_with("=== Phase 2 [A] prepare what the package measures"));
         assert!(phases[4].starts_with("=== Phase 5 [MANUAL] exchange through the directory"));
         assert!(phases[9].starts_with("=== Phase 10 [MANUAL] review what apply rendered"));
-        assert!(phases[10].starts_with("=== Phase 11 [GATE] open the transport — REFUSED, no play for 'unknown' (GB-553)"), "{}", phases[10]);
+        assert!(
+            phases[10].starts_with(
+                "=== Phase 11 [GATE] open the transport — REFUSED, no play for 'unknown' (GB-553)"
+            ),
+            "{}",
+            phases[10]
+        );
         assert!(phases[12].starts_with("=== Phase 13 [A] federate the SPIRE trust domains"));
         assert!(phases[13].starts_with("=== Phase 14 [GATE] acceptance"));
-        let cmds: Vec<&str> = r.checks.iter().filter(|c| c.name == "cmd").map(|c| c.detail.as_str()).collect();
-        assert!(cmds[8].contains("--edge-group 'hello-ally_edge'"), "{}", cmds[8]);
+        let cmds: Vec<&str> = r
+            .checks
+            .iter()
+            .filter(|c| c.name == "cmd")
+            .map(|c| c.detail.as_str())
+            .collect();
+        assert!(
+            cmds[8].contains("--edge-group 'hello-ally_edge'"),
+            "{}",
+            cmds[8]
+        );
         assert!(cmds[11].contains("peering-zenoh-edge.yml"));
         // One driver: both plays owe their restarts, and the republisher's run,
         // limited to the edge and our core, restarts them together at its end.
         let (edge, core) = cmds[11].split_once(" peering-zenoh-edge.yml && ").unwrap();
-        assert!(edge.ends_with(" -e goat_peering_restart_together=true"), "{edge}");
-        assert!(core.contains("--limit 'hello-ally_edge:hello-ally_core'") && core.ends_with(" -e goat_peering_restart_together=true peering-republisher.yml"), "{core}");
+        assert!(
+            edge.ends_with(" -e goat_peering_restart_together=true"),
+            "{edge}"
+        );
+        assert!(
+            core.contains("--limit 'hello-ally_edge:hello-ally_core'")
+                && core.ends_with(" -e goat_peering_restart_together=true peering-republisher.yml"),
+            "{core}"
+        );
         assert!(!work.exists(), "a plan creates nothing");
     }
 
     fn phase_11(kind: &str) -> (Vec<String>, String) {
         let work = crate::testdir::path(&format!("goatbuilder-federate-{kind}-"));
         std::fs::create_dir_all(&work).unwrap();
-        std::fs::write(work.join("agreement.json"), format!(r#"{{"transport":{{"kind":"{kind}"}}}}"#)).unwrap();
+        std::fs::write(
+            work.join("agreement.json"),
+            format!(r#"{{"transport":{{"kind":"{kind}"}}}}"#),
+        )
+        .unwrap();
         let work_s = work.display().to_string();
         let fx = fixture();
-        let o = Options { with: "hello-ally", env: None, r#as: Some("zagros"), edge_group: Some("edge-x"), work: Some(&work_s), mock: Some(&fx), from: 11, to: 11, dry_run: true, table: false };
+        let o = Options {
+            with: "hello-ally",
+            env: None,
+            r#as: Some("zagros"),
+            edge_group: Some("edge-x"),
+            work: Some(&work_s),
+            mock: Some(&fx),
+            from: 11,
+            to: 11,
+            dry_run: true,
+            table: false,
+        };
         let r = federate(&repo(), &o).unwrap();
-        let phases = r.checks.iter().filter(|c| c.name == "phase").map(|c| c.detail.clone()).collect();
-        let cmd = r.checks.iter().find(|c| c.name == "cmd").unwrap().detail.clone();
+        let phases = r
+            .checks
+            .iter()
+            .filter(|c| c.name == "phase")
+            .map(|c| c.detail.clone())
+            .collect();
+        let cmd = r
+            .checks
+            .iter()
+            .find(|c| c.name == "cmd")
+            .unwrap()
+            .detail
+            .clone();
         let _ = std::fs::remove_dir_all(&work);
         (phases, cmd)
     }
@@ -2695,7 +4060,10 @@ mod tests {
     #[test]
     fn an_ipsec_agreement_opens_the_ipsec_transport() {
         let (phases, cmd) = phase_11("ipsec-fips");
-        assert_eq!(phases, ["=== Phase 11 [A] open the ipsec-fips transport ==="]);
+        assert_eq!(
+            phases,
+            ["=== Phase 11 [A] open the ipsec-fips transport ==="]
+        );
         assert!(cmd.contains("--limit 'edge-x'"), "{cmd}");
         assert!(cmd.ends_with(" peering-edge.yml"), "{cmd}");
     }
@@ -2703,7 +4071,10 @@ mod tests {
     #[test]
     fn a_wireguard_agreement_opens_the_wireguard_transport() {
         let (phases, cmd) = phase_11("wireguard");
-        assert_eq!(phases, ["=== Phase 11 [A] open the wireguard transport ==="]);
+        assert_eq!(
+            phases,
+            ["=== Phase 11 [A] open the wireguard transport ==="]
+        );
         assert!(cmd.ends_with(" peering-wg.yml"), "{cmd}");
     }
 
@@ -2712,13 +4083,27 @@ mod tests {
     #[test]
     fn an_unknown_transport_refuses_and_substitutes_nothing() {
         let (phases, cmd) = phase_11("quic");
-        assert_eq!(phases, ["=== Phase 11 [GATE] open the transport — REFUSED, no play for 'quic' (GB-553) ==="]);
+        assert_eq!(
+            phases,
+            ["=== Phase 11 [GATE] open the transport — REFUSED, no play for 'quic' (GB-553) ==="]
+        );
         assert!(cmd.trim_end().ends_with("false"), "{cmd}");
     }
 
     #[test]
     fn an_undeclared_environment_is_refused() {
-        let o = Options { with: "hello-ally", env: Some("nowhere"), r#as: None, edge_group: None, work: None, mock: None, from: 1, to: 99, dry_run: true, table: false };
+        let o = Options {
+            with: "hello-ally",
+            env: Some("nowhere"),
+            r#as: None,
+            edge_group: None,
+            work: None,
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         assert!(federate(&repo(), &o).is_err());
     }
 
@@ -2729,8 +4114,21 @@ mod tests {
         if !crate::config::checkout_declares_a_deployment() {
             return; // a public clone of goatcore ships no deployment
         }
-        let o = Options { with: "no-such-peer", env: None, r#as: None, edge_group: None, work: None, mock: None, from: 1, to: 99, dry_run: true, table: false };
-        let Err(e) = federate(&repo(), &o) else { panic!("an undeclared peering must be refused") };
+        let o = Options {
+            with: "no-such-peer",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: None,
+            mock: None,
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
+        let Err(e) = federate(&repo(), &o) else {
+            panic!("an undeclared peering must be refused")
+        };
         assert!(e.to_string().contains("declare it first (C1)"), "{e}");
     }
 
@@ -2744,12 +4142,30 @@ mod tests {
         let held = crate::testdir::path("goatbuilder-federate-mock-");
         let work = held.join("work");
         let work_s = work.display().to_string();
-        let declared = Options { with: "hello-ally", env: None, r#as: Some("zagros"), edge_group: None, work: Some(&work_s), mock: Some(&fx), from: 1, to: 99, dry_run: true, table: false };
+        let declared = Options {
+            with: "hello-ally",
+            env: None,
+            r#as: Some("zagros"),
+            edge_group: None,
+            work: Some(&work_s),
+            mock: Some(&fx),
+            from: 1,
+            to: 99,
+            dry_run: true,
+            table: false,
+        };
         let r = federate(&repo(), &declared).unwrap();
         assert_eq!(r.exit, EXIT_OK);
         assert_eq!(r.checks.iter().filter(|c| c.name == "phase").count(), 14);
-        let undeclared = Options { with: "no-such-peer", mock: Some(&fx), ..declared };
-        assert!(federate(&repo(), &undeclared).is_err(), "an undeclared peering must be refused (C1)");
+        let undeclared = Options {
+            with: "no-such-peer",
+            mock: Some(&fx),
+            ..declared
+        };
+        assert!(
+            federate(&repo(), &undeclared).is_err(),
+            "an undeclared peering must be refused (C1)"
+        );
         let _ = std::fs::remove_dir_all(&work);
     }
 
@@ -2762,16 +4178,34 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let sentinel = root.join("ran");
         let stub = root.join("goat-stub");
-        crate::test_support::executable(&stub, &format!("#!/bin/sh\ntouch '{}'\n", sentinel.display()));
+        crate::test_support::executable(
+            &stub,
+            &format!("#!/bin/sh\ntouch '{}'\n", sentinel.display()),
+        );
         runenv::set("GOAT_BIN", stub.display().to_string());
         let work = root.join("work");
         let work_s = work.display().to_string();
         let fx = fixture();
-        let o = Options { with: "hello-ally", env: None, r#as: Some("zagros"), edge_group: None, work: Some(&work_s), mock: Some(&fx), from: 1, to: 99, dry_run: false, table: false };
+        let o = Options {
+            with: "hello-ally",
+            env: None,
+            r#as: Some("zagros"),
+            edge_group: None,
+            work: Some(&work_s),
+            mock: Some(&fx),
+            from: 1,
+            to: 99,
+            dry_run: false,
+            table: false,
+        };
         let r = federate(&repo(), &o).unwrap();
         runenv::unset("GOAT_BIN");
         assert_eq!(r.exit, EXIT_OK);
-        assert_eq!(r.checks.iter().filter(|c| c.name == "mock").count(), 14, "every phase is recorded, past the MANUAL ones");
+        assert_eq!(
+            r.checks.iter().filter(|c| c.name == "mock").count(),
+            14,
+            "every phase is recorded, past the MANUAL ones"
+        );
         assert!(!sentinel.exists(), "a mock ran a real command");
         assert!(!work.exists(), "a mock created its working directory");
         let _ = std::fs::remove_dir_all(&root);

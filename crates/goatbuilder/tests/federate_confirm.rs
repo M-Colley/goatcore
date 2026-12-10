@@ -5,7 +5,9 @@
 
 mod federate_world;
 
-use federate_world::{phases_run, public_b64, resigned_with_transport, rows, says, sha256_hex, world};
+use federate_world::{
+    phases_run, public_b64, resigned_with_transport, rows, says, sha256_hex, world,
+};
 
 fn their_key() -> String {
     public_b64("xab")
@@ -178,21 +180,56 @@ fn a_partners_new_package_is_placed_at_phase_5_only_with_its_digest() {
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
     let key = their_key();
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let theirs = w.work.join("theirs.canonical.json");
     let old = std::fs::read(&theirs).unwrap();
-    let new = resigned_with_transport("xab", &fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    let new = resigned_with_transport(
+        "xab",
+        &fp,
+        Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    );
     std::fs::write(w.work.join("theirs.incoming.json"), &new).unwrap();
     let digest = sha256_hex(&new);
-    let keys = ["hello-ally", "--from", "5", "--to", "6", "--partner-key", &key, "--partner-ca-fingerprint", &fp];
+    let keys = [
+        "hello-ally",
+        "--from",
+        "5",
+        "--to",
+        "6",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ];
 
     let (out, v) = w.run(&keys);
-    assert!(out.status.success(), "a stop, not a failure: {}", says(&out));
+    assert!(
+        out.status.success(),
+        "a stop, not a failure: {}",
+        says(&out)
+    );
     assert_eq!(phases_run(&v), [5], "{}", says(&out));
-    assert!(says(&out).contains(&digest) && says(&out).contains("--accept-partner-package"), "{}", says(&out));
-    assert_eq!(std::fs::read(&theirs).unwrap(), old, "placed without a confirmation");
-    assert!(w.state()["phases"]["5"]["detail"].as_str().unwrap().starts_with("GB-192"));
+    assert!(
+        says(&out).contains(&digest) && says(&out).contains("--accept-partner-package"),
+        "{}",
+        says(&out)
+    );
+    assert_eq!(
+        std::fs::read(&theirs).unwrap(),
+        old,
+        "placed without a confirmation"
+    );
+    assert!(w.state()["phases"]["5"]["detail"]
+        .as_str()
+        .unwrap()
+        .starts_with("GB-192"));
 
     let mut with = keys.to_vec();
     with.extend(["--accept-partner-package", "sha256:00"]);
@@ -222,16 +259,34 @@ fn a_partners_new_package_is_placed_at_phase_5_only_with_its_digest() {
         .iter()
         .find(|c| c["kind"] == "partner-package")
         .expect("journaled");
-    assert_eq!((c["how"].as_str(), c["bound_to"].as_str()), (Some("flag"), Some(digest.as_str())));
-    assert!(w.log().contains("federate compose"), "compose ran again on the new package: {}", w.log());
+    assert_eq!(
+        (c["how"].as_str(), c["bound_to"].as_str()),
+        (Some("flag"), Some(digest.as_str()))
+    );
+    assert!(
+        w.log().contains("federate compose"),
+        "compose ran again on the new package: {}",
+        w.log()
+    );
 }
 
 #[test]
 fn accept_partner_package_belongs_to_phase_5() {
     let w = world();
-    let (out, _) = w.run(&["hello-ally", "--from", "6", "--accept-partner-package", "sha256:00"]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--from",
+        "6",
+        "--accept-partner-package",
+        "sha256:00",
+    ]);
     assert!(says(&out).contains("GB-189"), "{}", says(&out));
-    let (out, _) = w.run(&["deploy", "hello-ally", "--accept-partner-package", "sha256:00"]);
+    let (out, _) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--accept-partner-package",
+        "sha256:00",
+    ]);
     assert!(says(&out).contains("GB-189"), "{}", says(&out));
 }
 
@@ -242,15 +297,33 @@ fn a_resume_past_phase_5_refuses_a_package_that_is_not_the_one_confirmed() {
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
     let key = their_key();
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
-    let other = resigned_with_transport("xab", &fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    let other = resigned_with_transport(
+        "xab",
+        &fp,
+        Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    );
     std::fs::write(w.work.join("theirs.canonical.json"), &other).unwrap();
     w.clear_log();
     let (out, _) = w.run(&["hello-ally", "--from", "6"]);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-191") && says(&out).contains("phase 5"), "{}", says(&out));
-    assert!(!w.log().contains("federate compose"), "compose did not run: {}", w.log());
+    assert!(
+        says(&out).contains("GB-191") && says(&out).contains("phase 5"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        !w.log().contains("federate compose"),
+        "compose did not run: {}",
+        w.log()
+    );
 }
 
 /// ADR 1229, item 3: a peering whose keys were confirmed by a build that did
@@ -261,7 +334,13 @@ fn a_peering_confirmed_before_1229_is_recorded_or_stopped_with_gb_310() {
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
     let key = their_key();
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     // As a build before ADR 1229 journaled it: no package recorded.
     let path = w.work.join("state.json");
@@ -300,18 +379,47 @@ fn a_new_package_by_its_digest_alone_carries_the_run_past_phase_5_when_the_keys_
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
     let key = their_key();
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
-    let new = resigned_with_transport("xab", &fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    let new = resigned_with_transport(
+        "xab",
+        &fp,
+        Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    );
     std::fs::write(w.work.join("theirs.incoming.json"), &new).unwrap();
     let digest = sha256_hex(&new);
     w.clear_log();
-    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "6", "--accept-partner-package", &digest]);
+    let (out, v) = w.run(&[
+        "hello-ally",
+        "--from",
+        "5",
+        "--to",
+        "6",
+        "--accept-partner-package",
+        &digest,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(!says(&out).contains("waiting for the keys read aloud"), "{}", says(&out));
+    assert!(
+        !says(&out).contains("waiting for the keys read aloud"),
+        "{}",
+        says(&out)
+    );
     assert_eq!(phases_run(&v), [5, 6], "{}", says(&out));
-    assert_eq!(std::fs::read(w.work.join("theirs.canonical.json")).unwrap(), new);
-    assert!(w.log().contains("federate compose"), "compose ran on the new package: {}", w.log());
+    assert_eq!(
+        std::fs::read(w.work.join("theirs.canonical.json")).unwrap(),
+        new
+    );
+    assert!(
+        w.log().contains("federate compose"),
+        "compose ran on the new package: {}",
+        w.log()
+    );
 }
 
 /// Window 6's next stop: after a transport rotation the recomposed agreement is
@@ -322,18 +430,44 @@ fn an_unchanged_agreement_digest_confirmed_before_is_not_asked_again() {
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
     let key = their_key();
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let digest = sha256_hex(&std::fs::read(w.work.join("agreement.json")).unwrap());
     let (out, _) = w.run(&["hello-ally", "--resume", "--agreement-digest", &digest]);
     assert!(out.status.success(), "{}", says(&out));
-    let new = resigned_with_transport("xab", &fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    let new = resigned_with_transport(
+        "xab",
+        &fp,
+        Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    );
     std::fs::write(w.work.join("theirs.incoming.json"), &new).unwrap();
     let pkg = sha256_hex(&new);
-    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "7", "--accept-partner-package", &pkg]);
+    let (out, v) = w.run(&[
+        "hello-ally",
+        "--from",
+        "5",
+        "--to",
+        "7",
+        "--accept-partner-package",
+        &pkg,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(!says(&out).contains("waiting for the agreement digest"), "{}", says(&out));
-    assert_eq!(sha256_hex(&std::fs::read(w.work.join("agreement.json")).unwrap()), digest, "the agreement is unchanged");
+    assert!(
+        !says(&out).contains("waiting for the agreement digest"),
+        "{}",
+        says(&out)
+    );
+    assert_eq!(
+        sha256_hex(&std::fs::read(w.work.join("agreement.json")).unwrap()),
+        digest,
+        "the agreement is unchanged"
+    );
     assert_eq!(phases_run(&v), [5, 6, 7], "{}", says(&out));
 }
 
@@ -345,7 +479,13 @@ fn the_package_is_checked_before_each_phase_after_5_not_once_per_run() {
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
     let key = their_key();
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let digest = sha256_hex(&std::fs::read(w.work.join("agreement.json")).unwrap());
     let (out, _) = w.run(&["hello-ally", "--resume", "--agreement-digest", &digest]);
@@ -353,7 +493,15 @@ fn the_package_is_checked_before_each_phase_after_5_not_once_per_run() {
     let goat = w.root.path().join("bin/goat");
     std::fs::rename(&goat, w.root.path().join("bin/goat.orig")).unwrap();
     let other = w.root.path().join("other-package.json");
-    std::fs::write(&other, resigned_with_transport("xab", &fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="))).unwrap();
+    std::fs::write(
+        &other,
+        resigned_with_transport(
+            "xab",
+            &fp,
+            Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+        ),
+    )
+    .unwrap();
     federate_world::exe(
         &goat,
         &format!(
@@ -365,7 +513,11 @@ fn the_package_is_checked_before_each_phase_after_5_not_once_per_run() {
     );
     let (out, v) = w.run(&["hello-ally", "--from", "6", "--to", "8"]);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-191") && says(&out).contains("phase 5"), "{}", says(&out));
+    assert!(
+        says(&out).contains("GB-191") && says(&out).contains("phase 5"),
+        "{}",
+        says(&out)
+    );
     assert_eq!(phases_run(&v), [6], "{}", says(&out));
 }
 
@@ -378,29 +530,58 @@ fn a_waiting_unconfirmed_partner_package_is_named_by_a_run_that_carries_on_witho
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
     let key = their_key();
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &key, "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let digest = sha256_hex(&std::fs::read(w.work.join("agreement.json")).unwrap());
-    let (out, _) = w.run(&["hello-ally", "--resume", "--agreement-digest", &digest, "--to", "6"]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--resume",
+        "--agreement-digest",
+        &digest,
+        "--to",
+        "6",
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let theirs = w.work.join("theirs.canonical.json");
     let held = std::fs::read(&theirs).unwrap();
-    let new = resigned_with_transport("xab", &fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    let new = resigned_with_transport(
+        "xab",
+        &fp,
+        Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    );
     std::fs::write(w.work.join("theirs.incoming.json"), &new).unwrap();
     let waiting = sha256_hex(&new);
-    for args in [&["hello-ally", "--resume", "--to", "7"][..], &["hello-ally", "--from", "6", "--to", "7"][..]] {
+    for args in [
+        &["hello-ally", "--resume", "--to", "7"][..],
+        &["hello-ally", "--from", "6", "--to", "7"][..],
+    ] {
         let (out, v) = w.run(args);
         assert!(out.status.success(), "{args:?}: {}", says(&out));
         let warned: Vec<&str> = rows(&v, "warn");
         assert!(
-            warned.iter().any(|d| d.contains("is waiting and not confirmed")
-                && d.contains(&waiting)
-                && d.contains(&format!("--accept-partner-package {waiting}"))),
+            warned
+                .iter()
+                .any(|d| d.contains("is waiting and not confirmed")
+                    && d.contains(&waiting)
+                    && d.contains(&format!("--accept-partner-package {waiting}"))),
             "{args:?}: {}",
             says(&out)
         );
-        assert_eq!(std::fs::read(&theirs).unwrap(), held, "{args:?}: nothing placed");
-        assert!(w.work.join("theirs.incoming.json").exists(), "{args:?}: the waiting package is left as it is");
+        assert_eq!(
+            std::fs::read(&theirs).unwrap(),
+            held,
+            "{args:?}: nothing placed"
+        );
+        assert!(
+            w.work.join("theirs.incoming.json").exists(),
+            "{args:?}: the waiting package is left as it is"
+        );
     }
 }
 
@@ -421,13 +602,20 @@ fn key_of(seed: &[u8; 32]) -> String {
 /// xab's package with a rotated transport key, signed with `seed`.
 fn signed_with(seed: &[u8; 32], fp: &str) -> Vec<u8> {
     use goat_federation::json::{canonical, parse_document, JVal};
-    let bytes = resigned_with_transport("xab", fp, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
+    let bytes = resigned_with_transport(
+        "xab",
+        fp,
+        Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+    );
     let JVal::Obj(mut top) = parse_document(&bytes).unwrap().without_member("signature") else {
         panic!()
     };
     let sk = ed25519_dalek::SigningKey::from_bytes(seed);
     let sig = ed25519_dalek::Signer::sign(&sk, canonical(&JVal::Obj(top.clone())).as_bytes());
-    top.push(("signature".into(), JVal::Str(federate_world::b64(&sig.to_bytes()))));
+    top.push((
+        "signature".into(),
+        JVal::Str(federate_world::b64(&sig.to_bytes())),
+    ));
     canonical(&JVal::Obj(top)).into_bytes()
 }
 
@@ -436,11 +624,21 @@ fn signed_with(seed: &[u8; 32], fp: &str) -> Vec<u8> {
 fn rekey_world() -> (federate_world::World, Vec<u8>, String) {
     let w = world();
     let fp = sha256_hex(b"fake-ca-der");
-    let (out, _) = w.run(&["hello-ally", "--partner-key", &their_key(), "--partner-ca-fingerprint", &fp]);
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--partner-key",
+        &their_key(),
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let new = signed_with(&NEW_SEED, &fp);
     std::fs::write(w.work.join("theirs.rekey.json"), &new).unwrap();
-    std::fs::write(w.work.join("theirs.rekey.json.key"), format!("{}\n", key_of(&NEW_SEED))).unwrap();
+    std::fs::write(
+        w.work.join("theirs.rekey.json.key"),
+        format!("{}\n", key_of(&NEW_SEED)),
+    )
+    .unwrap();
     let digest = sha256_hex(&new);
     (w, new, digest)
 }
@@ -461,13 +659,30 @@ fn a_partners_new_signing_key_is_bound_at_phase_5_with_both_values() {
     let old = std::fs::read(&theirs).unwrap();
     let new_key = key_of(&NEW_SEED);
     w.clear_log();
-    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "6", "--partner-key", &new_key, "--accept-partner-package", &digest]);
+    let (out, v) = w.run(&[
+        "hello-ally",
+        "--from",
+        "5",
+        "--to",
+        "6",
+        "--partner-key",
+        &new_key,
+        "--accept-partner-package",
+        &digest,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(!says(&out).contains("waiting for the keys read aloud"), "{}", says(&out));
+    assert!(
+        !says(&out).contains("waiting for the keys read aloud"),
+        "{}",
+        says(&out)
+    );
     assert_eq!(phases_run(&v), [5, 6], "{}", says(&out));
     assert_eq!(std::fs::read(&theirs).unwrap(), new);
     assert_eq!(keyring_line(&w), format!("xab={new_key}"));
-    assert!(!w.work.join("theirs.rekey.json").exists() && !w.work.join("theirs.rekey.json.key").exists());
+    assert!(
+        !w.work.join("theirs.rekey.json").exists()
+            && !w.work.join("theirs.rekey.json.key").exists()
+    );
     let kept: Vec<_> = std::fs::read_dir(&w.work)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
@@ -485,8 +700,18 @@ fn a_partners_new_signing_key_is_bound_at_phase_5_with_both_values() {
     assert_eq!(c["values"]["old_key"], their_key().as_str());
     assert_eq!(c["values"]["new_key"], new_key.as_str());
     assert_eq!(c["values"]["digest"], digest.as_str());
-    assert_eq!((c["values"]["new_key_how"].as_str(), c["values"]["digest_how"].as_str()), (Some("flag"), Some("flag")));
-    assert!(w.log().contains(&format!("--key xab={new_key}")), "compose was planned with the new key: {}", w.log());
+    assert_eq!(
+        (
+            c["values"]["new_key_how"].as_str(),
+            c["values"]["digest_how"].as_str()
+        ),
+        (Some("flag"), Some("flag"))
+    );
+    assert!(
+        w.log().contains(&format!("--key xab={new_key}")),
+        "compose was planned with the new key: {}",
+        w.log()
+    );
     // A later run past phase 5 composes from the re-bound package.
     let (out, _) = w.run(&["hello-ally", "--from", "6", "--to", "6"]);
     assert!(!says(&out).contains("GB-191"), "{}", says(&out));
@@ -497,11 +722,30 @@ fn a_new_signing_key_without_its_digest_stops_and_binds_nothing() {
     let (w, _new, digest) = rekey_world();
     let theirs = w.work.join("theirs.canonical.json");
     let old = std::fs::read(&theirs).unwrap();
-    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "6", "--partner-key", &key_of(&NEW_SEED)]);
-    assert!(out.status.success(), "a stop, not a failure: {}", says(&out));
+    let (out, v) = w.run(&[
+        "hello-ally",
+        "--from",
+        "5",
+        "--to",
+        "6",
+        "--partner-key",
+        &key_of(&NEW_SEED),
+    ]);
+    assert!(
+        out.status.success(),
+        "a stop, not a failure: {}",
+        says(&out)
+    );
     assert_eq!(phases_run(&v), [5], "{}", says(&out));
-    assert!(says(&out).contains(&format!("--accept-partner-package {digest}")), "{}", says(&out));
-    assert!(w.state()["phases"]["5"]["detail"].as_str().unwrap().starts_with("GB-192"));
+    assert!(
+        says(&out).contains(&format!("--accept-partner-package {digest}")),
+        "{}",
+        says(&out)
+    );
+    assert!(w.state()["phases"]["5"]["detail"]
+        .as_str()
+        .unwrap()
+        .starts_with("GB-192"));
     assert_eq!(std::fs::read(&theirs).unwrap(), old);
     assert_eq!(keyring_line(&w), format!("xab={}", their_key()));
     assert!(w.work.join("theirs.rekey.json").exists());
@@ -512,11 +756,30 @@ fn a_digest_without_the_new_key_stops_and_binds_nothing() {
     let (w, _new, digest) = rekey_world();
     let theirs = w.work.join("theirs.canonical.json");
     let old = std::fs::read(&theirs).unwrap();
-    let (out, v) = w.run(&["hello-ally", "--from", "5", "--to", "6", "--accept-partner-package", &digest]);
-    assert!(out.status.success(), "a stop, not a failure: {}", says(&out));
+    let (out, v) = w.run(&[
+        "hello-ally",
+        "--from",
+        "5",
+        "--to",
+        "6",
+        "--accept-partner-package",
+        &digest,
+    ]);
+    assert!(
+        out.status.success(),
+        "a stop, not a failure: {}",
+        says(&out)
+    );
     assert_eq!(phases_run(&v), [5], "{}", says(&out));
-    assert!(says(&out).contains("--partner-key") && says(&out).contains("new signing key"), "{}", says(&out));
-    assert!(w.state()["phases"]["5"]["detail"].as_str().unwrap().starts_with("GB-192"));
+    assert!(
+        says(&out).contains("--partner-key") && says(&out).contains("new signing key"),
+        "{}",
+        says(&out)
+    );
+    assert!(w.state()["phases"]["5"]["detail"]
+        .as_str()
+        .unwrap()
+        .starts_with("GB-192"));
     assert_eq!(std::fs::read(&theirs).unwrap(), old);
     assert_eq!(keyring_line(&w), format!("xab={}", their_key()));
     assert!(w.work.join("theirs.rekey.json").exists());
@@ -528,8 +791,18 @@ fn a_wrong_new_key_or_digest_fails_and_binds_nothing() {
     let theirs = w.work.join("theirs.canonical.json");
     let old = std::fs::read(&theirs).unwrap();
     for args in [
-        vec!["--partner-key".to_string(), their_key(), "--accept-partner-package".into(), digest.clone()],
-        vec!["--partner-key".to_string(), key_of(&NEW_SEED), "--accept-partner-package".into(), "sha256:00".into()],
+        vec![
+            "--partner-key".to_string(),
+            their_key(),
+            "--accept-partner-package".into(),
+            digest.clone(),
+        ],
+        vec![
+            "--partner-key".to_string(),
+            key_of(&NEW_SEED),
+            "--accept-partner-package".into(),
+            "sha256:00".into(),
+        ],
     ] {
         let mut all = vec!["hello-ally", "--from", "5", "--to", "6"];
         all.extend(args.iter().map(String::as_str));
@@ -548,7 +821,9 @@ fn a_waiting_re_binding_is_named_with_the_two_flags_that_confirm_it() {
     let (out, v) = w.run(&["hello-ally", "--from", "6", "--to", "6"]);
     let warned: Vec<&str> = rows(&v, "warn");
     assert!(
-        warned.iter().any(|d| d.contains("new signing key") && d.contains("--partner-key") && d.contains(&format!("--accept-partner-package {digest}"))),
+        warned.iter().any(|d| d.contains("new signing key")
+            && d.contains("--partner-key")
+            && d.contains(&format!("--accept-partner-package {digest}"))),
         "{}",
         says(&out)
     );

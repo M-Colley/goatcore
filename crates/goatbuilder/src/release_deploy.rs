@@ -47,17 +47,30 @@ pub(crate) fn component(repo: &Path, name: &str) -> Option<Component> {
 }
 
 fn of(spec: &Value, name: &str) -> Option<Component> {
-    let s = |k: &str| spec.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let s = |k: &str| {
+        spec.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
     if s("artifact_type") != "release" {
         return None;
     }
-    let ledger = Some(s("ledger_component")).filter(|l| !l.is_empty()).unwrap_or_else(|| name.to_string());
-    Some(Component { name: name.into(), ledger, declared: spec.get("release").and_then(Declared::from_spec) })
+    let ledger = Some(s("ledger_component"))
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| name.to_string());
+    Some(Component {
+        name: name.into(),
+        ledger,
+        declared: spec.get("release").and_then(Declared::from_spec),
+    })
 }
 
 /// A name that is safe as a path segment on a host: the role's own rule.
 fn safe_name(n: &str) -> bool {
-    regex::Regex::new(r"^[a-z0-9][a-z0-9._-]*$").unwrap().is_match(n)
+    regex::Regex::new(r"^[a-z0-9][a-z0-9._-]*$")
+        .unwrap()
+        .is_match(n)
 }
 
 /// One pin's verified files, one per architecture the release has.
@@ -73,8 +86,17 @@ pub(crate) struct Release {
 impl Release {
     /// What both avenues print once a release is verified.
     pub(crate) fn line(&self) -> String {
-        let files: Vec<String> = self.files.iter().map(|(a, f)| format!("{} ({a}) sha256 {}", f.name, f.sha256)).collect();
-        let signed = self.files.values().next().map(|f| format!("signed by {}, log index {}", f.signed_by, f.log_index)).unwrap_or_default();
+        let files: Vec<String> = self
+            .files
+            .iter()
+            .map(|(a, f)| format!("{} ({a}) sha256 {}", f.name, f.sha256))
+            .collect();
+        let signed = self
+            .files
+            .values()
+            .next()
+            .map(|f| format!("signed by {}, log index {}", f.signed_by, f.log_index))
+            .unwrap_or_default();
         format!("release verified: {}; {signed}", files.join(", "))
     }
 }
@@ -88,7 +110,9 @@ fn store(repo: &Path) -> PathBuf {
 /// the file that names it is that checkout's own.
 fn vars_name(repo: &Path, c: &Component) -> String {
     match &c.declared {
-        Some(d) if d.play.is_some() => format!("deploy-vars-{}.json", crate::release_play::here(repo)),
+        Some(d) if d.play.is_some() => {
+            format!("deploy-vars-{}.json", crate::release_play::here(repo))
+        }
         _ => "deploy-vars.json".into(),
     }
 }
@@ -105,18 +129,32 @@ pub(crate) fn vars_path(repo: &Path, c: &Component, reference: &str) -> Option<P
 /// asked.
 pub(crate) fn fetch(repo: &Path, c: &Component, reference: &str) -> Result<Release> {
     let bad = |check: &str, why: &str| -> anyhow::Error {
-        goat_errors::coded(CODE, format!("refused before any host: {}'s release {reference}: {why} (check: {check})", c.name)).into()
+        goat_errors::coded(
+            CODE,
+            format!(
+                "refused before any host: {}'s release {reference}: {why} (check: {check})",
+                c.name
+            ),
+        )
+        .into()
     };
     let Some(pin) = Pin::parse(reference) else {
-        return Err(bad("pin", "the pin is not <owner>/<repository>@<tag>@sha256:<digest of its checksums file>"));
+        return Err(bad(
+            "pin",
+            "the pin is not <owner>/<repository>@<tag>@sha256:<digest of its checksums file>",
+        ));
     };
     let Some(declared) = &c.declared else {
-        return Err(bad("declaration", "the component's `release:` does not name its checksums file, files and signer"));
+        return Err(bad(
+            "declaration",
+            "the component's `release:` does not name its checksums file, files and signer",
+        ));
     };
     if !safe_name(&c.name) || !safe_name(&c.ledger) {
         return Err(bad("declaration", "the component's name and ledger_component must be lowercase letters, digits, dots, dashes and underscores: they name a directory on each host"));
     }
-    let root = TrustRoot::resolve().map_err(|e| release_file::refused(&c.name, &pin, "trust-root", e))?;
+    let root =
+        TrustRoot::resolve().map_err(|e| release_file::refused(&c.name, &pin, "trust-root", e))?;
     let store = store(repo);
     let kept = Source::Kept(release_file::kept_dir(&store, &c.name, &pin));
     let source = match std::env::var_os(MIRROR_ENV).filter(|v| !v.is_empty()) {
@@ -136,12 +174,18 @@ pub(crate) fn fetch(repo: &Path, c: &Component, reference: &str) -> Result<Relea
     if let Some(p) = &declared.play {
         let bad = |why: String| release_file::refused(&c.name, &pin, "play", why);
         let mut all = files.values();
-        let Some(first) = all.next() else { return Err(bad("it declares no file".into())) };
+        let Some(first) = all.next() else {
+            return Err(bad("it declares no file".into()));
+        };
         if all.any(|f| f.sha256 != first.sha256) {
-            return Err(bad("its architectures have different files, so its play has no one archive".into()));
+            return Err(bad(
+                "its architectures have different files, so its play has no one archive".into(),
+            ));
         }
         let state = crate::settings::state_dir_abs(repo);
-        play = Some(crate::release_play::unpack(repo, Path::new(&state), &c.name, first, p).map_err(bad)?);
+        play = Some(
+            crate::release_play::unpack(repo, Path::new(&state), &c.name, first, p).map_err(bad)?,
+        );
     }
     let vars = release_file::kept_dir(&store, &c.name, &pin).join(vars_name(repo, c));
     debug_assert_eq!(vars_path(repo, c, reference).as_ref(), Some(&vars));
@@ -157,7 +201,14 @@ pub(crate) fn fetch(repo: &Path, c: &Component, reference: &str) -> Result<Relea
     let tmp = vars.with_extension(format!("{}.partial", std::process::id()));
     std::fs::write(&tmp, format!("{doc:#}\n"))
         .and_then(|_| std::fs::rename(&tmp, &vars))
-        .map_err(|e| release_file::refused(&c.name, &pin, "store", format!("{} cannot be written: {e}", vars.display())))?;
+        .map_err(|e| {
+            release_file::refused(
+                &c.name,
+                &pin,
+                "store",
+                format!("{} cannot be written: {e}", vars.display()),
+            )
+        })?;
     Ok(Release { files, vars, play })
 }
 
@@ -169,7 +220,11 @@ pub(crate) fn refusal(e: &anyhow::Error) -> String {
 /// The same, where a run reads hosts and refuses nothing (`verify`).
 pub(crate) fn not_compared(e: &anyhow::Error) -> String {
     let text = format!("{e:#}");
-    format!("{CODE} {}", text.strip_prefix("refused before any host: ").unwrap_or(&text))
+    format!(
+        "{CODE} {}",
+        text.strip_prefix("refused before any host: ")
+            .unwrap_or(&text)
+    )
 }
 
 /// The ad-hoc `ansible` words that read the file each host's `current` names:
@@ -206,12 +261,17 @@ pub(crate) enum File {
 /// Judge one line of [`file_read_args`]'s output against the pin's files,
 /// (name, SHA-256) by architecture. `None`: the host gave no line.
 pub(crate) fn judge(files: &BTreeMap<String, (String, String)>, line: Option<&str>) -> File {
-    let Some(read) = line.and_then(|l| l.split_once("GBFILE ")).map(|x| x.1.trim()) else {
+    let Some(read) = line
+        .and_then(|l| l.split_once("GBFILE "))
+        .map(|x| x.1.trim())
+    else {
         return File::Unread("the installed file was not read on the host".into());
     };
     let w: Vec<&str> = read.split_whitespace().collect();
     let [machine, sha, ..] = w[..] else {
-        return File::Off(format!("no file is installed ({ROOT}/<component>/current names none)"));
+        return File::Off(format!(
+            "no file is installed ({ROOT}/<component>/current names none)"
+        ));
     };
     let arch = match machine {
         "x86_64" => "amd64",
@@ -219,15 +279,24 @@ pub(crate) fn judge(files: &BTreeMap<String, (String, String)>, line: Option<&st
         other => other,
     };
     match files.get(arch) {
-        None => File::Off(format!("the host is {arch}, and the release has no file for it")),
-        Some((name, want)) if want == sha => File::Pinned(format!("installed file {name} is the pin's (sha256 {sha})")),
-        Some((name, want)) => File::Off(format!("the installed file is sha256 {sha}, and the pin's {name} is {want}")),
+        None => File::Off(format!(
+            "the host is {arch}, and the release has no file for it"
+        )),
+        Some((name, want)) if want == sha => {
+            File::Pinned(format!("installed file {name} is the pin's (sha256 {sha})"))
+        }
+        Some((name, want)) => File::Off(format!(
+            "the installed file is sha256 {sha}, and the pin's {name} is {want}"
+        )),
     }
 }
 
 impl Release {
     pub(crate) fn shas(&self) -> BTreeMap<String, (String, String)> {
-        self.files.iter().map(|(a, f)| (a.clone(), (f.name.clone(), f.sha256.clone()))).collect()
+        self.files
+            .iter()
+            .map(|(a, f)| (a.clone(), (f.name.clone(), f.sha256.clone())))
+            .collect()
     }
 }
 
@@ -258,23 +327,35 @@ pub enum ReleaseFileCmd {
 
 pub fn run(repo: &Path, cmd: &ReleaseFileCmd) -> i32 {
     match cmd {
-        ReleaseFileCmd::Fetch { component: name, pin } => {
+        ReleaseFileCmd::Fetch {
+            component: name,
+            pin,
+        } => {
             let got = match component(repo, name) {
                 Some(c) => fetch(repo, &c, pin),
                 None => Err(goat_errors::coded(CODE, format!("refused before any host: {name} is not a release component of ops/pins/fleet-pins.yaml (check: declaration)")).into()),
             };
             match got {
                 Ok(r) => {
-                    println!("{}", json!({"line": r.line(), "vars": r.vars, "play": r.play}));
+                    println!(
+                        "{}",
+                        json!({"line": r.line(), "vars": r.vars, "play": r.play})
+                    );
                     EXIT_OK
                 }
                 Err(e) => {
-                    println!("{}", json!({"refused": refusal(&e), "not_compared": not_compared(&e)}));
+                    println!(
+                        "{}",
+                        json!({"refused": refusal(&e), "not_compared": not_compared(&e)})
+                    );
                     EXIT_REFUSED
                 }
             }
         }
-        ReleaseFileCmd::Vars { component: name, pin } => {
+        ReleaseFileCmd::Vars {
+            component: name,
+            pin,
+        } => {
             let got = match component(repo, name) {
                 Some(c) => fetch(repo, &c, pin),
                 None => Err(goat_errors::coded(CODE, format!("refused before any host: {name} is not a release component of ops/pins/fleet-pins.yaml (check: declaration)")).into()),
@@ -294,7 +375,11 @@ pub fn run(repo: &Path, cmd: &ReleaseFileCmd) -> i32 {
         ReleaseFileCmd::Judge { vars } => {
             let mut line = String::new();
             let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut line);
-            let files = std::fs::read_to_string(vars).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|v| files_of(&v)).unwrap_or_default();
+            let files = std::fs::read_to_string(vars)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .map(|v| files_of(&v))
+                .unwrap_or_default();
             let (exit, text) = match judge(&files, Some(line.as_str())) {
                 File::Pinned(t) => (EXIT_OK, t),
                 File::Off(t) => (EXIT_REFUSED, t),
@@ -310,7 +395,11 @@ fn files_of(vars: &Value) -> BTreeMap<String, (String, String)> {
     let s = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     vars.get("release_file_files")
         .and_then(|f| f.as_object())
-        .map(|m| m.iter().map(|(a, v)| (a.clone(), (s(v, "name"), s(v, "sha256")))).collect())
+        .map(|m| {
+            m.iter()
+                .map(|(a, v)| (a.clone(), (s(v, "name"), s(v, "sha256"))))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -318,7 +407,11 @@ fn files_of(vars: &Value) -> BTreeMap<String, (String, String)> {
 
 /// A release component a target type installs, on one machine's group.
 pub(crate) enum Pinned {
-    Yes { pin: String, play: PathBuf, target_flag: String },
+    Yes {
+        pin: String,
+        play: PathBuf,
+        target_flag: String,
+    },
     /// Why there is no pin, in words that go with the type's own skip reason.
     No(String),
 }
@@ -329,18 +422,24 @@ pub(crate) enum Pinned {
 pub(crate) fn pinned(repo: &Path, name: &str, goatnet: &str, group: &str) -> Result<Pinned> {
     let path = repo.join("ops/pins/fleet-pins.yaml");
     if !path.is_file() {
-        return Ok(Pinned::No(format!("this checkout has no ops/pins/fleet-pins.yaml, so {name} has no pin")));
+        return Ok(Pinned::No(format!(
+            "this checkout has no ops/pins/fleet-pins.yaml, so {name} has no pin"
+        )));
     }
     let table = crate::pins::load_table(&path)?;
     let Some(spec) = table.components.get(name) else {
-        return Ok(Pinned::No(format!("ops/pins/fleet-pins.yaml declares no component {name}")));
+        return Ok(Pinned::No(format!(
+            "ops/pins/fleet-pins.yaml declares no component {name}"
+        )));
     };
     if of(spec, name).is_none() {
         return Err(goat_errors::coded(CODE, format!("refused before any host: {name} is in ops/pins/fleet-pins.yaml and is not a release component (artifact_type: release) (check: declaration)")).into());
     }
     let d = push::declared(repo, name, goatnet, None)?;
     if d.skipped.iter().any(|g| g == group) {
-        return Ok(Pinned::No(format!("ops/pins/fleet-pins.yaml declares {name} absent on {group}")));
+        return Ok(Pinned::No(format!(
+            "ops/pins/fleet-pins.yaml declares {name} absent on {group}"
+        )));
     }
     if !d.members.iter().any(|g| g == group) {
         return Ok(Pinned::No(format!("{group} is not a member group of the goatnet {goatnet} in ops/pins/fleet-pins.yaml, so {name} has no pin for it")));
@@ -352,7 +451,11 @@ pub(crate) fn pinned(repo: &Path, name: &str, goatnet: &str, group: &str) -> Res
         return Err(goat_errors::coded(CODE, format!("refused before any host: {name}'s release {pin}: the pin is not <owner>/<repository>@<tag>@sha256:<digest of its checksums file> (check: pin)")).into());
     }
     let r = push::resolve(repo, name, goatnet, None)?;
-    Ok(Pinned::Yes { pin, play: r.play, target_flag: r.target_flag })
+    Ok(Pinned::Yes {
+        pin,
+        play: r.play,
+        target_flag: r.target_flag,
+    })
 }
 
 /// [`pinned`] on the goatnet that has `group` as a member.
@@ -360,8 +463,15 @@ pub(crate) fn pinned_anywhere(repo: &Path, name: &str, group: &str) -> Result<Pi
     let path = repo.join("ops/pins/fleet-pins.yaml");
     let net = if path.is_file() {
         let t = crate::pins::load_table(&path)?;
-        let has = |g: &Value| g.get("members").and_then(|m| m.as_array()).is_some_and(|m| m.iter().any(|x| x.as_str() == Some(group)));
-        t.goatnets.iter().find(|(_, g)| has(g)).map(|(n, _)| n.clone())
+        let has = |g: &Value| {
+            g.get("members")
+                .and_then(|m| m.as_array())
+                .is_some_and(|m| m.iter().any(|x| x.as_str() == Some(group)))
+        };
+        t.goatnets
+            .iter()
+            .find(|(_, g)| has(g))
+            .map(|(n, _)| n.clone())
     } else {
         None
     };
@@ -379,11 +489,17 @@ pub(crate) fn pinned_anywhere(repo: &Path, name: &str, group: &str) -> Result<Pi
 
 /// The goatnets a release component runs on, as the pins declare them.
 fn goatnets(repo: &Path, component: &str) -> Vec<String> {
-    let Ok(table) = crate::pins::load_table(&repo.join("ops/pins/fleet-pins.yaml")) else { return Vec::new() };
+    let Ok(table) = crate::pins::load_table(&repo.join("ops/pins/fleet-pins.yaml")) else {
+        return Vec::new();
+    };
     let mut v: Vec<String> = table
         .goatnets
         .keys()
-        .filter(|g| push::declared(repo, component, g, None).map(|d| !d.members.is_empty()).unwrap_or(false))
+        .filter(|g| {
+            push::declared(repo, component, g, None)
+                .map(|d| !d.members.is_empty())
+                .unwrap_or(false)
+        })
         .cloned()
         .collect();
     v.sort();
@@ -424,11 +540,21 @@ pub(crate) enum Mode {
 }
 
 fn row(detail: String) -> Check {
-    Check { name: "rollback".into(), ok: true, detail, fix: None }
+    Check {
+        name: "rollback".into(),
+        ok: true,
+        detail,
+        fix: None,
+    }
 }
 
 fn bad_row(detail: String) -> Check {
-    Check { name: "rollback".into(), ok: false, detail, fix: None }
+    Check {
+        name: "rollback".into(),
+        ok: false,
+        detail,
+        fix: None,
+    }
 }
 
 /// GB-379: steps beyond the one file a host keeps.
@@ -442,7 +568,12 @@ pub(crate) fn steps_refusal(component: &str, n: u32) -> anyhow::Error {
 
 /// `rollback` of a release component: every host of one goatnet switches
 /// `current` to `previous`, by the release-file role, with no fetch.
-pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mode) -> Result<Report> {
+pub(crate) fn rollback(
+    repo: &Path,
+    c: &Component,
+    site: Option<&str>,
+    mode: Mode,
+) -> Result<Report> {
     if let Mode::Roll { n, .. } = mode {
         if !(1..=7).contains(&n) {
             return Err(goat_errors::coded("GB-246", format!("N must be 1..7 (got: {n})")).into());
@@ -475,8 +606,15 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
     if mode == Mode::List || mode == Mode::Status {
         return read(repo, c, &name, &r, &inv, mode);
     }
-    checks.push(row(format!("rolling {} (artifact_type=release) to the previous file on every host of {name}", c.name)));
-    checks.push(row(format!("groups [{}] via {}", r.members.join(" "), t.detail)));
+    checks.push(row(format!(
+        "rolling {} (artifact_type=release) to the previous file on every host of {name}",
+        c.name
+    )));
+    checks.push(row(format!(
+        "groups [{}] via {}",
+        r.members.join(" "),
+        t.detail
+    )));
     let mut bad = false;
     let mut moved = 0usize;
     for g in &r.members {
@@ -518,9 +656,24 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
         }
         // The ladder judges what is deployed; this goes back to what ran before.
         cmd.env(crate::ladder::CHECKED_ENV, "1");
-        let out = cmd.output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible-preflight.sh: {e}")))?;
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        let recap: Vec<&str> = text.lines().skip_while(|l| !l.contains("PLAY RECAP")).skip(1).take(8).filter(|l| l.contains("ok=")).collect();
+        let out = cmd.output().map_err(|e| {
+            goat_errors::coded(
+                "GB-320",
+                format!("could not start ansible-preflight.sh: {e}"),
+            )
+        })?;
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let recap: Vec<&str> = text
+            .lines()
+            .skip_while(|l| !l.contains("PLAY RECAP"))
+            .skip(1)
+            .take(8)
+            .filter(|l| l.contains("ok="))
+            .collect();
         if recap.is_empty() && text.contains("skipping: no hosts matched") {
             checks.push(row(format!("{g}: no host of this group in the loaded inventories (declared, not built?) — nothing rolled back, skipping")));
             continue;
@@ -530,8 +683,16 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
         }
         if !out.status.success() || recap.is_empty() {
             bad = true;
-            let fatal: Vec<String> = text.lines().filter(|l| l.contains("fatal:") || l.contains("REFUSE")).take(3).map(|l| l.chars().take(300).collect()).collect();
-            checks.push(bad_row(format!("{g}: rollback FAILED: {}", fatal.join(" | "))));
+            let fatal: Vec<String> = text
+                .lines()
+                .filter(|l| l.contains("fatal:") || l.contains("REFUSE"))
+                .take(3)
+                .map(|l| l.chars().take(300).collect())
+                .collect();
+            checks.push(bad_row(format!(
+                "{g}: rollback FAILED: {}",
+                fatal.join(" | ")
+            )));
         }
         // Each host's own ledger says whether it moved, a failed play included.
         let (rows, status) = push::read_tails_status(repo, &inv, g, &c.ledger)?;
@@ -546,11 +707,24 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
                 checks.push(bad_row(format!("{host}: NOT rolled back — this run wrote no ledger row; its newest is an earlier rollback ({})", f("ts"))));
             } else if f("action") == "rollback" {
                 moved += 1;
-                checks.push(row(format!("{host}: rolled back: {} -> {}", crate::inspect::short(&f("prior_ref")), crate::inspect::short(&f("ref")))));
+                checks.push(row(format!(
+                    "{host}: rolled back: {} -> {}",
+                    crate::inspect::short(&f("prior_ref")),
+                    crate::inspect::short(&f("ref"))
+                )));
             } else {
                 bad = true;
-                let tail: String = line.split_once(">>").map(|x| x.1).unwrap_or(line).trim().chars().take(140).collect();
-                checks.push(bad_row(format!("{host}: NOT rolled back — ledger tail: {tail}")));
+                let tail: String = line
+                    .split_once(">>")
+                    .map(|x| x.1)
+                    .unwrap_or(line)
+                    .trim()
+                    .chars()
+                    .take(140)
+                    .collect();
+                checks.push(bad_row(format!(
+                    "{host}: NOT rolled back — ledger tail: {tail}"
+                )));
             }
         }
         if let Some(code) = status {
@@ -559,12 +733,17 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
         }
         for h in expected.iter().filter(|h| !answered.contains(*h)) {
             bad = true;
-            checks.push(bad_row(format!("{h}: NOT rolled back — no ledger row came back from this host")));
+            checks.push(bad_row(format!(
+                "{h}: NOT rolled back — no ledger row came back from this host"
+            )));
         }
     }
     if !dry_run && moved == 0 && !bad {
         bad = true;
-        checks.push(bad_row(format!("{} on {goatnet}: nothing was rolled back — no group had a host", c.name)));
+        checks.push(bad_row(format!(
+            "{} on {goatnet}: nothing was rolled back — no group had a host",
+            c.name
+        )));
     }
     let verdict = match (dry_run, bad) {
         (true, _) => format!("{} on {goatnet}: DRY: nothing was read or changed", c.name),
@@ -576,21 +755,44 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
 }
 
 /// `--list` and `--status`: each host's ledger, or the file it runs.
-fn read(repo: &Path, c: &Component, name: &str, r: &push::Resolved, inv: &[String], mode: Mode) -> Result<Report> {
+fn read(
+    repo: &Path,
+    c: &Component,
+    name: &str,
+    r: &push::Resolved,
+    inv: &[String],
+    mode: Mode,
+) -> Result<Report> {
     let mut checks = vec![row(match mode {
         Mode::List => format!("deploy history for {} (newest first):", c.name),
-        _ => format!("{} — artifact_type=release reversible=true (one step: the file before the one in use)", c.name),
+        _ => format!(
+            "{} — artifact_type=release reversible=true (one step: the file before the one in use)",
+            c.name
+        ),
     })];
     let current = format!("{ROOT}/{}/current", c.name);
     let words = match mode {
-        Mode::List => format!("tac /var/lib/goat/{}/deploy-history.jsonl 2>/dev/null || true", c.ledger),
-        _ => format!("cat $(dirname $(readlink -e {current}) 2>/dev/null)/.ref 2>/dev/null || echo none"),
+        Mode::List => format!(
+            "tac /var/lib/goat/{}/deploy-history.jsonl 2>/dev/null || true",
+            c.ledger
+        ),
+        _ => format!(
+            "cat $(dirname $(readlink -e {current}) 2>/dev/null)/.ref 2>/dev/null || echo none"
+        ),
     };
     let head = regex::Regex::new(r"^(\S+) \| ([A-Z!]+)").unwrap();
     for g in &r.members {
         let mut args = inv.to_vec();
-        args.extend([g.clone(), "-m".into(), "shell".into(), "-a".into(), words.clone()]);
-        let out = push::ansible_cmd(repo, "ansible", &args).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible: {e}")))?;
+        args.extend([
+            g.clone(),
+            "-m".into(),
+            "shell".into(),
+            "-a".into(),
+            words.clone(),
+        ]);
+        let out = push::ansible_cmd(repo, "ansible", &args)
+            .output()
+            .map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible: {e}")))?;
         for l in String::from_utf8_lossy(&out.stdout).lines() {
             if let Some(h) = head.captures(l) {
                 checks.push(if &h[2] == "CHANGED" || &h[2] == "SUCCESS" {
@@ -603,7 +805,11 @@ fn read(repo: &Path, c: &Component, name: &str, r: &push::Resolved, inv: &[Strin
                     checks.push(row(format!("  {}: {}", c.name, l.trim())));
                 }
             } else if let Ok(v) = serde_json::from_str::<Value>(l) {
-                checks.push(row(format!("{}  action={}", crate::rollback::format_row(&v), v.get("action").and_then(|a| a.as_str()).unwrap_or("deploy"))));
+                checks.push(row(format!(
+                    "{}  action={}",
+                    crate::rollback::format_row(&v),
+                    v.get("action").and_then(|a| a.as_str()).unwrap_or("deploy")
+                )));
             }
         }
     }
@@ -615,19 +821,35 @@ mod tests {
     use super::*;
 
     fn files() -> BTreeMap<String, (String, String)> {
-        [("amd64".to_string(), ("tool-amd64".to_string(), "aa".to_string()))].into()
+        [(
+            "amd64".to_string(),
+            ("tool-amd64".to_string(), "aa".to_string()),
+        )]
+        .into()
     }
 
     #[test]
     fn a_hosts_file_is_held_to_its_own_architectures_file_of_the_pin() {
         let j = |l: &str| judge(&files(), Some(l));
         let line = |x: &str| format!("host-a | CHANGED | rc=0 | (stdout) GBFILE {x}");
-        assert_eq!(j(&line("x86_64 aa /opt/goat/releases/tool/aa/tool-amd64")), File::Pinned("installed file tool-amd64 is the pin's (sha256 aa)".into()));
-        assert_eq!(j(&line("x86_64 bb /x")), File::Off("the installed file is sha256 bb, and the pin's tool-amd64 is aa".into()));
-        assert_eq!(j(&line("aarch64 aa /x")), File::Off("the host is arm64, and the release has no file for it".into()));
+        assert_eq!(
+            j(&line("x86_64 aa /opt/goat/releases/tool/aa/tool-amd64")),
+            File::Pinned("installed file tool-amd64 is the pin's (sha256 aa)".into())
+        );
+        assert_eq!(
+            j(&line("x86_64 bb /x")),
+            File::Off("the installed file is sha256 bb, and the pin's tool-amd64 is aa".into())
+        );
+        assert_eq!(
+            j(&line("aarch64 aa /x")),
+            File::Off("the host is arm64, and the release has no file for it".into())
+        );
         assert!(matches!(j(&line("none")), File::Off(t) if t.starts_with("no file is installed")));
         for unread in [None, Some("host-a | UNREACHABLE! => {}"), Some("")] {
-            assert!(matches!(judge(&files(), unread), File::Unread(_)), "{unread:?}");
+            assert!(
+                matches!(judge(&files(), unread), File::Unread(_)),
+                "{unread:?}"
+            );
         }
     }
 
@@ -637,7 +859,11 @@ mod tests {
         assert!(of(&json!({}), "tool").is_none());
         let c = of(&json!({"artifact_type": "release", "release": {"checksums": "SHA256SUMS", "files": {"amd64": "t"}, "signer": "s"}}), "tool").unwrap();
         assert_eq!((c.ledger.as_str(), c.declared.is_some()), ("tool", true));
-        let c = of(&json!({"artifact_type": "release", "ledger_component": "led"}), "tool").unwrap();
+        let c = of(
+            &json!({"artifact_type": "release", "ledger_component": "led"}),
+            "tool",
+        )
+        .unwrap();
         assert_eq!((c.ledger.as_str(), c.declared.is_none()), ("led", true));
     }
 

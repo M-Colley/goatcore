@@ -531,7 +531,11 @@ pub fn rows(inputs: &[Input]) -> Vec<crate::Check> {
 pub fn record(inputs: &[Input]) {
     // At debug, each input's name and source (goatbuilder-output-levels.md).
     for i in inputs {
-        let source = if i.sourced() { i.source.render() } else { "nothing: not set".to_string() };
+        let source = if i.sourced() {
+            i.source.render()
+        } else {
+            "nothing: not set".to_string()
+        };
         crate::progress::setting(&i.name, &source);
     }
     crate::runner::set_inputs(serde_json::to_value(inputs).unwrap_or_default());

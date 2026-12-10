@@ -229,8 +229,16 @@ fn release(root: &Path) -> String {
     std::fs::write(at.join("goatrope-linux-arm64"), b"a synthetic build\n").unwrap();
     std::fs::write(at.join("SHA256SUMS"), &sums).unwrap();
     let s = sigstore::Sigstore::new();
-    let w = sigstore::Workflow { repo: REPO.into(), workflow: "release.yml".into(), tag: TAG.into() };
-    std::fs::write(at.join("SHA256SUMS.cosign-bundle"), s.bundle(sums.as_bytes(), &w)).unwrap();
+    let w = sigstore::Workflow {
+        repo: REPO.into(),
+        workflow: "release.yml".into(),
+        tag: TAG.into(),
+    };
+    std::fs::write(
+        at.join("SHA256SUMS.cosign-bundle"),
+        s.bundle(sums.as_bytes(), &w),
+    )
+    .unwrap();
     std::fs::write(root.join("trusted_root.json"), s.trusted_root()).unwrap();
     format!("{REPO}@{TAG}@sha256:{}", sha256(sums.as_bytes()))
 }
@@ -238,15 +246,27 @@ fn release(root: &Path) -> String {
 /// goatrope in the pins, for the goatnet's members, rendered for the tap's group.
 fn declare(root: &Path, members: &str, extra: &str, pin: &str, rendered: bool) {
     write(root, "ops/pins/fleet-pins.yaml", &format!("goatnets:\n  zagros:\n    members: [{members}]\ncomponents:\n  goatrope:\n    var: goatrope_release\n    artifact_type: release\n    fleet: \"{pin}\"\n    release:\n      checksums: SHA256SUMS\n      files: {{arm64: goatrope-linux-arm64}}\n      signer: https://github.com/{REPO}/.github/workflows/_release-binary.yml\n{extra}"));
-    write(root, "ops/ansible/release-file-deploy.yml", "- name: release\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n");
+    write(
+        root,
+        "ops/ansible/release-file-deploy.yml",
+        "- name: release\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n",
+    );
     if rendered {
-        write(root, &format!("ops/ansible/group_vars/{GROUP}/pins.yml"), &format!("goatrope_release: \"{pin}\"\n"));
+        write(
+            root,
+            &format!("ops/ansible/group_vars/{GROUP}/pins.yml"),
+            &format!("goatrope_release: \"{pin}\"\n"),
+        );
     }
 }
 
 /// Every phase's printed command.
 fn commands(out: &str) -> Vec<String> {
-    rows(out).iter().filter(|r| r["name"] == "cmd").map(|r| r["detail"].as_str().unwrap().to_string()).collect()
+    rows(out)
+        .iter()
+        .filter(|r| r["name"] == "cmd")
+        .map(|r| r["detail"].as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
@@ -258,20 +278,65 @@ fn with_a_pin_phase_3_verifies_goatrope_and_phase_13_installs_it() {
     assert_eq!(rc, 0, "{out}");
     assert!(!out.contains("is not a working tap"), "{out}");
     let r = rows(&out);
-    let phases: Vec<&str> = r.iter().filter(|x| x["name"] == "phase").map(|x| x["detail"].as_str().unwrap()).collect();
-    let gate = phases.iter().position(|p| p.starts_with("=== Phase 3 [GATE] goatrope's release") && p.contains(&pin)).unwrap_or_else(|| panic!("{phases:?}"));
-    let four = phases.iter().position(|p| p.starts_with("=== Phase 4")).unwrap();
-    assert!(gate < four, "before anything on the node changes: {phases:?}");
-    assert!(phases.iter().any(|p| p.starts_with("=== Phase 13 [A] [network-tap]") && p.contains(&pin)), "{phases:?}");
+    let phases: Vec<&str> = r
+        .iter()
+        .filter(|x| x["name"] == "phase")
+        .map(|x| x["detail"].as_str().unwrap())
+        .collect();
+    let gate = phases
+        .iter()
+        .position(|p| p.starts_with("=== Phase 3 [GATE] goatrope's release") && p.contains(&pin))
+        .unwrap_or_else(|| panic!("{phases:?}"));
+    let four = phases
+        .iter()
+        .position(|p| p.starts_with("=== Phase 4"))
+        .unwrap();
+    assert!(
+        gate < four,
+        "before anything on the node changes: {phases:?}"
+    );
+    assert!(
+        phases
+            .iter()
+            .any(|p| p.starts_with("=== Phase 13 [A] [network-tap]") && p.contains(&pin)),
+        "{phases:?}"
+    );
     let cmds = commands(&out);
-    let install = cmds.iter().find(|c| c.contains("release-file-deploy.yml")).unwrap();
-    assert!(install.contains(&format!("release-file-deploy.yml -e target={GROUP} -e @\"$vars\" -l tap-1")), "{install}");
+    let install = cmds
+        .iter()
+        .find(|c| c.contains("release-file-deploy.yml"))
+        .unwrap();
+    assert!(
+        install.contains(&format!(
+            "release-file-deploy.yml -e target={GROUP} -e @\"$vars\" -l tap-1"
+        )),
+        "{install}"
+    );
     // The gate is deploy's dry run, and the checkout path is quoted as a word.
-    let gate = cmds.iter().find(|c| c.ends_with(&format!(" deploy --env zagros --component goatrope --group {GROUP} --dry-run"))).unwrap_or_else(|| panic!("{cmds:?}"));
-    assert!(gate.contains(&format!("-C '{}' deploy", t.path().display())), "{gate}");
+    let gate = cmds
+        .iter()
+        .find(|c| {
+            c.ends_with(&format!(
+                " deploy --env zagros --component goatrope --group {GROUP} --dry-run"
+            ))
+        })
+        .unwrap_or_else(|| panic!("{cmds:?}"));
+    assert!(
+        gate.contains(&format!("-C '{}' deploy", t.path().display())),
+        "{gate}"
+    );
     // doctor names the pin, and does not fetch it.
-    let (_, out) = run(t.path(), &["doctor", "--target", "network-tap", "--site", "zagros"]);
-    assert!(row(&rows(&out), "component goatrope")["detail"].as_str().unwrap().starts_with(&format!("pinned at {pin}")), "{out}");
+    let (_, out) = run(
+        t.path(),
+        &["doctor", "--target", "network-tap", "--site", "zagros"],
+    );
+    assert!(
+        row(&rows(&out), "component goatrope")["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("pinned at {pin}")),
+        "{out}"
+    );
 }
 
 /// The gate and the install as they run: the fetch is real, against the mirror;
@@ -281,14 +346,27 @@ fn the_gate_and_the_install_run_what_they_print() {
     let t = checkout();
     let pin = release(t.path());
     declare(t.path(), &format!("zagros_hosts, {GROUP}"), "", &pin, true);
-    test_support::executable(&t.path().join("ops/scripts/with-aws"), "#!/bin/sh\nshift 2\nexec \"$@\"\n");
+    test_support::executable(
+        &t.path().join("ops/scripts/with-aws"),
+        "#!/bin/sh\nshift 2\nexec \"$@\"\n",
+    );
     for s in ["with-secrets", "ansible-preflight.sh"] {
         test_support::executable(&t.path().join("ops/scripts").join(s), "#!/bin/sh\necho \"$0 $*\" >> \"$GB_CALLS\"\ncase \"$0\" in *with-secrets) exec \"$@\" ;; esac\n");
     }
     let (_, out) = run(t.path(), &join("tap-1"));
     let cmds = commands(&out);
-    let gate = cmds.iter().find(|c| c.contains(&format!(" deploy --env zagros --component goatrope --group {GROUP} --dry-run"))).unwrap();
-    let install = cmds.iter().find(|c| c.contains("release-file-deploy.yml")).unwrap();
+    let gate = cmds
+        .iter()
+        .find(|c| {
+            c.contains(&format!(
+                " deploy --env zagros --component goatrope --group {GROUP} --dry-run"
+            ))
+        })
+        .unwrap();
+    let install = cmds
+        .iter()
+        .find(|c| c.contains("release-file-deploy.yml"))
+        .unwrap();
     let sh = |cmd: &str| {
         let o = Command::new("bash")
             .args(["-euo", "pipefail", "-c", cmd])
@@ -298,36 +376,88 @@ fn the_gate_and_the_install_run_what_they_print() {
             .env("GB_CALLS", t.path().join("calls"))
             .env("GOATBUILDER_BIN", env!("CARGO_BIN_EXE_goatbuilder"))
             .env("GOATBUILDER_RELEASE_MIRROR", t.path().join("mirror"))
-            .env("GOATBUILDER_UPDATE_TRUSTED_ROOT", t.path().join("trusted_root.json"))
+            .env(
+                "GOATBUILDER_UPDATE_TRUSTED_ROOT",
+                t.path().join("trusted_root.json"),
+            )
             .output()
             .unwrap();
-        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+        (
+            o.status.code().unwrap_or(-1),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        )
     };
     // The gate is deploy's own dry run: in this checkout, which has no trunk,
     // no ladder gate and no signed intent, it refuses for each, though the
     // release itself verifies, and the install is not reached.
     let (rc, o) = sh(gate);
-    assert!(rc == 1 && o.contains("release verified: goatrope-linux-arm64 (arm64)") && o.contains("a real run would refuse before any host (ladder fresh-source intent)"), "{rc} {o}");
+    assert!(
+        rc == 1
+            && o.contains("release verified: goatrope-linux-arm64 (arm64)")
+            && o.contains("a real run would refuse before any host (ladder fresh-source intent)"),
+        "{rc} {o}"
+    );
     let (rc, o) = sh(install);
     assert_eq!(rc, 0, "{o}");
     let calls = std::fs::read_to_string(t.path().join("calls")).unwrap();
-    let vars = t.path().join("home/.goat/state/releases/goatrope").join(pin.rsplit(':').next().unwrap()).join("deploy-vars.json");
+    let vars = t
+        .path()
+        .join("home/.goat/state/releases/goatrope")
+        .join(pin.rsplit(':').next().unwrap())
+        .join("deploy-vars.json");
     assert!(vars.is_file(), "{o}");
-    assert!(calls.contains(&format!("release-file-deploy.yml -e target={GROUP} -e @{} -l tap-1", vars.display())), "{calls}");
+    assert!(
+        calls.contains(&format!(
+            "release-file-deploy.yml -e target={GROUP} -e @{} -l tap-1",
+            vars.display()
+        )),
+        "{calls}"
+    );
     // A release that does not verify: the gate stops, and the play is not run.
     std::fs::remove_dir_all(t.path().join("home/.goat/state/releases")).unwrap();
-    std::fs::write(t.path().join("mirror").join(REPO).join(TAG).join("goatrope-linux-arm64"), b"another build\n").unwrap();
+    std::fs::write(
+        t.path()
+            .join("mirror")
+            .join(REPO)
+            .join(TAG)
+            .join("goatrope-linux-arm64"),
+        b"another build\n",
+    )
+    .unwrap();
     std::fs::remove_file(t.path().join("calls")).unwrap();
     for c in [gate, install] {
         let (rc, o) = sh(c);
-        assert!(rc == 1 && o.contains("GB-381 refused before any host: goatrope's release") && o.contains("(check: listed)"), "{rc} {o}");
+        assert!(
+            rc == 1
+                && o.contains("GB-381 refused before any host: goatrope's release")
+                && o.contains("(check: listed)"),
+            "{rc} {o}"
+        );
     }
-    assert!(!std::fs::read_to_string(t.path().join("calls")).unwrap_or_default().contains("ansible-preflight.sh"), "no play");
+    assert!(
+        !std::fs::read_to_string(t.path().join("calls"))
+            .unwrap_or_default()
+            .contains("ansible-preflight.sh"),
+        "no play"
+    );
 }
 
 fn git(dir: &Path, args: &[&str]) {
     let o = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -335,7 +465,11 @@ fn git(dir: &Path, args: &[&str]) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
-    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 /// Phase 3's gate is deploy's dry run, so join-node installs nothing deploy
@@ -347,7 +481,12 @@ fn the_gate_refuses_what_deploy_refuses_before_the_node_changes() {
     let t = checkout();
     let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for d in ["ops/scripts", "ops/secrets", "ops/consistency/python"] {
-        let o = Command::new("cp").arg("-R").arg(real.join(d)).arg(t.path().join(d).parent().unwrap()).output().unwrap();
+        let o = Command::new("cp")
+            .arg("-R")
+            .arg(real.join(d))
+            .arg(t.path().join(d).parent().unwrap())
+            .output()
+            .unwrap();
         assert!(o.status.success());
     }
     for f in ["ops/release/ladder_gate.py", "ops/pins/generate-pins.py"] {
@@ -357,10 +496,19 @@ fn the_gate_refuses_what_deploy_refuses_before_the_node_changes() {
     declare(t.path(), &format!("zagros_hosts, {GROUP}"), "", &pin, true);
     signed_intent::prepare(t.path(), &["zagros_hosts", GROUP]);
     signed_intent::sign(t.path());
-    let bare = t.path().join("../").join(format!("{}-origin.git", t.path().file_name().unwrap().to_string_lossy()));
-    git(t.path(), &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+    let bare = t.path().join("../").join(format!(
+        "{}-origin.git",
+        t.path().file_name().unwrap().to_string_lossy()
+    ));
+    git(
+        t.path(),
+        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
     git(t.path(), &["init", "-q", "-b", "main"]);
-    git(t.path(), &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(
+        t.path(),
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+    );
     let publish = |why: &str| {
         git(t.path(), &["add", "-A"]);
         git(t.path(), &["commit", "-q", "-m", why]);
@@ -369,7 +517,11 @@ fn the_gate_refuses_what_deploy_refuses_before_the_node_changes() {
     publish("a tap goatnet");
     let (_, out) = run(t.path(), &join("tap-1"));
     let cmds = commands(&out);
-    let gate = cmds.iter().find(|c| c.contains(" deploy --env zagros --component goatrope")).unwrap().clone();
+    let gate = cmds
+        .iter()
+        .find(|c| c.contains(" deploy --env zagros --component goatrope"))
+        .unwrap()
+        .clone();
     let sh = |cmd: &str| {
         let o = Command::new("bash")
             .args(["-euo", "pipefail", "-c", cmd])
@@ -381,19 +533,43 @@ fn the_gate_refuses_what_deploy_refuses_before_the_node_changes() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GOATBUILDER_BIN", env!("CARGO_BIN_EXE_goatbuilder"))
             .env("GOATBUILDER_RELEASE_MIRROR", t.path().join("mirror"))
-            .env("GOATBUILDER_UPDATE_TRUSTED_ROOT", t.path().join("trusted_root.json"))
+            .env(
+                "GOATBUILDER_UPDATE_TRUSTED_ROOT",
+                t.path().join("trusted_root.json"),
+            )
             .output()
             .unwrap();
-        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+        (
+            o.status.code().unwrap_or(-1),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        )
     };
     let (rc, o) = sh(&gate);
-    assert!(rc == 0 && o.contains("signed intent verified") && o.contains("release verified: goatrope-linux-arm64 (arm64)"), "{rc} {o}");
+    assert!(
+        rc == 0
+            && o.contains("signed intent verified")
+            && o.contains("release verified: goatrope-linux-arm64 (arm64)"),
+        "{rc} {o}"
+    );
     // The rendered pins.yml edited by hand: the release still verifies, but
     // the goatnet's CA did not sign it, and deploy refuses it, so the gate does.
-    write(t.path(), &format!("ops/ansible/group_vars/{GROUP}/pins.yml"), &format!("goatrope_release: \"{pin}\"  # edited\n"));
+    write(
+        t.path(),
+        &format!("ops/ansible/group_vars/{GROUP}/pins.yml"),
+        &format!("goatrope_release: \"{pin}\"  # edited\n"),
+    );
     publish("an edit the intent does not sign");
     let (rc, o) = sh(&gate);
-    assert!(rc == 1 && o.contains("GB-383 REFUSE — the signed intent of goatnet zagros does not verify") && o.contains("a real run would refuse before any host (intent)"), "{rc} {o}");
+    assert!(
+        rc == 1
+            && o.contains("GB-383 REFUSE — the signed intent of goatnet zagros does not verify")
+            && o.contains("a real run would refuse before any host (intent)"),
+        "{rc} {o}"
+    );
     let _ = std::fs::remove_dir_all(&bare);
 }
 
@@ -403,35 +579,82 @@ fn with_no_pin_phase_13_is_a_skip_that_says_which_pin_is_missing() {
     let both = format!("zagros_hosts, {GROUP}");
     let absent = format!("    deviations:\n      {GROUP}: {{absent: true, reason: no tap here}}\n");
     for (members, extra, rendered, why) in [
-        (both.as_str(), "", false, format!("ops/ansible/group_vars/{GROUP}/pins.yml has no goatrope_release (declare goatrope")),
-        ("zagros_hosts", "", true, format!("{GROUP} is not a member group of the goatnet zagros")),
-        (both.as_str(), absent.as_str(), true, format!("ops/pins/fleet-pins.yaml declares goatrope absent on {GROUP}")),
+        (
+            both.as_str(),
+            "",
+            false,
+            format!(
+                "ops/ansible/group_vars/{GROUP}/pins.yml has no goatrope_release (declare goatrope"
+            ),
+        ),
+        (
+            "zagros_hosts",
+            "",
+            true,
+            format!("{GROUP} is not a member group of the goatnet zagros"),
+        ),
+        (
+            both.as_str(),
+            absent.as_str(),
+            true,
+            format!("ops/pins/fleet-pins.yaml declares goatrope absent on {GROUP}"),
+        ),
     ] {
         let t = checkout();
         declare(t.path(), members, extra, &pin, rendered);
         let (rc, out) = run(t.path(), &join("tap-1"));
-        assert!(rc == 0 && out.contains("this machine is not a working tap: ") && out.contains(&why), "{why}: {out}");
+        assert!(
+            rc == 0 && out.contains("this machine is not a working tap: ") && out.contains(&why),
+            "{why}: {out}"
+        );
         assert!(!out.contains("release-file vars"), "{out}");
     }
     let t = checkout();
     write(t.path(), "ops/pins/fleet-pins.yaml", "goatnets:\n  zagros:\n    members: [zagros_hosts]\ncomponents:\n  other:\n    var: other_image\n    fleet: \"a@sha256:1\"\n");
     let (rc, out) = run(t.path(), &join("tap-1"));
-    assert!(rc == 0 && out.contains("ops/pins/fleet-pins.yaml declares no component goatrope"), "{out}");
-    let (_, out) = run(t.path(), &["doctor", "--target", "network-tap", "--site", "zagros"]);
+    assert!(
+        rc == 0 && out.contains("ops/pins/fleet-pins.yaml declares no component goatrope"),
+        "{out}"
+    );
+    let (_, out) = run(
+        t.path(),
+        &["doctor", "--target", "network-tap", "--site", "zagros"],
+    );
     let r = rows(&out);
     let c = row(&r, "component goatrope");
-    assert!(c["detail"].as_str().unwrap().contains("declares no component goatrope"), "{c}");
+    assert!(
+        c["detail"]
+            .as_str()
+            .unwrap()
+            .contains("declares no component goatrope"),
+        "{c}"
+    );
 }
 
 #[test]
 fn a_goatrope_that_is_not_a_release_or_whose_pin_is_not_one_is_refused_before_any_phase() {
     let t = checkout();
-    declare(t.path(), &format!("zagros_hosts, {GROUP}"), "", "example-org/example-tap@v1", true);
+    declare(
+        t.path(),
+        &format!("zagros_hosts, {GROUP}"),
+        "",
+        "example-org/example-tap@v1",
+        true,
+    );
     let (rc, out) = run(t.path(), &join("tap-1"));
-    assert!(rc == 1 && out.contains("GB-381") && out.contains("(check: pin)") && !out.contains("=== Phase"), "{rc} {out}");
+    assert!(
+        rc == 1
+            && out.contains("GB-381")
+            && out.contains("(check: pin)")
+            && !out.contains("=== Phase"),
+        "{rc} {out}"
+    );
     write(t.path(), "ops/pins/fleet-pins.yaml", &format!("goatnets:\n  zagros:\n    members: [{GROUP}]\ncomponents:\n  goatrope:\n    var: goatrope_release\n    fleet: \"a@sha256:1\"\n"));
     let (rc, out) = run(t.path(), &join("tap-1"));
-    assert!(rc == 1 && out.contains("is not a release component") && !out.contains("=== Phase"), "{rc} {out}");
+    assert!(
+        rc == 1 && out.contains("is not a release component") && !out.contains("=== Phase"),
+        "{rc} {out}"
+    );
 }
 
 /// goatrope installs no package and needs tcpdump, ethtool and a hardware
@@ -443,19 +666,33 @@ fn phase_13_puts_what_goatrope_needs_on_the_machine_before_goatrope() {
     let machine = format!("network-tap-machine.yml -e target={GROUP} -l tap-1");
     let (rc, out) = run(t.path(), &join("tap-1"));
     assert_eq!(rc, 0, "{out}");
-    assert!(commands(&out).iter().any(|c| c.contains(&machine)), "with no pin: {out}");
+    assert!(
+        commands(&out).iter().any(|c| c.contains(&machine)),
+        "with no pin: {out}"
+    );
     let pin = release(t.path());
     declare(t.path(), &format!("zagros_hosts, {GROUP}"), "", &pin, true);
     let (rc, out) = run(t.path(), &join("tap-1"));
     assert_eq!(rc, 0, "{out}");
     let cmds = commands(&out);
-    let tools = cmds.iter().position(|c| c.contains(&machine)).unwrap_or_else(|| panic!("{cmds:?}"));
-    let install = cmds.iter().position(|c| c.contains("release-file-deploy.yml")).unwrap();
+    let tools = cmds
+        .iter()
+        .position(|c| c.contains(&machine))
+        .unwrap_or_else(|| panic!("{cmds:?}"));
+    let install = cmds
+        .iter()
+        .position(|c| c.contains("release-file-deploy.yml"))
+        .unwrap();
     assert!(tools < install, "{cmds:?}");
     let r = rows(&out);
-    let phases: Vec<&str> = r.iter().filter(|x| x["name"] == "phase").map(|x| x["detail"].as_str().unwrap()).collect();
+    let phases: Vec<&str> = r
+        .iter()
+        .filter(|x| x["name"] == "phase")
+        .map(|x| x["detail"].as_str().unwrap())
+        .collect();
     assert!(
-        phases.iter().any(|p| p.starts_with("=== Phase 13") && p.contains("tcpdump, ethtool and the hardware watchdog device goatrope needs")),
+        phases.iter().any(|p| p.starts_with("=== Phase 13")
+            && p.contains("tcpdump, ethtool and the hardware watchdog device goatrope needs")),
         "{phases:?}"
     );
 }

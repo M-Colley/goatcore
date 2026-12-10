@@ -70,7 +70,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::confirm::{pem_fingerprints, pem_fingerprints_strict, pem_reencoded, sha256, Step, Verdict};
+use super::confirm::{
+    pem_fingerprints, pem_fingerprints_strict, pem_reencoded, sha256, Step, Verdict,
+};
 use super::prompt::{self, groups};
 use super::run::{Paths, Surface};
 use super::state::{digest, State};
@@ -403,7 +405,11 @@ impl Core {
         match (&self.play, &self.restart) {
             (Some(p), _) => format!("the play {p} on {}", self.group),
             (None, Some(c)) => format!("FED_CORE_RESTART ({c})"),
-            (None, None) => self.role.as_ref().map(|r| r.route()).unwrap_or_else(|| "nothing".into()),
+            (None, None) => self
+                .role
+                .as_ref()
+                .map(|r| r.route())
+                .unwrap_or_else(|| "nothing".into()),
         }
     }
 }
@@ -481,8 +487,12 @@ fn read_rules(
     capture(repo, &r.fetch_cmd(repo, cfg, &live)).map_err(|rc| {
         format!("the live configuration {cfg} could not be read from the core host (exit {rc})")
     })?;
-    let before = std::fs::read_to_string(&live)
-        .map_err(|e| format!("the live configuration fetched to {} cannot be read ({e})", live.display()))?;
+    let before = std::fs::read_to_string(&live).map_err(|e| {
+        format!(
+            "the live configuration fetched to {} cannot be read ({e})",
+            live.display()
+        )
+    })?;
     let out = capture(repo, cmd).map_err(|rc| format!("the role's dry run failed (exit {rc})"))?;
     let diff = super::admit_role::render_diff(&out, cfg)?;
     let _ = std::fs::write(dir.join(format!("role-dry-run-{tag}.diff")), &diff);
@@ -518,8 +528,8 @@ fn role_rules(
         .find(|(n, _, _)| n == "peerings.yml")
         .map(|(_, b, _)| String::from_utf8_lossy(b).into_owned())
         .unwrap_or_default();
-    let declared_text =
-        std::fs::read_to_string(super::admit_role::peerings_file(repo, &r.group)).unwrap_or_default();
+    let declared_text = std::fs::read_to_string(super::admit_role::peerings_file(repo, &r.group))
+        .unwrap_or_default();
     for (text, which) in [(&staged_text, "staged"), (&declared_text, "declared")] {
         super::admit_role::check_peerings(text, them).map_err(|e| {
             fail(
@@ -546,7 +556,10 @@ fn role_rules(
         if let Some(o) = cns.insert(cn.clone(), s.clone()).filter(|o| *o != s) {
             return Err(fail(
                 "GB-194",
-                format!("the CN {cn} is given to both {o} and {s} in zenoh_sovereign_peerings of [{}]", r.group),
+                format!(
+                    "the CN {cn} is given to both {o} and {s} in zenoh_sovereign_peerings of [{}]",
+                    r.group
+                ),
                 "give each sovereign its own CN",
             ));
         }
@@ -617,7 +630,8 @@ fn fetch_certs(
     let _ = std::fs::remove_file(local);
     capture(repo, &r.fetch_cmd(repo, remote, local))
         .map_err(|rc| format!("{remote} could not be read from the core host (exit {rc})"))?;
-    let pem = std::fs::read(local).map_err(|e| format!("{} cannot be read ({e})", local.display()))?;
+    let pem =
+        std::fs::read(local).map_err(|e| format!("{} cannot be read ({e})", local.display()))?;
     super::admit_role::pem_certs(&pem).map_err(|e| format!("{remote} on the core host: {e}"))
 }
 
@@ -625,14 +639,20 @@ fn fetch_certs(
 /// anything in that folder, is a symbolic link on the core host: Ansible
 /// reads a link on the host, while the router resolves one inside its
 /// container, where another mount can put another file at its target.
-fn no_links(repo: &Path, r: &super::admit_role::RoleCore, cfg: &str, tls: &str) -> Result<(), String> {
+fn no_links(
+    repo: &Path,
+    r: &super::admit_role::RoleCore,
+    cfg: &str,
+    tls: &str,
+) -> Result<(), String> {
     for p in [cfg, tls] {
         let out = capture(repo, &r.stat_cmd(repo, p))
             .map_err(|rc| format!("{p} could not be read on the core host (exit {rc})"))?;
         super::admit_role::not_a_link(&super::admit_role::module_result(&out)?, p)?;
     }
-    let out = capture(repo, &r.links_cmd(repo, tls))
-        .map_err(|rc| format!("the symbolic links in {tls} on the core host could not be listed (exit {rc})"))?;
+    let out = capture(repo, &r.links_cmd(repo, tls)).map_err(|rc| {
+        format!("the symbolic links in {tls} on the core host could not be listed (exit {rc})")
+    })?;
     super::admit_role::no_links_found(&super::admit_role::module_result(&out)?, tls)
 }
 
@@ -647,7 +667,8 @@ fn compose_held(
     let _ = std::fs::remove_file(local);
     capture(repo, &r.fetch_cmd(repo, &t.compose, local))
         .map_err(|rc| format!("it could not be read (exit {rc})"))?;
-    let b = std::fs::read(local).map_err(|e| format!("{} cannot be read ({e})", local.display()))?;
+    let b =
+        std::fs::read(local).map_err(|e| format!("{} cannot be read ({e})", local.display()))?;
     if sha256(&b) == t.compose_sha {
         Ok(())
     } else {
@@ -666,11 +687,25 @@ fn role_leaf_check(
     key: Option<&Path>,
 ) -> Result<(), Step> {
     for (var, file, placed, env) in [
-        ("zenoh_router_leaf_cert_path", "router-cert.pem", cert, "FED_CORE_CERT"),
-        ("zenoh_router_leaf_key_path", "router-key.pem", key, "FED_CORE_KEY"),
+        (
+            "zenoh_router_leaf_cert_path",
+            "router-cert.pem",
+            cert,
+            "FED_CORE_CERT",
+        ),
+        (
+            "zenoh_router_leaf_key_path",
+            "router-key.pem",
+            key,
+            "FED_CORE_KEY",
+        ),
     ] {
         let want = r.leaf_path(repo, var, file).map_err(|e| {
-            fail("GB-236", e, format!("declare {var} as a plain path for the core router's machine"))
+            fail(
+                "GB-236",
+                e,
+                format!("declare {var} as a plain path for the core router's machine"),
+            )
         })?;
         if placed != Some(want.as_path()) {
             return Err(fail(
@@ -698,7 +733,12 @@ fn role_restart_var_check(repo: &Path, r: &super::admit_role::RoleCore) -> Resul
     let var = super::admit_role::ADMIT_RESTART_VAR;
     let vars = r
         .host(repo)
-        .ok_or_else(|| format!("the core router's group [{}] does not hold one machine", r.group))
+        .ok_or_else(|| {
+            format!(
+                "the core router's group [{}] does not hold one machine",
+                r.group
+            )
+        })
         .and_then(|h| r.host_vars(repo, &h));
     match vars {
         Err(e) => Err(fail(
@@ -727,7 +767,11 @@ fn role_trust(
     cfg: &str,
 ) -> Result<Trust, Step> {
     let tls = r.resolved(repo, "goat_zenoh_tls_dir").map_err(|e| {
-        fail("GB-236", e, "declare goat_zenoh_tls_dir as a plain value for the core router")
+        fail(
+            "GB-236",
+            e,
+            "declare goat_zenoh_tls_dir as a plain value for the core router",
+        )
     })?;
     let tls = tls.trim_end_matches('/').to_string();
     let path = format!("{tls}/ca-root-cert.pem");
@@ -751,18 +795,29 @@ fn role_trust(
     // admission renders and reads back, and its TLS mount the folder the
     // bundle and the leaf are in.
     let compose = r.resolved(repo, "goat_zenoh_compose_path").map_err(|e| {
-        fail("GB-236", e, "declare goat_zenoh_compose_path as a plain value for the core router")
+        fail(
+            "GB-236",
+            e,
+            "declare goat_zenoh_compose_path as a plain value for the core router",
+        )
     })?;
     let local = dir.join("compose-approved.yml");
     let _ = std::fs::remove_file(&local);
     let read = capture(repo, &r.fetch_cmd(repo, &compose, &local))
         .map_err(|rc| format!("it could not be read from the core host (exit {rc})"))
-        .and_then(|_| std::fs::read(&local).map_err(|e| format!("{} cannot be read ({e})", local.display())));
+        .and_then(|_| {
+            std::fs::read(&local).map_err(|e| format!("{} cannot be read ({e})", local.display()))
+        });
     let bytes = read.map_err(|e| {
         fail(
             "GB-195",
-            format!("the compose file {compose} the restart uses: {e}; nothing on the core changed"),
-            format!("deploy the core router with its play ({}) first, then run this admission again", r.play),
+            format!(
+                "the compose file {compose} the restart uses: {e}; nothing on the core changed"
+            ),
+            format!(
+                "deploy the core router with its play ({}) first, then run this admission again",
+                r.play
+            ),
         )
     })?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -775,7 +830,11 @@ fn role_trust(
     })?;
     // compose_mounts refuses paths Compose would clean, duplicate targets and
     // nested mounts, so a target names at most one mount; one is required.
-    let src = |target: &str| match mounts.iter().filter(|(_, t)| t == target).collect::<Vec<_>>()[..] {
+    let src = |target: &str| match mounts
+        .iter()
+        .filter(|(_, t)| t == target)
+        .collect::<Vec<_>>()[..]
+    {
         [(s, _)] => Some(s.clone()),
         _ => None,
     };
@@ -807,7 +866,11 @@ fn role_trust(
         )
     })?;
     let stack = r.resolved(repo, "zenoh_stack").map_err(|e| {
-        fail("GB-236", e, "declare zenoh_stack as a plain value for the core router")
+        fail(
+            "GB-236",
+            e,
+            "declare zenoh_stack as a plain value for the core router",
+        )
     })?;
     let certs = fetch_certs(repo, r, &path, &dir.join("ca-bundle-approved.pem")).map_err(|e| {
         fail(
@@ -816,9 +879,15 @@ fn role_trust(
             format!("check {path} on [{}] holds the goatnet's CA certificates", r.group),
         )
     })?;
-    let extra = r.resolved_list(repo, "goat_zenoh_extra_ca_paths").map_err(|e| {
-        fail("GB-236", e, "declare goat_zenoh_extra_ca_paths as a list of plain paths")
-    })?;
+    let extra = r
+        .resolved_list(repo, "goat_zenoh_extra_ca_paths")
+        .map_err(|e| {
+            fail(
+                "GB-236",
+                e,
+                "declare goat_zenoh_extra_ca_paths as a list of plain paths",
+            )
+        })?;
     for (i, x) in extra.iter().enumerate() {
         let have = fetch_certs(repo, r, x, &dir.join(format!("extra-ca-{}.pem", i + 1))).map_err(|e| {
             fail(
@@ -827,7 +896,10 @@ fn role_trust(
                 format!("deploy the core router with its play ({}) first, then run this admission again", r.play),
             )
         })?;
-        if let Some((f, s)) = have.iter().find(|(f, _)| !certs.iter().any(|(b, _)| b == f)) {
+        if let Some((f, s)) = have
+            .iter()
+            .find(|(f, _)| !certs.iter().any(|(b, _)| b == f))
+        {
             return Err(fail(
                 "GB-195",
                 format!(
@@ -1050,7 +1122,10 @@ const PLACED: &str = "admission-placed";
 /// The CA fingerprints the agreement names for `party`: its current CA, then
 /// on an agreement v2 the next CA it announces (ADR 1242). v1's grammar has
 /// no next CA, so a member that says so in a v1 agreement is not read.
-pub(super) fn their_ca_set(party: &serde_json::Value, agreement: &serde_json::Value) -> Vec<String> {
+pub(super) fn their_ca_set(
+    party: &serde_json::Value,
+    agreement: &serde_json::Value,
+) -> Vec<String> {
     let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
     let v2 = s(agreement, "spec").as_deref() == Some("federation-agreement/v2");
     std::iter::once(s(party, "ca_fingerprint").unwrap_or_default())
@@ -1110,14 +1185,22 @@ pub(super) fn ca_list(pem: &[u8], set: &[String]) -> Vec<CaLine> {
     blocks
         .iter()
         .map(|b| {
-            let fingerprint = pem_fingerprints(b.as_bytes()).into_iter().next().unwrap_or_default();
+            let fingerprint = pem_fingerprints(b.as_bytes())
+                .into_iter()
+                .next()
+                .unwrap_or_default();
             let role = match set.iter().position(|f| *f == fingerprint) {
                 Some(0) => "current",
                 Some(_) => "next",
                 None => "not in the agreement",
             };
             let (subject, validity) = cert_facts(b.as_bytes());
-            CaLine { role, subject, fingerprint, validity }
+            CaLine {
+                role,
+                subject,
+                fingerprint,
+                validity,
+            }
         })
         .collect()
 }
@@ -1126,7 +1209,15 @@ pub(super) fn ca_list(pem: &[u8], set: &[String]) -> Vec<CaLine> {
 fn cert_facts(pem: &[u8]) -> (String, String) {
     use std::io::Write;
     let child = crate::federate::runenv::command("openssl")
-        .args(["x509", "-noout", "-subject", "-startdate", "-enddate", "-nameopt", "RFC2253"])
+        .args([
+            "x509",
+            "-noout",
+            "-subject",
+            "-startdate",
+            "-enddate",
+            "-nameopt",
+            "RFC2253",
+        ])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -1141,8 +1232,20 @@ fn cert_facts(pem: &[u8]) -> (String, String) {
         return ("not a readable certificate".into(), "unknown".into());
     };
     let text = String::from_utf8_lossy(&o.stdout).to_string();
-    let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).unwrap_or_default();
-    (get("subject="), format!("valid from {} until {}", get("notBefore="), get("notAfter=")))
+    let get = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    (
+        get("subject="),
+        format!(
+            "valid from {} until {}",
+            get("notBefore="),
+            get("notAfter=")
+        ),
+    )
 }
 
 /// The certificate section of the summary: one line per certificate, in the
@@ -1169,7 +1272,12 @@ pub(super) fn review_lines(list: &[CaLine]) -> String {
 pub(super) fn list_digest(list: &[CaLine]) -> String {
     let body: String = list
         .iter()
-        .map(|l| format!("{}\t{}\t{}\t{}\n", l.role, l.subject, l.fingerprint, l.validity))
+        .map(|l| {
+            format!(
+                "{}\t{}\t{}\t{}\n",
+                l.role, l.subject, l.fingerprint, l.validity
+            )
+        })
         .collect();
     sha256(body.as_bytes())
 }
@@ -1204,7 +1312,9 @@ pub fn admit(
         .again
         .clone()
         .unwrap_or_else(|| format!("goatbuilder federate {with} --from 10"));
-    let by_hand = format!("run it again with --no-confirm so phase 10 stops, admit by hand, then: {again} --from 11");
+    let by_hand = format!(
+        "run it again with --no-confirm so phase 10 stops, admit by hand, then: {again} --from 11"
+    );
     let read_json = |p: &Path| {
         std::fs::read(p)
             .ok()
@@ -1290,7 +1400,10 @@ pub fn admit(
     if set.first().is_none_or(|f| f.is_empty() || *f != agreed_fp) {
         return fail(
             "GB-194",
-            format!("{} names no CA fingerprint for {them}", paths.agreement.display()),
+            format!(
+                "{} names no CA fingerprint for {them}",
+                paths.agreement.display()
+            ),
             "run phase 6 again",
         );
     }
@@ -1316,7 +1429,13 @@ pub fn admit(
     // check read, in standard form.
     let their_ca = match pem_reencoded(&their_ca) {
         Ok(p) => p,
-        Err(e) => return fail("GB-194", format!("{}: {e}", paths.their_ca.display()), "do not admit the edge; ask the partner which CA is current"),
+        Err(e) => {
+            return fail(
+                "GB-194",
+                format!("{}: {e}", paths.their_ca.display()),
+                "do not admit the edge; ask the partner which CA is current",
+            )
+        }
     };
     let role = match role_core(repo, with, env) {
         Ok(r) => r,
@@ -1346,7 +1465,11 @@ pub fn admit(
     // assemble or place, and the role's dry run shows the rules it admits.
     // The mode as the core machines resolve it; when their variables cannot
     // be read, the run says so (`inventory`) and the group's files decide.
-    let (role_mode, inventory_note) = core.role.as_ref().map(|r| r.mode(repo)).unwrap_or((false, None));
+    let (role_mode, inventory_note) = core
+        .role
+        .as_ref()
+        .map(|r| r.mode(repo))
+        .unwrap_or((false, None));
     let slot_pool = core.org.is_none() && role_mode;
     if let (true, Some(r)) = (slot_pool, &core.role) {
         if core.seed.is_some() || core.out.is_some() {
@@ -1389,7 +1512,12 @@ pub fn admit(
         None
     } else {
         let read = match (&core.org, &remote) {
-            (Some(org), _) => std::fs::read_to_string(org).map_err(|e| format!("cannot read our core's org fragment {} ({e})", org.display())),
+            (Some(org), _) => std::fs::read_to_string(org).map_err(|e| {
+                format!(
+                    "cannot read our core's org fragment {} ({e})",
+                    org.display()
+                )
+            }),
             (None, Some((r, path))) => {
                 let _ = std::fs::create_dir_all(fetched.parent().unwrap_or(&dir));
                 #[cfg(unix)]
@@ -1400,8 +1528,16 @@ pub fn admit(
                 let _ = std::fs::remove_file(&fetched);
                 let cmd = r.fetch_cmd(repo, path, &fetched);
                 match bash(repo, &cmd) {
-                    Ok(()) => std::fs::read_to_string(&fetched).map_err(|e| format!("the org fragment fetched from {path} on [{}] is not readable ({e})", r.group)),
-                    Err(rc) => Err(format!("cannot read our core's org fragment {path} on [{}] (exit {rc}): {cmd}", r.group)),
+                    Ok(()) => std::fs::read_to_string(&fetched).map_err(|e| {
+                        format!(
+                            "the org fragment fetched from {path} on [{}] is not readable ({e})",
+                            r.group
+                        )
+                    }),
+                    Err(rc) => Err(format!(
+                        "cannot read our core's org fragment {path} on [{}] (exit {rc}): {cmd}",
+                        r.group
+                    )),
                 }
             }
             (None, None) => unreachable!(),
@@ -1471,7 +1607,13 @@ pub fn admit(
         .org
         .iter()
         .zip(merged.iter())
-        .map(|(org, merged)| ("acl-org-fragment.json5".to_string(), merged.clone().into_bytes(), org.clone()))
+        .map(|(org, merged)| {
+            (
+                "acl-org-fragment.json5".to_string(),
+                merged.clone().into_bytes(),
+                org.clone(),
+            )
+        })
         .collect();
     // The staging folder and its files are the owner's only: a key is staged.
     let write_staged = |name: &str, bytes: &[u8]| {
@@ -1534,12 +1676,23 @@ pub fn admit(
         let entry = super::admit_role::fragment_cn(&fragment, agreed)
             .map_err(|e| format!("{e} (GB-237)"))
             .and_then(|cn| {
-                super::admit_role::fragment_entry(&fragment, &them, &cn).map_err(|e| format!("{e} (GB-237)"))
+                super::admit_role::fragment_entry(&fragment, &them, &cn)
+                    .map_err(|e| format!("{e} (GB-237)"))
             })
             .and_then(|entry| super::admit_role::merge_peerings(repo, &r.group, &them, &entry));
         match entry {
-            Ok(text) => plan.push(("peerings.yml".into(), text.into_bytes(), super::admit_role::peerings_file(repo, &r.group))),
-            Err(e) => return fail("GB-237", e, "fix what it names, make a new plan, and deploy again"),
+            Ok(text) => plan.push((
+                "peerings.yml".into(),
+                text.into_bytes(),
+                super::admit_role::peerings_file(repo, &r.group),
+            )),
+            Err(e) => {
+                return fail(
+                    "GB-237",
+                    e,
+                    "fix what it names, make a new plan, and deploy again",
+                )
+            }
         }
     }
     // The key is placed from memory and never written to the staging folder.
@@ -1557,7 +1710,10 @@ pub fn admit(
         .iter()
         .map(|(n, _, to)| format!("{n} -> {}\n", to.display()))
         .collect::<String>()
-        + &remote.as_ref().map(|(r, p)| format!("acl-org-fragment.json5 -> {p} on [{}]\n", r.group)).unwrap_or_default()
+        + &remote
+            .as_ref()
+            .map(|(r, p)| format!("acl-org-fragment.json5 -> {p} on [{}]\n", r.group))
+            .unwrap_or_default()
         + &core.route();
     let mut parts: Vec<(String, Vec<u8>)> = plan
         .iter()
@@ -1569,7 +1725,10 @@ pub fn admit(
     // list, so a file holding anything else, or the same set in another order,
     // is not what was approved.
     let their_list = ca_list(&their_ca, &set);
-    parts.push(("partner-ca-list".into(), list_digest(&their_list).into_bytes()));
+    parts.push((
+        "partner-ca-list".into(),
+        list_digest(&their_list).into_bytes(),
+    ));
     parts.push(("agreement".into(), agreement_digest.clone().into_bytes()));
     parts.push(("plan".into(), plan_hash.clone().into_bytes()));
     parts.push(("targets".into(), targets.into_bytes()));
@@ -1590,7 +1749,9 @@ pub fn admit(
     let same = |to: &Path, bytes: &[u8]| std::fs::read(to).is_ok_and(|b| b == bytes);
     // An admission whose restart was owed to phase 12 and never checked there
     // (the run stopped between them) is not done: it runs again.
-    if st.confirmed(PLACED, 10, &placed).is_some_and(|c| c.how != RESTART_OWED_HOW)
+    if st
+        .confirmed(PLACED, 10, &placed)
+        .is_some_and(|c| c.how != RESTART_OWED_HOW)
         && plan.iter().all(|(_, bytes, to)| same(to, bytes))
         && remote
             .as_ref()
@@ -1636,7 +1797,9 @@ pub fn admit(
     // The approval binds the partner's entries and, by their digest, every
     // other change the restart applies (a fresh render's churn, slots the
     // portal assigned): another set of other changes needs another approval.
-    let other_sha = rules.as_ref().map(|rl| sha256(rl.changes.other_text().as_bytes()));
+    let other_sha = rules
+        .as_ref()
+        .map(|rl| sha256(rl.changes.other_text().as_bytes()));
     if let (Some(r), Some(o)) = (&rules, &other_sha) {
         parts.push(("role-dry-run".into(), r.changes.bound.clone().into_bytes()));
         parts.push(("role-other-changes".into(), o.clone().into_bytes()));
@@ -1723,7 +1886,12 @@ pub fn admit(
         sum.push_str(&format!("    {n}  ->  {}\n", to.display()));
     }
     if let Some((r, p)) = &remote {
-        sum.push_str(&format!("    acl-org-fragment.json5  ->  {p} on [{}] in {} (what is there now: {})\n", r.group, r.inventory, fetched.display()));
+        sum.push_str(&format!(
+            "    acl-org-fragment.json5  ->  {p} on [{}] in {} (what is there now: {})\n",
+            r.group,
+            r.inventory,
+            fetched.display()
+        ));
     }
     sum.push_str(&format!("  Then: dry run, slot-list check, restart through {}.\n\n  Agreement digest:  {agreement_digest}\n", core.route()));
     if !plan_hash.is_empty() {
@@ -1759,8 +1927,15 @@ pub fn admit(
         let file = write_review(sum);
         stop(
             "GB-197",
-            format!("admission written for review to {}; nothing on the core changed", file.display()),
-            format!("open a pull request with {} and {}, and after it is approved run: {approve_cmd}", file.display(), staged.display()),
+            format!(
+                "admission written for review to {}; nothing on the core changed",
+                file.display()
+            ),
+            format!(
+                "open a pull request with {} and {}, and after it is approved run: {approve_cmd}",
+                file.display(),
+                staged.display()
+            ),
         )
     };
     // Confirmation 1 has to be done for the agreement in place: the command
@@ -1840,7 +2015,10 @@ pub fn admit(
             ("plan".to_string(), plan_hash.clone()),
         ]),
     );
-    let mut rows: Vec<Check> = inventory_note.iter().map(|n| ok("inventory", n.clone())).collect();
+    let mut rows: Vec<Check> = inventory_note
+        .iter()
+        .map(|n| ok("inventory", n.clone()))
+        .collect();
     rows.extend(vec![ok(
         "confirm",
         format!("admission approved ({how}): {digest}"),
@@ -1874,14 +2052,29 @@ pub fn admit(
     // there is the copy fetched before the summary, kept with the backups.
     if let Some((r, p)) = &remote {
         let kept = bdir.join("remote-acl-org-fragment.json5");
-        if let Err(e) = std::fs::create_dir_all(&bdir).and_then(|_| std::fs::copy(&fetched, &kept)) {
+        if let Err(e) = std::fs::create_dir_all(&bdir).and_then(|_| std::fs::copy(&fetched, &kept))
+        {
             let back = put_back(&backups);
-            return fail("GB-194", format!("cannot keep the fetched org fragment in {} ({e}); {back}", bdir.display()), "check the working folder is writable");
+            return fail(
+                "GB-194",
+                format!(
+                    "cannot keep the fetched org fragment in {} ({e}); {back}",
+                    bdir.display()
+                ),
+                "check the working folder is writable",
+            );
         }
         let cmd = r.place_cmd(repo, &staged.join("acl-org-fragment.json5"), p);
         if let Err(rc) = bash(repo, &cmd) {
             let back = put_back(&backups);
-            return fail("GB-194", format!("cannot place the org fragment at {p} on [{}] (exit {rc}); {back}", r.group), format!("run it by hand to read why: {cmd}"));
+            return fail(
+                "GB-194",
+                format!(
+                    "cannot place the org fragment at {p} on [{}] (exit {rc}); {back}",
+                    r.group
+                ),
+                format!("run it by hand to read why: {cmd}"),
+            );
         }
     }
     // Put back the local backups and, on a role core, the fetched fragment.
@@ -1897,7 +2090,11 @@ pub fn admit(
     };
     rows.push(ok(
         "publish",
-        format!("{} files placed; backups in {}", plan.len() + usize::from(remote.is_some()), bdir.display()),
+        format!(
+            "{} files placed; backups in {}",
+            plan.len() + usize::from(remote.is_some()),
+            bdir.display()
+        ),
     ));
     // 2. dry run
     let dry = match (
@@ -1911,7 +2108,10 @@ pub fn admit(
     };
     // What the core must hold after the restart: the render the dry run
     // after placing read (the approved one until then).
-    let mut placed_after = rules.as_ref().map(|rl| rl.changes.after.clone()).unwrap_or_default();
+    let mut placed_after = rules
+        .as_ref()
+        .map(|rl| rl.changes.after.clone())
+        .unwrap_or_default();
     match dry {
         // A slot-pool role core: the dry run now, with the entry placed, must
         // change the core configuration exactly as the one approved did.
@@ -1920,7 +2120,17 @@ pub fn admit(
             let cfg = &rl.cfg;
             let r = core.role.as_ref().expect("a slot-pool core is a role core");
             let cmd = r.check_cmd_full_diff(repo);
-            let placed = read_rules(repo, r, cfg, &cmd, &them, &rl.cns, rl.list_changes, &dir, "placed");
+            let placed = read_rules(
+                repo,
+                r,
+                cfg,
+                &cmd,
+                &them,
+                &rl.cns,
+                rl.list_changes,
+                &dir,
+                "placed",
+            );
             if let Ok(c) = &placed {
                 placed_after = c.after.clone();
             }
@@ -1947,7 +2157,10 @@ pub fn admit(
                     format!("compare the two, then run it again to read and approve what the role renders now: {again}"),
                 );
             }
-            rows.push(ok("dry-run", format!("the core router's dry run passed, changing {cfg} exactly as approved")));
+            rows.push(ok(
+                "dry-run",
+                format!("the core router's dry run passed, changing {cfg} exactly as approved"),
+            ));
         }
         Some(cmd) => {
             if let Err(rc) = bash(repo, &cmd) {
@@ -2087,7 +2300,9 @@ pub fn admit(
     // When this run goes on through phase 12 as one driver, the restart is
     // owed to phase 12's joint restart, so the core's new leaf and its edge's
     // new trust load in the same moment and a CA stage stops the flow once.
-    let owe = s.owe_core_restart && trust.is_some() && matches!((&rules, &core.role, &core.play), (Some(_), Some(_), None));
+    let owe = s.owe_core_restart
+        && trust.is_some()
+        && matches!((&rules, &core.role, &core.play), (Some(_), Some(_), None));
     let restart = match (&rules, &core.role, &core.play) {
         (Some(_), Some(r), None) if owe => Some(r.admit_owe_cmd(repo)),
         (Some(_), Some(r), None) => Some(r.admit_restart_cmd(repo)),
@@ -2137,25 +2352,42 @@ pub fn admit(
             owed_values.extend([
                 ("inspect".to_string(), r.inspect_cmd(repo, &t.container)),
                 ("container".to_string(), t.container.clone()),
-                ("before_id".to_string(), before.as_ref().map(|b| b.0.clone()).unwrap_or_default()),
-                ("before_started".to_string(), before.as_ref().map(|b| b.1.clone()).unwrap_or_default()),
+                (
+                    "before_id".to_string(),
+                    before.as_ref().map(|b| b.0.clone()).unwrap_or_default(),
+                ),
+                (
+                    "before_started".to_string(),
+                    before.as_ref().map(|b| b.1.clone()).unwrap_or_default(),
+                ),
             ]);
         }
         let waited = super::admit_role::wait_passed(&ran, &r.host(repo).unwrap_or_default());
         let after = capture(repo, &r.inspect_cmd(repo, &t.container))
             .map_err(|rc| format!("docker inspect {} failed (exit {rc})", t.container))
             .and_then(|o| super::admit_role::docker_state(&o));
-        let why = if owe { None } else { match (&after, waited.as_ref().err()) {
-            (Err(e), _) => Some(format!("its container {} cannot be read: {e}", t.container)),
-            (Ok((id, _, _)), _) if before.as_ref().is_some_and(|b| &b.0 == id) => Some(format!(
+        let why = if owe {
+            None
+        } else {
+            match (&after, waited.as_ref().err()) {
+                (Err(e), _) => Some(format!("its container {} cannot be read: {e}", t.container)),
+                (Ok((id, _, _)), _) if before.as_ref().is_some_and(|b| &b.0 == id) => {
+                    Some(format!(
                 "its container {} was not recreated by the restart (still {id}, started {})",
                 t.container,
                 before.as_ref().map(|b| b.1.as_str()).unwrap_or("")
-            )),
-            (Ok((id, started, false)), _) => Some(format!("its new container {} ({id}, started {started}) is not running", t.container)),
-            (Ok(_), Some(e)) => Some(format!("the role's wait for it did not pass in the restart's run: {e}")),
-            (Ok(_), None) => None,
-        } };
+            ))
+                }
+                (Ok((id, started, false)), _) => Some(format!(
+                    "its new container {} ({id}, started {started}) is not running",
+                    t.container
+                )),
+                (Ok(_), Some(e)) => Some(format!(
+                    "the role's wait for it did not pass in the restart's run: {e}"
+                )),
+                (Ok(_), None) => None,
+            }
+        };
         if let Some(why) = why {
             return fail(
                 "GB-196",
@@ -2176,10 +2408,14 @@ pub fn admit(
         let _ = std::fs::remove_file(&live);
         let held = capture(repo, &r.fetch_cmd(repo, &rl.cfg, &live))
             .map_err(|rc| format!("it could not be read from the core host (exit {rc})"))
-            .and_then(|_| std::fs::read_to_string(&live).map_err(|e| format!("{} cannot be read ({e})", live.display())))
+            .and_then(|_| {
+                std::fs::read_to_string(&live)
+                    .map_err(|e| format!("{} cannot be read ({e})", live.display()))
+            })
             .and_then(|text| {
-                super::acl_entries::held(&text, &placed_after, &rl.cns)
-                    .map_err(|e| format!("{e} differ from the render approved and read after placing"))
+                super::acl_entries::held(&text, &placed_after, &rl.cns).map_err(|e| {
+                    format!("{e} differ from the render approved and read after placing")
+                })
             });
         if let Err(why) = held {
             return fail(
@@ -2202,7 +2438,11 @@ pub fn admit(
         match fetch_certs(repo, r, &t.path, &now) {
             Ok(c) if c == t.certs => rows.push(ok(
                 "trust",
-                format!("after the restart the CA bundle {} holds the {} certificate(s) approved", t.path, c.len()),
+                format!(
+                    "after the restart the CA bundle {} holds the {} certificate(s) approved",
+                    t.path,
+                    c.len()
+                ),
             )),
             got => {
                 return fail(
@@ -2229,7 +2469,13 @@ pub fn admit(
                 format!("find what changed the compose file on the core, then run: {again}"),
             );
         }
-        rows.push(ok("compose", format!("the compose file {} is the one approved ({})", t.compose, t.compose_sha)));
+        rows.push(ok(
+            "compose",
+            format!(
+                "the compose file {} is the one approved ({})",
+                t.compose, t.compose_sha
+            ),
+        ));
     }
     // Placed and restarted: a later run with the same bytes changes nothing.
     st.confirm(
@@ -2299,15 +2545,20 @@ pub fn owed_core_done(st: &mut State, run: &str, o: &OwedCore) {
 /// An owed restart has happened: the router runs, started at another time
 /// than before the admission (a `docker compose restart` keeps the container),
 /// or as a new container.
-fn owed_restart_seen(before: Option<&(String, String, bool)>, after: &(String, String, bool)) -> Result<(), String> {
+fn owed_restart_seen(
+    before: Option<&(String, String, bool)>,
+    after: &(String, String, bool),
+) -> Result<(), String> {
     let (id, started, running) = after;
     if !running {
-        return Err(format!("its container ({id}, started {started}) is not running"));
+        return Err(format!(
+            "its container ({id}, started {started}) is not running"
+        ));
     }
     match before {
-        Some((b_id, b_started, _)) if b_id == id && b_started == started => {
-            Err(format!("its container was not restarted (still {id}, started {started})"))
-        }
+        Some((b_id, b_started, _)) if b_id == id && b_started == started => Err(format!(
+            "its container was not restarted (still {id}, started {started})"
+        )),
         _ => Ok(()),
     }
 }
@@ -2341,12 +2592,18 @@ mod tests {
     fn an_owed_restart_is_seen_by_its_new_start() {
         let s = |id: &str, at: &str, up: bool| (id.to_string(), at.to_string(), up);
         let before = s("c1", "2026-12-05T23:00:00Z", true);
-        assert!(super::owed_restart_seen(Some(&before), &s("c1", "2026-12-05T23:01:00Z", true)).is_ok());
-        assert!(super::owed_restart_seen(Some(&before), &s("c2", "2026-12-05T23:01:00Z", true)).is_ok());
+        assert!(
+            super::owed_restart_seen(Some(&before), &s("c1", "2026-12-05T23:01:00Z", true)).is_ok()
+        );
+        assert!(
+            super::owed_restart_seen(Some(&before), &s("c2", "2026-12-05T23:01:00Z", true)).is_ok()
+        );
         assert!(super::owed_restart_seen(None, &s("c2", "2026-12-05T23:01:00Z", true)).is_ok());
-        let same = super::owed_restart_seen(Some(&before), &s("c1", "2026-12-05T23:00:00Z", true)).unwrap_err();
+        let same = super::owed_restart_seen(Some(&before), &s("c1", "2026-12-05T23:00:00Z", true))
+            .unwrap_err();
         assert!(same.contains("not restarted"), "{same}");
-        let down = super::owed_restart_seen(Some(&before), &s("c1", "2026-12-05T23:01:00Z", false)).unwrap_err();
+        let down = super::owed_restart_seen(Some(&before), &s("c1", "2026-12-05T23:01:00Z", false))
+            .unwrap_err();
         assert!(down.contains("not running"), "{down}");
     }
 
@@ -2450,7 +2707,12 @@ mod tests {
     fn pem(ders: &[&[u8]]) -> Vec<u8> {
         use base64::Engine;
         ders.iter()
-            .map(|d| format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", base64::engine::general_purpose::STANDARD.encode(d)))
+            .map(|d| {
+                format!(
+                    "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+                    base64::engine::general_purpose::STANDARD.encode(d)
+                )
+            })
             .collect::<String>()
             .into_bytes()
     }
@@ -2467,9 +2729,15 @@ mod tests {
     fn their_ca_set_is_the_current_ca_and_on_v2_the_next() {
         let next = sha256(b"next");
         let v2 = agreement("federation-agreement/v2", Some(&next));
-        assert_eq!(their_ca_set(&v2["parties"][1], &v2), vec![sha256(b"cur"), next.clone()]);
+        assert_eq!(
+            their_ca_set(&v2["parties"][1], &v2),
+            vec![sha256(b"cur"), next.clone()]
+        );
         let v2_one = agreement("federation-agreement/v2", None);
-        assert_eq!(their_ca_set(&v2_one["parties"][1], &v2_one), vec![sha256(b"cur")]);
+        assert_eq!(
+            their_ca_set(&v2_one["parties"][1], &v2_one),
+            vec![sha256(b"cur")]
+        );
         // v1's grammar has no next CA: a member that says so is not read.
         let v1 = agreement("federation-agreement/v1", Some(&next));
         assert_eq!(their_ca_set(&v1["parties"][1], &v1), vec![sha256(b"cur")]);
@@ -2487,7 +2755,10 @@ mod tests {
         assert!(extra.contains(&sha256(b"other")), "{extra}");
         let twice = check_their_ca(&pem(&[b"cur", b"cur", b"next"]), &set).unwrap_err();
         assert!(twice.contains("more than once"), "{twice}");
-        assert!(check_their_ca(&pem(&[b"cur", b"next"]), &[sha256(b"cur")]).is_err(), "a next CA the agreement does not name is not placed");
+        assert!(
+            check_their_ca(&pem(&[b"cur", b"next"]), &[sha256(b"cur")]).is_err(),
+            "a next CA the agreement does not name is not placed"
+        );
         assert!(check_their_ca(b"", &set).is_err());
     }
 
@@ -2497,12 +2768,17 @@ mod tests {
     fn their_ca_file_with_a_block_that_does_not_decode_is_refused() {
         let set = vec![sha256(b"cur")];
         let mut bad = pem(&[b"cur"]);
-        bad.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n");
+        bad.extend_from_slice(
+            b"-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n",
+        );
         let e = check_their_ca(&bad, &set).unwrap_err();
         assert!(e.contains("does not decode"), "{e}");
         let mut open = pem(&[b"cur"]);
         open.extend_from_slice(b"-----BEGIN CERTIFICATE-----\nAAAA\n");
-        assert!(check_their_ca(&open, &set).is_err(), "an unterminated block is refused");
+        assert!(
+            check_their_ca(&open, &set).is_err(),
+            "an unterminated block is refused"
+        );
     }
 
     #[test]
@@ -2519,7 +2795,11 @@ mod tests {
             assert!(e.contains("a CA file holds only CERTIFICATE blocks in the standard form"), "{what}: {e}");
         }
         let crlf = format!("{one}{two}").replace('\n', "\r\n");
-        assert_eq!(check_their_ca(crlf.as_bytes(), &set), Ok(()), "CRLF line ends are the standard form too");
+        assert_eq!(
+            check_their_ca(crlf.as_bytes(), &set),
+            Ok(()),
+            "CRLF line ends are the standard form too"
+        );
     }
 
     // ---- ADR 1242 decision 4: the summary names every
@@ -2536,7 +2816,8 @@ mod tests {
     }
 
     #[test]
-    fn the_review_lists_every_certificate_in_file_order_with_role_subject_fingerprint_and_validity() {
+    fn the_review_lists_every_certificate_in_file_order_with_role_subject_fingerprint_and_validity()
+    {
         let (cur, next) = (ca("xab current CA"), ca("xab next CA"));
         let fp = |pem: &str| pem_fingerprints(pem.as_bytes())[0].clone();
         let set = vec![fp(&cur), fp(&next)];
@@ -2545,17 +2826,35 @@ mod tests {
         let list = ca_list(file.as_bytes(), &set);
         assert_eq!(list.len(), 2, "{list:?}");
         assert_eq!((list[0].role, list[1].role), ("next", "current"));
-        assert_eq!((list[0].fingerprint.as_str(), list[1].fingerprint.as_str()), (set[1].as_str(), set[0].as_str()));
-        assert!(list[0].subject.contains("xab next CA") && list[1].subject.contains("xab current CA"), "{list:?}");
+        assert_eq!(
+            (list[0].fingerprint.as_str(), list[1].fingerprint.as_str()),
+            (set[1].as_str(), set[0].as_str())
+        );
+        assert!(
+            list[0].subject.contains("xab next CA") && list[1].subject.contains("xab current CA"),
+            "{list:?}"
+        );
         for l in &list {
-            assert!(l.validity.contains("2026") && l.validity.contains("2027"), "{l:?}");
+            assert!(
+                l.validity.contains("2026") && l.validity.contains("2027"),
+                "{l:?}"
+            );
         }
         let text = review_lines(&list);
-        let (a, b) = (text.find("xab next CA").unwrap(), text.find("xab current CA").unwrap());
+        let (a, b) = (
+            text.find("xab next CA").unwrap(),
+            text.find("xab current CA").unwrap(),
+        );
         assert!(a < b, "in the file's order: {text}");
-        assert!(text.contains(&groups(&set[0])) && text.contains(&groups(&set[1])), "{text}");
+        assert!(
+            text.contains(&groups(&set[0])) && text.contains(&groups(&set[1])),
+            "{text}"
+        );
         // The list's digest moves with the file's order, so an approval of one
         // order does not place the other.
-        assert_ne!(list_digest(&list), list_digest(&ca_list(format!("{cur}{next}").as_bytes(), &set)));
+        assert_ne!(
+            list_digest(&list),
+            list_digest(&ca_list(format!("{cur}{next}").as_bytes(), &set))
+        );
     }
 }

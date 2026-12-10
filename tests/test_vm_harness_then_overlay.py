@@ -96,7 +96,7 @@ class ThenOverlay(unittest.TestCase):
         self.assertIn('no tag {tag} fetched with', s)
         self.assertIn('is pinned only by its signer', s)
         self.assertIn('is not signed by {}', s)
-        self.assertIn('format!("the {kind} key', s)
+        self.assertRegex(s, r'format!\(\s*"the \{kind\} key')
         self.assertIn("is not the commit's content", s)
         self.assertIn('expect GB-420 "is not the commit\'s content"', self.helper)
 

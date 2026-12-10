@@ -348,7 +348,9 @@ impl Run {
         if s.resume && from > 1 && s.only.is_none() {
             rows.push(row(
                 "resume",
-                format!("--from names the start, so nothing is skipped: phases {from} to {to} all run"),
+                format!(
+                    "--from names the start, so nothing is skipped: phases {from} to {to} all run"
+                ),
             ));
         }
 
@@ -472,7 +474,8 @@ impl Run {
                 // Key values given on the command line are a new answer to
                 // phase 5: it runs, and so does everything that reads its keyring.
                 if p.n == 5
-                    && (s.values.partner_key.is_some() || !s.values.partner_ca_fingerprint.is_empty())
+                    && (s.values.partner_key.is_some()
+                        || !s.values.partner_ca_fingerprint.is_empty())
                 {
                     break;
                 }
@@ -553,14 +556,17 @@ impl Run {
         if p.n < deploy::DEPLOY_FROM {
             return None;
         }
-        deploy::inputs_hold_since(plan, deploy::baseline(plan).as_ref()).err().map(|e| Check {
-            name: "failed".into(),
-            ok: false,
-            detail: format!("{e:#}"),
-            fix: Some(
-                "make a new plan from what is there now, approve its hash, and deploy again".into(),
-            ),
-        })
+        deploy::inputs_hold_since(plan, deploy::baseline(plan).as_ref())
+            .err()
+            .map(|e| Check {
+                name: "failed".into(),
+                ok: false,
+                detail: format!("{e:#}"),
+                fix: Some(
+                    "make a new plan from what is there now, approve its hash, and deploy again"
+                        .into(),
+                ),
+            })
     }
 
     /// A phase is about to run: journaled first, so a run killed during it
@@ -586,7 +592,9 @@ impl Run {
         // state; 13: the edge's address and forwards are; 14: the lines
         // answer the probes that stop fired).
         if matches!(n, 12..=14) {
-            self.state.confirmations.retain(|c| !(c.kind == "operator-step" && c.phase == n));
+            self.state
+                .confirmations
+                .retain(|c| !(c.kind == "operator-step" && c.phase == n));
         }
         self.save();
     }
@@ -915,7 +923,11 @@ mod tests {
         assert!(phases().iter().any(|p| p.n == 3 && r.skips(p)));
         drop(r);
         // A rotation names a new key: our package must be measured again.
-        std::fs::write(d.path().join("rotation.json"), r#"{"key":"transport","nonce":"1"}"#).unwrap();
+        std::fs::write(
+            d.path().join("rotation.json"),
+            r#"{"key":"transport","nonce":"1"}"#,
+        )
+        .unwrap();
         let r = begin(&w, 1, true);
         assert!(
             phases().iter().all(|p| !r.skips(p)),
@@ -936,10 +948,21 @@ mod tests {
         let paths = Paths::new(&w);
         let mut st = State::load(&paths.work, "xab").unwrap();
         let p6 = phases().into_iter().find(|p| p.n == 6).unwrap();
-        st.record("r0", 6, Outcome::Later("deferred".into()), Run::inputs(&paths, &p6), Run::outputs(&paths, 6), "");
+        st.record(
+            "r0",
+            6,
+            Outcome::Later("deferred".into()),
+            Run::inputs(&paths, &p6),
+            Run::outputs(&paths, 6),
+            "",
+        );
         st.save(&paths.work).unwrap();
         let r = begin(&w, 1, true);
-        let skipped: Vec<u32> = phases().iter().filter(|p| r.skips(p)).map(|p| p.n).collect();
+        let skipped: Vec<u32> = phases()
+            .iter()
+            .filter(|p| r.skips(p))
+            .map(|p| p.n)
+            .collect();
         assert_eq!(skipped, [3, 5]);
     }
 

@@ -24,12 +24,32 @@ fn checkout() -> tempfile::TempDir {
     let r = t.path();
     let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     write(r, "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_breakglass_hosts]\npi-1\npi-2\nbg-3\n[zagros_network_jump_hosts]\njump-1\n");
-    write(r, "ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\n");
-    write(r, "ops/ansible/host_vars/pi-1.yml", "platform_family: small-computer\n");
-    write(r, "ops/ansible/host_vars/pi-2.yml", "platform_family: small-computer\n");
-    write(r, "ops/ansible/host_vars/jump-1.yml", "platform_family: host-class\n");
+    write(
+        r,
+        "ops/ansible/group_vars/zagros_hosts/vars.yml",
+        "goatnet_founder: true\n",
+    );
+    write(
+        r,
+        "ops/ansible/host_vars/pi-1.yml",
+        "platform_family: small-computer\n",
+    );
+    write(
+        r,
+        "ops/ansible/host_vars/pi-2.yml",
+        "platform_family: small-computer\n",
+    );
+    write(
+        r,
+        "ops/ansible/host_vars/jump-1.yml",
+        "platform_family: host-class\n",
+    );
     write(r, "ops/pins/fleet-pins.yaml", "goatnets:\n  zagros:\n    members: [zagros_hosts, zagros_breakglass_hosts, zagros_network_jump_hosts]\ncomponents:\n  svc:\n    var: svc_image\n    fleet: \"a@sha256:1\"\n");
-    for (f, d) in [("inventory-hosts.py", "ops/scripts"), ("small-computer-endstate.py", "ops/scripts"), ("project-setting.sh", "ops/scripts")] {
+    for (f, d) in [
+        ("inventory-hosts.py", "ops/scripts"),
+        ("small-computer-endstate.py", "ops/scripts"),
+        ("project-setting.sh", "ops/scripts"),
+    ] {
         test_support::copied_executable(&real.join(d).join(f), &r.join(d).join(f));
     }
     // ansible's answer to `<node> -b -m script -a "executable=/usr/bin/python3 <script>"`;
@@ -65,18 +85,38 @@ fn run(root: &Path, args: &[&str], machine: &Path) -> (i32, String) {
         .env("GOAT_MESH_PROBE", "0")
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 type Row = (String, bool, String);
 
 fn rows(out: &str) -> Vec<Row> {
     let v: serde_json::Value = serde_json::from_str(out).unwrap_or_else(|e| panic!("{e}: {out}"));
-    v["checks"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap().to_string(), c["ok"] == true, c["detail"].as_str().unwrap().to_string())).collect()
+    v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["ok"] == true,
+                c["detail"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
 }
 
 fn row<'a>(rows: &'a [Row], name: &str) -> &'a Row {
-    rows.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no row {name}: {rows:#?}"))
+    rows.iter()
+        .find(|r| r.0 == name)
+        .unwrap_or_else(|| panic!("no row {name}: {rows:#?}"))
 }
 
 fn machine() -> Option<tempfile::TempDir> {
@@ -93,8 +133,14 @@ fn machine_of(release: &str) -> Option<tempfile::TempDir> {
         return None;
     }
     let m = tempfile::tempdir().unwrap();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/small-computer/machine.sh");
-    let o = Command::new("bash").arg(&script).arg(m.path()).arg(release).output().unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/small-computer/machine.sh");
+    let o = Command::new("bash")
+        .arg(&script)
+        .arg(m.path())
+        .arg(release)
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     Some(m)
 }
@@ -103,29 +149,62 @@ fn machine_of(release: &str) -> Option<tempfile::TempDir> {
 fn a_small_computer_is_read_as_root_and_held_to_its_model() {
     let Some(m) = machine() else { return };
     let t = checkout();
-    let (_, out) = run(t.path(), &["doctor", "--target", "breakglass", "--site", "zagros", "--live"], m.path());
+    let (_, out) = run(
+        t.path(),
+        &[
+            "doctor",
+            "--target",
+            "breakglass",
+            "--site",
+            "zagros",
+            "--live",
+        ],
+        m.path(),
+    );
     let rows = rows(&out);
     for name in ["os", "root", "primitives", "unlock", "fips", "ssh"] {
         let r = row(&rows, &format!("small-computer pi-1 {name}"));
         assert!(r.1, "{r:?}");
     }
-    assert_eq!(row(&rows, "small-computer pi-1 primitives").2, "aes-xts-plain64 with a 512-bit key; 2 keyslots, every one pbkdf2-sha256");
-    assert!(row(&rows, "small-computer pi-1 unlock").2.starts_with("yubikey-hmac; 2 keyslots"));
+    assert_eq!(
+        row(&rows, "small-computer pi-1 primitives").2,
+        "aes-xts-plain64 with a 512-bit key; 2 keyslots, every one pbkdf2-sha256"
+    );
+    assert!(row(&rows, "small-computer pi-1 unlock")
+        .2
+        .starts_with("yubikey-hmac; 2 keyslots"));
     // Two facts the stand-in cannot fake: this machine's own architecture, and
     // that the collector ran here without root.
     let arch = std::env::consts::ARCH;
     if arch != "aarch64" {
-        assert!(!row(&rows, "small-computer pi-1 board").1 && row(&rows, "small-computer pi-1 board").2.contains("a rpi5 is aarch64"), "{rows:#?}");
+        assert!(
+            !row(&rows, "small-computer pi-1 board").1
+                && row(&rows, "small-computer pi-1 board")
+                    .2
+                    .contains("a rpi5 is aarch64"),
+            "{rows:#?}"
+        );
     }
     let fb = row(&rows, "small-computer pi-1 first boot");
     assert!(!fb.1 && fb.2.contains("did not run as root"), "{fb:?}");
     // A machine that did not answer is unknown, never a pass.
     let down = row(&rows, "small-computer pi-2 machine");
-    assert!(!down.1 && down.2.contains("unknown: pi-2 was not read") && down.2.contains("UNREACHABLE"), "{down:?}");
+    assert!(
+        !down.1 && down.2.contains("unknown: pi-2 was not read") && down.2.contains("UNREACHABLE"),
+        "{down:?}"
+    );
     // bg-3 declares no family, so nothing reads it.
-    assert!(!rows.iter().any(|r| r.0.starts_with("small-computer bg-3")), "{rows:#?}");
+    assert!(
+        !rows.iter().any(|r| r.0.starts_with("small-computer bg-3")),
+        "{rows:#?}"
+    );
     let calls = std::fs::read_to_string(t.path().join("calls")).unwrap();
-    assert!(calls.lines().any(|l| l.contains("ansible") && l.contains("pi-1 -b -m script") && l.contains("small-computer-endstate.py")), "{calls}");
+    assert!(
+        calls.lines().any(|l| l.contains("ansible")
+            && l.contains("pi-1 -b -m script")
+            && l.contains("small-computer-endstate.py")),
+        "{calls}"
+    );
     assert!(!calls.contains("bg-3"), "{calls}");
 }
 
@@ -138,15 +217,37 @@ fn a_small_computer_is_read_as_root_and_held_to_its_model() {
 fn a_2604_small_computer_is_read_through_dracut_and_its_fido2_token_is_held_to_the_model() {
     let Some(m) = machine_of("26.04") else { return };
     let t = checkout();
-    let (_, out) = run(t.path(), &["doctor", "--target", "breakglass", "--site", "zagros", "--live"], m.path());
+    let (_, out) = run(
+        t.path(),
+        &[
+            "doctor",
+            "--target",
+            "breakglass",
+            "--site",
+            "zagros",
+            "--live",
+        ],
+        m.path(),
+    );
     let rows = rows(&out);
     for name in ["os", "root", "primitives", "fips", "ssh"] {
         let r = row(&rows, &format!("small-computer pi-1 {name}"));
         assert!(r.1, "{r:?}");
     }
-    assert!(row(&rows, "small-computer pi-1 os").2.starts_with("Ubuntu 26.04, accepted"), "{rows:#?}");
+    assert!(
+        row(&rows, "small-computer pi-1 os")
+            .2
+            .starts_with("Ubuntu 26.04, accepted"),
+        "{rows:#?}"
+    );
     let u = row(&rows, "small-computer pi-1 unlock");
-    assert!(!u.1 && u.2.starts_with("the root unlocks by fido2, which the rpi5 does not deliver") && !u.2.contains(';'), "{u:?}");
+    assert!(
+        !u.1 && u
+            .2
+            .starts_with("the root unlocks by fido2, which the rpi5 does not deliver")
+            && !u.2.contains(';'),
+        "{u:?}"
+    );
 }
 
 /// A type that requires an encrypted root, from the overlay: the checkout's
@@ -157,40 +258,113 @@ const EDGE: &str = "schema: goatbuilder-target/v1\ntype: edge-box\nfamilies: [sm
 fn a_root_read_on_every_machine_makes_no_unknown_encryption_row_and_a_broken_rule_fails_its_row() {
     let Some(m) = machine() else { return };
     let t = checkout();
-    write(t.path(), "ops/goatbuilder/overlay/targets/edge-box.yaml", EDGE);
-    write(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_edge_box_hosts]\npi-1\npi-2\n");
-    let doctor = ["doctor", "--target", "edge-box", "--site", "zagros", "--live"];
+    write(
+        t.path(),
+        "ops/goatbuilder/overlay/targets/edge-box.yaml",
+        EDGE,
+    );
+    write(
+        t.path(),
+        "ops/ansible/inventory/mgmt-hosts.ini",
+        "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_edge_box_hosts]\npi-1\npi-2\n",
+    );
+    let doctor = [
+        "doctor", "--target", "edge-box", "--site", "zagros", "--live",
+    ];
     let (_, out) = run(t.path(), &doctor, m.path());
-    assert!(row(&rows(&out), "encryption").2.starts_with("UNKNOWN"), "pi-2 was not read: {out}");
-    write(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_edge_box_hosts]\npi-1\n");
+    assert!(
+        row(&rows(&out), "encryption").2.starts_with("UNKNOWN"),
+        "pi-2 was not read: {out}"
+    );
+    write(
+        t.path(),
+        "ops/ansible/inventory/mgmt-hosts.ini",
+        "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_edge_box_hosts]\npi-1\n",
+    );
     let (_, out) = run(t.path(), &doctor, m.path());
     assert!(!rows(&out).iter().any(|r| r.0 == "encryption"), "{out}");
-    let (_, out) = run(t.path(), &["doctor", "--target", "edge-box", "--site", "zagros"], m.path());
-    assert!(row(&rows(&out), "encryption").2.starts_with("UNKNOWN"), "without --live: {out}");
+    let (_, out) = run(
+        t.path(),
+        &["doctor", "--target", "edge-box", "--site", "zagros"],
+        m.path(),
+    );
+    assert!(
+        row(&rows(&out), "encryption").2.starts_with("UNKNOWN"),
+        "without --live: {out}"
+    );
     // A Tang binding added beside the YubiKey, in the real header: a way in the model does not deliver.
-    write(m.path(), "token.json", "{\"type\": \"clevis\", \"keyslots\": [\"1\"], \"jwe\": {\"ciphertext\": \"x\"}}");
-    let o = Command::new("/usr/sbin/cryptsetup").args(["token", "import", "--json-file"]).arg(m.path().join("token.json")).arg(m.path().join("luks.img")).output().unwrap();
+    write(
+        m.path(),
+        "token.json",
+        "{\"type\": \"clevis\", \"keyslots\": [\"1\"], \"jwe\": {\"ciphertext\": \"x\"}}",
+    );
+    let o = Command::new("/usr/sbin/cryptsetup")
+        .args(["token", "import", "--json-file"])
+        .arg(m.path().join("token.json"))
+        .arg(m.path().join("luks.img"))
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let (_, out) = run(t.path(), &doctor, m.path());
     let unlock = row(&rows(&out), "small-computer pi-1 unlock").clone();
-    assert!(!unlock.1 && unlock.2.contains("unlocks by token clevis, which the rpi5 does not deliver"), "{unlock:?}");
+    assert!(
+        !unlock.1
+            && unlock
+                .2
+                .contains("unlocks by token clevis, which the rpi5 does not deliver"),
+        "{unlock:?}"
+    );
     // A plain root, as a Pi that skipped the encryption step has.
     write(m.path(), "bin/lsblk", "#!/bin/sh\necho '{\"blockdevices\": [{\"name\": \"/dev/nvme0n1p2\", \"type\": \"part\", \"fstype\": \"ext4\", \"children\": [{\"name\": \"/dev/nvme0n1\", \"type\": \"disk\", \"fstype\": null}]}]}'\n");
     let (_, out) = run(t.path(), &doctor, m.path());
     let rows = rows(&out);
     let root = row(&rows, "small-computer pi-1 root");
-    assert!(!root.1 && root.2.contains("is not on an encrypted device"), "{root:?}");
+    assert!(
+        !root.1 && root.2.contains("is not on an encrypted device"),
+        "{root:?}"
+    );
 }
 
 #[test]
 fn without_live_nothing_is_read_and_a_host_class_machine_gets_no_small_computer_rows() {
     let t = checkout();
     let dir = tempfile::tempdir().unwrap();
-    let (_, out) = run(t.path(), &["doctor", "--target", "breakglass", "--site", "zagros"], dir.path());
-    assert!(!rows(&out).iter().any(|r| r.0.starts_with("small-computer")), "{out}");
-    assert!(!t.path().join("calls").exists() || !std::fs::read_to_string(t.path().join("calls")).unwrap().contains("small-computer-endstate"));
-    let (_, out) = run(t.path(), &["doctor", "--target", "network-jump", "--site", "zagros", "--live"], dir.path());
+    let (_, out) = run(
+        t.path(),
+        &["doctor", "--target", "breakglass", "--site", "zagros"],
+        dir.path(),
+    );
+    assert!(
+        !rows(&out).iter().any(|r| r.0.starts_with("small-computer")),
+        "{out}"
+    );
+    assert!(
+        !t.path().join("calls").exists()
+            || !std::fs::read_to_string(t.path().join("calls"))
+                .unwrap()
+                .contains("small-computer-endstate")
+    );
+    let (_, out) = run(
+        t.path(),
+        &[
+            "doctor",
+            "--target",
+            "network-jump",
+            "--site",
+            "zagros",
+            "--live",
+        ],
+        dir.path(),
+    );
     let rows = rows(&out);
-    assert!(!rows.iter().any(|r| r.0.starts_with("small-computer")), "{rows:#?}");
-    assert!(row(&rows, "live").2.contains("no machine of it declares the small-computer family"), "{rows:#?}");
+    assert!(
+        !rows.iter().any(|r| r.0.starts_with("small-computer")),
+        "{rows:#?}"
+    );
+    assert!(
+        row(&rows, "live")
+            .2
+            .contains("no machine of it declares the small-computer family"),
+        "{rows:#?}"
+    );
 }

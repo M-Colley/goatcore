@@ -10,8 +10,8 @@
 //! 3 held by another holder (GB-510), 4 the lock could not be read or written
 //! (GB-517).
 
-use std::path::Path;
 use crate::runner::Cmd;
+use std::path::Path;
 
 /// The script, relative to a repository root or an assembled tree.
 pub const SCRIPT: &str = "ops/scripts/goatnet-lock.py";
@@ -52,8 +52,14 @@ mod tests {
     #[test]
     fn the_command_points_the_script_at_the_tree() {
         let c = command(Path::new("/t"), &["status".into()]);
-        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args, vec!["/t/ops/scripts/goatnet-lock.py", "--repo", "/t", "status"]);
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec!["/t/ops/scripts/goatnet-lock.py", "--repo", "/t", "status"]
+        );
         assert_eq!(c.get_program(), "python3");
     }
 

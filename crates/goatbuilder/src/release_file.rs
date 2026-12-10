@@ -218,7 +218,11 @@ fn read_web(
             }
         };
         if !again || tries >= WEB_TRIES {
-            return Err(if tries > 1 { format!("{why} (tried {tries} times)") } else { why });
+            return Err(if tries > 1 {
+                format!("{why} (tried {tries} times)")
+            } else {
+                why
+            });
         }
         std::thread::sleep(wait);
         wait *= 2;
@@ -234,16 +238,34 @@ fn api_token(api: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> 
     if api != "https://api.github.com" {
         return None;
     }
-    ["GITHUB_TOKEN", "GH_TOKEN"].iter().find_map(|k| env(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
+    ["GITHUB_TOKEN", "GH_TOKEN"].iter().find_map(|k| {
+        env(k)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    })
 }
 
 impl Source {
     /// The attestations of the file whose SHA-256 is `sha256`: GitHub's
     /// attestations API's answer for it, or the same kept beside the file.
-    fn attestations(&self, pin: &Pin, name: &str, sha256: &str) -> std::result::Result<Vec<u8>, String> {
+    fn attestations(
+        &self,
+        pin: &Pin,
+        name: &str,
+        sha256: &str,
+    ) -> std::result::Result<Vec<u8>, String> {
         match self {
-            Source::Web { base, connect, stall, retry } => {
-                let api = if base == "https://github.com" { "https://api.github.com".to_string() } else { format!("{base}/api") };
+            Source::Web {
+                base,
+                connect,
+                stall,
+                retry,
+            } => {
+                let api = if base == "https://github.com" {
+                    "https://api.github.com".to_string()
+                } else {
+                    format!("{base}/api")
+                };
                 // Provenance only: another predicate is never read.
                 let url = format!("{api}/repos/{}/attestations/sha256:{sha256}?predicate_type=provenance&per_page=30", pin.repo);
                 // A redirect never carries the token on: set here, not left to ureq's default.
@@ -257,7 +279,10 @@ impl Source {
                 // printed (the error names the URL, not the request).
                 let token = api_token(&api, &|k| std::env::var(k).ok());
                 read_web(&url, MAX_SMALL, *retry, || {
-                    let mut req = agent.get(&url).set("Accept", "application/vnd.github+json").timeout(SMALL_DEADLINE);
+                    let mut req = agent
+                        .get(&url)
+                        .set("Accept", "application/vnd.github+json")
+                        .timeout(SMALL_DEADLINE);
                     if let Some(t) = &token {
                         req = req.set("Authorization", &format!("Bearer {t}"));
                     }
@@ -288,8 +313,15 @@ const MAX_CHECKED: usize = 16;
 
 /// The first attestation of `text` that verifies for `expect` as provenance of
 /// the file; what was refused, counted by check, otherwise.
-fn attested(text: &[u8], name: &str, sha256: &str, expect: &signature::Component, root: &TrustRoot) -> std::result::Result<signature::Attested, String> {
-    let answer: Answer = serde_json::from_slice(text).map_err(|_| "the answer has no list of attestations it reads".to_string())?;
+fn attested(
+    text: &[u8],
+    name: &str,
+    sha256: &str,
+    expect: &signature::Component,
+    root: &TrustRoot,
+) -> std::result::Result<signature::Attested, String> {
+    let answer: Answer = serde_json::from_slice(text)
+        .map_err(|_| "the answer has no list of attestations it reads".to_string())?;
     let (mut other, mut checked) = (0usize, 0usize);
     let mut refused: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut first = String::new();
@@ -320,8 +352,16 @@ fn attested(text: &[u8], name: &str, sha256: &str, expect: &signature::Component
     Err(format!(
         "of its {} attestations, {other} are not SLSA provenance and {checked} were checked{}{}",
         answer.attestations.len(),
-        if counts.is_empty() { String::new() } else { format!(", refused {}", counts.join(", ")) },
-        if first.is_empty() { String::new() } else { format!("; the first: {first}") }
+        if counts.is_empty() {
+            String::new()
+        } else {
+            format!(", refused {}", counts.join(", "))
+        },
+        if first.is_empty() {
+            String::new()
+        } else {
+            format!("; the first: {first}")
+        }
     ))
 }
 
@@ -408,10 +448,16 @@ pub(crate) fn fetch(
             ),
         ));
     };
-    if *name == declared.checksums || Some(name) == declared.bundle().as_ref() || name.ends_with(".attestations.json") || declared.checksums.ends_with(".attestations.json") {
+    if *name == declared.checksums
+        || Some(name) == declared.bundle().as_ref()
+        || name.ends_with(".attestations.json")
+        || declared.checksums.ends_with(".attestations.json")
+    {
         return Err(bad(
             "declaration",
-            format!("{name} is its checksums file or that file's signature, not a file of the release"),
+            format!(
+                "{name} is its checksums file or that file's signature, not a file of the release"
+            ),
         ));
     }
     let sums = source
@@ -444,18 +490,19 @@ pub(crate) fn fetch(
                 ),
             )
         })?;
-        let text = std::str::from_utf8(&bundle).map_err(|_| {
-            bad("signature", format!("{sig_name} is not UTF-8 text"))
-        })?;
-        let v = signature::verify_component(&sums, text, declared.format, &expect, root).map_err(|r| {
-            bad(
-                "signature",
-                format!(
-                    "{} does not verify for {} at {}: {r}",
-                    declared.checksums, declared.signer, pin.tag
-                ),
-            )
-        })?;
+        let text = std::str::from_utf8(&bundle)
+            .map_err(|_| bad("signature", format!("{sig_name} is not UTF-8 text")))?;
+        let v = signature::verify_component(&sums, text, declared.format, &expect, root).map_err(
+            |r| {
+                bad(
+                    "signature",
+                    format!(
+                        "{} does not verify for {} at {}: {r}",
+                        declared.checksums, declared.signer, pin.tag
+                    ),
+                )
+            },
+        )?;
         signed = Some((sig_name, bundle, v));
     }
     let sums_text = String::from_utf8_lossy(&sums).to_string();
@@ -465,7 +512,9 @@ pub(crate) fn fetch(
             format!("{} does not list {name}", declared.checksums),
         ));
     };
-    let file = source.get(pin, name, MAX_FILE).map_err(|e| bad("fetch", e))?;
+    let file = source
+        .get(pin, name, MAX_FILE)
+        .map_err(|e| bad("fetch", e))?;
     let sha = goat_selfupdate::sha256_hex(&file);
     if sha != want {
         return Err(bad(
@@ -481,9 +530,20 @@ pub(crate) fn fetch(
     let (kept_sig, v) = match signed {
         Some((n, b, v)) => ((n, b), v),
         None => {
-            let text = source.attestations(pin, name, &sha).map_err(|e| bad("fetch", format!("the attestations of {name} cannot be read: {e}")))?;
+            let text = source.attestations(pin, name, &sha).map_err(|e| {
+                bad(
+                    "fetch",
+                    format!("the attestations of {name} cannot be read: {e}"),
+                )
+            })?;
             let a = attested(&text, name, &sha, &expect, root).map_err(|why| {
-                bad("signature", format!("{name} has no attestation that verifies for {} at {}: {why}", declared.signer, pin.tag))
+                bad(
+                    "signature",
+                    format!(
+                        "{name} has no attestation that verifies for {} at {}: {why}",
+                        declared.signer, pin.tag
+                    ),
+                )
             })?;
             ((Declared::attestations_of(name), text), a.verified)
         }
@@ -538,10 +598,16 @@ mod tests {
             "GH_TOKEN" => Some("t-person".to_string()),
             _ => None,
         };
-        assert_eq!(api_token("https://api.github.com", &env).as_deref(), Some("t-job"));
+        assert_eq!(
+            api_token("https://api.github.com", &env).as_deref(),
+            Some("t-job")
+        );
         assert_eq!(api_token("https://mirror.example.org/api", &env), None);
         let only_gh = |k: &str| (k == "GH_TOKEN").then(|| "t-person".to_string());
-        assert_eq!(api_token("https://api.github.com", &only_gh).as_deref(), Some("t-person"));
+        assert_eq!(
+            api_token("https://api.github.com", &only_gh).as_deref(),
+            Some("t-person")
+        );
         let blank = |_: &str| Some("  ".to_string());
         assert_eq!(api_token("https://api.github.com", &blank), None);
         assert_eq!(api_token("https://api.github.com", &|_| None), None);
@@ -630,8 +696,18 @@ mod tests {
         let mut r = release();
         let at = r.mirror.join(REPO).join(TAG);
         std::fs::remove_file(at.join("SHA256SUMS.cosign-bundle")).unwrap();
-        let w = stand_in::Workflow { repo: REPO.into(), workflow: "release.yml".into(), tag: TAG.into() };
-        let a = r.sigstore.attestation_v03(&[("tool-linux-amd64", b"amd64 build\n"), ("tool-linux-arm64", b"arm64 build\n")], &w);
+        let w = stand_in::Workflow {
+            repo: REPO.into(),
+            workflow: "release.yml".into(),
+            tag: TAG.into(),
+        };
+        let a = r.sigstore.attestation_v03(
+            &[
+                ("tool-linux-amd64", b"amd64 build\n"),
+                ("tool-linux-arm64", b"arm64 build\n"),
+            ],
+            &w,
+        );
         for f in ["tool-linux-amd64", "tool-linux-arm64"] {
             let answer = serde_json::json!({"attestations": [{"bundle": serde_json::from_str::<Value>(&a).unwrap(), "repository_id": 1}]});
             std::fs::write(at.join(Declared::attestations_of(f)), answer.to_string()).unwrap();
@@ -644,29 +720,75 @@ mod tests {
     fn an_attested_file_is_fetched_verified_by_its_own_attestation_and_kept() {
         let r = attested_release();
         let src = Source::Dir(r.mirror.clone());
-        let f = fetch("tool", &r.pin, &r.declared, "amd64", &src, &r.root, &r.store).unwrap();
-        assert!(f.signed_by.ends_with("@refs/tags/tool/v1.2.0"), "{}", f.signed_by);
+        let f = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "amd64",
+            &src,
+            &r.root,
+            &r.store,
+        )
+        .unwrap();
+        assert!(
+            f.signed_by.ends_with("@refs/tags/tool/v1.2.0"),
+            "{}",
+            f.signed_by
+        );
         let kept = kept_dir(&r.store, "tool", &r.pin);
-        assert!(kept.join("tool-linux-amd64.attestations.json").is_file() && !kept.join("SHA256SUMS.cosign-bundle").exists());
+        assert!(
+            kept.join("tool-linux-amd64.attestations.json").is_file()
+                && !kept.join("SHA256SUMS.cosign-bundle").exists()
+        );
         // Kept, it verifies again with no mirror.
-        let again = fetch("tool", &r.pin, &r.declared, "amd64", &Source::Kept(kept.clone()), &r.root, &r.store).unwrap();
+        let again = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "amd64",
+            &Source::Kept(kept.clone()),
+            &r.root,
+            &r.store,
+        )
+        .unwrap();
         assert_eq!(again.sha256, f.sha256);
         // A first attestation that is not one is passed over for one that is.
         let at = r.mirror.join(REPO).join(TAG);
         let p = at.join(Declared::attestations_of("tool-linux-arm64"));
-        let mut answer: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let mut answer: Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         let good = answer["attestations"][0].clone();
         answer["attestations"] = serde_json::json!([{"bundle": {"mediaType": "x"}}, good]);
         std::fs::write(&p, answer.to_string()).unwrap();
-        fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap();
+        fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "arm64",
+            &src,
+            &r.root,
+            &r.store,
+        )
+        .unwrap();
     }
 
     #[test]
     fn an_attested_file_without_its_own_good_attestation_is_refused_before_it_is_kept() {
         let check = |r: &Release, arch: &str| {
-            let e = fetch("tool", &r.pin, &r.declared, arch, &Source::Dir(r.mirror.clone()), &r.root, &r.store).unwrap_err();
+            let e = fetch(
+                "tool",
+                &r.pin,
+                &r.declared,
+                arch,
+                &Source::Dir(r.mirror.clone()),
+                &r.root,
+                &r.store,
+            )
+            .unwrap_err();
             assert_eq!(code(&e), REFUSED);
-            assert!(!kept_dir(&r.store, "tool", &r.pin).join("tool-linux-amd64").exists());
+            assert!(!kept_dir(&r.store, "tool", &r.pin)
+                .join("tool-linux-amd64")
+                .exists());
             format!("{e:#}")
         };
         let at = |r: &Release| r.mirror.join(REPO).join(TAG);
@@ -676,31 +798,57 @@ mod tests {
         assert!(check(&r, "amd64").contains("(check: fetch)"));
         // One of another file, of another tag, or by another signer.
         for w in [
-            stand_in::Workflow { repo: REPO.into(), workflow: "release.yml".into(), tag: "tool/v1.1.0".into() },
-            stand_in::Workflow { repo: "example-org/other".into(), workflow: "release.yml".into(), tag: TAG.into() },
+            stand_in::Workflow {
+                repo: REPO.into(),
+                workflow: "release.yml".into(),
+                tag: "tool/v1.1.0".into(),
+            },
+            stand_in::Workflow {
+                repo: "example-org/other".into(),
+                workflow: "release.yml".into(),
+                tag: TAG.into(),
+            },
         ] {
             let r = attested_release();
-            let a = r.sigstore.attestation_v03(&[("tool-linux-amd64", b"amd64 build\n")], &w);
+            let a = r
+                .sigstore
+                .attestation_v03(&[("tool-linux-amd64", b"amd64 build\n")], &w);
             std::fs::write(at(&r).join("tool-linux-amd64.attestations.json"), serde_json::json!({"attestations": [{"bundle": serde_json::from_str::<Value>(&a).unwrap()}]}).to_string()).unwrap();
             assert!(check(&r, "amd64").contains("(check: signature)"));
         }
         let r = attested_release();
-        let a = r.sigstore.attestation_v03(&[("tool-linux-amd64", b"another build\n")], &stand_in::Workflow { repo: REPO.into(), workflow: "release.yml".into(), tag: TAG.into() });
+        let a = r.sigstore.attestation_v03(
+            &[("tool-linux-amd64", b"another build\n")],
+            &stand_in::Workflow {
+                repo: REPO.into(),
+                workflow: "release.yml".into(),
+                tag: TAG.into(),
+            },
+        );
         std::fs::write(at(&r).join("tool-linux-amd64.attestations.json"), serde_json::json!({"attestations": [{"bundle": serde_json::from_str::<Value>(&a).unwrap()}]}).to_string()).unwrap();
         let e = check(&r, "amd64");
-        assert!(e.contains("(check: signature)") && e.contains("is not the file's sha256"), "{e}");
+        assert!(
+            e.contains("(check: signature)") && e.contains("is not the file's sha256"),
+            "{e}"
+        );
         // An answer that is not one, and a signature over the checksums file in its place.
         let r = attested_release();
         std::fs::write(at(&r).join("tool-linux-amd64.attestations.json"), "[]").unwrap();
         assert!(check(&r, "amd64").contains("no list of attestations"));
         let r = attested_release();
         let sums = std::fs::read(at(&r).join("SHA256SUMS")).unwrap();
-        let w = stand_in::Workflow { repo: REPO.into(), workflow: "release.yml".into(), tag: TAG.into() };
+        let w = stand_in::Workflow {
+            repo: REPO.into(),
+            workflow: "release.yml".into(),
+            tag: TAG.into(),
+        };
         std::fs::write(at(&r).join("tool-linux-amd64.attestations.json"), serde_json::json!({"attestations": [{"bundle": serde_json::from_str::<Value>(&r.sigstore.bundle_v03(&sums, &w)).unwrap()}]}).to_string()).unwrap();
         assert!(check(&r, "amd64").contains("(check: signature)"));
         // A file named as the attestations of another.
         let mut r = attested_release();
-        r.declared.files.insert("amd64".into(), "tool-linux-arm64.attestations.json".into());
+        r.declared
+            .files
+            .insert("amd64".into(), "tool-linux-arm64.attestations.json".into());
         assert!(check(&r, "amd64").contains("(check: declaration)"));
     }
 
@@ -708,7 +856,10 @@ mod tests {
     /// `mirror` as `/<repo>/releases/download/<tag>/<name>`. Its first
     /// requests are answered with the statuses in `first`, in order, and no
     /// body; after those it serves the files. The count is of every request.
-    fn web(mirror: PathBuf, first: Vec<u16>) -> (Source, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    fn web(
+        mirror: PathBuf,
+        first: Vec<u16>,
+    ) -> (Source, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::io::BufRead;
         use std::sync::atomic::Ordering;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -731,12 +882,20 @@ mod tests {
                 let i = n.fetch_add(1, Ordering::SeqCst);
                 let (status, body) = match first.get(i) {
                     Some(c) => (*c, Vec::new()),
-                    None => match std::fs::read(mirror.join(path.trim_start_matches('/').replacen("/releases/download/", "/", 1))) {
+                    None => match std::fs::read(mirror.join(path.trim_start_matches('/').replacen(
+                        "/releases/download/",
+                        "/",
+                        1,
+                    ))) {
                         Ok(b) => (200, b),
                         Err(_) => (404, Vec::new()),
                     },
                 };
-                let _ = write!(s, "HTTP/1.1 {status} Stand-in\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status} Stand-in\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
                 let _ = s.write_all(&body);
             }
         });
@@ -756,17 +915,44 @@ mod tests {
         // A 503 and a 502 before the checksums file is served; then the
         // signature bundle and the file are read first time.
         let (src, seen) = web(r.mirror.clone(), vec![503, 502]);
-        let f = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap();
+        let f = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "arm64",
+            &src,
+            &r.root,
+            &r.store,
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&f.path).unwrap(), b"arm64 build\n");
         assert_eq!(seen.load(Ordering::SeqCst), 5);
         // Tried again or not, what arrives is verified as before: a file
         // changed at the source is refused after a failed first read too.
         let r = release();
-        std::fs::write(r.mirror.join(REPO).join(TAG).join("tool-linux-arm64"), b"another build\n").unwrap();
+        std::fs::write(
+            r.mirror.join(REPO).join(TAG).join("tool-linux-arm64"),
+            b"another build\n",
+        )
+        .unwrap();
         let (src, _) = web(r.mirror.clone(), vec![503]);
-        let e = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap_err();
+        let e = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "arm64",
+            &src,
+            &r.root,
+            &r.store,
+        )
+        .unwrap_err();
         assert_eq!(code(&e), "GB-381", "{e:#}");
-        assert!(!kept_dir(&r.store, "tool", &r.pin).join("tool-linux-arm64").exists(), "{e:#}");
+        assert!(
+            !kept_dir(&r.store, "tool", &r.pin)
+                .join("tool-linux-arm64")
+                .exists(),
+            "{e:#}"
+        );
     }
 
     #[test]
@@ -774,12 +960,36 @@ mod tests {
         use std::sync::atomic::Ordering;
         let r = release();
         let (src, seen) = web(r.mirror.clone(), vec![404]);
-        let e = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap_err();
-        assert!(format!("{e:#}").contains("404") && !format!("{e:#}").contains("tried"), "{e:#}");
+        let e = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "arm64",
+            &src,
+            &r.root,
+            &r.store,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{e:#}").contains("404") && !format!("{e:#}").contains("tried"),
+            "{e:#}"
+        );
         assert_eq!(seen.load(Ordering::SeqCst), 1);
         let (src, seen) = web(r.mirror.clone(), vec![503; WEB_TRIES as usize]);
-        let e = fetch("tool", &r.pin, &r.declared, "arm64", &src, &r.root, &r.store).unwrap_err();
-        assert!(format!("{e:#}").contains(&format!("(tried {WEB_TRIES} times)")), "{e:#}");
+        let e = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "arm64",
+            &src,
+            &r.root,
+            &r.store,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{e:#}").contains(&format!("(tried {WEB_TRIES} times)")),
+            "{e:#}"
+        );
         assert_eq!(seen.load(Ordering::SeqCst), WEB_TRIES as usize);
         assert!(!r.store.exists(), "nothing written: {e:#}");
     }
@@ -827,10 +1037,28 @@ mod tests {
             .is_file());
         // Kept, it verifies again with no mirror and no network.
         let kept = Source::Kept(kept_dir(&r.store, "tool", &r.pin));
-        let again = fetch("tool", &r.pin, &r.declared, "arm64", &kept, &r.root, &r.store).unwrap();
+        let again = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "arm64",
+            &kept,
+            &r.root,
+            &r.store,
+        )
+        .unwrap();
         assert_eq!(again, f);
         std::fs::write(&f.path, b"changed on disk\n").unwrap();
-        let e = fetch("tool", &r.pin, &r.declared, "arm64", &kept, &r.root, &r.store).unwrap_err();
+        let e = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "arm64",
+            &kept,
+            &r.root,
+            &r.store,
+        )
+        .unwrap_err();
         assert!(format!("{e:#}").contains("(check: listed)"), "{e:#}");
     }
 
@@ -877,7 +1105,11 @@ mod tests {
             assert!(refusal(&r.pin, &own, "amd64").contains("(check: declaration)"));
         }
         // A signature that is not text, then one too big to read.
-        let sig = r.mirror.join(REPO).join(TAG).join("SHA256SUMS.cosign-bundle");
+        let sig = r
+            .mirror
+            .join(REPO)
+            .join(TAG)
+            .join("SHA256SUMS.cosign-bundle");
         let good = std::fs::read(&sig).unwrap();
         std::fs::write(&sig, [&good[..20], b"\xff\xff", &good[20..]].concat()).unwrap();
         assert!(refusal(&r.pin, &r.declared, "amd64").contains("is not UTF-8 text"));
@@ -1009,27 +1241,67 @@ mod tests {
             Declared::from_spec(&v)
         };
         let sigstore = spec("sigstore".into()).unwrap();
-        assert_eq!(sigstore.bundle().as_deref(), Some("SHA256SUMS.sigstore.json"));
-        assert_eq!(spec("cosign".into()).unwrap().bundle().as_deref(), Some("SHA256SUMS.cosign-bundle"));
+        assert_eq!(
+            sigstore.bundle().as_deref(),
+            Some("SHA256SUMS.sigstore.json")
+        );
+        assert_eq!(
+            spec("cosign".into()).unwrap().bundle().as_deref(),
+            Some("SHA256SUMS.cosign-bundle")
+        );
         let attested = spec("attestation".into()).unwrap();
-        assert_eq!((attested.format, attested.bundle()), (Format::Attestation, None));
-        assert!(spec("other".into()).is_none() && spec(1.into()).is_none() && spec(Value::Null).is_none());
+        assert_eq!(
+            (attested.format, attested.bundle()),
+            (Format::Attestation, None)
+        );
+        assert!(
+            spec("other".into()).is_none()
+                && spec(1.into()).is_none()
+                && spec(Value::Null).is_none()
+        );
         // Only the older one is published.
         let e = fetch("tool", &r.pin, &sigstore, "amd64", &src, &r.root, &r.store).unwrap_err();
-        assert!(format!("{e:#}").contains("has no signature over SHA256SUMS"), "{e:#}");
+        assert!(
+            format!("{e:#}").contains("has no signature over SHA256SUMS"),
+            "{e:#}"
+        );
         // The older bundle under the newer name.
-        std::fs::copy(at.join("SHA256SUMS.cosign-bundle"), at.join("SHA256SUMS.sigstore.json")).unwrap();
+        std::fs::copy(
+            at.join("SHA256SUMS.cosign-bundle"),
+            at.join("SHA256SUMS.sigstore.json"),
+        )
+        .unwrap();
         let e = fetch("tool", &r.pin, &sigstore, "amd64", &src, &r.root, &r.store).unwrap_err();
         assert!(format!("{e:#}").contains("(check: signature)"), "{e:#}");
         assert!(!r.store.exists());
         // The newer one, alone.
-        let w = stand_in::Workflow { repo: REPO.into(), workflow: "release.yml".into(), tag: TAG.into() };
+        let w = stand_in::Workflow {
+            repo: REPO.into(),
+            workflow: "release.yml".into(),
+            tag: TAG.into(),
+        };
         let sums = std::fs::read(at.join("SHA256SUMS")).unwrap();
-        std::fs::write(at.join("SHA256SUMS.sigstore.json"), r.sigstore.bundle_v03(&sums, &w)).unwrap();
+        std::fs::write(
+            at.join("SHA256SUMS.sigstore.json"),
+            r.sigstore.bundle_v03(&sums, &w),
+        )
+        .unwrap();
         std::fs::remove_file(at.join("SHA256SUMS.cosign-bundle")).unwrap();
         let f = fetch("tool", &r.pin, &sigstore, "amd64", &src, &r.root, &r.store).unwrap();
         assert_eq!(f.signed_by, format!("{SIGNER}@refs/tags/{TAG}"));
-        let e = fetch("tool", &r.pin, &r.declared, "amd64", &src, &r.root, &r.store).unwrap_err();
-        assert!(format!("{e:#}").contains("has no signature over SHA256SUMS"), "{e:#}");
+        let e = fetch(
+            "tool",
+            &r.pin,
+            &r.declared,
+            "amd64",
+            &src,
+            &r.root,
+            &r.store,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{e:#}").contains("has no signature over SHA256SUMS"),
+            "{e:#}"
+        );
     }
 }

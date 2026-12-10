@@ -22,12 +22,32 @@ fn checkout() -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     let r = t.path();
     let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    write(r, "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_network_tap_hosts]\ntap-1\ntap-2\n");
-    write(r, "ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\n");
-    write(r, "ops/ansible/host_vars/tap-1.yml", "tap:\n  mode: inline\n  ports: [tap0, tap1]\n  management: mgmt0\n");
-    write(r, "ops/ansible/host_vars/tap-2.yml", "tap:\n  mode: listen\n  source: copper-tap\n  ports: [tap0, tap1]\n  management: mgmt0\n");
+    write(
+        r,
+        "ops/ansible/inventory/mgmt-hosts.ini",
+        "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_network_tap_hosts]\ntap-1\ntap-2\n",
+    );
+    write(
+        r,
+        "ops/ansible/group_vars/zagros_hosts/vars.yml",
+        "goatnet_founder: true\n",
+    );
+    write(
+        r,
+        "ops/ansible/host_vars/tap-1.yml",
+        "tap:\n  mode: inline\n  ports: [tap0, tap1]\n  management: mgmt0\n",
+    );
+    write(
+        r,
+        "ops/ansible/host_vars/tap-2.yml",
+        "tap:\n  mode: listen\n  source: copper-tap\n  ports: [tap0, tap1]\n  management: mgmt0\n",
+    );
     write(r, "ops/pins/fleet-pins.yaml", "goatnets:\n  zagros:\n    members: [zagros_hosts, zagros_network_tap_hosts]\ncomponents:\n  svc:\n    var: svc_image\n    fleet: \"a@sha256:1\"\n");
-    for (f, d) in [("inventory-hosts.py", "ops/scripts"), ("tap-endstate.py", "ops/scripts"), ("project-setting.sh", "ops/scripts")] {
+    for (f, d) in [
+        ("inventory-hosts.py", "ops/scripts"),
+        ("tap-endstate.py", "ops/scripts"),
+        ("project-setting.sh", "ops/scripts"),
+    ] {
         test_support::copied_executable(&real.join(d).join(f), &r.join(d).join(f));
     }
     // ansible's answer to `-m script -a "executable=... <script> <args>"`.
@@ -63,30 +83,69 @@ fn run(root: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
         c.env(k, v);
     }
     let o = c.output().unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn rows(out: &str) -> Vec<(String, bool, String)> {
     let v: serde_json::Value = serde_json::from_str(out).unwrap_or_else(|e| panic!("{e}: {out}"));
-    v["checks"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap().to_string(), c["ok"] == true, c["detail"].as_str().unwrap().to_string())).collect()
+    v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["ok"] == true,
+                c["detail"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
 }
 
 fn row<'a>(rows: &'a [(String, bool, String)], name: &str) -> &'a (String, bool, String) {
-    rows.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no row {name}: {rows:#?}"))
+    rows.iter()
+        .find(|r| r.0 == name)
+        .unwrap_or_else(|| panic!("no row {name}: {rows:#?}"))
 }
 
-const DOCTOR: [&str; 6] = ["doctor", "--target", "network-tap", "--site", "zagros", "--live"];
+const DOCTOR: [&str; 6] = [
+    "doctor",
+    "--target",
+    "network-tap",
+    "--site",
+    "zagros",
+    "--live",
+];
 
 /// The namespace a tap is stood up in: user and mount namespaces, or sudo on a
 /// hosted CI runner, which nobody else uses. `None` where neither is allowed.
 fn namespace() -> Option<&'static str> {
-    let ok = |c: &str| Command::new("sh").args(["-c", c]).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").output().is_ok_and(|o| o.status.success());
+    let ok = |c: &str| {
+        Command::new("sh")
+            .args(["-c", c])
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
     let probe = "ip link add aa type veth peer name bb && ip link add br9 type bridge";
-    if ok(&format!("unshare -Urnm sh -c 'mount -t sysfs sysfs /sys && {probe}'")) {
+    if ok(&format!(
+        "unshare -Urnm sh -c 'mount -t sysfs sysfs /sys && {probe}'"
+    )) {
         return Some("unshare -Urnm");
     }
     let hosted = std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted");
-    if hosted && ok(&format!("sudo -n unshare -nm sh -c 'mount -t sysfs sysfs /sys && {probe}'")) {
+    if hosted
+        && ok(&format!(
+            "sudo -n unshare -nm sh -c 'mount -t sysfs sysfs /sys && {probe}'"
+        ))
+    {
         return Some("sudo -n unshare -nm");
     }
     None
@@ -143,8 +202,27 @@ fn live_reads_real_links_and_holds_them_to_the_declared_mode() {
     let good = links(t.path(), ns, true);
     let (_, out) = run(t.path(), &DOCTOR, &[("GB_NS", &good)]);
     let r = rows(&out);
-    for (node, mode, says) in [("tap-1", "inline", "one bridge of exactly tap0, tap1, STP off, forward delay zero, LLDP forwarded"), ("tap-2", "listen", "tap0, tap1 in no bridge, and every frame they would send is dropped")] {
-        for (name, words) in [(mode, says), ("addresses", "no address on tap0, tap1"), ("management", "the default route is on mgmt0, and no route uses tap0, tap1"), ("recording", "a recorder is on the port, not on a bridge")] {
+    for (node, mode, says) in [
+        (
+            "tap-1",
+            "inline",
+            "one bridge of exactly tap0, tap1, STP off, forward delay zero, LLDP forwarded",
+        ),
+        (
+            "tap-2",
+            "listen",
+            "tap0, tap1 in no bridge, and every frame they would send is dropped",
+        ),
+    ] {
+        for (name, words) in [
+            (mode, says),
+            ("addresses", "no address on tap0, tap1"),
+            (
+                "management",
+                "the default route is on mgmt0, and no route uses tap0, tap1",
+            ),
+            ("recording", "a recorder is on the port, not on a bridge"),
+        ] {
             let x = row(&r, &format!("tap {node} {name}"));
             assert!(x.1 && x.2.contains(words), "{x:?}");
         }
@@ -174,31 +252,82 @@ fn live_reads_real_links_and_holds_them_to_the_declared_mode() {
 #[test]
 fn a_tap_that_is_not_read_is_unknown_and_without_live_no_machine_is_reached() {
     let t = checkout();
-    let (_, out) = run(t.path(), &["doctor", "--target", "network-tap", "--site", "zagros"], &[]);
-    assert!(!t.path().join("calls").exists(), "no --live, no machine: {out}");
+    let (_, out) = run(
+        t.path(),
+        &["doctor", "--target", "network-tap", "--site", "zagros"],
+        &[],
+    );
+    assert!(
+        !t.path().join("calls").exists(),
+        "no --live, no machine: {out}"
+    );
     assert!(out.contains("requires an encrypted root"), "{out}");
-    let (rc, out) = run(t.path(), &[&DOCTOR[..], &["--node", "tap-2"]].concat(), &[("GB_DOWN", "tap-2"), ("GB_NS", "/nonexistent")]);
+    let (rc, out) = run(
+        t.path(),
+        &[&DOCTOR[..], &["--node", "tap-2"]].concat(),
+        &[("GB_DOWN", "tap-2"), ("GB_NS", "/nonexistent")],
+    );
     let r = rows(&out);
     let x = row(&r, "tap tap-2 machine");
-    assert!(rc == 1 && !x.1 && x.2.starts_with("unknown: tap-2 was not read"), "{x:?}");
+    assert!(
+        rc == 1 && !x.1 && x.2.starts_with("unknown: tap-2 was not read"),
+        "{x:?}"
+    );
     let calls = std::fs::read_to_string(t.path().join("calls")).unwrap();
-    assert!(calls.contains("tap-endstate.py --ports tap0,tap1 --management mgmt0") && !calls.contains("tap-1"), "{calls}");
+    assert!(
+        calls.contains("tap-endstate.py --ports tap0,tap1 --management mgmt0")
+            && !calls.contains("tap-1"),
+        "{calls}"
+    );
     // A type that declares no tap has nothing read on a machine yet.
-    let (_, out) = run(t.path(), &["doctor", "--target", "core", "--site", "zagros", "--live"], &[]);
-    assert!(row(&rows(&out), "live").2.contains("core declares nothing this reads"), "{out}");
+    let (_, out) = run(
+        t.path(),
+        &["doctor", "--target", "core", "--site", "zagros", "--live"],
+        &[],
+    );
+    assert!(
+        row(&rows(&out), "live")
+            .2
+            .contains("core declares nothing this reads"),
+        "{out}"
+    );
 }
 
 #[test]
 fn status_prints_each_taps_mode() {
     let t = checkout();
-    let (_, out) = run(t.path(), &["status", "--env", "zagros"], &[("GB_NS", "/nonexistent")]);
+    let (_, out) = run(
+        t.path(),
+        &["status", "--env", "zagros"],
+        &[("GB_NS", "/nonexistent")],
+    );
     let r = rows(&out);
     let a = row(&r, "zagros/tap-1/tap");
-    assert!(a.1 && a.2.starts_with("inline, fail-closed: ") && a.2.ends_with("(ops/ansible/host_vars/tap-1.yml)"), "{a:?}");
-    assert!(row(&r, "zagros/tap-2/tap").2.starts_with("listen from a copper-tap, fail-open: "), "{out}");
-    write(t.path(), "ops/ansible/host_vars/tap-2.yml", "tap:\n  ports: [tap0]\n  management: mgmt0\n");
-    let (rc, out) = run(t.path(), &["status", "--env", "zagros"], &[("GB_NS", "/nonexistent")]);
+    assert!(
+        a.1 && a.2.starts_with("inline, fail-closed: ")
+            && a.2.ends_with("(ops/ansible/host_vars/tap-1.yml)"),
+        "{a:?}"
+    );
+    assert!(
+        row(&r, "zagros/tap-2/tap")
+            .2
+            .starts_with("listen from a copper-tap, fail-open: "),
+        "{out}"
+    );
+    write(
+        t.path(),
+        "ops/ansible/host_vars/tap-2.yml",
+        "tap:\n  ports: [tap0]\n  management: mgmt0\n",
+    );
+    let (rc, out) = run(
+        t.path(),
+        &["status", "--env", "zagros"],
+        &[("GB_NS", "/nonexistent")],
+    );
     let b = rows(&out);
     let b = row(&b, "zagros/tap-2/tap");
-    assert!(rc == 3 && !b.1 && b.2.contains("it has no mode"), "{rc} {b:?}");
+    assert!(
+        rc == 3 && !b.1 && b.2.contains("it has no mode"),
+        "{rc} {b:?}"
+    );
 }

@@ -11,7 +11,10 @@ use std::collections::BTreeSet;
 /// command assigns itself (`NAME=`, `for NAME in`, `read … NAME`).
 pub fn unset(cmd: &str, get: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let assigned = assigned(cmd);
-    read(cmd).into_iter().filter(|n| !assigned.contains(n) && get(n).is_none()).collect()
+    read(cmd)
+        .into_iter()
+        .filter(|n| !assigned.contains(n) && get(n).is_none())
+        .collect()
 }
 
 fn is_name_start(c: char) -> bool {
@@ -60,7 +63,9 @@ fn read(cmd: &str) -> BTreeSet<String> {
                 let name: String = c[i + 2..j].iter().collect();
                 // `${NAME}` reads it; `${NAME:-x}`, `${NAME-x}` (and the other
                 // default and assign forms) do not stop bash -u.
-                let defaulted = matches!(c.get(j), Some('-') | Some('=') | Some('?') | Some('+')) || (c.get(j) == Some(&':') && matches!(c.get(j + 1), Some('-') | Some('=') | Some('+')));
+                let defaulted = matches!(c.get(j), Some('-') | Some('=') | Some('?') | Some('+'))
+                    || (c.get(j) == Some(&':')
+                        && matches!(c.get(j + 1), Some('-') | Some('=') | Some('+')));
                 if !defaulted {
                     out.insert(name);
                 }
@@ -76,7 +81,10 @@ fn read(cmd: &str) -> BTreeSet<String> {
 /// `for NAME in`, `read [-opts] NAME…`, `export`/`local`/`declare NAME`.
 fn assigned(cmd: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    let words: Vec<&str> = cmd.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')')).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = cmd
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')'))
+        .filter(|w| !w.is_empty())
+        .collect();
     for (k, w) in words.iter().enumerate() {
         let w = w.trim_start_matches('"');
         if let Some((name, _)) = w.split_once('=') {
@@ -91,7 +99,10 @@ fn assigned(cmd: &str) -> BTreeSet<String> {
                 }
             }
             "read" | "export" | "local" | "declare" | "readonly" => {
-                for n in words[k + 1..].iter().take_while(|n| !n.contains('<') && !n.contains('>')) {
+                for n in words[k + 1..]
+                    .iter()
+                    .take_while(|n| !n.contains('<') && !n.contains('>'))
+                {
                     if n.starts_with('-') {
                         continue;
                     }
@@ -136,7 +147,11 @@ mod tests {
     fn single_quotes_escapes_and_defaults_are_not_read_here() {
         // Built with concat! so ops/scripts/generate-envrc-example.py does not
         // read this test's name as a variable goatbuilder reads.
-        let cmd = concat!(r#"'/r/ops/scripts/with-secrets' bash -c 'echo "$LATER"' && echo \$NOT_A_REF ${"#, "WITH_DEFAULT", r#":-x} ${ALSO-y} $(printenv VIA_PRINTENV) $((1+2)) $1 $? $$"#);
+        let cmd = concat!(
+            r#"'/r/ops/scripts/with-secrets' bash -c 'echo "$LATER"' && echo \$NOT_A_REF ${"#,
+            "WITH_DEFAULT",
+            r#":-x} ${ALSO-y} $(printenv VIA_PRINTENV) $((1+2)) $1 $? $$"#
+        );
         assert!(unset(cmd, &none).is_empty(), "{:?}", unset(cmd, &none));
     }
 
@@ -151,7 +166,11 @@ mod tests {
     #[test]
     fn the_phase_13_founder_pass_names_owner_email() {
         // concat! keeps the generator from listing this test's secret name.
-        let cmd = concat!(r#"cd '/r/ops/ansible' && ansible-playbook -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap.yml -e site_id=alpha -e bootstrap_owner_email="$OWNER_EMAIL" -e 'postgres_password={{ lookup("env", ""#, "ALPHA_PG_PASS", r#"") }}'"#);
+        let cmd = concat!(
+            r#"cd '/r/ops/ansible' && ansible-playbook -i inventory/mgmt-hosts-mesh.ini -l node-x site-bootstrap.yml -e site_id=alpha -e bootstrap_owner_email="$OWNER_EMAIL" -e 'postgres_password={{ lookup("env", ""#,
+            "ALPHA_PG_PASS",
+            r#"") }}'"#
+        );
         assert_eq!(unset(cmd, &none), vec!["OWNER_EMAIL"]);
     }
 }

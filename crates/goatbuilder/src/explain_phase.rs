@@ -236,9 +236,9 @@ pub fn dispatch(input: &[String], report: bool, format: OutputFormat) -> Option<
         Answer::Refused(text) => {
             crate::progress::human(&format!("goatbuilder: {text}"));
             match format {
-                OutputFormat::Table => {
-                    crate::progress::human(&format!("  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})"))
-                }
+                OutputFormat::Table => crate::progress::human(&format!(
+                    "  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})"
+                )),
                 _ => {
                     let interp = goat_errors::interpret_coded(NO_SUCH_PHASE, &text);
                     let doc = ErrorOut {
@@ -721,8 +721,16 @@ mod tests {
         }
         for (verb, phase) in [("standup", "13"), ("join-node", "1"), ("federate", "12")] {
             let f = failed_phase(verb, phase, out, None).unwrap();
-            assert_eq!(f.code.as_deref(), Some("X-SSH-001"), "{verb} {phase}: {f:?}");
-            assert!(f.fix.contains("goat admin ssh-key"), "{verb} {phase}: {}", f.fix);
+            assert_eq!(
+                f.code.as_deref(),
+                Some("X-SSH-001"),
+                "{verb} {phase}: {f:?}"
+            );
+            assert!(
+                f.fix.contains("goat admin ssh-key"),
+                "{verb} {phase}: {}",
+                f.fix
+            );
             assert!(!f.fix.contains("ssh-add"), "{verb} {phase}: {}", f.fix);
         }
     }

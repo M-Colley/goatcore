@@ -146,7 +146,10 @@ fn world_with(hosts: serde_json::Value) -> tempfile::TempDir {
     signed_intent::prepare(p, &["zagros_hosts"]);
     signed_intent::sign(p);
     // A dry run runs the fresh-source check (it touches no host); here it passes.
-    test_support::executable(&p.join("ops/scripts/fresh-source.sh"), "#!/bin/sh\nexit 0\n");
+    test_support::executable(
+        &p.join("ops/scripts/fresh-source.sh"),
+        "#!/bin/sh\nexit 0\n",
+    );
     // The release-ladder gate deploy runs first; with no ladder.yaml, zagros is
     // not a live rung, and the dry run's document carries that pass row.
     std::fs::create_dir_all(p.join("ops/release")).unwrap();
@@ -434,14 +437,22 @@ fn the_real_host_documents_are_unchanged_by_the_converger_trait() {
     ] {
         let (code, doc, _) = run(repo, &args);
         // Paths and times differ per run; the document's shape and words do not.
-        let text = doc.to_string().replace(repo.to_str().unwrap(), "<repo>").replace(concat!("goatbuilder/v", env!("CARGO_PKG_VERSION")), "goatbuilder/v<version>");
+        let text = doc
+            .to_string()
+            .replace(repo.to_str().unwrap(), "<repo>")
+            .replace(
+                concat!("goatbuilder/v", env!("CARGO_PKG_VERSION")),
+                "goatbuilder/v<version>",
+            );
         let text = stamp.replace_all(&text, "<stamp>").into_owned();
         // openssl is found on PATH, in another directory on each system.
         let text = openssl.replace_all(&text, "\"openssl dgst").into_owned();
         // The deploy log goes to $TMPDIR when it is set (push.rs), which macOS sets
         // to a per-user directory; the document records it as /tmp.
         let text = match std::env::var("TMPDIR") {
-            Ok(t) if !t.is_empty() => text.replace(&format!("{t}/goat-deploy-"), "/tmp/goat-deploy-"),
+            Ok(t) if !t.is_empty() => {
+                text.replace(&format!("{t}/goat-deploy-"), "/tmp/goat-deploy-")
+            }
             _ => text,
         };
         got.insert(name.into(), serde_json::json!({"exit": code, "document": serde_json::from_str::<serde_json::Value>(&text).unwrap()}));
@@ -514,7 +525,11 @@ sys.exit(p.returncode)
 
 /// A token-shaped value, built at run time so no file holds one.
 fn token() -> String {
-    format!("gh{}_{}", "p", "A1b2C3d4".repeat(5).chars().take(36).collect::<String>())
+    format!(
+        "gh{}_{}",
+        "p",
+        "A1b2C3d4".repeat(5).chars().take(36).collect::<String>()
+    )
 }
 
 fn token_shaped(text: &str) -> bool {
@@ -580,13 +595,33 @@ fn measure_with(
 
 /// The one summary line, with every name of the fixture's goatnet checked absent.
 fn summary(m: &Measured) -> String {
-    let lines: Vec<&str> = m.stdout.lines().filter(|l| l.starts_with("c3 <env>: ")).collect();
-    assert_eq!(lines.len(), 1, "exactly one summary line:\n{}\n{}", m.stdout, m.stderr);
+    let lines: Vec<&str> = m
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("c3 <env>: "))
+        .collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "exactly one summary line:\n{}\n{}",
+        m.stdout,
+        m.stderr
+    );
     let s = lines[0].to_string();
-    for name in ["zagros", "core-a", "core-b", "core-c", "core-f", "zagros_hosts"] {
+    for name in [
+        "zagros",
+        "core-a",
+        "core-b",
+        "core-c",
+        "core-f",
+        "zagros_hosts",
+    ] {
         assert!(!s.contains(name), "the summary line names {name:?}: {s}");
     }
-    assert!(!token_shaped(&s), "a token-shaped value in the summary line: {s}");
+    assert!(
+        !token_shaped(&s),
+        "a token-shaped value in the summary line: {s}"
+    );
     eprintln!("summary: {s}");
     s
 }
@@ -597,18 +632,39 @@ fn c3_measure_keeps_a_private_record_and_prints_one_line_with_no_names() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("rec");
     let m = measure(w.path(), "", Some(&out), tmp.path());
-    assert_eq!(m.code, 0, "the three verbs agree on the fixture:\n{}\n{}", m.stdout, m.stderr);
+    assert_eq!(
+        m.code, 0,
+        "the three verbs agree on the fixture:\n{}\n{}",
+        m.stdout, m.stderr
+    );
     let s = summary(&m);
     assert!(s.contains("AGREE"), "{s}");
     assert!(s.contains("reached 4 of 4 machine(s)"), "{s}");
     assert!(s.contains("2 component(s)"), "{s}");
-    assert!(s.contains(concat!("goatbuilder ", env!("CARGO_PKG_VERSION"), ";")), "the version is in the line: {s}");
-    for f in ["status.json", "diff.json", "verify-portal.json", "verify-herd.json", "record.json"] {
+    assert!(
+        s.contains(concat!("goatbuilder ", env!("CARGO_PKG_VERSION"), ";")),
+        "the version is in the line: {s}"
+    );
+    for f in [
+        "status.json",
+        "diff.json",
+        "verify-portal.json",
+        "verify-herd.json",
+        "record.json",
+    ] {
         assert!(out.join(f).is_file(), "{f} kept in the private directory");
     }
     let rec: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("record.json")).unwrap()).unwrap();
-    for k in ["build", "transport", "reach", "result", "times_s", "reports", "summary"] {
+    for k in [
+        "build",
+        "transport",
+        "reach",
+        "result",
+        "times_s",
+        "reports",
+        "summary",
+    ] {
         assert!(!rec[k].is_null(), "record.json keeps {k}: {rec}");
     }
     assert_eq!(rec["result"]["exit"], 0, "{rec}");
@@ -632,7 +688,11 @@ fn c3_measure_without_out_makes_a_private_directory_of_its_own() {
         .collect();
     assert_eq!(made.len(), 1, "one directory under TMPDIR holds the record");
     let dir = made[0].path();
-    assert!(m.stderr.contains(dir.to_str().unwrap()), "the script names where it kept the record:\n{}", m.stderr);
+    assert!(
+        m.stderr.contains(dir.to_str().unwrap()),
+        "the script names where it kept the record:\n{}",
+        m.stderr
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -645,8 +705,17 @@ fn c3_measure_without_out_makes_a_private_directory_of_its_own() {
 fn c3_measure_fails_on_a_disagreement() {
     let w = reached_world();
     let tmp = tempfile::tempdir().unwrap();
-    let m = measure(w.path(), "disagree", Some(&tmp.path().join("rec")), tmp.path());
-    assert_eq!(m.code, 3, "a disagreement fails C3:\n{}\n{}", m.stdout, m.stderr);
+    let m = measure(
+        w.path(),
+        "disagree",
+        Some(&tmp.path().join("rec")),
+        tmp.path(),
+    );
+    assert_eq!(
+        m.code, 3,
+        "a disagreement fails C3:\n{}\n{}",
+        m.stdout, m.stderr
+    );
     let s = summary(&m);
     assert!(s.contains("DISAGREE"), "{s}");
 }
@@ -655,8 +724,17 @@ fn c3_measure_fails_on_a_disagreement() {
 fn c3_measure_says_a_failed_read_is_not_a_measurement() {
     let w = reached_world();
     let tmp = tempfile::tempdir().unwrap();
-    let m = measure(w.path(), "unread", Some(&tmp.path().join("rec")), tmp.path());
-    assert_eq!(m.code, 2, "a verify that read no machine is not a measurement:\n{}\n{}", m.stdout, m.stderr);
+    let m = measure(
+        w.path(),
+        "unread",
+        Some(&tmp.path().join("rec")),
+        tmp.path(),
+    );
+    assert_eq!(
+        m.code, 2,
+        "a verify that read no machine is not a measurement:\n{}\n{}",
+        m.stdout, m.stderr
+    );
     let s = summary(&m);
     assert!(s.contains("NOT A MEASUREMENT"), "{s}");
 }
@@ -670,9 +748,18 @@ fn c3_measure_keeps_no_token_shaped_value_in_the_record() {
     assert_eq!(m.code, 0, "{}\n{}", m.stdout, m.stderr);
     summary(&m);
     let rec = std::fs::read_to_string(out.join("record.json")).unwrap();
-    assert!(rec.contains("door with"), "the doctor row reached the record (redacted): {rec}");
-    assert!(!token_shaped(&rec), "record.json holds a token-shaped value: {rec}");
-    assert!(!token_shaped(&m.stdout) && !token_shaped(&m.stderr), "the run printed a token-shaped value");
+    assert!(
+        rec.contains("door with"),
+        "the doctor row reached the record (redacted): {rec}"
+    );
+    assert!(
+        !token_shaped(&rec),
+        "record.json holds a token-shaped value: {rec}"
+    );
+    assert!(
+        !token_shaped(&m.stdout) && !token_shaped(&m.stderr),
+        "the run printed a token-shaped value"
+    );
 }
 
 #[test]
@@ -682,9 +769,16 @@ fn c3_measure_says_a_partial_reach_is_not_a_measurement() {
     let w = world();
     let tmp = tempfile::tempdir().unwrap();
     let m = measure(w.path(), "", Some(&tmp.path().join("rec")), tmp.path());
-    assert_eq!(m.code, 2, "a partial reach is not a measurement:\n{}\n{}", m.stdout, m.stderr);
+    assert_eq!(
+        m.code, 2,
+        "a partial reach is not a measurement:\n{}\n{}",
+        m.stdout, m.stderr
+    );
     let s = summary(&m);
-    assert!(s.contains("NOT A MEASUREMENT: reached 2 of 4 machine(s)"), "{s}");
+    assert!(
+        s.contains("NOT A MEASUREMENT: reached 2 of 4 machine(s)"),
+        "{s}"
+    );
     assert!(!s.contains("AGREE"), "{s}");
 }
 
@@ -708,7 +802,14 @@ fn door_run(before: &str) -> (Measured, String, String) {
     let state = tmp.path().join("door-state");
     std::fs::write(&state, before).unwrap();
     let st = state.to_str().unwrap().to_string();
-    let m = measure_with(w.path(), "door", Some(&tmp.path().join("rec")), tmp.path(), &[("C3_DOOR_STATE", &st)], true);
+    let m = measure_with(
+        w.path(),
+        "door",
+        Some(&tmp.path().join("rec")),
+        tmp.path(),
+        &[("C3_DOOR_STATE", &st)],
+        true,
+    );
     let after = std::fs::read_to_string(&state).unwrap();
     let log = std::fs::read_to_string(format!("{st}.log")).unwrap_or_default();
     (m, after.trim().to_string(), log)
@@ -718,16 +819,25 @@ fn door_run(before: &str) -> (Measured, String, String) {
 fn c3_measure_closes_a_door_its_own_run_opened() {
     let (m, after, log) = door_run("closed");
     assert_eq!(m.code, 0, "{}\n{}", m.stdout, m.stderr);
-    assert_eq!(after, "closed", "the door the run opened is closed again:\n{log}");
+    assert_eq!(
+        after, "closed",
+        "the door the run opened is closed again:\n{log}"
+    );
     assert!(log.lines().any(|l| l == "zagros --close"), "{log}");
-    assert!(log.lines().next() == Some("zagros --status"), "the state is read before the verbs run: {log}");
+    assert!(
+        log.lines().next() == Some("zagros --status"),
+        "the state is read before the verbs run: {log}"
+    );
 }
 
 #[test]
 fn c3_measure_leaves_a_door_that_was_open_before_it() {
     let (m, after, log) = door_run("open");
     assert_eq!(m.code, 0, "{}\n{}", m.stdout, m.stderr);
-    assert_eq!(after, "open", "a door the operator opened stays open:\n{log}");
+    assert_eq!(
+        after, "open",
+        "a door the operator opened stays open:\n{log}"
+    );
     assert!(!log.contains("--close"), "{log}");
 }
 
@@ -736,7 +846,11 @@ fn c3_measure_says_a_failed_agreement_script_is_not_a_measurement() {
     let w = reached_world();
     let tmp = tempfile::tempdir().unwrap();
     let m = measure(w.path(), "crash", Some(&tmp.path().join("rec")), tmp.path());
-    assert_eq!(m.code, 2, "a crash of c3-agreement.py is not a measurement, never exit 1:\n{}\n{}", m.stdout, m.stderr);
+    assert_eq!(
+        m.code, 2,
+        "a crash of c3-agreement.py is not a measurement, never exit 1:\n{}\n{}",
+        m.stdout, m.stderr
+    );
     let s = summary(&m);
     assert!(s.contains("NOT A MEASUREMENT"), "{s}");
 }
@@ -746,9 +860,24 @@ fn c3_measure_bounds_each_verb_and_a_timeout_is_not_a_measurement() {
     let w = reached_world();
     let tmp = tempfile::tempdir().unwrap();
     let t0 = std::time::Instant::now();
-    let m = measure_with(w.path(), "hang", Some(&tmp.path().join("rec")), tmp.path(), &[("C3_VERB_TIMEOUT", "3")], false);
-    assert!(t0.elapsed().as_secs() < 60, "the hung verb was not stopped: {:?}", t0.elapsed());
-    assert_eq!(m.code, 2, "a verb that timed out is not a measurement:\n{}\n{}", m.stdout, m.stderr);
+    let m = measure_with(
+        w.path(),
+        "hang",
+        Some(&tmp.path().join("rec")),
+        tmp.path(),
+        &[("C3_VERB_TIMEOUT", "3")],
+        false,
+    );
+    assert!(
+        t0.elapsed().as_secs() < 60,
+        "the hung verb was not stopped: {:?}",
+        t0.elapsed()
+    );
+    assert_eq!(
+        m.code, 2,
+        "a verb that timed out is not a measurement:\n{}\n{}",
+        m.stdout, m.stderr
+    );
     let s = summary(&m);
     assert!(s.contains("NOT A MEASUREMENT"), "{s}");
     assert!(m.stderr.contains("timed out after 3s"), "{}", m.stderr);
@@ -762,18 +891,38 @@ fn c3_measure_keeps_no_live_secret_in_the_record_or_the_kept_stderr() {
     let w = reached_world();
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("rec");
-    let m = measure_with(w.path(), "secret", Some(&out), tmp.path(), &[("C3_PORTAL_KEY", &secret)], false);
+    let m = measure_with(
+        w.path(),
+        "secret",
+        Some(&out),
+        tmp.path(),
+        &[("C3_PORTAL_KEY", &secret)],
+        false,
+    );
     assert_eq!(m.code, 0, "{}\n{}", m.stdout, m.stderr);
     summary(&m);
     let rec = std::fs::read_to_string(out.join("record.json")).unwrap();
-    assert!(rec.contains("door key"), "the doctor row reached the record (redacted): {rec}");
-    assert!(!rec.contains(&secret), "record.json holds the live secret: {rec}");
-    assert!(!m.stdout.contains(&secret) && !m.stderr.contains(&secret), "the run printed the live secret");
+    assert!(
+        rec.contains("door key"),
+        "the doctor row reached the record (redacted): {rec}"
+    );
+    assert!(
+        !rec.contains(&secret),
+        "record.json holds the live secret: {rec}"
+    );
+    assert!(
+        !m.stdout.contains(&secret) && !m.stderr.contains(&secret),
+        "the run printed the live secret"
+    );
     for e in std::fs::read_dir(&out).unwrap().flatten() {
         let p = e.path();
         if p.extension().and_then(|x| x.to_str()) == Some("stderr") {
             let t = std::fs::read_to_string(&p).unwrap();
-            assert!(!t.contains(&secret), "{} keeps the live secret", p.display());
+            assert!(
+                !t.contains(&secret),
+                "{} keeps the live secret",
+                p.display()
+            );
         }
     }
 }
@@ -823,8 +972,14 @@ fn diff_with_group_reads_only_that_member() {
     let w = two_site_world();
     let repo = w.path();
     let (code, doc, text) = run(repo, &["diff", "--env", "zagros"]);
-    assert_eq!(code, 3, "the goatnet-wide diff still fails on the founder's drift:\n{text}");
-    assert!(from_rows(&doc).contains_key(&("core-b".to_string(), "portal".to_string())), "{text}");
+    assert_eq!(
+        code, 3,
+        "the goatnet-wide diff still fails on the founder's drift:\n{text}"
+    );
+    assert!(
+        from_rows(&doc).contains_key(&("core-b".to_string(), "portal".to_string())),
+        "{text}"
+    );
 
     let (code, doc, text) = run(repo, &["diff", "--env", "zagros", "--group", "beta_hosts"]);
     assert_eq!(code, 0, "the joining site's own diff passes:\n{text}");
@@ -837,5 +992,8 @@ fn diff_with_group_reads_only_that_member() {
 
     let (code, _, text) = run(repo, &["diff", "--env", "zagros", "--group", "gamma_hosts"]);
     assert_ne!(code, 0, "{text}");
-    assert!(text.contains("GB-003") && text.contains("gamma_hosts"), "a group that is not a member is refused by name:\n{text}");
+    assert!(
+        text.contains("GB-003") && text.contains("gamma_hosts"),
+        "a group that is not a member is refused by name:\n{text}"
+    );
 }

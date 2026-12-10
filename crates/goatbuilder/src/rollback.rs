@@ -90,17 +90,36 @@ fn load_ledger(repo: &Path, component: &str) -> Result<(Vec<HostMap>, Vec<Histor
 
 /// The ledger with its `hosts:` narrowed to one `site:` when one is named, so a
 /// component that runs on several goatnets is listed, read and rolled back on one.
-fn load_ledger_at(repo: &Path, component: &str, site: Option<&str>) -> Result<(Vec<HostMap>, Vec<History>)> {
+fn load_ledger_at(
+    repo: &Path,
+    component: &str,
+    site: Option<&str>,
+) -> Result<(Vec<HostMap>, Vec<History>)> {
     let role = repo.join("ops/ansible/roles").join(component);
     if !role.is_dir() {
-        return Err(goat_errors::coded("GB-023", format!("no Ansible role at {} — is '{component}' a deploying component?", role.display())).into());
+        return Err(goat_errors::coded(
+            "GB-023",
+            format!(
+                "no Ansible role at {} — is '{component}' a deploying component?",
+                role.display()
+            ),
+        )
+        .into());
     }
     let p = role.join("deploy-history.yml");
     if !p.is_file() {
-        return Err(anyhow::Error::from(goat_errors::coded("GB-260", format!("no deploy-history.yml at {} — '{component}' not yet adopted (ADR 0859/1060)", p.display()))));
+        return Err(anyhow::Error::from(goat_errors::coded(
+            "GB-260",
+            format!(
+                "no deploy-history.yml at {} — '{component}' not yet adopted (ADR 0859/1060)",
+                p.display()
+            ),
+        )));
     }
-    let text = std::fs::read_to_string(&p).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
-    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| goat_errors::coded("GB-326", format!("{} is not YAML: {e}", p.display())))?;
+    let text = std::fs::read_to_string(&p)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text)
+        .map_err(|e| goat_errors::coded("GB-326", format!("{} is not YAML: {e}", p.display())))?;
     let hosts: Vec<HostMap> = doc
         .get("hosts")
         .and_then(|h| h.as_sequence())
@@ -113,7 +132,11 @@ fn load_ledger_at(repo: &Path, component: &str, site: Option<&str>) -> Result<(V
                     compose: s(h.get("compose_path")),
                     env_file: s(h.get("env_file")),
                     env_var: s(h.get("env_var")),
-                    compose_files: h.get("compose_files").and_then(|c| c.as_sequence()).map(|a| a.iter().map(|x| s(Some(x))).collect()).unwrap_or_default(),
+                    compose_files: h
+                        .get("compose_files")
+                        .and_then(|c| c.as_sequence())
+                        .map(|a| a.iter().map(|x| s(Some(x))).collect())
+                        .unwrap_or_default(),
                     host_shown: shown(h.get("host")),
                     container_shown: shown(h.get("container_name")),
                     site: s(h.get("site")),
@@ -123,13 +146,19 @@ fn load_ledger_at(repo: &Path, component: &str, site: Option<&str>) -> Result<(V
         })
         .unwrap_or_default();
     if hosts.is_empty() {
-        return Err(anyhow::Error::from(goat_errors::coded("GB-260", "deploy-history.yml has no hosts entries".to_string())));
+        return Err(anyhow::Error::from(goat_errors::coded(
+            "GB-260",
+            "deploy-history.yml has no hosts entries".to_string(),
+        )));
     }
     let hosts: Vec<HostMap> = match site {
         Some(want) => {
             let kept: Vec<HostMap> = hosts.into_iter().filter(|h| h.site == want).collect();
             if kept.is_empty() {
-                return Err(anyhow::Error::from(goat_errors::coded("GB-260", format!("deploy-history.yml has no hosts entry with site: {want}"))));
+                return Err(anyhow::Error::from(goat_errors::coded(
+                    "GB-260",
+                    format!("deploy-history.yml has no hosts entry with site: {want}"),
+                )));
             }
             kept
         }
@@ -146,7 +175,10 @@ fn load_ledger_at(repo: &Path, component: &str, site: Option<&str>) -> Result<(V
                     merged_at: s(e.get("merged_at")),
                     pr: s(e.get("pr")),
                     summary: s(e.get("summary")),
-                    do_not_roll_to: e.get("do_not_roll_to").and_then(|b| b.as_bool()).unwrap_or(false),
+                    do_not_roll_to: e
+                        .get("do_not_roll_to")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false),
                 })
                 .collect()
         })
@@ -166,13 +198,25 @@ fn ledger_path(component: &str) -> String {
 /// falls through to direct ssh, which then reads as unreachable: `--list` takes
 /// the in-repo history and a roll skips the host, in both avenues. A multi-host
 /// map never goes through a door; with no `site` the hosts are reached directly.
-fn load_reached(repo: &Path, component: &str, site: Option<&str>) -> Result<(Vec<HostMap>, Vec<History>)> {
+fn load_reached(
+    repo: &Path,
+    component: &str,
+    site: Option<&str>,
+) -> Result<(Vec<HostMap>, Vec<History>)> {
     let (mut hosts, history) = load_ledger_at(repo, component, site)?;
     if let (Some(site), 1) = (site, hosts.len()) {
         // The member groups only feed the mesh probe; a component the pins do
         // not declare on this goatnet is decided on the profile and the door alone.
-        let members = crate::push::declared(repo, component, &site.replace('-', "_"), None).map(|d| d.members).unwrap_or_default();
-        hosts[0].door = Some(DoorWay { repo: repo.to_path_buf(), site: site.to_string(), members, direct: Default::default(), jump: Default::default() });
+        let members = crate::push::declared(repo, component, &site.replace('-', "_"), None)
+            .map(|d| d.members)
+            .unwrap_or_default();
+        hosts[0].door = Some(DoorWay {
+            repo: repo.to_path_buf(),
+            site: site.to_string(),
+            members,
+            direct: Default::default(),
+            jump: Default::default(),
+        });
     }
     Ok((hosts, history))
 }
@@ -189,7 +233,11 @@ fn resolve_jump(repo: &Path, site: &str, members: &[String]) -> Option<(String, 
 /// The door's user and local port, from `env-door.sh <site> --ssh-target`
 /// (`user@127.0.0.1:<port>`), the one place the door's facts are decided.
 fn door_jump(repo: &Path, site: &str) -> Option<(String, u16)> {
-    let out = Cmd::new("bash").arg(repo.join("ops/scripts/env-door.sh")).args([site, "--ssh-target"]).output().ok()?;
+    let out = Cmd::new("bash")
+        .arg(repo.join("ops/scripts/env-door.sh"))
+        .args([site, "--ssh-target"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -203,8 +251,15 @@ fn door_jump(repo: &Path, site: &str) -> Option<(String, u16)> {
 
 /// Where an ssh to this host goes, as the dry run prints it.
 fn ssh_dest(h: &HostMap) -> String {
-    match h.door.as_ref().and_then(|w| w.jump.get().cloned().flatten()) {
-        Some((u, p)) => format!("{}@{} (through the door, jump {u}@127.0.0.1:{p})", h.user, h.host),
+    match h
+        .door
+        .as_ref()
+        .and_then(|w| w.jump.get().cloned().flatten())
+    {
+        Some((u, p)) => format!(
+            "{}@{} (through the door, jump {u}@127.0.0.1:{p})",
+            h.user, h.host
+        ),
         None => format!("{}@{}", h.user, h.host),
     }
 }
@@ -216,11 +271,23 @@ fn ssh_dest(h: &HostMap) -> String {
 /// note; the binary says it on the flip alone too, and the read modes print
 /// exactly what the script prints.
 fn ssh_args(h: &HostMap, say: bool) -> Vec<String> {
-    let Some(w) = &h.door else { return direct_args(h) };
-    if *w.direct.get_or_init(|| Cmd::new("ssh").args(direct_args(h)).arg("true").output().map(|o| o.status.success()).unwrap_or(false)) {
+    let Some(w) = &h.door else {
+        return direct_args(h);
+    };
+    if *w.direct.get_or_init(|| {
+        Cmd::new("ssh")
+            .args(direct_args(h))
+            .arg("true")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }) {
         return direct_args(h);
     }
-    match w.jump.get_or_init(|| resolve_jump(&w.repo, &w.site, &w.members)) {
+    match w
+        .jump
+        .get_or_init(|| resolve_jump(&w.repo, &w.site, &w.members))
+    {
         Some((u, p)) => {
             if say {
                 crate::progress::human(&format!("goatbuilder: {} is not reachable directly; jumping through the {} door ({u}@127.0.0.1:{p})", h.host, w.site));
@@ -232,7 +299,18 @@ fn ssh_args(h: &HostMap, say: bool) -> Vec<String> {
 }
 
 fn direct_args(h: &HostMap) -> Vec<String> {
-    ["-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=4", "-o", "BatchMode=yes"].iter().map(|x| x.to_string()).chain([format!("{}@{}", h.user, h.host)]).collect()
+    [
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "ConnectTimeout=4",
+        "-o",
+        "BatchMode=yes",
+    ]
+    .iter()
+    .map(|x| x.to_string())
+    .chain([format!("{}@{}", h.user, h.host)])
+    .collect()
 }
 
 /// Through a door the ssh still goes to `user@<the host's address>`; a
@@ -255,7 +333,11 @@ fn jump_args(h: &HostMap, door_user: &str, port: u16) -> Vec<String> {
 }
 
 fn ssh(h: &HostMap, cmd: &str) -> Option<String> {
-    let out = Cmd::new("ssh").args(ssh_args(h, false)).arg(cmd).output().ok()?;
+    let out = Cmd::new("ssh")
+        .args(ssh_args(h, false))
+        .arg(cmd)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -263,20 +345,30 @@ fn ssh(h: &HostMap, cmd: &str) -> Option<String> {
 }
 
 fn host_rows_newest_first(h: &HostMap, component: &str) -> Vec<serde_json::Value> {
-    ssh(h, &format!("sudo tac {} 2>/dev/null", ledger_path(component)))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .collect()
+    ssh(
+        h,
+        &format!("sudo tac {} 2>/dev/null", ledger_path(component)),
+    )
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+    .collect()
 }
 
 pub(crate) fn row_ref(r: &serde_json::Value) -> Option<String> {
-    r.get("ref").or_else(|| r.get("image")).and_then(|x| x.as_str()).map(String::from)
+    r.get("ref")
+        .or_else(|| r.get("image"))
+        .and_then(|x| x.as_str())
+        .map(String::from)
 }
 
 fn host_refs_newest_first(h: &HostMap, component: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    host_rows_newest_first(h, component).iter().filter_map(row_ref).filter(|r| seen.insert(r.clone())).collect()
+    host_rows_newest_first(h, component)
+        .iter()
+        .filter_map(row_ref)
+        .filter(|r| seen.insert(r.clone()))
+        .collect()
 }
 
 struct ArtifactMeta {
@@ -288,32 +380,70 @@ struct ArtifactMeta {
 
 fn artifact_meta(hosts: &[HostMap], component: &str) -> ArtifactMeta {
     for h in hosts {
-        let Some(row) = ssh(h, &format!("sudo tail -n 1 {} 2>/dev/null", ledger_path(component))) else { continue };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(row.trim()) else { continue };
+        let Some(row) = ssh(
+            h,
+            &format!("sudo tail -n 1 {} 2>/dev/null", ledger_path(component)),
+        ) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(row.trim()) else {
+            continue;
+        };
         return ArtifactMeta {
-            kind: v.get("artifact_type").and_then(|x| x.as_str()).unwrap_or("image").to_string(),
-            reversible: v.get("reversible").and_then(|x| x.as_bool()).unwrap_or(true),
-            pointer: v.get("restore_pointer").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            kind: v
+                .get("artifact_type")
+                .and_then(|x| x.as_str())
+                .unwrap_or("image")
+                .to_string(),
+            reversible: v
+                .get("reversible")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(true),
+            pointer: v
+                .get("restore_pointer")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
             source: format!("host-ledger({})", h.host),
         };
     }
-    ArtifactMeta { kind: "image".into(), reversible: true, pointer: String::new(), source: "default(image)".into() }
+    ArtifactMeta {
+        kind: "image".into(),
+        reversible: true,
+        pointer: String::new(),
+        source: "default(image)".into(),
+    }
 }
 
 fn line(detail: String) -> Check {
-    Check { name: "rollback".into(), ok: true, detail, fix: None }
+    Check {
+        name: "rollback".into(),
+        ok: true,
+        detail,
+        fix: None,
+    }
 }
 
 /// One ledger row as `--list` prints it; `history` prints the same line.
 pub(crate) fn format_row(r: &serde_json::Value) -> String {
-    let rev = if r.get("reversible").and_then(|x| x.as_bool()) == Some(false) { "  (reversible:false)" } else { "" };
+    let rev = if r.get("reversible").and_then(|x| x.as_bool()) == Some(false) {
+        "  (reversible:false)"
+    } else {
+        ""
+    };
     // `ts` is when the play started; `promoted_at` (rows promoted)
     // is when it finished on this host.
-    let fin = r.get("promoted_at").and_then(|x| x.as_str()).map(|p| format!("  (finished {p})")).unwrap_or_default();
+    let fin = r
+        .get("promoted_at")
+        .and_then(|x| x.as_str())
+        .map(|p| format!("  (finished {p})"))
+        .unwrap_or_default();
     format!(
         "  {}  [{}]  {}{rev}{fin}",
         r.get("ts").and_then(|x| x.as_str()).unwrap_or("?"),
-        r.get("artifact_type").and_then(|x| x.as_str()).unwrap_or("image"),
+        r.get("artifact_type")
+            .and_then(|x| x.as_str())
+            .unwrap_or("image"),
         row_ref(r).unwrap_or_else(|| "—".into())
     )
 }
@@ -325,9 +455,31 @@ pub(crate) fn in_repo_lines(repo: &Path, component: &str) -> Result<Vec<String>>
     // newline, tab or backslash inside a field as the two characters `\n`, `\t`, `\\`.
     // jq's @tsv renders a null or missing field as empty; only the PR column, built
     // as `"PR#" + (.pr | tostring)`, shows a missing number as `PR#null`.
-    let tsv = |s: &str| s.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t");
-    let pr = |s: &str| if s.is_empty() { "null".to_string() } else { tsv(s) };
-    Ok(history.iter().enumerate().map(|(i, e)| format!("  [{i}] {:<14} {}  PR#{}\n    {}", tsv(&e.sha), tsv(&e.merged_at), pr(&e.pr), tsv(&e.summary))).collect())
+    let tsv = |s: &str| {
+        s.replace('\\', "\\\\")
+            .replace('\n', "\\n")
+            .replace('\t', "\\t")
+    };
+    let pr = |s: &str| {
+        if s.is_empty() {
+            "null".to_string()
+        } else {
+            tsv(s)
+        }
+    };
+    Ok(history
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            format!(
+                "  [{i}] {:<14} {}  PR#{}\n    {}",
+                tsv(&e.sha),
+                tsv(&e.merged_at),
+                pr(&e.pr),
+                tsv(&e.summary)
+            )
+        })
+        .collect())
 }
 
 pub fn list(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> {
@@ -338,15 +490,24 @@ pub fn list(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> 
         return crate::play_rollback::rollback(repo, &c, site, crate::release_deploy::Mode::List);
     }
     let (hosts, _) = load_reached(repo, component, site)?;
-    let mut checks = vec![line(format!("deploy history for {component} (newest first):"))];
+    let mut checks = vec![line(format!(
+        "deploy history for {component} (newest first):"
+    ))];
     for h in &hosts {
         let rows = host_rows_newest_first(h, component);
         if !rows.is_empty() {
             // Name the goatnet the host belongs to, and with no --site on a
             // multi-host map say that only the first reachable host is shown,
             // as rollback.sh --list does.
-            let goatnet = if h.site.is_empty() { String::new() } else { format!(", goatnet {}", h.site) };
-            checks.push(line(format!("  (on-host ledger @ {}{goatnet} — source of truth)", h.host)));
+            let goatnet = if h.site.is_empty() {
+                String::new()
+            } else {
+                format!(", goatnet {}", h.site)
+            };
+            checks.push(line(format!(
+                "  (on-host ledger @ {}{goatnet} — source of truth)",
+                h.host
+            )));
             if site.is_none() && hosts.len() > 1 {
                 checks.push(line(format!(
                     "this is the first reachable of {} hosts; pass --site <goatnet> for one goatnet's history",
@@ -359,7 +520,9 @@ pub fn list(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> 
             return Ok(Report::new("rollback", checks, EXIT_REFUSED));
         }
     }
-    checks.push(line("no reachable on-host ledger — falling back to in-repo deploy-history.yml".into()));
+    checks.push(line(
+        "no reachable on-host ledger — falling back to in-repo deploy-history.yml".into(),
+    ));
     for l in in_repo_lines(repo, component)? {
         checks.push(line(l));
     }
@@ -368,28 +531,64 @@ pub fn list(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> 
 
 pub fn status(repo: &Path, component: &str, site: Option<&str>) -> Result<Report> {
     if let Some(c) = crate::release_deploy::component(repo, component) {
-        return crate::release_deploy::rollback(repo, &c, site, crate::release_deploy::Mode::Status);
+        return crate::release_deploy::rollback(
+            repo,
+            &c,
+            site,
+            crate::release_deploy::Mode::Status,
+        );
     }
     if let Some(c) = crate::play_rollback::component(repo, component) {
         return crate::play_rollback::rollback(repo, &c, site, crate::release_deploy::Mode::Status);
     }
     let (hosts, _) = load_reached(repo, component, site)?;
     let m = artifact_meta(&hosts, component);
-    let mut checks = vec![line(format!("{component} — artifact_type={} reversible={} (from {})", m.kind, m.reversible, m.source))];
+    let mut checks = vec![line(format!(
+        "{component} — artifact_type={} reversible={} (from {})",
+        m.kind, m.reversible, m.source
+    ))];
     for h in &hosts {
-        let current = ssh(h, &format!("sudo docker inspect {} --format '{{{{.Config.Image}}}}'", h.container)).map(|x| x.trim().to_string()).unwrap_or_else(|| "<unreachable>".into());
+        let current = ssh(
+            h,
+            &format!(
+                "sudo docker inspect {} --format '{{{{.Config.Image}}}}'",
+                h.container
+            ),
+        )
+        .map(|x| x.trim().to_string())
+        .unwrap_or_else(|| "<unreachable>".into());
         // `yq -r` prints a missing container_name as `null`, as the script shows it.
-        checks.push(line(format!("  {} @ {}: {current}", h.container_shown, h.host_shown)));
+        checks.push(line(format!(
+            "  {} @ {}: {current}",
+            h.container_shown, h.host_shown
+        )));
     }
     Ok(Report::new("rollback", checks, EXIT_REFUSED))
 }
 
 /// The remote shell the script runs, verbatim, for the three flip shapes.
-fn flip_script(shape: &str, h: &HostMap, component: &str, prev: &str, target: &str, ts: &str, pr: &str) -> String {
+fn flip_script(
+    shape: &str,
+    h: &HostMap,
+    component: &str,
+    prev: &str,
+    target: &str,
+    ts: &str,
+    pr: &str,
+) -> String {
     let ledger = ledger_path(component);
-    let ledger_dir = ledger.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
-    let operator = format!("{}@{}", std::env::var("USER").unwrap_or_else(|_| "unknown".into()), hostname());
-    let row = |via: &str| format!("{{\"ts\":\"{ts}\",\"component\":\"{component}\",\"artifact_type\":\"image\",\"action\":\"rollback\",\"ref\":\"{target}\",\"prior_ref\":\"{prev}\",\"image\":\"{target}\",\"reversible\":true,\"operator\":\"{operator}\",\"via\":\"{via}\",\"target_pr\":\"{pr}\"}}");
+    let ledger_dir = ledger
+        .rsplit_once('/')
+        .map(|x| x.0.to_string())
+        .unwrap_or_default();
+    let operator = format!(
+        "{}@{}",
+        std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
+        hostname()
+    );
+    let row = |via: &str| {
+        format!("{{\"ts\":\"{ts}\",\"component\":\"{component}\",\"artifact_type\":\"image\",\"action\":\"rollback\",\"ref\":\"{target}\",\"prior_ref\":\"{prev}\",\"image\":\"{target}\",\"reversible\":true,\"operator\":\"{operator}\",\"via\":\"{via}\",\"target_pr\":\"{pr}\"}}")
+    };
     let esc = |x: &str| x.replace('/', "\\/");
     match shape {
         "compose_files" => {
@@ -413,7 +612,10 @@ fn flip_script(shape: &str, h: &HostMap, component: &str, prev: &str, target: &s
 }
 
 fn hostname() -> String {
-    Cmd::new("hostname").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|_| "unknown".into())
+    Cmd::new("hostname")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|_| "unknown".into())
 }
 
 /// Which of the three flip shapes a host map calls for — the script's order of tests.
@@ -430,24 +632,46 @@ fn shape_for(h: &HostMap) -> &'static str {
 /// The ref `rollback <component> <n>` would move to, where it was read (the
 /// first REACHABLE host's ledger, else the in-repo history), and the newest ref
 /// in that same source.
-fn pick_target(hosts: &[HostMap], history: &[History], component: &str, n: u32) -> Result<(String, String, String)> {
+fn pick_target(
+    hosts: &[HostMap],
+    history: &[History],
+    component: &str,
+    n: u32,
+) -> Result<(String, String, String)> {
     for h in hosts {
         let refs = host_refs_newest_first(h, component);
         if refs.is_empty() {
             continue;
         }
         if refs.len() > n as usize {
-            return Ok((refs[n as usize].clone(), format!("host-ledger({})", h.host), refs[0].clone()));
+            return Ok((
+                refs[n as usize].clone(),
+                format!("host-ledger({})", h.host),
+                refs[0].clone(),
+            ));
         }
         break;
     }
     if history.is_empty() {
-        return Err(anyhow::Error::from(goat_errors::coded("GB-260", "no history available (host ledger absent + in-repo history empty)".to_string())));
+        return Err(anyhow::Error::from(goat_errors::coded(
+            "GB-260",
+            "no history available (host ledger absent + in-repo history empty)".to_string(),
+        )));
     }
     if (n as usize) >= history.len() {
-        return Err(anyhow::Error::from(goat_errors::coded("GB-260", format!("history has only {} entries; cannot roll back {n}", history.len()))));
+        return Err(anyhow::Error::from(goat_errors::coded(
+            "GB-260",
+            format!(
+                "history has only {} entries; cannot roll back {n}",
+                history.len()
+            ),
+        )));
     }
-    Ok((history[n as usize].image.clone(), "in-repo deploy-history.yml".into(), history[0].image.clone()))
+    Ok((
+        history[n as usize].image.clone(),
+        "in-repo deploy-history.yml".into(),
+        history[0].image.clone(),
+    ))
 }
 
 /// An image ref's repository: the tag and digest dropped, the registry org
@@ -461,7 +685,10 @@ fn image_repo(r: &str) -> String {
         Some(i) if !r[i..].contains('/') => &r[..i],
         _ => r,
     };
-    match r.strip_prefix("ghcr.io/").and_then(|rest| rest.split_once('/')) {
+    match r
+        .strip_prefix("ghcr.io/")
+        .and_then(|rest| rest.split_once('/'))
+    {
         Some((_, path)) => format!("ghcr.io/<ORG>/{path}"),
         None => r.to_string(),
     }
@@ -484,7 +711,11 @@ fn refuse_pull_agent_goatnets(repo: &Path, site: Option<&str>, hosts: &[HostMap]
 }
 
 fn goatnets_of(hosts: &[HostMap]) -> Vec<String> {
-    let mut v: Vec<String> = hosts.iter().map(|h| h.site.clone()).filter(|s| !s.is_empty()).collect();
+    let mut v: Vec<String> = hosts
+        .iter()
+        .map(|h| h.site.clone())
+        .filter(|s| !s.is_empty())
+        .collect();
     v.sort();
     v.dedup();
     v
@@ -495,7 +726,11 @@ fn goatnets_of(hosts: &[HostMap]) -> Vec<String> {
 /// effect of touching dev. A single-goatnet component still rolls back with no
 /// `--site`. `hosts` is the un-narrowed set when `site` is `None`; a named site
 /// has already scoped the roll, so the check does not apply.
-fn require_site_when_multi_goatnet(component: &str, site: Option<&str>, hosts: &[HostMap]) -> Result<()> {
+fn require_site_when_multi_goatnet(
+    component: &str,
+    site: Option<&str>,
+    hosts: &[HostMap],
+) -> Result<()> {
     if site.is_some() {
         return Ok(());
     }
@@ -519,9 +754,17 @@ fn require_site_when_multi_goatnet(component: &str, site: Option<&str>, hosts: &
 /// type (and whether it refuses), the target ref and where it came from. `plan` saves it.
 /// With no `site`, a component that spans more than one goatnet is refused (GB-055)
 /// before anything is saved, so a plan can never be written that flips every goatnet.
-pub(crate) fn decide(repo: &Path, component: &str, n: u32, site: Option<&str>) -> Result<serde_json::Value> {
+pub(crate) fn decide(
+    repo: &Path,
+    component: &str,
+    n: u32,
+    site: Option<&str>,
+) -> Result<serde_json::Value> {
     if !(1..=7).contains(&n) {
-        return Err(anyhow::Error::from(goat_errors::coded("GB-246", format!("N must be 1..7 (got: {n})"))));
+        return Err(anyhow::Error::from(goat_errors::coded(
+            "GB-246",
+            format!("N must be 1..7 (got: {n})"),
+        )));
     }
     // A rollback is a push: a goatnet declared to pull is refused before any
     // ledger is read (the pull converger is not built).
@@ -554,19 +797,38 @@ pub(crate) fn decide(repo: &Path, component: &str, n: u32, site: Option<&str>) -
     }))
 }
 
-pub fn roll(repo: &Path, component: &str, n: u32, dry_run: bool, site: Option<&str>) -> Result<Report> {
+pub fn roll(
+    repo: &Path,
+    component: &str,
+    n: u32,
+    dry_run: bool,
+    site: Option<&str>,
+) -> Result<Report> {
     // A release component has no container to flip: the release-file role
     // switches each host back to the file before.
     if let Some(c) = crate::release_deploy::component(repo, component) {
-        return crate::release_deploy::rollback(repo, &c, site, crate::release_deploy::Mode::Roll { n, dry_run });
+        return crate::release_deploy::rollback(
+            repo,
+            &c,
+            site,
+            crate::release_deploy::Mode::Roll { n, dry_run },
+        );
     }
     // A component whose rollback is its deploy play (fleet-pins rollback_via:
     // play) goes back through that play, in its order, verified as a deploy is.
     if let Some(c) = crate::play_rollback::component(repo, component) {
-        return crate::play_rollback::rollback(repo, &c, site, crate::release_deploy::Mode::Roll { n, dry_run });
+        return crate::play_rollback::rollback(
+            repo,
+            &c,
+            site,
+            crate::release_deploy::Mode::Roll { n, dry_run },
+        );
     }
     if !(1..=7).contains(&n) {
-        return Err(anyhow::Error::from(goat_errors::coded("GB-246", format!("N must be 1..7 (got: {n})"))));
+        return Err(anyhow::Error::from(goat_errors::coded(
+            "GB-246",
+            format!("N must be 1..7 (got: {n})"),
+        )));
     }
     // A rollback is a push: a goatnet declared to pull is refused before any
     // ledger is read (the pull converger is not built).
@@ -576,7 +838,11 @@ pub fn roll(repo: &Path, component: &str, n: u32, dry_run: bool, site: Option<&s
     // Fresh source (C3): the guards below read this checkout's deploy-history.yml
     // (the hosts map, do_not_roll_to), so a checkout behind the trunk is refused
     // before any host is read or touched, as rollback.sh orders it.
-    let fresh = if dry_run { None } else { Some(crate::fresh::check(repo)?) };
+    let fresh = if dry_run {
+        None
+    } else {
+        Some(crate::fresh::check(repo)?)
+    };
     if let Some(f) = &fresh {
         if f.refused() {
             let mut r = Report::new("rollback", vec![f.check.clone()], EXIT_REFUSED);
@@ -604,32 +870,72 @@ pub fn roll(repo: &Path, component: &str, n: u32, dry_run: bool, site: Option<&s
         }
         "data" => {
             checks.push(line(format!("REFUSING: '{component}' is artifact_type=data ({}). A ref swap cannot undo committed data.", m.source)));
-            checks.push(line(format!("  Restore via backup: {}", if m.pointer.is_empty() { "<no restore_pointer recorded; see pgbackrest.md / audit Object-Lock>" } else { &m.pointer })));
+            checks.push(line(format!(
+                "  Restore via backup: {}",
+                if m.pointer.is_empty() {
+                    "<no restore_pointer recorded; see pgbackrest.md / audit Object-Lock>"
+                } else {
+                    &m.pointer
+                }
+            )));
             return refuse(checks, EXIT_REFUSE_UNSAFE);
         }
         "cert" => {
             checks.push(line(format!("REFUSING auto-rollback: '{component}' is artifact_type=cert ({}). Certs are re-minted, not reverted (ADR 1044).", m.source)));
-            checks.push(line(format!("  Rotate: {}", if m.pointer.is_empty() { "goat admin rotate <anchor|alias>" } else { &m.pointer })));
+            checks.push(line(format!(
+                "  Rotate: {}",
+                if m.pointer.is_empty() {
+                    "goat admin rotate <anchor|alias>"
+                } else {
+                    &m.pointer
+                }
+            )));
             return refuse(checks, EXIT_REFUSE_UNSAFE);
         }
         "forward-only" => {
-            checks.push(line(format!("REFUSING: '{component}' is artifact_type=forward-only ({}) — not reversible.", m.source)));
-            checks.push(line(format!("  {}", if m.pointer.is_empty() { "Forward-fix only; there is no safe rollback target." } else { &m.pointer })));
+            checks.push(line(format!(
+                "REFUSING: '{component}' is artifact_type=forward-only ({}) — not reversible.",
+                m.source
+            )));
+            checks.push(line(format!(
+                "  {}",
+                if m.pointer.is_empty() {
+                    "Forward-fix only; there is no safe rollback target."
+                } else {
+                    &m.pointer
+                }
+            )));
             return refuse(checks, EXIT_REFUSE_UNSAFE);
         }
         _ => {}
     }
     if !m.reversible {
-        checks.push(line(format!("REFUSING: '{component}' latest deploy is flagged reversible:false ({}).", m.source)));
-        checks.push(line(format!("  {}", if m.pointer.is_empty() { "Forward-fix only." } else { &m.pointer })));
+        checks.push(line(format!(
+            "REFUSING: '{component}' latest deploy is flagged reversible:false ({}).",
+            m.source
+        )));
+        checks.push(line(format!(
+            "  {}",
+            if m.pointer.is_empty() {
+                "Forward-fix only."
+            } else {
+                &m.pointer
+            }
+        )));
         return refuse(checks, EXIT_REFUSE_UNSAFE);
     }
 
     let (target, target_src, current) = pick_target(&hosts, &history, component, n)?;
 
     if m.kind == "config" || m.kind == "acl" {
-        checks.push(line(format!("'{component}' is artifact_type={} ({}) — guided rollback (no auto-flip).", m.kind, m.source)));
-        checks.push(line(format!("  Target ref ({target_src}): {}", if target.is_empty() { "<none>" } else { &target })));
+        checks.push(line(format!(
+            "'{component}' is artifact_type={} ({}) — guided rollback (no auto-flip).",
+            m.kind, m.source
+        )));
+        checks.push(line(format!(
+            "  Target ref ({target_src}): {}",
+            if target.is_empty() { "<none>" } else { &target }
+        )));
         checks.push(line("  Revert in git, then redeploy the role: cd ops/ansible && <env>-refresh.yml -e target=...".into()));
         if m.kind == "acl" {
             checks.push(line("  WARNING (acl): a full router re-render clobbers portal-appended rules — make a SURGICAL edit, not a blind re-render.".into()));
@@ -644,23 +950,45 @@ pub fn roll(repo: &Path, component: &str, n: u32, dry_run: bool, site: Option<&s
     }
 
     let known = history.iter().find(|e| e.image == target);
-    let target_pr = known.map(|e| e.pr.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| "?".into());
+    let target_pr = known
+        .map(|e| e.pr.clone())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "?".into());
     if known.map(|e| e.do_not_roll_to).unwrap_or(false) {
         return Err(anyhow::Error::from(goat_errors::coded("GB-260", format!("target ref {target} flagged do_not_roll_to=true in the in-repo ledger; refusing. See PR #{target_pr}."))));
     }
     checks.push(line(format!("rolling {component} (artifact_type=image) to [{n}] {target} (target source: {target_src}; PR #{target_pr})")));
 
     let ts = crate::push::stamp_pub();
-    let ts = format!("{}-{}-{}T{}:{}:{}Z", &ts[0..4], &ts[4..6], &ts[6..8], &ts[9..11], &ts[11..13], &ts[13..15]);
+    let ts = format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &ts[0..4],
+        &ts[4..6],
+        &ts[6..8],
+        &ts[9..11],
+        &ts[11..13],
+        &ts[13..15]
+    );
     for h in &hosts {
         checks.push(line(format!("  host {}", h.host)));
         let prev = if dry_run {
             "<running image>".to_string()
         } else {
-            ssh(h, &format!("sudo docker inspect {} --format '{{{{.Config.Image}}}}'", h.container)).map(|x| x.trim().to_string()).unwrap_or_default()
+            ssh(
+                h,
+                &format!(
+                    "sudo docker inspect {} --format '{{{{.Config.Image}}}}'",
+                    h.container
+                ),
+            )
+            .map(|x| x.trim().to_string())
+            .unwrap_or_default()
         };
         if prev.is_empty() {
-            checks.push(line(format!("    unreachable or no '{}' container — skipping this host.", h.container)));
+            checks.push(line(format!(
+                "    unreachable or no '{}' container — skipping this host.",
+                h.container
+            )));
             continue;
         }
         checks.push(line(format!("    prev: {prev}")));
@@ -669,7 +997,10 @@ pub fn roll(repo: &Path, component: &str, n: u32, dry_run: bool, site: Option<&s
             continue;
         }
         if !dry_run {
-            let known_on_host = host_refs_newest_first(h, component).iter().any(|r| r == &prev) || history.iter().any(|e| e.image == prev);
+            let known_on_host = host_refs_newest_first(h, component)
+                .iter()
+                .any(|r| r == &prev)
+                || history.iter().any(|e| e.image == prev);
             if !known_on_host {
                 return Err(anyhow::Error::from(goat_errors::coded("GB-260", format!("host {} is running {prev} which is in NO known history (host ledger + in-repo); refusing — operator must investigate. Use --status.", h.host))));
             }
@@ -677,26 +1008,42 @@ pub fn roll(repo: &Path, component: &str, n: u32, dry_run: bool, site: Option<&s
         let shape = shape_for(h);
         if shape == "compose_files" {
             let ff: String = h.compose_files.iter().map(|f| format!(" -f {f}")).collect();
-            checks.push(line(format!("    flipping image across compose files [{}] (recreate with{ff})", h.compose_files.join(" "))));
+            checks.push(line(format!(
+                "    flipping image across compose files [{}] (recreate with{ff})",
+                h.compose_files.join(" ")
+            )));
         } else if shape == "env_file" {
-            checks.push(line(format!("    flipping {} in {} (compose-time substitution)", h.env_var, h.env_file)));
+            checks.push(line(format!(
+                "    flipping {} in {} (compose-time substitution)",
+                h.env_var, h.env_file
+            )));
         }
         let script = flip_script(shape, h, component, &prev, &target, &ts, &target_pr);
         if dry_run {
-            checks.push(line(format!("    DRY: ssh {} <<'SH'\n{script}SH", ssh_dest(h))));
+            checks.push(line(format!(
+                "    DRY: ssh {} <<'SH'\n{script}SH",
+                ssh_dest(h)
+            )));
         } else {
             let st = Cmd::new("ssh")
                 .args(ssh_args(h, true))
                 .arg(&script)
                 .status()
-                .map_err(|e| goat_errors::coded("GB-320", format!("could not start ssh to {}: {e}", h.host)))?;
+                .map_err(|e| {
+                    goat_errors::coded("GB-320", format!("could not start ssh to {}: {e}", h.host))
+                })?;
             if !st.success() {
-                return Err(anyhow::Error::from(goat_errors::coded("GB-258", format!("rollback on {} failed (see above)", h.host))));
+                return Err(anyhow::Error::from(goat_errors::coded(
+                    "GB-258",
+                    format!("rollback on {} failed (see above)", h.host),
+                )));
             }
         }
         checks.push(line(format!("    rolled back: {prev} -> {target}")));
     }
-    checks.push(line(format!("done — verify with: goatbuilder rollback {component} --status")));
+    checks.push(line(format!(
+        "done — verify with: goatbuilder rollback {component} --status"
+    )));
     let mut r = Report::new("rollback", checks, EXIT_REFUSED);
     r.exit = EXIT_OK;
     r.ok = true;
@@ -718,33 +1065,75 @@ mod tests {
         }
         let (hosts, history) = load_ledger(&repo(), "goat-get").unwrap();
         assert!(!hosts.is_empty());
-        assert!(hosts.iter().all(|h| !h.host.is_empty() && !h.container.is_empty()));
+        assert!(hosts
+            .iter()
+            .all(|h| !h.host.is_empty() && !h.container.is_empty()));
         let _ = history;
     }
 
     #[test]
     fn an_unadopted_component_is_refused_in_the_scripts_words() {
-        let e = load_ledger(&repo(), "no-such-component").unwrap_err().to_string();
+        let e = load_ledger(&repo(), "no-such-component")
+            .unwrap_err()
+            .to_string();
         assert!(e.starts_with("no Ansible role at "), "{e}");
     }
 
     #[test]
     fn n_outside_one_to_seven_is_refused() {
-        assert_eq!(roll(&repo(), "goat-get", 0, true, None).unwrap_err().to_string(), "N must be 1..7 (got: 0)");
-        assert_eq!(roll(&repo(), "goat-get", 8, true, None).unwrap_err().to_string(), "N must be 1..7 (got: 8)");
+        assert_eq!(
+            roll(&repo(), "goat-get", 0, true, None)
+                .unwrap_err()
+                .to_string(),
+            "N must be 1..7 (got: 0)"
+        );
+        assert_eq!(
+            roll(&repo(), "goat-get", 8, true, None)
+                .unwrap_err()
+                .to_string(),
+            "N must be 1..7 (got: 8)"
+        );
     }
 
     /// The three flip shapes pick as the script picks: compose_files, then env_file, then the compose file.
     #[test]
     fn flip_shape_follows_the_scripts_order() {
-        let base = HostMap { host: "h".into(), user: "u".into(), container: "c".into(), compose: "/opt/c/docker-compose.yml".into(), env_file: String::new(), env_var: String::new(), compose_files: vec![], host_shown: "h".into(), container_shown: "c".into(), site: String::new(), door: None };
+        let base = HostMap {
+            host: "h".into(),
+            user: "u".into(),
+            container: "c".into(),
+            compose: "/opt/c/docker-compose.yml".into(),
+            env_file: String::new(),
+            env_var: String::new(),
+            compose_files: vec![],
+            host_shown: "h".into(),
+            container_shown: "c".into(),
+            site: String::new(),
+            door: None,
+        };
         assert_eq!(shape_for(&base), "compose");
-        let env = HostMap { env_file: "/opt/c/.env".into(), env_var: "C_IMAGE".into(), ..base.clone() };
+        let env = HostMap {
+            env_file: "/opt/c/.env".into(),
+            env_var: "C_IMAGE".into(),
+            ..base.clone()
+        };
         assert_eq!(shape_for(&env), "env_file");
-        let multi = HostMap { compose_files: vec!["/opt/c/a.yml".into(), "/opt/c/b.yml".into()], ..env.clone() };
+        let multi = HostMap {
+            compose_files: vec!["/opt/c/a.yml".into(), "/opt/c/b.yml".into()],
+            ..env.clone()
+        };
         assert_eq!(shape_for(&multi), "compose_files");
-        let sc = flip_script("env_file", &env, "c", "img:old", "img:new", "2026-10-28T00:00:00Z", "1");
-        assert!(sc.contains("sudo sed -i.rollback-bak \"s|^C_IMAGE=.*|C_IMAGE=img:new|\" '/opt/c/.env'"));
+        let sc = flip_script(
+            "env_file",
+            &env,
+            "c",
+            "img:old",
+            "img:new",
+            "2026-10-28T00:00:00Z",
+            "1",
+        );
+        assert!(sc
+            .contains("sudo sed -i.rollback-bak \"s|^C_IMAGE=.*|C_IMAGE=img:new|\" '/opt/c/.env'"));
         assert!(sc.contains("\"via\":\"rollback.sh:env_file\""));
         assert!(sc.contains("\"action\":\"rollback\""));
     }
@@ -764,12 +1153,17 @@ mod more_tests {
         let (dev, _) = load_ledger_at(&repo, "goat-get", Some("zagros-dev")).unwrap();
         assert!(all.len() > dev.len() && !dev.is_empty());
         assert!(dev.iter().all(|h| h.site == "zagros-dev"));
-        let e = load_ledger_at(&repo, "goat-get", Some("nowhere")).unwrap_err().to_string();
+        let e = load_ledger_at(&repo, "goat-get", Some("nowhere"))
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("no hosts entry with site: nowhere"), "{e}");
     }
 
     fn sited(site: &str) -> HostMap {
-        HostMap { site: site.into(), ..host(&[], "", "") }
+        HostMap {
+            site: site.into(),
+            ..host(&[], "", "")
+        }
     }
 
     #[test]
@@ -777,8 +1171,16 @@ mod more_tests {
         if !crate::config::checkout_declares_a_deployment() {
             return; // a public clone of goatcore ships no deployment
         }
-        let hs = [sited("zagros"), sited("nova-a"), sited("zagros"), host(&[], "", "")];
-        assert_eq!(goatnets_of(&hs), vec!["nova-a".to_string(), "zagros".to_string()]);
+        let hs = [
+            sited("zagros"),
+            sited("nova-a"),
+            sited("zagros"),
+            host(&[], "", ""),
+        ];
+        assert_eq!(
+            goatnets_of(&hs),
+            vec!["nova-a".to_string(), "zagros".to_string()]
+        );
         // A group-based ledger (every host site-less) spans zero goatnets here.
         assert!(goatnets_of(&[host(&[], "", ""), host(&[], "", "")]).is_empty());
     }
@@ -796,20 +1198,36 @@ mod more_tests {
         if !crate::config::checkout_declares_a_deployment() {
             return; // a public clone of goatcore ships no deployment
         }
-        let e = require_site_when_multi_goatnet("goat-get", None, &[sited("zagros"), sited("zagros-prod"), sited("nova-a")])
-            .unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-055"));
+        let e = require_site_when_multi_goatnet(
+            "goat-get",
+            None,
+            &[sited("zagros"), sited("zagros-prod"), sited("nova-a")],
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-055")
+        );
         let m = e.to_string();
         assert!(m.contains("deployed on 3 goatnets"), "{m}");
         assert!(m.contains("nova-a, zagros, zagros-prod"), "{m}");
-        assert!(m.contains("prod included") && m.contains("--site <nova-a|zagros|zagros-prod>"), "{m}");
+        assert!(
+            m.contains("prod included") && m.contains("--site <nova-a|zagros|zagros-prod>"),
+            "{m}"
+        );
     }
 
     #[test]
     fn a_named_site_bypasses_the_multi_goatnet_guard() {
         // With a site named the roll is already scoped; the guard is a no-op even
         // though the (pre-narrowing) host set spans several goatnets.
-        require_site_when_multi_goatnet("goat-get", Some("zagros-prod"), &[sited("zagros"), sited("zagros-prod")]).unwrap();
+        require_site_when_multi_goatnet(
+            "goat-get",
+            Some("zagros-prod"),
+            &[sited("zagros"), sited("zagros-prod")],
+        )
+        .unwrap();
     }
 
     #[test]
@@ -823,8 +1241,17 @@ mod more_tests {
             roll(&repo, "goat-get", 1, true, None).unwrap_err(),
             decide(&repo, "goat-get", 1, None).unwrap_err(),
         ] {
-            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-055"), "{e}");
-            assert!(e.to_string().contains("a rollback with no --site would flip every one"), "{e}");
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some("GB-055"),
+                "{e}"
+            );
+            assert!(
+                e.to_string()
+                    .contains("a rollback with no --site would flip every one"),
+                "{e}"
+            );
         }
     }
 
@@ -840,7 +1267,13 @@ mod more_tests {
         std::fs::create_dir_all(t.join("ops/ansible/inventory")).unwrap();
         std::fs::create_dir_all(t.join("ops/ansible/roles/e2e-canary")).unwrap();
         for f in ["env-door.sh", "generate-door-inventory.py"] {
-            std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts").join(f), t.join("ops/scripts").join(f)).unwrap();
+            std::fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../ops/scripts")
+                    .join(f),
+                t.join("ops/scripts").join(f),
+            )
+            .unwrap();
         }
         let opener = t.join("ops/scripts/door-open.sh");
         // In a child process: the code under test runs it by its path (ETXTBSY otherwise).
@@ -867,30 +1300,53 @@ mod more_tests {
         // deploy's transport for this goatnet: the door, through the door inventory.
         let deploy = crate::push::transport(&t, "zagros-dev", &[], false).unwrap();
         assert_eq!(deploy.kind, "door", "{deploy:?}");
-        assert!(deploy.inventories.iter().any(|i| i == "inventory/doors-groupvars.ini"), "{deploy:?}");
+        assert!(
+            deploy
+                .inventories
+                .iter()
+                .any(|i| i == "inventory/doors-groupvars.ini"),
+            "{deploy:?}"
+        );
         // rollback --site gives the one host of the site its door; the door
         // rollback falls back to is the one deploy decides, at env-door.sh's port.
         let (hosts, _) = load_reached(&t, "e2e-canary", Some("zagros-dev")).unwrap();
         assert_eq!(hosts.len(), 1);
         let w = hosts[0].door.as_ref().unwrap();
-        assert_eq!(resolve_jump(&t, &w.site, &w.members), Some(("doorkeeper".to_string(), 12203)));
+        assert_eq!(
+            resolve_jump(&t, &w.site, &w.members),
+            Some(("doorkeeper".to_string(), 12203))
+        );
         // Through the door: the host's own address, its key checked; only the
         // tunnel hop skips the check.
         let a = jump_args(&hosts[0], "doorkeeper", 12203);
         assert_eq!(a.last().unwrap(), "ops@100.127.0.9", "{a:?}");
-        assert!(a.iter().any(|x| x == JUMP) && a.iter().any(|x| x == "StrictHostKeyChecking=accept-new"), "{a:?}");
-        assert!(!a.iter().any(|x| x == "UserKnownHostsFile=/dev/null" || x == "StrictHostKeyChecking=no"), "{a:?}");
+        assert!(
+            a.iter().any(|x| x == JUMP)
+                && a.iter().any(|x| x == "StrictHostKeyChecking=accept-new"),
+            "{a:?}"
+        );
+        assert!(
+            !a.iter()
+                .any(|x| x == "UserKnownHostsFile=/dev/null" || x == "StrictHostKeyChecking=no"),
+            "{a:?}"
+        );
         // The dry run names the door only once it is in use.
         assert_eq!(ssh_dest(&hosts[0]), "ops@100.127.0.9");
         w.jump.set(Some(("doorkeeper".into(), 12203))).unwrap();
-        assert_eq!(ssh_dest(&hosts[0]), "ops@100.127.0.9 (through the door, jump doorkeeper@127.0.0.1:12203)");
+        assert_eq!(
+            ssh_dest(&hosts[0]),
+            "ops@100.127.0.9 (through the door, jump doorkeeper@127.0.0.1:12203)"
+        );
         // A host that answers directly is reached directly, door or not.
         w.direct.set(true).unwrap();
         assert_eq!(ssh_args(&hosts[0], false), direct_args(&hosts[0]));
         // With no --site there is no door to try.
         let (hosts, _) = load_reached(&t, "e2e-canary", None).unwrap();
         assert!(hosts.iter().all(|h| h.door.is_none()));
-        assert_eq!(ssh_args(&hosts[0], false).last().unwrap(), "ops@100.127.0.9");
+        assert_eq!(
+            ssh_args(&hosts[0], false).last().unwrap(),
+            "ops@100.127.0.9"
+        );
         let _ = std::fs::remove_dir_all(&t);
     }
 
@@ -907,14 +1363,23 @@ mod more_tests {
         let a = ssh_args(&hosts[0], false);
         assert_eq!(a.last().unwrap(), "ops@100.127.0.20", "{a:?}");
         assert!(a.iter().any(|x| x == JUMP), "{a:?}");
-        assert!(!a.iter().any(|x| x != JUMP && (x.contains("127.0.0.1") || x == "-p")), "the door is never the destination: {a:?}");
+        assert!(
+            !a.iter()
+                .any(|x| x != JUMP && (x.contains("127.0.0.1") || x == "-p")),
+            "the door is never the destination: {a:?}"
+        );
         let _ = std::fs::remove_dir_all(&t);
     }
 
     #[test]
     fn a_site_with_no_door_has_nothing_to_fall_back_to() {
         let t = door_checkout("direct", false, "100.127.0.9");
-        assert_eq!(crate::push::transport(&t, "zagros-dev", &[], false).unwrap().kind, "direct");
+        assert_eq!(
+            crate::push::transport(&t, "zagros-dev", &[], false)
+                .unwrap()
+                .kind,
+            "direct"
+        );
         let (hosts, _) = load_reached(&t, "e2e-canary", Some("zagros-dev")).unwrap();
         let w = hosts[0].door.as_ref().unwrap();
         assert_eq!(resolve_jump(&t, &w.site, &w.members), None);
@@ -957,14 +1422,23 @@ mod more_tests {
 
     #[test]
     fn a_row_names_its_ref_and_falls_back_to_image() {
-        assert_eq!(row_ref(&serde_json::json!({"ref": "r@sha256:1", "image": "i"})).as_deref(), Some("r@sha256:1"));
-        assert_eq!(row_ref(&serde_json::json!({"image": "i@sha256:2"})).as_deref(), Some("i@sha256:2"));
+        assert_eq!(
+            row_ref(&serde_json::json!({"ref": "r@sha256:1", "image": "i"})).as_deref(),
+            Some("r@sha256:1")
+        );
+        assert_eq!(
+            row_ref(&serde_json::json!({"image": "i@sha256:2"})).as_deref(),
+            Some("i@sha256:2")
+        );
         assert_eq!(row_ref(&serde_json::json!({"ts": "x"})), None);
     }
 
     #[test]
     fn the_flip_shape_follows_the_scripts_order_of_tests() {
-        assert_eq!(shape_for(&host(&["/opt/a/compose.yml"], "/opt/a/.env", "IMG")), "compose_files");
+        assert_eq!(
+            shape_for(&host(&["/opt/a/compose.yml"], "/opt/a/.env", "IMG")),
+            "compose_files"
+        );
         assert_eq!(shape_for(&host(&[], "/opt/a/.env", "IMG")), "env_file");
         assert_eq!(shape_for(&host(&[], "/opt/a/.env", "")), "compose");
         assert_eq!(shape_for(&host(&[], "", "")), "compose");
@@ -972,13 +1446,35 @@ mod more_tests {
 
     #[test]
     fn every_flip_appends_a_rollback_row_and_never_rewrites_history() {
-        for h in [host(&["/opt/a/one.yml", "/opt/a/two.yml"], "", ""), host(&[], "/opt/a/.env", "IMG"), host(&[], "", "")] {
-            let sh = flip_script(shape_for(&h), &h, "netvis", "ghcr.io/o/netvis:b", "ghcr.io/o/netvis:a", "2026-10-29T00:00:00Z", "42");
+        for h in [
+            host(&["/opt/a/one.yml", "/opt/a/two.yml"], "", ""),
+            host(&[], "/opt/a/.env", "IMG"),
+            host(&[], "", ""),
+        ] {
+            let sh = flip_script(
+                shape_for(&h),
+                &h,
+                "netvis",
+                "ghcr.io/o/netvis:b",
+                "ghcr.io/o/netvis:a",
+                "2026-10-29T00:00:00Z",
+                "42",
+            );
             assert!(sh.starts_with("set -euo pipefail"), "{sh}");
             assert!(sh.contains("\"action\":\"rollback\""), "{sh}");
-            assert!(sh.contains("\"ref\":\"ghcr.io/o/netvis:a\"") && sh.contains("\"prior_ref\":\"ghcr.io/o/netvis:b\""), "{sh}");
-            assert!(sh.contains("| sudo tee -a '/var/lib/goat/netvis/deploy-history.jsonl'"), "appends, never truncates: {sh}");
-            assert!(!sh.contains("> '/var/lib/goat"), "a ledger must never be truncated: {sh}");
+            assert!(
+                sh.contains("\"ref\":\"ghcr.io/o/netvis:a\"")
+                    && sh.contains("\"prior_ref\":\"ghcr.io/o/netvis:b\""),
+                "{sh}"
+            );
+            assert!(
+                sh.contains("| sudo tee -a '/var/lib/goat/netvis/deploy-history.jsonl'"),
+                "appends, never truncates: {sh}"
+            );
+            assert!(
+                !sh.contains("> '/var/lib/goat"),
+                "a ledger must never be truncated: {sh}"
+            );
             assert!(sh.contains("--force-recreate netvis"), "{sh}");
         }
     }
@@ -986,11 +1482,27 @@ mod more_tests {
     #[test]
     fn a_compose_flip_aborts_before_recreate_when_the_image_line_did_not_change() {
         let h = host(&[], "", "");
-        let sh = flip_script("compose", &h, "netvis", "ghcr.io/o/netvis:b", "ghcr.io/o/netvis:a", "t", "1");
-        let abort = sh.find("Aborting before docker recreate").expect("abort guard");
+        let sh = flip_script(
+            "compose",
+            &h,
+            "netvis",
+            "ghcr.io/o/netvis:b",
+            "ghcr.io/o/netvis:a",
+            "t",
+            "1",
+        );
+        let abort = sh
+            .find("Aborting before docker recreate")
+            .expect("abort guard");
         let recreate = sh.find("--force-recreate").expect("recreate");
-        assert!(abort < recreate, "the guard must run before the recreate: {sh}");
-        assert!(sh.contains("ghcr.io\\/o\\/netvis:b"), "slashes in a ref are escaped for sed: {sh}");
+        assert!(
+            abort < recreate,
+            "the guard must run before the recreate: {sh}"
+        );
+        assert!(
+            sh.contains("ghcr.io\\/o\\/netvis:b"),
+            "slashes in a ref are escaped for sed: {sh}"
+        );
     }
 
     #[test]
@@ -998,7 +1510,10 @@ mod more_tests {
         let h = host(&[], "/opt/a/.env", "NETVIS_IMAGE");
         let sh = flip_script("env_file", &h, "netvis", "p", "t", "ts", "1");
         assert!(sh.contains("s|^NETVIS_IMAGE=.*|NETVIS_IMAGE=t|"), "{sh}");
-        assert!(sh.contains("echo 'NETVIS_IMAGE=t' | sudo tee -a '/opt/a/.env'"), "{sh}");
+        assert!(
+            sh.contains("echo 'NETVIS_IMAGE=t' | sudo tee -a '/opt/a/.env'"),
+            "{sh}"
+        );
         // No `cd`: a compose directory is often root-only (0750), and a failed `cd X &&`
         // does not trip `set -e`, so the recreate was skipped and the row still written.
         assert!(sh.contains("sudo docker compose --project-directory '/opt/netvis' -f '/opt/netvis/docker-compose.yml' up -d --force-recreate netvis"), "{sh}");
@@ -1010,14 +1525,23 @@ mod more_tests {
     fn a_compose_files_flip_searches_every_file_for_the_previous_image() {
         let h = host(&["/opt/a/one.yml", "/opt/a/two.yml"], "", "");
         let sh = flip_script("compose_files", &h, "netvis", "p", "t", "ts", "1");
-        assert!(sh.contains("for f in /opt/a/one.yml /opt/a/two.yml"), "{sh}");
+        assert!(
+            sh.contains("for f in /opt/a/one.yml /opt/a/two.yml"),
+            "{sh}"
+        );
         assert!(sh.contains(" -f /opt/a/one.yml -f /opt/a/two.yml"), "{sh}");
-        assert!(sh.contains("prev image not found in any compose file"), "{sh}");
+        assert!(
+            sh.contains("prev image not found in any compose file"),
+            "{sh}"
+        );
     }
 
     #[test]
     fn the_ledger_path_is_per_component() {
-        assert_eq!(ledger_path("herd"), "/var/lib/goat/herd/deploy-history.jsonl");
+        assert_eq!(
+            ledger_path("herd"),
+            "/var/lib/goat/herd/deploy-history.jsonl"
+        );
     }
 
     #[test]
@@ -1039,11 +1563,24 @@ mod more_tests {
 
     #[test]
     fn an_image_repo_drops_tag_digest_and_registry_org() {
-        assert_eq!(image_repo("ghcr.io/usareur-af/kratos-selfservice-ui-node-patched:sha-c69025c@sha256:58f6"), "ghcr.io/<ORG>/kratos-selfservice-ui-node-patched");
-        assert_eq!(image_repo("ghcr.io/{{ ghcr_org }}/kratos-selfservice-ui-node-patched:sha-1a8cbfc@sha256:953e"), "ghcr.io/<ORG>/kratos-selfservice-ui-node-patched");
+        assert_eq!(
+            image_repo(
+                "ghcr.io/usareur-af/kratos-selfservice-ui-node-patched:sha-c69025c@sha256:58f6"
+            ),
+            "ghcr.io/<ORG>/kratos-selfservice-ui-node-patched"
+        );
+        assert_eq!(
+            image_repo(
+                "ghcr.io/{{ ghcr_org }}/kratos-selfservice-ui-node-patched:sha-1a8cbfc@sha256:953e"
+            ),
+            "ghcr.io/<ORG>/kratos-selfservice-ui-node-patched"
+        );
         assert_eq!(image_repo("oryd/kratos:v1.3.1"), "oryd/kratos");
         assert_eq!(image_repo("localhost:5000/x:1"), "localhost:5000/x");
-        assert_ne!(image_repo("oryd/kratos:v1.3.1"), image_repo("ghcr.io/o/kratos-selfservice-ui-node-patched:a"));
+        assert_ne!(
+            image_repo("oryd/kratos:v1.3.1"),
+            image_repo("ghcr.io/o/kratos-selfservice-ui-node-patched:a")
+        );
     }
 
     #[test]
@@ -1054,7 +1591,11 @@ mod more_tests {
         let (target, src, current) = pick_target(&[], &history, "mixed", 1).unwrap();
         assert_eq!(src, "in-repo deploy-history.yml");
         assert_eq!(current, "ghcr.io/o/ui:b");
-        assert_ne!(image_repo(&target), image_repo(&current), "roll() refuses exactly this");
+        assert_ne!(
+            image_repo(&target),
+            image_repo(&current),
+            "roll() refuses exactly this"
+        );
         let (target, _, current) = pick_target(&[], &history, "mixed", 0).unwrap();
         assert_eq!(image_repo(&target), image_repo(&current));
     }
@@ -1094,11 +1635,21 @@ mod pull_agent_tests {
     #[test]
     fn rollback_refuses_a_pull_agent_goatnet() {
         let t = tempfile::tempdir().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml");
-        let text = std::fs::read_to_string(fixture).unwrap().replacen("- name: dev\n    converger: push-ansible", "- name: dev\n    converger: pull-agent", 1);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml");
+        let text = std::fs::read_to_string(fixture).unwrap().replacen(
+            "- name: dev\n    converger: push-ansible",
+            "- name: dev\n    converger: pull-agent",
+            1,
+        );
         std::fs::create_dir_all(t.path().join("ops/goatbuilder")).unwrap();
         std::fs::write(t.path().join("ops/goatbuilder/goatbuilder.yaml"), text).unwrap();
         let e = roll(t.path(), "portal", 1, true, Some("dev")).unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some(crate::converger::PULL_NOT_BUILT), "{e:#}");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some(crate::converger::PULL_NOT_BUILT),
+            "{e:#}"
+        );
     }
 }

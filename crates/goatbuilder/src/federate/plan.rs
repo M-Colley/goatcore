@@ -236,12 +236,19 @@ pub fn accept(p: &mut Plan, checks: &[String]) -> Result<()> {
             .into());
         }
         let Some(row) = p.readiness.iter().find(|r| r.check == *c) else {
-            return Err(goat_errors::coded("GB-325", format!("--accept {c}: the plan has no {c} row")).into());
+            return Err(goat_errors::coded(
+                "GB-325",
+                format!("--accept {c}: the plan has no {c} row"),
+            )
+            .into());
         };
         if row.outcome != "SKIP" {
             return Err(goat_errors::coded(
                 "GB-189",
-                format!("--accept {c}: {c} is {} in this plan, so there is nothing to accept", row.outcome),
+                format!(
+                    "--accept {c}: {c} is {} in this plan, so there is nothing to accept",
+                    row.outcome
+                ),
             )
             .into());
         }
@@ -424,7 +431,10 @@ pub fn inventory_args(repo: &Path) -> String {
     let mut a = String::from("-i inventory/peering-edges.ini");
     for p in per_peering_inventories(repo) {
         if let Some(n) = p.file_name().and_then(|n| n.to_str()) {
-            a.push_str(&format!(" -i '{}'", format!("inventory/{n}").replace('\'', "'\\''")));
+            a.push_str(&format!(
+                " -i '{}'",
+                format!("inventory/{n}").replace('\'', "'\\''")
+            ));
         }
     }
     a
@@ -635,8 +645,9 @@ pub fn agreement_facts(work: &str) -> Result<Option<AgreementFacts>> {
     let Ok(bytes) = std::fs::read(&path) else {
         return Ok(None);
     };
-    let v: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|e| goat_errors::coded("GB-321", format!("{} is not JSON ({e})", path.display())))?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+        goat_errors::coded("GB-321", format!("{} is not JSON ({e})", path.display()))
+    })?;
     let s = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
     let flows = v["flows"]
         .as_array()
@@ -909,29 +920,30 @@ fn effective_inputs_with(
     env: impl Fn(&str) -> Option<String>,
 ) -> Vec<Resolved> {
     let set = |k: &str| env(k).filter(|v| !v.is_empty());
-    let mut out: Vec<Resolved> = preflight::derive_inputs(repo, cfg, peering, work, edge_group, None)
-        .into_iter()
-        .map(|i| match set(i.name) {
-            // A value set to exactly what the deployment derives is the
-            // derived value: `federate` exports derived inputs before its
-            // phases, and that export must not read as a changed input.
-            Some(v) if Some(&v) == i.value.as_ref() => Resolved {
-                name: i.name.into(),
-                value: i.value,
-                source: i.source,
-            },
-            Some(v) => Resolved {
-                name: i.name.into(),
-                value: Some(v),
-                source: format!("${}", i.name),
-            },
-            None => Resolved {
-                name: i.name.into(),
-                value: i.value,
-                source: i.source,
-            },
-        })
-        .collect();
+    let mut out: Vec<Resolved> =
+        preflight::derive_inputs(repo, cfg, peering, work, edge_group, None)
+            .into_iter()
+            .map(|i| match set(i.name) {
+                // A value set to exactly what the deployment derives is the
+                // derived value: `federate` exports derived inputs before its
+                // phases, and that export must not read as a changed input.
+                Some(v) if Some(&v) == i.value.as_ref() => Resolved {
+                    name: i.name.into(),
+                    value: i.value,
+                    source: i.source,
+                },
+                Some(v) => Resolved {
+                    name: i.name.into(),
+                    value: Some(v),
+                    source: format!("${}", i.name),
+                },
+                None => Resolved {
+                    name: i.name.into(),
+                    value: i.value,
+                    source: i.source,
+                },
+            })
+            .collect();
     for k in LIVE_TARGETS {
         out.push(Resolved {
             name: k.to_string(),
@@ -967,7 +979,12 @@ fn run_phase1(
         }
     }
     if let Some(dir) = result.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| goat_errors::coded("GB-184", format!("cannot create the working folder {}: {e}", dir.display())))?;
+        std::fs::create_dir_all(dir).map_err(|e| {
+            goat_errors::coded(
+                "GB-184",
+                format!("cannot create the working folder {}: {e}", dir.display()),
+            )
+        })?;
     }
     let script = repo.join("ops/federation/standup/preflight.py");
     let mut cmd = crate::federate::runenv::command("python3");
@@ -989,9 +1006,12 @@ fn run_phase1(
     if !live {
         cmd.env("FED_PREFLIGHT_NO_LIVE", "1");
     }
-    let out = cmd
-        .output()
-        .map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 {}: {e}", script.display())))?;
+    let out = cmd.output().map_err(|e| {
+        goat_errors::coded(
+            "GB-320",
+            format!("could not start python3 {}: {e}", script.display()),
+        )
+    })?;
     let (written, _, _) = read_result(result).map_err(|e| {
         goat_errors::coded(
             "GB-315",
@@ -1004,13 +1024,22 @@ fn run_phase1(
     })?;
     anyhow::ensure!(
         out.status.success() == written,
-        goat_errors::coded("GB-315", format!("phase 1 exited {} but its result says ready={written}; not trusting either", out.status))
+        goat_errors::coded(
+            "GB-315",
+            format!(
+                "phase 1 exited {} but its result says ready={written}; not trusting either",
+                out.status
+            )
+        )
     );
     // Read again for the verdict: a one-sided result is not ready on its own.
     let (_, rows) = read_readiness(result)?;
     anyhow::ensure!(
         !rows.is_empty(),
-        goat_errors::coded("GB-321", format!("phase 1 wrote no results to {}", result.display()))
+        goat_errors::coded(
+            "GB-321",
+            format!("phase 1 wrote no results to {}", result.display())
+        )
     );
     Ok(rows)
 }
@@ -1041,10 +1070,15 @@ pub fn read_readiness(path: &Path) -> Result<(bool, Vec<Readiness>)> {
 /// A phase-1 result file as written: its own ready flag, its side (absent in
 /// a result written before sides), and its outcomes.
 fn read_result(path: &Path) -> Result<(bool, Option<String>, Vec<Readiness>)> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| goat_errors::coded("GB-321", format!("no phase 1 result at {} ({e})", path.display())))?;
-    let doc: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| goat_errors::coded("GB-321", format!("{} is not JSON ({e})", path.display())))?;
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        goat_errors::coded(
+            "GB-321",
+            format!("no phase 1 result at {} ({e})", path.display()),
+        )
+    })?;
+    let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+        goat_errors::coded("GB-321", format!("{} is not JSON ({e})", path.display()))
+    })?;
     let s = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
     let ready = doc["ready"].as_bool() == Some(true);
     let side = doc["side"].as_str().map(String::from);
@@ -1407,7 +1441,16 @@ pub fn build(repo: &Path, o: &PlanOptions) -> Result<Plan> {
         }]
     } else {
         let result = Path::new(&work).join("plan/preflight.json");
-        run_phase1(repo, &cfg, &peering, &work, &edge_group, None, &result, o.live)?
+        run_phase1(
+            repo,
+            &cfg,
+            &peering,
+            &work,
+            &edge_group,
+            None,
+            &result,
+            o.live,
+        )?
     };
     let (mut p, input_rows) = inputs_part(repo, o, &peering, &cfg)?;
     p.readiness = phase1;
@@ -1429,10 +1472,16 @@ pub fn build(repo: &Path, o: &PlanOptions) -> Result<Plan> {
 /// place, so a reader never sees half a plan.
 pub fn write(p: &Plan) -> Result<PathBuf> {
     let path = Path::new(&p.work).join("plan.json");
-    let cannot = |what: String, e: std::io::Error| goat_errors::coded("GB-184", format!("cannot write the working folder: {what} ({e})"));
+    let cannot = |what: String, e: std::io::Error| {
+        goat_errors::coded(
+            "GB-184",
+            format!("cannot write the working folder: {what} ({e})"),
+        )
+    };
     std::fs::create_dir_all(&p.work).map_err(|e| cannot(format!("create {}", p.work), e))?;
     let tmp = path.with_extension("json.tmp");
-    let mut text = serde_json::to_string_pretty(p).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?;
+    let mut text = serde_json::to_string_pretty(p)
+        .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?;
     text.push('\n');
     std::fs::write(&tmp, text).map_err(|e| cannot(format!("write {}", tmp.display()), e))?;
     std::fs::rename(&tmp, &path).map_err(|e| cannot(format!("rename to {}", path.display()), e))?;
@@ -1485,7 +1534,12 @@ pub fn read(path: &Path) -> Result<Plan> {
         let ours = serde_json::to_value(&p).unwrap_or_default();
         let unread: Vec<String> = v
             .as_object()
-            .map(|o| o.keys().filter(|k| ours.get(k.as_str()).is_none()).cloned().collect())
+            .map(|o| {
+                o.keys()
+                    .filter(|k| ours.get(k.as_str()).is_none())
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
         return Err(goat_errors::coded(
             "GB-201",
@@ -1523,7 +1577,10 @@ pub fn changed_sections(a: &Plan, b: &Plan) -> Vec<String> {
             // The inputs section is read from the process environment as well
             // as the deployment: name each input that moved, so the person
             // sees which variable or declaration differs from the plan's.
-            "inputs" => format!("inputs ({})", input_changes(&a.inputs, &b.inputs).join("; ")),
+            "inputs" => format!(
+                "inputs ({})",
+                input_changes(&a.inputs, &b.inputs).join("; ")
+            ),
             _ => s.to_string(),
         })
         .collect();
@@ -1564,7 +1621,10 @@ pub fn input_changes(was: &[Resolved], now: &[Resolved]) -> Vec<String> {
         .map(|r| r.name.as_str())
         .filter(|n| seen.insert(*n))
         .filter_map(|n| {
-            let (w, x) = (was.iter().find(|r| r.name == n), now.iter().find(|r| r.name == n));
+            let (w, x) = (
+                was.iter().find(|r| r.name == n),
+                now.iter().find(|r| r.name == n),
+            );
             (w != x).then(|| format!("{n}: {} in the plan, now {}", show(w), show(x)))
         })
         .collect()
@@ -1656,13 +1716,19 @@ fn unready_at(saved: &Plan, now: chrono::DateTime<chrono::Utc>, max_hours: i64) 
             blocks(&r.outcome)
                 || (r.outcome == "SKIP"
                     && !LIVE_CHECKS.contains(&r.check.as_str())
-                    && !saved.accepted.iter().any(|a| a.check == r.check && a.detail == r.detail))
+                    && !saved
+                        .accepted
+                        .iter()
+                        .any(|a| a.check == r.check && a.detail == r.detail))
         })
         .map(|r| {
             if r.detail.is_empty() {
                 format!("{} was {} when the plan was made", r.check, r.outcome)
             } else {
-                format!("{} was {} when the plan was made: {}", r.check, r.outcome, r.detail)
+                format!(
+                    "{} was {} when the plan was made: {}",
+                    r.check, r.outcome, r.detail
+                )
             }
         })
         .collect();
@@ -2130,10 +2196,16 @@ pub fn run(repo: &Path, stage: &Stage, mock: Option<&Path>) -> Result<Report> {
     match stage {
         // main.rs runs the verbs before it reads a repository.
         Stage::Verb(_) | Stage::Backout(_) | Stage::Rotate(_) | Stage::Directory(_) => {
-            Err(goat_errors::coded("GB-322", "the federation verbs, backout, rotate and directory are run before this point").into())
+            Err(goat_errors::coded(
+                "GB-322",
+                "the federation verbs, backout, rotate and directory are run before this point",
+            )
+            .into())
         }
         Stage::Import(a) => {
-            let work = a.work.clone().unwrap_or_else(|| super::env_or("FED_WORK", format!("/var/lib/goat-federation/{}", a.with)));
+            let work = a.work.clone().unwrap_or_else(|| {
+                super::env_or("FED_WORK", format!("/var/lib/goat-federation/{}", a.with))
+            });
             super::handoff::import(a, Path::new(&work), repo)
         }
         Stage::Plan {
@@ -2395,7 +2467,8 @@ mod tests {
         let w = work_with_agreement();
         let p = planned(r.path(), &w.path().display().to_string());
         let path = write(&p).unwrap();
-        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         v["written_by"] = "goatbuilder 0.9.0".into();
         v["rotation"] = serde_json::json!({"key": "transport"});
         let h = hash_of_value(v.clone());
@@ -2403,14 +2476,19 @@ mod tests {
         std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
         let e = read(&path).unwrap_err().to_string();
         assert!(
-            e.contains("later goatbuilder, written by goatbuilder 0.9.0") && e.contains("rotation") && e.contains("GB-201"),
+            e.contains("later goatbuilder, written by goatbuilder 0.9.0")
+                && e.contains("rotation")
+                && e.contains("GB-201"),
             "{e}"
         );
         assert!(!e.contains("changed after it was written"), "{e}");
         v["schema"] = "goat-federation-plan/v2".into();
         std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
         let e = read(&path).unwrap_err().to_string();
-        assert!(e.contains("goat-federation-plan/v2") && e.contains("goatbuilder 0.9.0"), "{e}");
+        assert!(
+            e.contains("goat-federation-plan/v2") && e.contains("goatbuilder 0.9.0"),
+            "{e}"
+        );
     }
 
     /// The recheck rebuilds the inputs and names what moved since the plan.
@@ -2465,9 +2543,16 @@ mod tests {
             live: false,
         };
         write(&build(&repo(), &o).unwrap()).unwrap();
-        let again = PlanOptions { mock: None, live: true, edge_group: Some("another_edge"), ..o };
+        let again = PlanOptions {
+            mock: None,
+            live: true,
+            edge_group: Some("another_edge"),
+            ..o
+        };
         let e = recheck(&repo(), &again).unwrap_err();
-        let code = e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone());
+        let code = e
+            .downcast_ref::<goat_errors::Coded>()
+            .map(|c| c.code.clone());
         assert_eq!(code.as_deref(), Some("GB-325"), "{e:#}");
         assert_eq!(goat_errors::explain("GB-325").and_then(|x| x.exit), Some(2));
     }
@@ -2661,14 +2746,25 @@ mod tests {
     fn a_one_sided_phase_1_result_is_never_ready_on_its_own() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("r.json");
-        let doc = |side: &str| format!(r#"{{"schema":"goat-federation-preflight/v1","ready":true,{side}"results":[{{"check":"inputs","outcome":"PASS","code":"","detail":""}}]}}"#);
+        let doc = |side: &str| {
+            format!(
+                r#"{{"schema":"goat-federation-preflight/v1","ready":true,{side}"results":[{{"check":"inputs","outcome":"PASS","code":"","detail":""}}]}}"#
+            )
+        };
         for side in ["edge", "core"] {
             std::fs::write(&f, doc(&format!(r#""side":"{side}","#))).unwrap();
             let (ready, rows) = read_readiness(&f).unwrap();
             assert!(!ready, "a {side}-only result read as ready");
-            let row = rows.iter().find(|r| r.check == "sides").expect("a row saying why");
+            let row = rows
+                .iter()
+                .find(|r| r.check == "sides")
+                .expect("a row saying why");
             assert_eq!(row.outcome, "BLOCKED");
-            assert!(row.detail.contains(side) && row.detail.contains("both sides"), "{}", row.detail);
+            assert!(
+                row.detail.contains(side) && row.detail.contains("both sides"),
+                "{}",
+                row.detail
+            );
         }
         for side in [r#""side":"both","#, ""] {
             std::fs::write(&f, doc(side)).unwrap();
@@ -2746,7 +2842,13 @@ mod tests {
         let r = tempfile::tempdir().unwrap();
         let w = tempfile::tempdir().unwrap();
         let ws = w.path().display().to_string();
-        let inputs = effective_inputs(r.path(), &cfg_of(peering()), &peering(), &ws, "velmara_edge");
+        let inputs = effective_inputs(
+            r.path(),
+            &cfg_of(peering()),
+            &peering(),
+            &ws,
+            "velmara_edge",
+        );
         for k in [
             "FED_ROUTER_DOCKER_HOST",
             "FED_CA_CERT",
@@ -2925,9 +3027,15 @@ mod tests {
         let mut c = cfg_of(peering());
         c.secrets = Some(serde_json::from_value(serde_json::json!({"store": "env", "federation": {
             "signing_key": "/srv/fed/signing.key", "ca_cert": "/srv/fed/ca.pem", "ca_key": "/srv/fed/ca-key.pem"}})).unwrap());
-        c.environments[0].peering_directory = Some(serde_json::from_value(serde_json::json!({
-            "url": "https://directory.example.org:8443", "ca_cert": "/srv/fed/directory-ca.pem"})).unwrap());
-        let plan = effective_inputs_with(r.path(), &c, &peering(), &ws, "velmara_edge", |_: &str| None);
+        c.environments[0].peering_directory = Some(
+            serde_json::from_value(serde_json::json!({
+            "url": "https://directory.example.org:8443", "ca_cert": "/srv/fed/directory-ca.pem"}))
+            .unwrap(),
+        );
+        let plan =
+            effective_inputs_with(r.path(), &c, &peering(), &ws, "velmara_edge", |_: &str| {
+                None
+            });
         let plain = preflight::derive_inputs(r.path(), &c, &peering(), &ws, "velmara_edge", None);
         let want = [
             ("FED_SIGNING_KEY", "/srv/fed/signing.key"),
@@ -2937,15 +3045,38 @@ mod tests {
             ("SSL_CERT_FILE", "/srv/fed/directory-ca.pem"),
         ];
         for (k, v) in want {
-            let p = plan.iter().find(|i| i.name == k).unwrap_or_else(|| panic!("{k} in the plan"));
-            let q = plain.iter().find(|i| i.name == k).unwrap_or_else(|| panic!("{k} in the plain run"));
+            let p = plan
+                .iter()
+                .find(|i| i.name == k)
+                .unwrap_or_else(|| panic!("{k} in the plan"));
+            let q = plain
+                .iter()
+                .find(|i| i.name == k)
+                .unwrap_or_else(|| panic!("{k} in the plain run"));
             assert_eq!(p.value.as_deref(), Some(v), "{k}");
-            assert_eq!((p.value.as_ref(), &p.source), (q.value.as_ref(), &q.source), "{k}");
+            assert_eq!(
+                (p.value.as_ref(), &p.source),
+                (q.value.as_ref(), &q.source),
+                "{k}"
+            );
         }
         // Without the declarations the plan derives none of them, as before.
-        let bare = effective_inputs_with(r.path(), &cfg_of(peering()), &peering(), &ws, "velmara_edge", |_: &str| None);
+        let bare = effective_inputs_with(
+            r.path(),
+            &cfg_of(peering()),
+            &peering(),
+            &ws,
+            "velmara_edge",
+            |_: &str| None,
+        );
         for (k, _) in want {
-            assert!(bare.iter().find(|i| i.name == k).and_then(|i| i.value.as_ref()).is_none(), "{k}");
+            assert!(
+                bare.iter()
+                    .find(|i| i.name == k)
+                    .and_then(|i| i.value.as_ref())
+                    .is_none(),
+                "{k}"
+            );
         }
     }
 
@@ -2998,7 +3129,14 @@ mod tests {
         let w = tempfile::tempdir().unwrap();
         let ws = w.path().display().to_string();
         let none = |_: &str| None;
-        let before = effective_inputs_with(r.path(), &cfg_of(peering()), &peering(), &ws, "velmara_edge", none);
+        let before = effective_inputs_with(
+            r.path(),
+            &cfg_of(peering()),
+            &peering(),
+            &ws,
+            "velmara_edge",
+            none,
+        );
         let exported: Vec<(String, String)> = before
             .iter()
             .filter_map(|i| i.value.clone().map(|v| (i.name.clone(), v)))
@@ -3009,10 +3147,24 @@ mod tests {
                 .find(|(n, _)| n == k)
                 .map(|(_, v)| v.clone())
         };
-        let after = effective_inputs_with(r.path(), &cfg_of(peering()), &peering(), &ws, "velmara_edge", env);
+        let after = effective_inputs_with(
+            r.path(),
+            &cfg_of(peering()),
+            &peering(),
+            &ws,
+            "velmara_edge",
+            env,
+        );
         assert_eq!(before, after);
         let other = |k: &str| (k == "FED_WORK").then(|| "/elsewhere".to_string());
-        let changed = effective_inputs_with(r.path(), &cfg_of(peering()), &peering(), &ws, "velmara_edge", other);
+        let changed = effective_inputs_with(
+            r.path(),
+            &cfg_of(peering()),
+            &peering(),
+            &ws,
+            "velmara_edge",
+            other,
+        );
         let wk = changed.iter().find(|i| i.name == "FED_WORK").unwrap();
         assert_eq!(
             (wk.value.as_deref(), wk.source.as_str()),
@@ -3114,7 +3266,11 @@ mod tests {
                 detail: "not verified: X".into()
             }]
         );
-        assert!(unready_at(&p, now, 24).is_empty(), "{:?}", unready_at(&p, now, 24));
+        assert!(
+            unready_at(&p, now, 24).is_empty(),
+            "{:?}",
+            unready_at(&p, now, 24)
+        );
         let h = plan_hash(&p);
         assert_eq!(p.hash, h, "accept writes the new hash");
         let mut other = p.clone();
@@ -3122,7 +3278,9 @@ mod tests {
         assert_ne!(plan_hash(&other), h, "the accepted detail is hashed");
         let view = super::super::deploy::summary(&p, Path::new("/w/plan.json"));
         assert!(
-            view.contains("accepted:   host-allocation SKIP, as it read when accepted: not verified: X"),
+            view.contains(
+                "accepted:   host-allocation SKIP, as it read when accepted: not verified: X"
+            ),
             "{view}"
         );
 

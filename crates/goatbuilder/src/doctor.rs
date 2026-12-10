@@ -9,12 +9,19 @@ use crate::runner::Cmd;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result};
+use anyhow::Result;
 
 use crate::config::{self, Component};
 use crate::{Check, Report, EXIT_REFUSED};
 
-pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen: bool, credentials: bool, browser_tests: bool) -> Result<Report> {
+pub fn run(
+    repo: &Path,
+    only_env: Option<&str>,
+    only_site: Option<&str>,
+    frozen: bool,
+    credentials: bool,
+    browser_tests: bool,
+) -> Result<Report> {
     let mut checks = Vec::new();
 
     // 1. The config itself.
@@ -24,7 +31,13 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
         // A goatlite checkout with no config of its own (the open-source export):
         // goatlite.yaml declares the goatnet, and row `lite` below judges that file.
         Err(_) if !cfg_path.is_file() && lite_path.is_file() => {
-            checks.push(ok("config", format!("{} is absent: goatlite.yaml declares this checkout's goatnet", rel(repo, &cfg_path))));
+            checks.push(ok(
+                "config",
+                format!(
+                    "{} is absent: goatlite.yaml declares this checkout's goatnet",
+                    rel(repo, &cfg_path)
+                ),
+            ));
             None
         }
         Ok(c) => {
@@ -49,7 +62,10 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
                 ));
             }
             if let Some(l) = &c.lite {
-                checks.push(ok("lite", lite_summary(l, c.secrets.as_ref().map(|s| s.store.as_str()))));
+                checks.push(ok(
+                    "lite",
+                    lite_summary(l, c.secrets.as_ref().map(|s| s.store.as_str())),
+                ));
             }
             // The config is generated from the pins, the ladder and the project
             // values: a hand edit is refused with the regenerate line (GB-613).
@@ -72,7 +88,13 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
     let lite_cfg = if lite_path.is_file() {
         match config::load(&lite_path) {
             Ok(c) if c.preset.as_deref() == Some("lite") && c.lite.is_some() => {
-                checks.push(ok("lite", lite_summary(c.lite.as_ref().expect("checked"), c.secrets.as_ref().map(|s| s.store.as_str()))));
+                checks.push(ok(
+                    "lite",
+                    lite_summary(
+                        c.lite.as_ref().expect("checked"),
+                        c.secrets.as_ref().map(|s| s.store.as_str()),
+                    ),
+                ));
                 Some(c)
             }
             Ok(_) => {
@@ -80,7 +102,11 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
                 None
             }
             Err(e) => {
-                checks.push(refused("lite", format!("{e:#}"), "fix goatlite.yaml, then re-run `goatbuilder validate goatlite.yaml`"));
+                checks.push(refused(
+                    "lite",
+                    format!("{e:#}"),
+                    "fix goatlite.yaml, then re-run `goatbuilder validate goatlite.yaml`",
+                ));
                 None
             }
         }
@@ -95,7 +121,10 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
     // 2. Tools on the path. The AWS rows are skipped, as declared, when nothing
     // in the run reaches AWS (goatlite.md §5 row 1): GOAT_AWS_MODE=none, or every
     // declared environment is reached directly and no door is ssm.
-    let aws_skip = aws_rows_skipped(lite_cfg.as_ref().or(cfg.as_ref()), std::env::var("GOAT_AWS_MODE").ok().as_deref());
+    let aws_skip = aws_rows_skipped(
+        lite_cfg.as_ref().or(cfg.as_ref()),
+        std::env::var("GOAT_AWS_MODE").ok().as_deref(),
+    );
     // A goatlite cuts no release (ADR 1213), and neither does the stand-up of
     // one environment that `--env` checks: the rows that only a release reads
     // (gh, a candidate's digest, crane, the live rows' goat contexts) are
@@ -199,9 +228,16 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
     // run stalls whenever the Mac idles into sleep and the mesh drops.
     if cfg!(target_os = "macos") {
         if which("caffeinate") {
-            checks.push(ok("tool:caffeinate", "holds the Mac awake for the life of a long verb (#2122)".to_string()));
+            checks.push(ok(
+                "tool:caffeinate",
+                "holds the Mac awake for the life of a long verb (#2122)".to_string(),
+            ));
         } else {
-            checks.push(ok("tool:caffeinate", "not on PATH: a long run stalls if the Mac idles into sleep; keep it awake by hand".to_string()));
+            checks.push(ok(
+                "tool:caffeinate",
+                "not on PATH: a long run stalls if the Mac idles into sleep; keep it awake by hand"
+                    .to_string(),
+            ));
         }
     }
     match python_has(&["yaml", "jsonschema"]) {
@@ -234,7 +270,13 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
                 .args(["collection", "list", "--format", "json"])
                 .output()
                 .map_err(|e| e.to_string())
-                .and_then(|o| galaxy_listing(o.status.success(), &String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr)));
+                .and_then(|o| {
+                    galaxy_listing(
+                        o.status.success(),
+                        &String::from_utf8_lossy(&o.stdout),
+                        &String::from_utf8_lossy(&o.stderr),
+                    )
+                });
             checks.push(collections_row(&required, &galaxy, listed));
         }
     }
@@ -243,9 +285,20 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
         if let Some(skip) = aws_skip.as_deref() {
             checks.push(ok("python:aws-ssm", format!("skipped: declared: {skip}")));
         } else {
-            let py = ansible_version.as_deref().and_then(ansible_python).unwrap_or_else(|| "python3".to_string());
-            let has = ssm.connection.is_some().then(|| python_at_has(&py, &["boto3", "botocore"]));
-            checks.extend(aws_ssm_rows(&ssm, &py, has, which("session-manager-plugin")));
+            let py = ansible_version
+                .as_deref()
+                .and_then(ansible_python)
+                .unwrap_or_else(|| "python3".to_string());
+            let has = ssm
+                .connection
+                .is_some()
+                .then(|| python_at_has(&py, &["boto3", "botocore"]));
+            checks.extend(aws_ssm_rows(
+                &ssm,
+                &py,
+                has,
+                which("session-manager-plugin"),
+            ));
         }
     }
 
@@ -260,9 +313,20 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
     // toolchain a release reads as failed on the goatnet when it failed here.
     // Only a release runs them, so a missing toolchain is a note unless the run
     // asks for it (--browser-tests).
-    checks.push(if lite_cfg.is_some() { live_rows_skipped() } else { live_rows_check(repo, browser_tests) });
+    checks.push(if lite_cfg.is_some() {
+        live_rows_skipped()
+    } else {
+        live_rows_check(repo, browser_tests)
+    });
     if lite_cfg.is_some() {
-        checks.push(image_token_row(std::env::var("GHCR_READ_TOKEN").ok().filter(|v| !v.is_empty()).is_some() || crate::secrets::available(repo, &["GHCR_READ_TOKEN".to_string()]).contains("GHCR_READ_TOKEN")));
+        checks.push(image_token_row(
+            std::env::var("GHCR_READ_TOKEN")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .is_some()
+                || crate::secrets::available(repo, &["GHCR_READ_TOKEN".to_string()])
+                    .contains("GHCR_READ_TOKEN"),
+        ));
     }
 
     // 2d. The sessions and tools a release leans on and only discovers
@@ -272,8 +336,16 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
     checks.push(op_session_check(repo, credentials));
     checks.extend(aws_vault_check(repo, aws_skip.as_deref(), credentials));
     if let Some(why) = no_release {
-        checks.push(release_row_skipped("tool:crane", why, "a candidate's digest"));
-        checks.push(release_row_skipped("tool:goat-contexts", why, "the goat contexts the live rows mint invites from"));
+        checks.push(release_row_skipped(
+            "tool:crane",
+            why,
+            "a candidate's digest",
+        ));
+        checks.push(release_row_skipped(
+            "tool:goat-contexts",
+            why,
+            "the goat contexts the live rows mint invites from",
+        ));
     } else {
         checks.push(crane_check());
         checks.extend(goat_contexts_check(repo));
@@ -288,7 +360,11 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
 
     // 3b. The declared secrets posture and whether its store can serve (ADR 1204).
     let secrets = crate::secrets::doctor_rows(repo, credentials);
-    checks.extend(if lite { secrets.into_iter().map(lite_secrets_row).collect() } else { secrets });
+    checks.extend(if lite {
+        secrets.into_iter().map(lite_secrets_row).collect()
+    } else {
+        secrets
+    });
 
     if let Some(cfg) = cfg {
         // 4. Each environment's transport, as the resolver would choose it.
@@ -333,15 +409,33 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
             checks.extend(pull_agent_check(env));
             // federate's phase 12 deploys the edge with `docker compose` from this
             // machine: an environment that declares a peering needs it here (GB-543).
-            let partners: Vec<&str> = cfg.peerings.iter().filter(|p| p.environment == env.name).map(|p| p.with.as_str()).collect();
+            let partners: Vec<&str> = cfg
+                .peerings
+                .iter()
+                .filter(|p| p.environment == env.name)
+                .map(|p| p.with.as_str())
+                .collect();
             if !partners.is_empty() {
-                checks.push(compose_row(&env.name, &partners, Cmd::new("docker").args(["compose", "version"]).output()));
+                checks.push(compose_row(
+                    &env.name,
+                    &partners,
+                    Cmd::new("docker").args(["compose", "version"]).output(),
+                ));
             }
             // Phase 12's probe step installs on the management machine the goat-cli
             // release of the goat on this machine (create-assay-probe-identity.sh).
-            for site in env.sites.iter().filter(|s| assay_probe_declared(repo, &s.name)) {
+            for site in env
+                .sites
+                .iter()
+                .filter(|s| assay_probe_declared(repo, &s.name))
+            {
                 let goat = if which("goat") {
-                    Cmd::new("goat").arg("--version").output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    Cmd::new("goat")
+                        .arg("--version")
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 } else {
                     None
                 };
@@ -380,15 +474,25 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
             .iter()
             .filter(|e| only_env.map(|o| o == e.name).unwrap_or(true))
             .filter(|e| e.converger != "pull-agent" && !e.groups.is_empty())
-            .map(|e| config::Environment { groups: secrets_groups(e, only_site), ..e.clone() })
+            .map(|e| config::Environment {
+                groups: secrets_groups(e, only_site),
+                ..e.clone()
+            })
             .collect();
         for env in &scoped {
             for (name, comp) in &cfg.components {
-                if let Some(var) = declared_off(repo, &env.groups, comp.ledger.as_deref().unwrap_or(name)) {
+                if let Some(var) =
+                    declared_off(repo, &env.groups, comp.ledger.as_deref().unwrap_or(name))
+                {
                     checks.push(declared_off_row(&env.name, &env.groups, name, &var));
                     continue;
                 }
-                if let Some(goatnets) = declared_absent(repo, table.as_ref(), &env.groups, comp.ledger.as_deref().unwrap_or(name)) {
+                if let Some(goatnets) = declared_absent(
+                    repo,
+                    table.as_ref(),
+                    &env.groups,
+                    comp.ledger.as_deref().unwrap_or(name),
+                ) {
                     checks.push(declared_absent_row(&env.name, name, &goatnets));
                     continue;
                 }
@@ -397,7 +501,12 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
                 }
             }
         }
-        let names: Vec<String> = wanted.iter().flat_map(|(_, _, n)| n.values().cloned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let names: Vec<String> = wanted
+            .iter()
+            .flat_map(|(_, _, n)| n.values().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let mut have = crate::secrets::available(repo, &names);
         let state = PathBuf::from(crate::settings::state_dir_abs(repo));
         have.extend(names_on_this_machine(repo));
@@ -419,7 +528,10 @@ fn checkout_check(repo: &Path, frozen: bool, offline: bool) -> Check {
         Err(e) => {
             return refused(
                 "checkout",
-                format!("{e:#}: this tree carries {} but it does not say what the tree was built from", crate::fresh::MARKER),
+                format!(
+                    "{e:#}: this tree carries {} but it does not say what the tree was built from",
+                    crate::fresh::MARKER
+                ),
                 "re-assemble the tree from the overlay (its assemble step writes the marker)",
             )
         }
@@ -455,7 +567,17 @@ fn checkout_check(repo: &Path, frozen: bool, offline: bool) -> Check {
     // origin/<branch>, which an --offline run's fresh-source check then judges the
     // checkout against (GB-064). So an --offline doctor fetches nothing.
     if offline {
-        if git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{branch}")]).is_err() {
+        if git(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/remotes/origin/{branch}"),
+            ],
+        )
+        .is_err()
+        {
             return ok("checkout", format!("on {branch}; offline: not fetched, and there is no cached origin/{branch} to judge it against"));
         }
     } else {
@@ -496,7 +618,8 @@ fn checkout_check(repo: &Path, frozen: bool, offline: bool) -> Check {
 /// (ops/scripts/lib/source_of_record.py), not here; the refusals below are the
 /// ones that check, `release` or rc.sh would make from the marker alone.
 fn assembled_check(repo: &Path, m: &crate::fresh::Marker) -> Check {
-    const REASSEMBLE: &str = "re-assemble the tree from the overlay (its assemble step writes the marker)";
+    const REASSEMBLE: &str =
+        "re-assemble the tree from the overlay (its assemble step writes the marker)";
     if m.goatcore_ref == "local" {
         return refused(
             "checkout",
@@ -517,7 +640,9 @@ fn assembled_check(repo: &Path, m: &crate::fresh::Marker) -> Check {
             &format!("commit the overlay change, then {REASSEMBLE}"),
         );
     }
-    let head = git(repo, &["rev-parse", "HEAD"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    let head = git(repo, &["rev-parse", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     if head != m.goatcore_ref {
         return refused(
             "checkout",
@@ -648,12 +773,20 @@ fn distinct(mut v: Vec<&str>) -> Vec<&str> {
 /// refused with every unset name and the one command that resolves them.
 /// What `name`'s deploy templates from the environment in `env`; None when it
 /// has no deploy play or templates nothing.
-fn component_secrets(repo: &Path, env: &config::Environment, name: &str, comp: &Component) -> Option<std::collections::BTreeMap<String, String>> {
+fn component_secrets(
+    repo: &Path,
+    env: &config::Environment,
+    name: &str,
+    comp: &Component,
+) -> Option<std::collections::BTreeMap<String, String>> {
     let ansible = repo.join("ops/ansible");
     let ledger = comp.ledger.as_deref().unwrap_or(name);
-    let start = [ansible.join(format!("{ledger}-deploy.yml")), ansible.join(format!("{name}-deploy.yml"))]
-        .into_iter()
-        .find(|p| p.is_file())?;
+    let start = [
+        ansible.join(format!("{ledger}-deploy.yml")),
+        ansible.join(format!("{name}-deploy.yml")),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())?;
     let needed = secrets_needed(repo, &env.groups, name, ledger, &start);
     (!needed.is_empty()).then_some(needed)
 }
@@ -691,11 +824,15 @@ fn declared_off(repo: &Path, groups: &[String], component: &str) -> Option<Strin
 fn catalog_present(repo: &Path, component: &str, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(repo.join("ops/goatbuilder/endstate/catalog.yaml")).ok()?;
     let doc: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
-    doc.get("services")?.as_mapping()?.iter().find_map(|(name, svc)| {
-        (name.as_str() == Some(component) || svc.get("ledger").and_then(|l| l.as_str()) == Some(component))
+    doc.get("services")?
+        .as_mapping()?
+        .iter()
+        .find_map(|(name, svc)| {
+            (name.as_str() == Some(component)
+                || svc.get("ledger").and_then(|l| l.as_str()) == Some(component))
             .then(|| svc.get("present")?.get(key)?.as_str().map(String::from))
             .flatten()
-    })
+        })
 }
 
 /// The goatnet(s) whose pin table leaves `component` off every one of the
@@ -703,13 +840,22 @@ fn catalog_present(repo: &Path, component: &str, key: &str) -> Option<String> {
 /// ops/pins/fleet-pins.yaml, and that row is `absent: true` (or an opt-in not
 /// taken) for each group's goatnet. None when any group runs it, or the
 /// component has no pin row in the catalog.
-fn declared_absent(repo: &Path, table: Option<&crate::pins::Table>, groups: &[String], component: &str) -> Option<String> {
+fn declared_absent(
+    repo: &Path,
+    table: Option<&crate::pins::Table>,
+    groups: &[String],
+    component: &str,
+) -> Option<String> {
     let (table, pin) = (table?, catalog_present(repo, component, "pin")?);
     let mut goatnets = Vec::new();
     for g in groups {
         let gn = crate::pins::declared_absent(table, &pin, g)?;
         // A lite goatnet is declared, deviations and all, in the sidecar.
-        let file = if table.lite.contains(&gn) { crate::pins::LITE_BASENAME } else { "fleet-pins.yaml" };
+        let file = if table.lite.contains(&gn) {
+            crate::pins::LITE_BASENAME
+        } else {
+            "fleet-pins.yaml"
+        };
         let at = format!("{gn} in ops/pins/{file}");
         if !goatnets.contains(&at) {
             goatnets.push(at);
@@ -729,7 +875,14 @@ fn declared_off_row(env: &str, groups: &[String], name: &str, var: &str) -> Chec
 }
 
 /// The row for one component's secrets in one environment.
-fn secrets_row(repo: &Path, state: &Path, env: &config::Environment, name: &str, needed: &std::collections::BTreeMap<String, String>, have: &std::collections::HashSet<String>) -> Check {
+fn secrets_row(
+    repo: &Path,
+    state: &Path,
+    env: &config::Environment,
+    name: &str,
+    needed: &std::collections::BTreeMap<String, String>,
+    have: &std::collections::HashSet<String>,
+) -> Check {
     // Secrets load for one command at a time, so "not in this environment" is the
     // normal state. The question here is whether this machine can supply them,
     // which the caller read once for the whole run.
@@ -737,7 +890,13 @@ fn secrets_row(repo: &Path, state: &Path, env: &config::Environment, name: &str,
     // group and its host). It is one variable to supply, so it is counted and
     // named once, and the count is a count of variables.
     let all = distinct(needed.values().map(|s| s.as_str()).collect());
-    let missing = distinct(needed.values().filter(|e| !satisfied(have, e)).map(|e| e.as_str()).collect());
+    let missing = distinct(
+        needed
+            .values()
+            .filter(|e| !satisfied(have, e))
+            .map(|e| e.as_str())
+            .collect(),
+    );
     // A value the standup itself makes cannot be on this machine before that
     // phase has run, so its absence is named with the phase, not refused. Once
     // this machine's standup record shows the phase done, it is missing like
@@ -746,8 +905,24 @@ fn secrets_row(repo: &Path, state: &Path, env: &config::Environment, name: &str,
     // values too.
     let joiners = joiner_phase3_names(repo, env);
     let sites = known_sites(repo, env);
-    let made = |e: &str| made_by_standup(e).map(|(p, w)| (p, w, e.strip_suffix(NB_TOKEN_SUFFIX).unwrap_or_default().to_string())).or_else(|| made_by_joiner_phase3(e, &joiners));
-    let (later, missing): (Vec<&str>, Vec<&str>) = missing.into_iter().partition(|e| made(e).is_some_and(|(phase, _, site)| site_phase_done(state, &site, phase, &sites) != Some(true)));
+    let made = |e: &str| {
+        made_by_standup(e)
+            .map(|(p, w)| {
+                (
+                    p,
+                    w,
+                    e.strip_suffix(NB_TOKEN_SUFFIX)
+                        .unwrap_or_default()
+                        .to_string(),
+                )
+            })
+            .or_else(|| made_by_joiner_phase3(e, &joiners))
+    };
+    let (later, missing): (Vec<&str>, Vec<&str>) = missing.into_iter().partition(|e| {
+        made(e).is_some_and(|(phase, _, site)| {
+            site_phase_done(state, &site, phase, &sites) != Some(true)
+        })
+    });
     let later_text = later
         .iter()
         .map(|e| {
@@ -762,15 +937,34 @@ fn secrets_row(repo: &Path, state: &Path, env: &config::Environment, name: &str,
         .join("; ");
     let check_name = format!("secrets:{}:{name}", env.name);
     if missing.is_empty() && later.is_empty() {
-        ok(&check_name, format!("{} variable(s) on this machine under the secrets posture: {}", all.len(), all.join(", ")))
+        ok(
+            &check_name,
+            format!(
+                "{} variable(s) on this machine under the secrets posture: {}",
+                all.len(),
+                all.join(", ")
+            ),
+        )
     } else if missing.is_empty() {
         ok(&check_name, format!("{DECLARED_SKIP}{later_text}"))
     } else {
-        let also = if later.is_empty() { String::new() } else { format!(". Not yet: {later_text}") };
+        let also = if later.is_empty() {
+            String::new()
+        } else {
+            format!(". Not yet: {later_text}")
+        };
         refused(
             &check_name,
-            format!("{} of {} not on this machine: {}{also}", missing.len(), all.len(), missing.join(", ")),
-            &crate::secrets::hint(repo, &missing.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
+            format!(
+                "{} of {} not on this machine: {}{also}",
+                missing.len(),
+                all.len(),
+                missing.join(", ")
+            ),
+            &crate::secrets::hint(
+                repo,
+                &missing.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            ),
         )
     }
 }
@@ -780,7 +974,8 @@ fn secrets_row(repo: &Path, state: &Path, env: &config::Environment, name: &str,
 /// login (`goatbuilder standup`'s phase 11 says how). None for every variable
 /// a person or `goatbuilder secrets init` supplies before the standup.
 pub fn made_by_standup(var: &str) -> Option<(u32, &'static str)> {
-    var.ends_with(NB_TOKEN_SUFFIX).then_some((11, "the NetBird API token, created at the first login"))
+    var.ends_with(NB_TOKEN_SUFFIX)
+        .then_some((11, "the NetBird API token, created at the first login"))
 }
 
 /// The site's NetBird API token is `<SITE>_NB_API_TOKEN` (standup.rs names it so).
@@ -791,8 +986,12 @@ const NB_TOKEN_SUFFIX: &str = "_NB_API_TOKEN";
 /// name of ops/scripts/newsite-secrets.sh's SPEC under it, less the optional
 /// pair that needs --bootstrap-operator. join-site-secrets.py writes each of
 /// them, the shared ones resolving to the founder's.
-fn joiner_phase3_names(repo: &Path, env: &config::Environment) -> BTreeMap<String, std::collections::BTreeSet<String>> {
-    let spec = std::fs::read_to_string(repo.join("ops/scripts/newsite-secrets.sh")).unwrap_or_default();
+fn joiner_phase3_names(
+    repo: &Path,
+    env: &config::Environment,
+) -> BTreeMap<String, std::collections::BTreeSet<String>> {
+    let spec =
+        std::fs::read_to_string(repo.join("ops/scripts/newsite-secrets.sh")).unwrap_or_default();
     let line = regex::Regex::new(r"^\$\{S\}_([A-Z0-9_]+)\|([^|]*)\|").unwrap();
     let suffixes: Vec<String> = spec
         .lines()
@@ -806,7 +1005,9 @@ fn joiner_phase3_names(repo: &Path, env: &config::Environment) -> BTreeMap<Strin
         if vars.get("goatnet_founder").map(String::as_str) != Some("false") {
             continue;
         }
-        let Some(site) = vars.get("site_id") else { continue };
+        let Some(site) = vars.get("site_id") else {
+            continue;
+        };
         let upper = site.to_uppercase().replace('-', "_");
         let names = suffixes.iter().map(|s| format!("{upper}_{s}")).collect();
         out.insert(upper, names);
@@ -816,7 +1017,10 @@ fn joiner_phase3_names(repo: &Path, env: &config::Environment) -> BTreeMap<Strin
 
 /// `var` as a value a joining site's phase 3 writes: the phase, what it is,
 /// and the site whose record says whether that phase ran.
-fn made_by_joiner_phase3(var: &str, joiners: &BTreeMap<String, std::collections::BTreeSet<String>>) -> Option<(u32, &'static str, String)> {
+fn made_by_joiner_phase3(
+    var: &str,
+    joiners: &BTreeMap<String, std::collections::BTreeSet<String>>,
+) -> Option<(u32, &'static str, String)> {
     joiners
         .iter()
         .find(|(_, names)| names.contains(var))
@@ -835,7 +1039,14 @@ fn standup_phase_done(state: &Path, var: &str, phase: u32) -> Option<bool> {
 
 /// The upper-cased site names (`-` as `_`) the environment's groups declare.
 fn known_sites(repo: &Path, env: &config::Environment) -> Vec<String> {
-    env.groups.iter().filter_map(|g| group_scalars(repo, std::slice::from_ref(g)).get("site_id").map(|s| s.to_uppercase().replace('-', "_"))).collect()
+    env.groups
+        .iter()
+        .filter_map(|g| {
+            group_scalars(repo, std::slice::from_ref(g))
+                .get("site_id")
+                .map(|s| s.to_uppercase().replace('-', "_"))
+        })
+        .collect()
 }
 
 /// Whether `rest`, the `<site>-<node>` of a join-node record's name, is the
@@ -860,11 +1071,14 @@ fn site_phase_done(state: &Path, site_upper: &str, phase: u32, sites: &[String])
         .flatten()
         .filter(|e| {
             let file = e.file_name().to_string_lossy().to_string();
-            let Some(stem) = file.strip_suffix("-timings.tsv") else { return false };
+            let Some(stem) = file.strip_suffix("-timings.tsv") else {
+                return false;
+            };
             if let Some(site) = stem.strip_prefix("standup-") {
                 site.to_uppercase().replace('-', "_") == site_upper
             } else {
-                stem.strip_prefix("join-node-").is_some_and(|rest| join_record_site_is(rest, site_upper, sites))
+                stem.strip_prefix("join-node-")
+                    .is_some_and(|rest| join_record_site_is(rest, site_upper, sites))
             }
         })
         .map(|e| e.path())
@@ -888,7 +1102,9 @@ fn names_on_this_machine(repo: &Path) -> std::collections::HashSet<String> {
     // The value must be real: `NAME=` (empty) and `NAME="${NAME:-$OTHER}"`
     // (a fallback that may itself be unset) declare nothing this machine holds.
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let re = RE.get_or_init(|| regex::Regex::new(r#"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=["']?[^"'$\s]"#).unwrap());
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(r#"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=["']?[^"'$\s]"#).unwrap()
+    });
     let mut files = vec![repo.join(".envrc")];
     let mut dirs = vec![repo.join(".envrc.local.d")];
     // The store in force, which is what the checkout declares unless the shell
@@ -900,13 +1116,20 @@ fn names_on_this_machine(repo: &Path) -> std::collections::HashSet<String> {
     }
     for d in dirs {
         if let Ok(rd) = std::fs::read_dir(d) {
-            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "refs" || x == "envrc")));
+            files.extend(
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "refs" || x == "envrc")),
+            );
         }
     }
     let mut names = std::collections::HashSet::new();
     for f in files {
         if let Ok(text) = std::fs::read_to_string(f) {
-            names.extend(text.lines().filter_map(|l| re.captures(l).map(|c| c[1].to_string())));
+            names.extend(
+                text.lines()
+                    .filter_map(|l| re.captures(l).map(|c| c[1].to_string())),
+            );
         }
     }
     names
@@ -915,7 +1138,13 @@ fn names_on_this_machine(repo: &Path) -> std::collections::HashSet<String> {
 /// ansible variable → ENV NAME, for the lookups the play (through one alias
 /// hop) and the roles named `name` / `ledger` reference. Mirrors
 /// ops/scripts/deploy-secrets-needed.py, which the driver runs.
-pub fn secrets_needed(repo: &Path, groups: &[String], name: &str, ledger: &str, play: &Path) -> BTreeMap<String, String> {
+pub fn secrets_needed(
+    repo: &Path,
+    groups: &[String],
+    name: &str,
+    ledger: &str,
+    play: &Path,
+) -> BTreeMap<String, String> {
     fn words_of(text: &str, into: &mut std::collections::HashSet<String>) {
         let mut cur = String::new();
         for ch in text.chars() {
@@ -936,7 +1165,12 @@ pub fn secrets_needed(repo: &Path, groups: &[String], name: &str, ledger: &str, 
     let mut texts = Vec::new();
     if let Ok(t) = std::fs::read_to_string(play) {
         if let Some(i) = t.find("import_playbook:") {
-            let imp = t[i + "import_playbook:".len()..].lines().next().unwrap_or("").trim().to_string();
+            let imp = t[i + "import_playbook:".len()..]
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if let Ok(t2) = std::fs::read_to_string(play.parent().unwrap_or(repo).join(imp)) {
                 texts.push(t2);
             }
@@ -969,11 +1203,14 @@ pub fn secrets_needed(repo: &Path, groups: &[String], name: &str, ledger: &str, 
     // A value that falls back to a literal (`lookup('env', 'X') or 'value'`,
     // `| default('value'[, true])`) or only tests the name (`{% if lookup('env', 'X') %}`)
     // deploys without it: optional, as a role default with a literal fallback is.
-    let optional = regex::Regex::new(r#"default\(\s*['"]|\)\s*or\s*['"]|\{%-?\s*if\s+lookup\("#).unwrap();
+    let optional =
+        regex::Regex::new(r#"default\(\s*['"]|\)\s*or\s*['"]|\{%-?\s*if\s+lookup\("#).unwrap();
     let mut out = BTreeMap::new();
     for g in groups {
         for f in group_vars_files(repo, g) {
-            let Ok(t) = std::fs::read_to_string(&f) else { continue };
+            let Ok(t) = std::fs::read_to_string(&f) else {
+                continue;
+            };
             for line in t.lines() {
                 if optional.is_match(line) {
                     continue;
@@ -981,17 +1218,31 @@ pub fn secrets_needed(repo: &Path, groups: &[String], name: &str, ledger: &str, 
                 // A top-level key only, as the script reads it (`^name:`): an indented key is a
                 // field inside a structure (a relay-health target can carry a `token:` lookup
                 // of another goatnet's bearer), and the word `token` is in every role.
-                let Some((var, rest)) = line.split_once(':') else { continue };
-                if var.is_empty() || !var.chars().next().unwrap().is_ascii_lowercase() || var.contains(' ') {
+                let Some((var, rest)) = line.split_once(':') else {
+                    continue;
+                };
+                if var.is_empty()
+                    || !var.chars().next().unwrap().is_ascii_lowercase()
+                    || var.contains(' ')
+                {
                     continue;
                 }
-                let Some(i) = rest.find("lookup(") else { continue };
+                let Some(i) = rest.find("lookup(") else {
+                    continue;
+                };
                 let args = &rest[i + 7..];
-                if !args.trim_start().starts_with("'env'") && !args.trim_start().starts_with("\"env\"") {
+                if !args.trim_start().starts_with("'env'")
+                    && !args.trim_start().starts_with("\"env\"")
+                {
                     continue;
                 }
                 let Some(j) = args.find(',') else { continue };
-                let envname: String = args[j + 1..].trim_start().trim_start_matches(['\'', '"']).chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+                let envname: String = args[j + 1..]
+                    .trim_start()
+                    .trim_start_matches(['\'', '"'])
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                    .collect();
                 if !envname.is_empty() && words.contains(var) {
                     out.insert(var.to_string(), envname);
                 }
@@ -1014,7 +1265,10 @@ pub fn secrets_needed(repo: &Path, groups: &[String], name: &str, ledger: &str, 
     }
     // The lookups the tasks make themselves (set_fact, an assert, a copy's content),
     // the asserts of a later phase included: a name already found above stays as found.
-    let found: std::collections::HashSet<String> = out.values().flat_map(|a| a.split('|').map(String::from)).collect();
+    let found: std::collections::HashSet<String> = out
+        .values()
+        .flat_map(|a| a.split('|').map(String::from))
+        .collect();
     for (var, alts) in task_bindings(repo, play, &roles, &group_scalars(repo, groups)) {
         if !out.contains_key(&var) && !alts.iter().any(|a| found.contains(a)) {
             out.insert(var, alts.join("|"));
@@ -1033,7 +1287,12 @@ pub fn off_when_empty(repo: &Path) -> std::collections::HashSet<String> {
     std::fs::read_to_string(repo.join("ops/secrets/off-when-empty.txt"))
         .unwrap_or_default()
         .lines()
-        .filter_map(|l| l.split('#').next().and_then(|w| w.split_whitespace().next()).map(String::from))
+        .filter_map(|l| {
+            l.split('#')
+                .next()
+                .and_then(|w| w.split_whitespace().next())
+                .map(String::from)
+        })
         .collect()
 }
 
@@ -1050,11 +1309,23 @@ pub fn satisfied(have: &std::collections::HashSet<String>, alts: &str) -> bool {
 fn group_vars_files(repo: &Path, group: &str) -> Vec<PathBuf> {
     let base = repo.join("ops/ansible/group_vars").join(group);
     if let Ok(rd) = std::fs::read_dir(&base) {
-        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml")).collect();
+        let mut files: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml"))
+            .collect();
         files.sort();
         return files;
     }
-    ["yml", "yaml"].iter().map(|ext| repo.join("ops/ansible/group_vars").join(format!("{group}.{ext}"))).find(|p| p.is_file()).into_iter().collect()
+    ["yml", "yaml"]
+        .iter()
+        .map(|ext| {
+            repo.join("ops/ansible/group_vars")
+                .join(format!("{group}.{ext}"))
+        })
+        .find(|p| p.is_file())
+        .into_iter()
+        .collect()
 }
 
 /// The scalar top-level values of the groups' vars files (site_id and the like).
@@ -1063,10 +1334,18 @@ pub(crate) fn group_scalars(repo: &Path, groups: &[String]) -> BTreeMap<String, 
     let mut out = BTreeMap::new();
     for g in groups {
         for f in group_vars_files(repo, g) {
-            let Ok(t) = std::fs::read_to_string(&f) else { continue };
+            let Ok(t) = std::fs::read_to_string(&f) else {
+                continue;
+            };
             for line in t.lines() {
                 if let Some(c) = re.captures(line) {
-                    let v = c[2].split(" #").next().unwrap_or("").trim().trim_matches(|ch| ch == '\'' || ch == '"').to_string();
+                    let v = c[2]
+                        .split(" #")
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .trim_matches(|ch| ch == '\'' || ch == '"')
+                        .to_string();
                     out.entry(c[1].to_string()).or_insert(v);
                 }
             }
@@ -1082,15 +1361,25 @@ pub(crate) fn group_scalars(repo: &Path, groups: &[String]) -> BTreeMap<String, 
 /// `rvals` are the role's own scalar values, so a lookup whose argument is a variable
 /// (`lookup('env', portal_db_password_env)`) resolves through it: the group's value
 /// first, then the role's, holding a literal name or `{{ site_id … }}_SUFFIX`.
-pub fn binding_alternatives(expr: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, String>) -> Option<Vec<String>> {
+pub fn binding_alternatives(
+    expr: &str,
+    vars: &BTreeMap<String, String>,
+    rvals: &BTreeMap<String, String>,
+) -> Option<Vec<String>> {
     const NOT_SECRETS: [&str; 7] = ["HOME", "USER", "LOGNAME", "PATH", "PWD", "SHELL", "TMPDIR"];
-    if regex::Regex::new(r#"default\(\s*['"]"#).unwrap().is_match(expr) {
+    if regex::Regex::new(r#"default\(\s*['"]"#)
+        .unwrap()
+        .is_match(expr)
+    {
         return None;
     }
     let lookup = regex::Regex::new(r#"lookup\(\s*['"]env['"]\s*,\s*"#).unwrap();
     // A literal name closes the lookup: `'ICAM_OIDC_' ~ (p.id …)` is computed, not a name.
     let literal = regex::Regex::new(r#"^['"]([A-Z][A-Z0-9_]*)['"]\s*\)"#).unwrap();
-    let computed = regex::Regex::new(r#"^\(\s*(site_id_upper|site_id)\b(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]"#).unwrap();
+    let computed = regex::Regex::new(
+        r#"^\(\s*(site_id_upper|site_id)\b(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]"#,
+    )
+    .unwrap();
     // The founder-first site a joining site's shared values are named by:
     // ((join_founder_site | default(site_id, true)) | upper ...) + '_SUFFIX'.
     let founder_first = regex::Regex::new(r#"^\(\s*\(\s*join_founder_site\s*\|\s*default\(\s*site_id\s*,\s*true\s*\)\s*\)(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]"#).unwrap();
@@ -1118,15 +1407,29 @@ pub fn binding_alternatives(expr: &str, vars: &BTreeMap<String, String>, rvals: 
 
 /// A computed name: site_id (or site_id_upper, or join_founder_site falling back
 /// to site_id) through the filters, then the suffix.
-fn site_name(base: &str, filters: &str, suffix: &str, vars: &BTreeMap<String, String>) -> Option<String> {
+fn site_name(
+    base: &str,
+    filters: &str,
+    suffix: &str,
+    vars: &BTreeMap<String, String>,
+) -> Option<String> {
     let fallback = regex::Regex::new(r#"default\(\s*['"]([A-Z0-9_]+)['"]"#).unwrap();
     let val = if base == "site_id_upper" {
-        vars.get("site_id_upper").cloned().filter(|v| !v.is_empty()).or_else(|| fallback.captures(filters).map(|d| d[1].to_string()))?
+        vars.get("site_id_upper")
+            .cloned()
+            .filter(|v| !v.is_empty())
+            .or_else(|| fallback.captures(filters).map(|d| d[1].to_string()))?
     } else {
         let own = vars.get("site_id");
-        let founder = vars.get("join_founder_site").filter(|v| !v.is_empty() && base == "join_founder_site");
+        let founder = vars
+            .get("join_founder_site")
+            .filter(|v| !v.is_empty() && base == "join_founder_site");
         let sid = founder.or(own)?.to_uppercase();
-        if filters.contains("replace") { sid.replace('-', "_") } else { sid }
+        if filters.contains("replace") {
+            sid.replace('-', "_")
+        } else {
+            sid
+        }
     };
     (!val.contains('{')).then(|| format!("{val}{suffix}"))
 }
@@ -1135,11 +1438,22 @@ fn site_name(base: &str, filters: &str, suffix: &str, vars: &BTreeMap<String, St
 /// roles'; a literal name, `{{ site_id … }}_SUFFIX`, or one more variable
 /// `{{ other_var | default('NAME') }}` (audit-subscriber's root-credential names
 /// default to the minio role's `minio_root_user_envvar`). Mirrors `_name_in`.
-fn name_in(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, String>, depth: u8) -> Option<String> {
+fn name_in(
+    var: &str,
+    vars: &BTreeMap<String, String>,
+    rvals: &BTreeMap<String, String>,
+    depth: u8,
+) -> Option<String> {
     let name_only = regex::Regex::new(r#"^[A-Z][A-Z0-9_]*$"#).unwrap();
-    let templated = regex::Regex::new(r#"^\{\{\s*(site_id_upper|site_id)\b([^}]*)\}\}([A-Z0-9_]+)$"#).unwrap();
+    let templated =
+        regex::Regex::new(r#"^\{\{\s*(site_id_upper|site_id)\b([^}]*)\}\}([A-Z0-9_]+)$"#).unwrap();
     let hop = regex::Regex::new(r#"^\{\{\s*([a-z][a-z0-9_]*)\s*(?:\|\s*default\(\s*['"]([A-Z0-9_]*)['"]\s*(?:,\s*true\s*)?\)\s*)?\}\}$"#).unwrap();
-    let val = vars.get(var).filter(|v| !v.is_empty()).or_else(|| rvals.get(var)).cloned().unwrap_or_default();
+    let val = vars
+        .get(var)
+        .filter(|v| !v.is_empty())
+        .or_else(|| rvals.get(var))
+        .cloned()
+        .unwrap_or_default();
     if name_only.is_match(&val) {
         return Some(val);
     }
@@ -1151,7 +1465,11 @@ fn name_in(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, 
         return site_name("join_founder_site", &t[1], &t[2], vars);
     }
     let t = hop.captures(&val).filter(|_| depth < 3)?;
-    name_in(&t[1], vars, rvals, depth + 1).or_else(|| t.get(2).map(|m| m.as_str().to_string()).filter(|s| !s.is_empty()))
+    name_in(&t[1], vars, rvals, depth + 1).or_else(|| {
+        t.get(2)
+            .map(|m| m.as_str().to_string())
+            .filter(|s| !s.is_empty())
+    })
 }
 
 // --- env lookups in the tasks a deploy runs ---------------------------------------
@@ -1162,12 +1480,31 @@ fn name_in(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, 
 // task walk in ops/scripts/deploy-secrets-needed.py.
 
 const TASK_NOT_NEEDS: [&str; 18] = [
-    "name", "when", "changed_when", "failed_when", "until", "msg", "fail_msg", "success_msg", "tags", "notify", "register", "loop",
-    "with_items", "with_dict", "loop_control", "no_log", "become", "delegate_to",
+    "name",
+    "when",
+    "changed_when",
+    "failed_when",
+    "until",
+    "msg",
+    "fail_msg",
+    "success_msg",
+    "tags",
+    "notify",
+    "register",
+    "loop",
+    "with_items",
+    "with_dict",
+    "loop_control",
+    "no_log",
+    "become",
+    "delegate_to",
 ];
 
 fn load_yaml(path: &Path) -> serde_yaml::Value {
-    std::fs::read_to_string(path).ok().and_then(|t| serde_yaml::from_str(&t).ok()).unwrap_or(serde_yaml::Value::Null)
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_yaml::from_str(&t).ok())
+        .unwrap_or(serde_yaml::Value::Null)
 }
 
 fn scalar_text(v: &serde_yaml::Value) -> Option<String> {
@@ -1180,7 +1517,11 @@ fn scalar_text(v: &serde_yaml::Value) -> Option<String> {
 }
 
 /// A variable's scalar value (group first, then the roles'), or None when unknown or templated.
-fn var_value(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, String>) -> Option<String> {
+fn var_value(
+    var: &str,
+    vars: &BTreeMap<String, String>,
+    rvals: &BTreeMap<String, String>,
+) -> Option<String> {
     var_value_at(var, vars, rvals, 0)
 }
 
@@ -1188,11 +1529,21 @@ fn var_value(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String
 /// (`"{{ other }}"` or `"{{ other | default(x) }}"`, the shape the portal's
 /// replay switch takes from audit-subscriber's) a few hops; the default when
 /// the other is not declared. None when unknown or otherwise templated.
-fn var_value_at(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, String>, depth: u8) -> Option<String> {
+fn var_value_at(
+    var: &str,
+    vars: &BTreeMap<String, String>,
+    rvals: &BTreeMap<String, String>,
+    depth: u8,
+) -> Option<String> {
     static ALIAS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let unquote = |s: &str| s.trim().trim_matches(|c| c == '\'' || c == '"').to_string();
     let v = vars.get(var).or_else(|| rvals.get(var))?;
-    let alias = ALIAS.get_or_init(|| regex::Regex::new(r"^\{\{\s*([a-z_][a-z0-9_]*)\s*(?:\|\s*default\(\s*([^(){}]*?)\s*\)\s*)?\}\}$").unwrap());
+    let alias = ALIAS.get_or_init(|| {
+        regex::Regex::new(
+            r"^\{\{\s*([a-z_][a-z0-9_]*)\s*(?:\|\s*default\(\s*([^(){}]*?)\s*\)\s*)?\}\}$",
+        )
+        .unwrap()
+    });
     if let Some(m) = alias.captures(unquote(v).as_str()) {
         if depth >= 4 {
             return None;
@@ -1207,7 +1558,11 @@ fn var_value_at(var: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<Str
 
 /// True / false for the condition shapes the roles use on a variable; None when it
 /// cannot be decided (the task then counts). Mirrors `eval_when`.
-pub fn eval_when(cond: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<String, String>) -> Option<bool> {
+pub fn eval_when(
+    cond: &str,
+    vars: &BTreeMap<String, String>,
+    rvals: &BTreeMap<String, String>,
+) -> Option<bool> {
     let mut c = cond.trim();
     while c.starts_with('(') && c.ends_with(')') && c.matches('(').count() == 1 {
         c = c[1..c.len() - 1].trim();
@@ -1216,11 +1571,18 @@ pub fn eval_when(cond: &str, vars: &BTreeMap<String, String>, rvals: &BTreeMap<S
         return None;
     }
     if c.contains(" and ") {
-        let parts: Vec<Option<bool>> = c.split(" and ").map(|x| eval_when(x, vars, rvals)).collect();
+        let parts: Vec<Option<bool>> = c
+            .split(" and ")
+            .map(|x| eval_when(x, vars, rvals))
+            .collect();
         if parts.contains(&Some(false)) {
             return Some(false);
         }
-        return if parts.contains(&None) { None } else { Some(true) };
+        return if parts.contains(&None) {
+            None
+        } else {
+            Some(true)
+        };
     }
     if let Some(rest) = c.strip_prefix("not ") {
         return eval_when(rest, vars, rvals).map(|b| !b);
@@ -1266,13 +1628,20 @@ fn conds_of(task: &serde_yaml::Value) -> Vec<serde_yaml::Value> {
 }
 
 /// (nearest key, string) for every string leaf, skipping keys that never make a need.
-fn strings_of(node: &serde_yaml::Value, key: Option<&str>, out: &mut Vec<(Option<String>, String)>) {
+fn strings_of(
+    node: &serde_yaml::Value,
+    key: Option<&str>,
+    out: &mut Vec<(Option<String>, String)>,
+) {
     match node {
         serde_yaml::Value::String(s) => out.push((key.map(String::from), s.clone())),
         serde_yaml::Value::Mapping(m) => {
             for (k, v) in m {
                 let ks = k.as_str();
-                if ks.map(|x| TASK_NOT_NEEDS.contains(&x) || x == "listen").unwrap_or(false) {
+                if ks
+                    .map(|x| TASK_NOT_NEEDS.contains(&x) || x == "listen")
+                    .unwrap_or(false)
+                {
                     continue;
                 }
                 strings_of(v, ks.or(key), out);
@@ -1303,8 +1672,16 @@ impl TaskWalk<'_> {
         })
     }
 
-    fn tasks(&mut self, items: Option<&serde_yaml::Value>, base: &Path, role: &str, conds: &[serde_yaml::Value]) {
-        let Some(serde_yaml::Value::Sequence(items)) = items else { return };
+    fn tasks(
+        &mut self,
+        items: Option<&serde_yaml::Value>,
+        base: &Path,
+        role: &str,
+        conds: &[serde_yaml::Value],
+    ) {
+        let Some(serde_yaml::Value::Sequence(items)) = items else {
+            return;
+        };
         for t in items {
             if !t.is_mapping() {
                 continue;
@@ -1313,30 +1690,60 @@ impl TaskWalk<'_> {
             here.extend(conds_of(t));
             let never = match t.get("tags") {
                 Some(serde_yaml::Value::String(s)) => s.contains("never"),
-                Some(serde_yaml::Value::Sequence(s)) => s.iter().any(|x| x.as_str() == Some("never")),
+                Some(serde_yaml::Value::Sequence(s)) => {
+                    s.iter().any(|x| x.as_str() == Some("never"))
+                }
                 _ => false,
             };
             if !self.live(&here) || never {
                 continue;
             }
-            if ["block", "rescue", "always"].iter().any(|k| t.get(*k).is_some()) {
+            if ["block", "rescue", "always"]
+                .iter()
+                .any(|k| t.get(*k).is_some())
+            {
                 for k in ["block", "rescue", "always"] {
                     self.tasks(t.get(k), base, role, &here);
                 }
                 continue;
             }
-            let inc = ["include_tasks", "import_tasks", "ansible.builtin.include_tasks", "ansible.builtin.import_tasks"].iter().find_map(|k| t.get(*k));
+            let inc = [
+                "include_tasks",
+                "import_tasks",
+                "ansible.builtin.include_tasks",
+                "ansible.builtin.import_tasks",
+            ]
+            .iter()
+            .find_map(|k| t.get(*k));
             if let Some(inc) = inc {
-                let f = inc.get("file").and_then(|v| v.as_str()).or_else(|| inc.as_str());
+                let f = inc
+                    .get("file")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| inc.as_str());
                 if let Some(f) = f.filter(|f| !f.contains('{')) {
                     self.file(&base.join(f), base, role, &here);
                 }
                 continue; // an include's vars: are parameters; the included file decides
             }
-            let rinc = ["include_role", "import_role", "ansible.builtin.include_role", "ansible.builtin.import_role"].iter().find_map(|k| t.get(*k));
+            let rinc = [
+                "include_role",
+                "import_role",
+                "ansible.builtin.include_role",
+                "ansible.builtin.import_role",
+            ]
+            .iter()
+            .find_map(|k| t.get(*k));
             if let Some(rinc) = rinc {
-                if let Some(n) = rinc.get("name").and_then(|v| v.as_str()).filter(|n| !n.contains('{')) {
-                    let entry = rinc.get("tasks_from").and_then(|v| v.as_str()).unwrap_or("main").to_string();
+                if let Some(n) = rinc
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .filter(|n| !n.contains('{'))
+                {
+                    let entry = rinc
+                        .get("tasks_from")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("main")
+                        .to_string();
                     self.role(n, &here, &entry);
                 }
                 continue;
@@ -1360,7 +1767,9 @@ impl TaskWalk<'_> {
             if !text.contains("lookup(") || soft.is_match(&text) {
                 continue;
             }
-            let Some(alts) = binding_alternatives(&text, self.vars, &self.rvals) else { continue };
+            let Some(alts) = binding_alternatives(&text, self.vars, &self.rvals) else {
+                continue;
+            };
             let var = match key {
                 Some(k) if facts.contains(&k) && ident.is_match(&k) => k,
                 _ => format!("{role}:{}", alts[0]),
@@ -1388,7 +1797,10 @@ impl TaskWalk<'_> {
         let meta = load_yaml(&rdir.join("meta/main.yml"));
         if let Some(serde_yaml::Value::Sequence(deps)) = meta.get("dependencies") {
             for dep in deps.clone() {
-                let dname = dep.as_str().or_else(|| dep.get("role").and_then(|v| v.as_str())).map(String::from);
+                let dname = dep
+                    .as_str()
+                    .or_else(|| dep.get("role").and_then(|v| v.as_str()))
+                    .map(String::from);
                 if let Some(d) = dname.filter(|d| !d.contains('{')) {
                     let mut c = conds.to_vec();
                     c.extend(conds_of(&dep));
@@ -1410,7 +1822,9 @@ impl TaskWalk<'_> {
     fn play(&mut self, path: &Path, depth: u8) {
         let doc = load_yaml(path);
         let base = path.parent().unwrap_or(self.repo).to_path_buf();
-        let Some(plays) = doc.as_sequence() else { return };
+        let Some(plays) = doc.as_sequence() else {
+            return;
+        };
         for p in plays {
             if !p.is_mapping() {
                 continue;
@@ -1426,7 +1840,10 @@ impl TaskWalk<'_> {
             self.tasks(p.get("pre_tasks"), &base, "play", &pc);
             if let Some(serde_yaml::Value::Sequence(roles)) = p.get("roles") {
                 for r in roles {
-                    let n = r.as_str().or_else(|| r.get("role").and_then(|v| v.as_str())).or_else(|| r.get("name").and_then(|v| v.as_str()));
+                    let n = r
+                        .as_str()
+                        .or_else(|| r.get("role").and_then(|v| v.as_str()))
+                        .or_else(|| r.get("name").and_then(|v| v.as_str()));
                     if let Some(n) = n.filter(|n| !n.contains('{')) {
                         let mut c = pc.clone();
                         c.extend(conds_of(r));
@@ -1453,7 +1870,10 @@ fn play_roles(play: &Path, depth: u8) -> Vec<String> {
         }
         if let Some(serde_yaml::Value::Sequence(roles)) = p.get("roles") {
             for r in roles {
-                let n = r.as_str().or_else(|| r.get("role").and_then(|v| v.as_str())).or_else(|| r.get("name").and_then(|v| v.as_str()));
+                let n = r
+                    .as_str()
+                    .or_else(|| r.get("role").and_then(|v| v.as_str()))
+                    .or_else(|| r.get("name").and_then(|v| v.as_str()));
                 if let Some(n) = n.filter(|n| !n.contains('{')) {
                     out.push(n.to_string());
                 }
@@ -1469,14 +1889,32 @@ fn role_scalars(repo: &Path, roles: &[String]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for r in roles {
         for sub in ["defaults", "vars"] {
-            let Ok(rd) = std::fs::read_dir(repo.join("ops/ansible/roles").join(r).join(sub)) else { continue };
-            let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "yml" || x == "yaml").unwrap_or(false)).collect();
+            let Ok(rd) = std::fs::read_dir(repo.join("ops/ansible/roles").join(r).join(sub)) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .map(|x| x == "yml" || x == "yaml")
+                        .unwrap_or(false)
+                })
+                .collect();
             files.sort();
             for f in files {
-                let Ok(t) = std::fs::read_to_string(&f) else { continue };
+                let Ok(t) = std::fs::read_to_string(&f) else {
+                    continue;
+                };
                 for line in t.lines() {
                     if let Some(c) = scalar.captures(line) {
-                        let v = c[2].split(" #").next().unwrap_or("").trim().trim_matches(|ch| ch == '\'' || ch == '"').to_string();
+                        let v = c[2]
+                            .split(" #")
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches(|ch| ch == '\'' || ch == '"')
+                            .to_string();
                         out.entry(c[1].to_string()).or_insert(v);
                     }
                 }
@@ -1488,8 +1926,20 @@ fn role_scalars(repo: &Path, roles: &[String]) -> BTreeMap<String, String> {
 
 /// ansible var (or `<role>:<NAME>` for a lookup no variable holds) -> names, for the
 /// env lookups in the tasks the play runs on this goatnet. Mirrors `task_bindings`.
-fn task_bindings(repo: &Path, play: &Path, roles: &[String], vars: &BTreeMap<String, String>) -> BTreeMap<String, Vec<String>> {
-    let mut w = TaskWalk { repo, vars, rvals: role_scalars(repo, roles), out: BTreeMap::new(), seen: Default::default(), stack: vec![] };
+fn task_bindings(
+    repo: &Path,
+    play: &Path,
+    roles: &[String],
+    vars: &BTreeMap<String, String>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut w = TaskWalk {
+        repo,
+        vars,
+        rvals: role_scalars(repo, roles),
+        out: BTreeMap::new(),
+        seen: Default::default(),
+        stack: vec![],
+    };
     w.play(play, 0);
     w.out
 }
@@ -1498,7 +1948,10 @@ fn task_bindings(repo: &Path, play: &Path, roles: &[String], vars: &BTreeMap<Str
 /// name in their tasks and handlers, and meta dependencies. Mirrors `role_closure`
 /// in ops/scripts/deploy-secrets-needed.py.
 fn role_closure(repo: &Path, roles: &[String]) -> Vec<String> {
-    let included = regex::Regex::new(r#"(?m)(?:include_role|import_role):\s*\n\s+name:\s*['"]?([A-Za-z0-9_.-]+)['"]?\s*$"#).unwrap();
+    let included = regex::Regex::new(
+        r#"(?m)(?:include_role|import_role):\s*\n\s+name:\s*['"]?([A-Za-z0-9_.-]+)['"]?\s*$"#,
+    )
+    .unwrap();
     let mut seen: Vec<String> = Vec::new();
     let mut queue: std::collections::VecDeque<String> = roles.iter().cloned().collect();
     while let Some(r) = queue.pop_front() {
@@ -1514,19 +1967,27 @@ fn role_closure(repo: &Path, roles: &[String]) -> Vec<String> {
             let mut stack = vec![rdir.join(sub)];
             let mut found: Vec<PathBuf> = Vec::new();
             while let Some(d) = stack.pop() {
-                let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                let Ok(rd) = std::fs::read_dir(&d) else {
+                    continue;
+                };
                 for e in rd.flatten() {
                     let p = e.path();
                     if p.is_dir() {
                         stack.push(p);
-                    } else if p.extension().map(|x| x == "yml" || x == "yaml").unwrap_or(false) {
+                    } else if p
+                        .extension()
+                        .map(|x| x == "yml" || x == "yaml")
+                        .unwrap_or(false)
+                    {
                         found.push(p);
                     }
                 }
             }
             found.sort();
             for p in found {
-                let Ok(t) = std::fs::read_to_string(&p) else { continue };
+                let Ok(t) = std::fs::read_to_string(&p) else {
+                    continue;
+                };
                 queue.extend(included.captures_iter(&t).map(|c| c[1].to_string()));
             }
         }
@@ -1534,7 +1995,9 @@ fn role_closure(repo: &Path, roles: &[String]) -> Vec<String> {
             let doc: serde_yaml::Value = serde_yaml::from_str(&t).unwrap_or_default();
             if let Some(deps) = doc.get("dependencies").and_then(|d| d.as_sequence()) {
                 for dep in deps {
-                    let name = dep.as_str().or_else(|| dep.get("role").and_then(|v| v.as_str()));
+                    let name = dep
+                        .as_str()
+                        .or_else(|| dep.get("role").and_then(|v| v.as_str()));
                     if let Some(n) = name.filter(|n| !n.contains('{')) {
                         queue.push_back(n.to_string());
                     }
@@ -1548,21 +2011,33 @@ fn role_closure(repo: &Path, roles: &[String]) -> Vec<String> {
 /// ansible var -> names, for the env lookups in the defaults and vars of `roles`
 /// that no member group overrides and that the play or the role's own tasks and
 /// templates reference (goat-get's GOAT_CLI_RELEASE_TOKEN lives there).
-fn role_default_bindings(repo: &Path, roles: &[String], groups: &[String], play_text: &str) -> BTreeMap<String, Vec<String>> {
+fn role_default_bindings(
+    repo: &Path,
+    roles: &[String],
+    groups: &[String],
+    play_text: &str,
+) -> BTreeMap<String, Vec<String>> {
     let word = regex::Regex::new(r"\b[a-z][a-z0-9_]+\b").unwrap();
     let binding = regex::Regex::new(r#"^([a-z][a-z0-9_]*):\s*["'](.*)["']\s*(#.*)?$"#).unwrap();
-    let or_names = regex::Regex::new(r"#\s*or:\s*([A-Z][A-Z0-9_]*(?:\s*,\s*[A-Z][A-Z0-9_]*)*)").unwrap();
+    let or_names =
+        regex::Regex::new(r"#\s*or:\s*([A-Z][A-Z0-9_]*(?:\s*,\s*[A-Z][A-Z0-9_]*)*)").unwrap();
     // `# when: <var>=<value>`: needed only when the group's value (else the role's) is that.
-    let when = regex::Regex::new(r"#.*?\bwhen:\s*([a-z][a-z0-9_]*)\s*=\s*([A-Za-z0-9_.-]+)").unwrap();
+    let when =
+        regex::Regex::new(r"#.*?\bwhen:\s*([a-z][a-z0-9_]*)\s*=\s*([A-Za-z0-9_.-]+)").unwrap();
     let scalar = regex::Regex::new(r"^([a-z][a-z0-9_]*):\s*(\S.*)$").unwrap();
     let vars = group_scalars(repo, groups);
     let mut out = BTreeMap::new();
     for r in roles {
         let rdir = repo.join("ops/ansible/roles").join(r);
-        let mut used: std::collections::HashSet<String> = word.find_iter(play_text).map(|m| m.as_str().to_string()).collect();
+        let mut used: std::collections::HashSet<String> = word
+            .find_iter(play_text)
+            .map(|m| m.as_str().to_string())
+            .collect();
         let mut stack = vec![rdir.clone()];
         while let Some(d) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            let Ok(rd) = std::fs::read_dir(&d) else {
+                continue;
+            };
             for e in rd.flatten() {
                 let p = e.path();
                 if p.is_dir() {
@@ -1577,30 +2052,53 @@ fn role_default_bindings(repo: &Path, roles: &[String], groups: &[String], play_
         }
         let mut lines: Vec<String> = Vec::new();
         for sub in ["defaults", "vars"] {
-            let Ok(rd) = std::fs::read_dir(rdir.join(sub)) else { continue };
-            let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|x| x == "yml" || x == "yaml").unwrap_or(false)).collect();
+            let Ok(rd) = std::fs::read_dir(rdir.join(sub)) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .map(|x| x == "yml" || x == "yaml")
+                        .unwrap_or(false)
+                })
+                .collect();
             files.sort();
             for f in files {
-                let Ok(t) = std::fs::read_to_string(&f) else { continue };
+                let Ok(t) = std::fs::read_to_string(&f) else {
+                    continue;
+                };
                 lines.extend(t.lines().map(str::to_string));
             }
         }
         let mut rvals: BTreeMap<String, String> = BTreeMap::new();
         for line in &lines {
             if let Some(c) = scalar.captures(line) {
-                let v = c[2].split(" #").next().unwrap_or("").trim().trim_matches(|ch| ch == '\'' || ch == '"').to_string();
+                let v = c[2]
+                    .split(" #")
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches(|ch| ch == '\'' || ch == '"')
+                    .to_string();
                 rvals.entry(c[1].to_string()).or_insert(v);
             }
         }
         for line in &lines {
-            let Some(c) = binding.captures(line) else { continue };
+            let Some(c) = binding.captures(line) else {
+                continue;
+            };
             let (var, expr) = (&c[1], &c[2]);
             if !expr.contains("lookup(") || vars.contains_key(var) || !used.contains(var) {
                 continue;
             }
             let comment = c.get(3).map(|m| m.as_str()).unwrap_or("");
             if let Some(w) = when.captures(comment) {
-                let actual = vars.get(&w[1]).filter(|v| !v.is_empty()).or_else(|| rvals.get(&w[1]));
+                let actual = vars
+                    .get(&w[1])
+                    .filter(|v| !v.is_empty())
+                    .or_else(|| rvals.get(&w[1]));
                 if actual.map(String::as_str) != Some(&w[2]) {
                     continue;
                 }
@@ -1642,12 +2140,21 @@ pub fn reach(inventory: &Path, doors: &Path, env: &str) -> Result<Reach> {
                     .any(|l| !l.starts_with('#') && l.contains("ansible_host="))
         }
         Err(e) if e.kind() == NotFound => false,
-        Err(e) => return Err(anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", inventory.display())))),
+        Err(e) => {
+            return Err(anyhow::Error::from(goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", inventory.display()),
+            )))
+        }
     };
     let door = match std::fs::read_to_string(doors) {
         Ok(text) => {
-            let v: serde_yaml::Value = serde_yaml::from_str(&text)
-                .map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", doors.display()))))?;
+            let v: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| {
+                anyhow::Error::from(goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", doors.display()),
+                ))
+            })?;
             let key = env.replace('_', "-");
             v.get("doors")
                 .and_then(|d| d.get(key.as_str()).or_else(|| d.get(env)))
@@ -1656,7 +2163,12 @@ pub fn reach(inventory: &Path, doors: &Path, env: &str) -> Result<Reach> {
                 .map(str::to_string)
         }
         Err(e) if e.kind() == NotFound => None,
-        Err(e) => return Err(anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", doors.display())))),
+        Err(e) => {
+            return Err(anyhow::Error::from(goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", doors.display()),
+            )))
+        }
     };
     Ok(Reach { mesh_row, door })
 }
@@ -1732,8 +2244,12 @@ pub fn resolve_target_mode(ansible: &Path, start: &Path) -> Result<TargetMode> {
     const KEY: &str = "import_playbook:";
     let mut play = start.to_path_buf();
     for _ in 0..3 {
-        let text =
-            std::fs::read_to_string(&play).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", play.display()))))?;
+        let text = std::fs::read_to_string(&play).map_err(|e| {
+            anyhow::Error::from(goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", play.display()),
+            ))
+        })?;
         if let Some(hosts) = text
             .lines()
             .map(str::trim)
@@ -1757,17 +2273,23 @@ pub fn resolve_target_mode(ansible: &Path, start: &Path) -> Result<TargetMode> {
             .lines()
             .find_map(|l| l.find(KEY).map(|i| l[i + KEY.len()..].trim().to_string()))
         else {
-            return Err(anyhow::Error::from(goat_errors::coded("GB-256", format!(
-                "no hosts: line and no import_playbook in {}",
-                play.display()
-            ))));
+            return Err(anyhow::Error::from(goat_errors::coded(
+                "GB-256",
+                format!(
+                    "no hosts: line and no import_playbook in {}",
+                    play.display()
+                ),
+            )));
         };
         play = play.parent().unwrap_or(ansible).join(imp);
     }
-    Err(anyhow::Error::from(goat_errors::coded("GB-256", format!(
-        "more than three import_playbook hops from {}",
-        start.display()
-    ))))
+    Err(anyhow::Error::from(goat_errors::coded(
+        "GB-256",
+        format!(
+            "more than three import_playbook hops from {}",
+            start.display()
+        ),
+    )))
 }
 
 fn which(tool: &str) -> bool {
@@ -1781,7 +2303,12 @@ fn which(tool: &str) -> bool {
 fn python_has(modules: &[&str]) -> Result<bool> {
     let code = format!("import {}", modules.join(", "));
     // Quiet: the python:deps row reports a missing module, not a traceback.
-    let status = Cmd::new("python3").args(["-c", &code]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start python3: {e}")))?;
+    let status = Cmd::new("python3")
+        .args(["-c", &code])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| goat_errors::coded("GB-320", format!("could not start python3: {e}")))?;
     Ok(status.success())
 }
 
@@ -1793,7 +2320,15 @@ fn git(repo: &Path, args: &[&str]) -> Result<String> {
         .output()
         .map_err(|e| goat_errors::coded("GB-320", format!("could not start git: {e}")))?;
     if !out.status.success() {
-        return Err(goat_errors::coded("GB-258", format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim())).into());
+        return Err(goat_errors::coded(
+            "GB-258",
+            format!(
+                "git {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        )
+        .into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -1817,8 +2352,13 @@ fn op_refs_check(vars: impl Iterator<Item = (String, String)>) -> Check {
         return ok(
             "env:op-refs",
             match seen {
-                0 => "no op:// reference in the environment (op run will validate only the env-file)".to_string(),
-                n => format!("{n} op:// reference(s) in the environment, each with vault/item/field"),
+                0 => {
+                    "no op:// reference in the environment (op run will validate only the env-file)"
+                        .to_string()
+                }
+                n => {
+                    format!("{n} op:// reference(s) in the environment, each with vault/item/field")
+                }
             },
         );
     }
@@ -1847,7 +2387,10 @@ const DECLARED_SKIP: &str = "not checked: declared: ";
 
 /// A row only a release reads, skipped with the reason no release is cut here.
 fn release_row_skipped(name: &str, why: &str, what: &str) -> Check {
-    ok(name, format!("{DECLARED_SKIP}{why}, so this machine does not need {what}"))
+    ok(
+        name,
+        format!("{DECLARED_SKIP}{why}, so this machine does not need {what}"),
+    )
 }
 
 /// Under the lite preset phase 1 of the standup creates the secrets file (its
@@ -1857,7 +2400,10 @@ fn release_row_skipped(name: &str, why: &str, what: &str) -> Check {
 /// creates it, not a refusal.
 fn lite_secrets_row(c: Check) -> Check {
     if c.name == "secrets:env-file" && !c.ok && c.detail.contains("does not exist") {
-        return ok(&c.name, format!("{}: created by phase 1 of the standup", c.detail));
+        return ok(
+            &c.name,
+            format!("{}: created by phase 1 of the standup", c.detail),
+        );
     }
     c
 }
@@ -1877,32 +2423,64 @@ fn ansible_row(out: std::io::Result<std::process::Output>) -> Check {
                 .find_map(|l| l.trim().strip_prefix("python version = "))
                 .map(|v| v.split_whitespace().next().unwrap_or(v).to_string());
             match py {
-                Some(v) => ok("tool:ansible-playbook", format!("{core} on Python {v} (the push converger)")),
-                None => ok("tool:ansible-playbook", format!("{core} (the push converger)")),
+                Some(v) => ok(
+                    "tool:ansible-playbook",
+                    format!("{core} on Python {v} (the push converger)"),
+                ),
+                None => ok(
+                    "tool:ansible-playbook",
+                    format!("{core} (the push converger)"),
+                ),
             }
         }
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
-            let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string();
-            refused("tool:ansible-playbook", format!("ansible-playbook is on PATH but does not start: {last}"), FIX)
+            let last = err
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("no output")
+                .trim()
+                .to_string();
+            refused(
+                "tool:ansible-playbook",
+                format!("ansible-playbook is on PATH but does not start: {last}"),
+                FIX,
+            )
         }
-        Err(e) => refused("tool:ansible-playbook", format!("ansible-playbook is on PATH but cannot run: {e}"), FIX),
+        Err(e) => refused(
+            "tool:ansible-playbook",
+            format!("ansible-playbook is on PATH but cannot run: {e}"),
+            FIX,
+        ),
     }
 }
 
 /// The collections `ops/ansible/requirements.yml` lists, by name (`- name: ansible.posix`).
 fn required_collections(repo: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(repo.join("ops/ansible/requirements.yml")) else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(repo.join("ops/ansible/requirements.yml")) else {
+        return Vec::new();
+    };
     text.lines()
         .filter_map(|l| l.trim().strip_prefix("- name:"))
-        .map(|v| v.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+        .map(|v| {
+            v.split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_string()
+        })
         .filter(|n| !n.is_empty())
         .collect()
 }
 
 /// Where `tool` is on PATH, as the shell resolves it.
 fn which_path(tool: &str) -> Option<PathBuf> {
-    let out = Cmd::new("sh").args(["-c", &format!("command -v {tool}")]).output().ok()?;
+    let out = Cmd::new("sh")
+        .args(["-c", &format!("command -v {tool}")])
+        .output()
+        .ok()?;
     let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !p.is_empty()).then(|| PathBuf::from(p))
 }
@@ -1910,7 +2488,9 @@ fn which_path(tool: &str) -> Option<PathBuf> {
 /// The Python interpreter ansible-playbook runs on, from its `--version` text
 /// (`python version = 3.12.3 (main, ...) [GCC 13.3.0] (/usr/bin/python3)`).
 fn ansible_python(version_text: &str) -> Option<String> {
-    let line = version_text.lines().find_map(|l| l.trim().strip_prefix("python version = "))?;
+    let line = version_text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("python version = "))?;
     let start = line.rfind(" (")? + 2;
     let path = line[start..].strip_suffix(')')?;
     path.starts_with('/').then(|| path.to_string())
@@ -1920,35 +2500,78 @@ fn ansible_python(version_text: &str) -> Option<String> {
 /// gave none. On a machine where no collection was ever installed, no collection
 /// directory exists and it refuses with "None of the provided paths were usable":
 /// that is an empty listing, so the row names every collection as missing.
-fn galaxy_listing(success: bool, stdout: &str, stderr: &str) -> std::result::Result<String, String> {
+fn galaxy_listing(
+    success: bool,
+    stdout: &str,
+    stderr: &str,
+) -> std::result::Result<String, String> {
     if success {
         return Ok(stdout.to_string());
     }
     if stderr.contains("None of the provided paths were usable") {
         return Ok("{}".to_string());
     }
-    Err(stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string())
+    Err(stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("no output")
+        .trim()
+        .to_string())
 }
 
 /// Every collection requirements.yml lists is installed where the ansible-galaxy
 /// beside ansible-playbook looks (`galaxy`, its path; `listed`, its
 /// `collection list --format json` output or why it did not run). A second
 /// ansible-galaxy elsewhere on PATH can answer an install for another ansible.
-fn collections_row(required: &[String], galaxy: &Path, listed: std::result::Result<String, String>) -> Check {
+fn collections_row(
+    required: &[String],
+    galaxy: &Path,
+    listed: std::result::Result<String, String>,
+) -> Check {
     let name = "ansible:collections";
-    let fix = format!("{} collection install -r ops/ansible/requirements.yml", galaxy.display());
+    let fix = format!(
+        "{} collection install -r ops/ansible/requirements.yml",
+        galaxy.display()
+    );
     let text = match listed {
         Ok(t) => t,
-        Err(e) => return refused(name, format!("{} did not list the installed collections: {e}", galaxy.display()), &fix),
+        Err(e) => {
+            return refused(
+                name,
+                format!(
+                    "{} did not list the installed collections: {e}",
+                    galaxy.display()
+                ),
+                &fix,
+            )
+        }
     };
     let have: std::collections::BTreeSet<String> = serde_json::from_str::<serde_json::Value>(&text)
         .ok()
         .and_then(|v| v.as_object().cloned())
-        .map(|paths| paths.values().filter_map(|c| c.as_object()).flat_map(|c| c.keys().cloned().collect::<Vec<_>>()).collect())
+        .map(|paths| {
+            paths
+                .values()
+                .filter_map(|c| c.as_object())
+                .flat_map(|c| c.keys().cloned().collect::<Vec<_>>())
+                .collect()
+        })
         .unwrap_or_default();
-    let missing: Vec<&str> = required.iter().map(String::as_str).filter(|c| !have.contains(*c)).collect();
+    let missing: Vec<&str> = required
+        .iter()
+        .map(String::as_str)
+        .filter(|c| !have.contains(*c))
+        .collect();
     if missing.is_empty() {
-        ok(name, format!("{} collection(s) of ops/ansible/requirements.yml installed for {}", required.len(), galaxy.display()))
+        ok(
+            name,
+            format!(
+                "{} collection(s) of ops/ansible/requirements.yml installed for {}",
+                required.len(),
+                galaxy.display()
+            ),
+        )
     } else {
         refused(name, format!("not installed for {}: {} (ops/ansible/requirements.yml lists them; a play using one stops at parse time)", galaxy.display(), missing.join(", ")), &fix)
     }
@@ -1975,24 +2598,49 @@ struct SsmNeed {
 /// in the run itself, so a fresh checkout holds no such file yet. A site is an
 /// internet site as standup decides it: `dashboard_cert_delivery_mode: acme` in
 /// its group's vars.yml, or a goatlite with a `lite.internet` block.
-fn aws_ssm_need(repo: &Path, cfg: Option<&config::Config>, lite: Option<&config::Config>, only_env: Option<&str>, only_site: Option<&str>) -> SsmNeed {
+fn aws_ssm_need(
+    repo: &Path,
+    cfg: Option<&config::Config>,
+    lite: Option<&config::Config>,
+    only_env: Option<&str>,
+    only_site: Option<&str>,
+) -> SsmNeed {
     let mut need = SsmNeed::default();
     let dir = repo.join("ops/ansible/inventory");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ini")).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "ini"))
+                .collect()
+        })
         .unwrap_or_default();
     files.sort();
     need.connection = files.iter().find_map(|f| {
         let t = std::fs::read_to_string(f).ok()?;
         t.lines()
-            .any(|l| !l.trim_start().starts_with(['#', ';']) && l.contains("ansible_connection") && l.contains("aws_ssm"))
+            .any(|l| {
+                !l.trim_start().starts_with(['#', ';'])
+                    && l.contains("ansible_connection")
+                    && l.contains("aws_ssm")
+            })
             .then(|| format!("{} connects over aws_ssm", rel(repo, f)))
     });
-    let envs: Vec<&config::Environment> = cfg.map(|c| c.environments.iter().filter(|e| only_env.is_none_or(|o| o == e.name)).collect()).unwrap_or_default();
+    let envs: Vec<&config::Environment> = cfg
+        .map(|c| {
+            c.environments
+                .iter()
+                .filter(|e| only_env.is_none_or(|o| o == e.name))
+                .collect()
+        })
+        .unwrap_or_default();
     let in_scope = |site: &str| only_site.is_none_or(|o| o == site);
     let sites: Vec<String> = match only_site {
         Some(s) => vec![s.to_string()],
-        None => envs.iter().flat_map(|e| e.sites.iter().map(|s| s.name.clone())).collect(),
+        None => envs
+            .iter()
+            .flat_map(|e| e.sites.iter().map(|s| s.name.clone()))
+            .collect(),
     };
     if need.connection.is_none() {
         need.connection = sites.iter().find_map(|site| {
@@ -2011,7 +2659,15 @@ fn aws_ssm_need(repo: &Path, cfg: Option<&config::Config>, lite: Option<&config:
         if e.transport.as_deref() == Some("ssm") {
             return Some(format!("environment {} opens an ssm door", e.name));
         }
-        e.sites.iter().find(|s| in_scope(&s.name) && s.transport.as_deref() == Some("ssm")).map(|s| format!("site {} of environment {} opens an ssm door", s.name, e.name))
+        e.sites
+            .iter()
+            .find(|s| in_scope(&s.name) && s.transport.as_deref() == Some("ssm"))
+            .map(|s| {
+                format!(
+                    "site {} of environment {} opens an ssm door",
+                    s.name, e.name
+                )
+            })
     });
     need
 }
@@ -2042,7 +2698,12 @@ fn aws_ssm_rows(need: &SsmNeed, py: &str, has: Option<Result<bool>>, plugin: boo
 
 fn python_at_has(py: &str, modules: &[&str]) -> Result<bool> {
     let code = format!("import {}", modules.join(", "));
-    let status = Cmd::new(py).args(["-c", &code]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map_err(|e| goat_errors::coded("GB-320", format!("could not start {py}: {e}")))?;
+    let status = Cmd::new(py)
+        .args(["-c", &code])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| goat_errors::coded("GB-320", format!("could not start {py}: {e}")))?;
     Ok(status.success())
 }
 
@@ -2051,11 +2712,23 @@ fn python_at_has(py: &str, modules: &[&str]) -> Result<bool> {
 /// as phase 12 reads it: a top-level key with a true value (true, yes, on or 1,
 /// any case, quoted or not).
 fn assay_probe_declared(repo: &Path, site: &str) -> bool {
-    let f = repo.join("ops/ansible/group_vars").join(format!("{}_hosts", site.replace('-', "_"))).join("vars.yml");
-    let Ok(t) = std::fs::read_to_string(f) else { return false };
+    let f = repo
+        .join("ops/ansible/group_vars")
+        .join(format!("{}_hosts", site.replace('-', "_")))
+        .join("vars.yml");
+    let Ok(t) = std::fs::read_to_string(f) else {
+        return false;
+    };
     t.lines().any(|l| {
-        let Some(v) = l.strip_prefix("assay_probe_enabled:") else { return false };
-        let v = v.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
+        let Some(v) = l.strip_prefix("assay_probe_enabled:") else {
+            return false;
+        };
+        let v = v
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'');
         matches!(v.to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1")
     })
 }
@@ -2086,15 +2759,33 @@ fn compose_row(env: &str, partners: &[&str], out: std::io::Result<std::process::
             let text = String::from_utf8_lossy(&o.stdout);
             match text.lines().map(str::trim).find(|l| !l.is_empty()) {
                 Some(v) => ok(&name, format!("{v} ({why})")),
-                None => refused(&name, format!("GB-543 docker compose version printed nothing: {why}"), FIX),
+                None => refused(
+                    &name,
+                    format!("GB-543 docker compose version printed nothing: {why}"),
+                    FIX,
+                ),
             }
         }
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
-            let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output").trim().to_string();
-            refused(&name, format!("GB-543 docker compose does not run here ({last}): {why}"), FIX)
+            let last = err
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("no output")
+                .trim()
+                .to_string();
+            refused(
+                &name,
+                format!("GB-543 docker compose does not run here ({last}): {why}"),
+                FIX,
+            )
         }
-        Err(e) => refused(&name, format!("GB-543 no docker on this machine ({e}): {why}"), FIX),
+        Err(e) => refused(
+            &name,
+            format!("GB-543 no docker on this machine ({e}): {why}"),
+            FIX,
+        ),
     }
 }
 
@@ -2104,9 +2795,15 @@ fn compose_row(env: &str, partners: &[&str], out: std::io::Result<std::process::
 /// (a mirror or private registry that needs one).
 fn image_token_row(set: bool) -> Check {
     if set {
-        return ok("secret:GHCR_READ_TOKEN", "set: phase 5 logs in to the registry with it".to_string());
+        return ok(
+            "secret:GHCR_READ_TOKEN",
+            "set: phase 5 logs in to the registry with it".to_string(),
+        );
     }
-    ok("secret:GHCR_READ_TOKEN", "not set: the goatnet's images are public and pull without it".to_string())
+    ok(
+        "secret:GHCR_READ_TOKEN",
+        "not set: the goatnet's images are public and pull without it".to_string(),
+    )
 }
 
 /// The toolchain the live rows need on this machine: the console e2e suite's
@@ -2129,7 +2826,10 @@ fn live_rows_check(repo: &Path, required: bool) -> Check {
 
 fn live_rows_toolchain(repo: &Path) -> Check {
     let e2e = repo.join("ops/goat-id-console/web/e2e");
-    let fix = format!("(cd {} && npm ci && npx playwright install chromium)", e2e.display());
+    let fix = format!(
+        "(cd {} && npm ci && npx playwright install chromium)",
+        e2e.display()
+    );
     if !e2e.join("node_modules").is_dir() {
         return refused(
             "tool:live-rows",
@@ -2154,11 +2854,20 @@ fn live_rows_toolchain(repo: &Path) -> Check {
     if !chromium_installed() {
         return refused(
             "tool:live-rows",
-            format!("{} has {version} but no chromium in the Playwright browsers directory", rel(repo, &e2e)),
+            format!(
+                "{} has {version} but no chromium in the Playwright browsers directory",
+                rel(repo, &e2e)
+            ),
             &fix,
         );
     }
-    ok("tool:live-rows", format!("{} present with chromium: the live rows can run from this machine", version))
+    ok(
+        "tool:live-rows",
+        format!(
+            "{} present with chromium: the live rows can run from this machine",
+            version
+        ),
+    )
 }
 
 /// Run a command with a deadline, so a tool that waits on a keychain or a
@@ -2178,13 +2887,25 @@ fn run_with_deadline(cmd: &str, args: &[&str], secs: u64) -> (bool, String) {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let out = child.wait_with_output().map(|o| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))).unwrap_or_default();
+                let out = child
+                    .wait_with_output()
+                    .map(|o| {
+                        format!(
+                            "{}{}",
+                            String::from_utf8_lossy(&o.stdout),
+                            String::from_utf8_lossy(&o.stderr)
+                        )
+                    })
+                    .unwrap_or_default();
                 return (status.success(), out.trim().to_string());
             }
             Ok(None) if start.elapsed().as_secs() >= secs => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return (false, format!("{cmd} did not answer within {secs}s (waiting on a prompt?)"));
+                return (
+                    false,
+                    format!("{cmd} did not answer within {secs}s (waiting on a prompt?)"),
+                );
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
             Err(e) => return (false, format!("{cmd}: {e}")),
@@ -2196,14 +2917,27 @@ fn run_with_deadline(cmd: &str, args: &[&str], secs: u64) -> (bool, String) {
 /// has to answer: every secret the plays template resolves through it.
 fn op_session_check(repo: &Path, deep: bool) -> Check {
     let refs = std::fs::read_dir(repo.join(".envrc.local.d"))
-        .map(|rd| rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".refs")).count())
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".refs"))
+                .count()
+        })
         .unwrap_or(0);
     let account = std::env::var("OP_ACCOUNT").ok().filter(|v| !v.is_empty());
     if refs == 0 && account.is_none() {
-        return ok("tool:op-session", "no .envrc.local.d/*.refs and OP_ACCOUNT unset: nothing here resolves through op".to_string());
+        return ok(
+            "tool:op-session",
+            "no .envrc.local.d/*.refs and OP_ACCOUNT unset: nothing here resolves through op"
+                .to_string(),
+        );
     }
     if !which("op") {
-        return refused("tool:op-session", "the 1Password CLI (op) is not on PATH, and this checkout resolves secrets through it".to_string(), "brew install 1password-cli, then: eval $(op signin)");
+        return refused(
+            "tool:op-session",
+            "the 1Password CLI (op) is not on PATH, and this checkout resolves secrets through it"
+                .to_string(),
+            "brew install 1password-cli, then: eval $(op signin)",
+        );
     }
     if !deep {
         // Asking op who is signed in can raise a biometric prompt where the
@@ -2216,17 +2950,35 @@ fn op_session_check(repo: &Path, deep: bool) -> Check {
     }
     let (okay, out) = run_with_deadline("op", &["whoami"], 15);
     if okay {
-        return ok("tool:op-session", format!("op signed in ({} refs file(s){})", refs, account.map(|a| format!(", OP_ACCOUNT={a}")).unwrap_or_default()));
+        return ok(
+            "tool:op-session",
+            format!(
+                "op signed in ({} refs file(s){})",
+                refs,
+                account
+                    .map(|a| format!(", OP_ACCOUNT={a}"))
+                    .unwrap_or_default()
+            ),
+        );
     }
-    let pinned = crate::config::op_account(repo).map(|a| format!("   (OP_ACCOUNT={a}, which goatbuilder.yaml pins)")).unwrap_or_default();
-    refused("tool:op-session", format!("op is not signed in: {}", out.lines().next().unwrap_or("")), &format!("eval $(op signin){pinned}"))
+    let pinned = crate::config::op_account(repo)
+        .map(|a| format!("   (OP_ACCOUNT={a}, which goatbuilder.yaml pins)"))
+        .unwrap_or_default();
+    refused(
+        "tool:op-session",
+        format!("op is not signed in: {}", out.lines().next().unwrap_or("")),
+        &format!("eval $(op signin){pinned}"),
+    )
 }
 
 /// The AWS profile every avenue runs under: `GOAT_AWS_PROFILE` (the driver's
 /// name, goatlite.md §5 row 2), else the deprecated `GOAT_AWS_VAULT_PROFILE`
 /// with a note, else what the checkout declares (`deploy.aws_profile`), else
 /// `default`. `get` is the environment, injectable for tests.
-fn aws_profile(get: &dyn Fn(&str) -> Option<String>, declared: Option<String>) -> (String, Option<String>) {
+fn aws_profile(
+    get: &dyn Fn(&str) -> Option<String>,
+    declared: Option<String>,
+) -> (String, Option<String>) {
     let set = |k: &str| get(k).filter(|v| !v.is_empty());
     if let Some(p) = set("GOAT_AWS_PROFILE") {
         return (p, None);
@@ -2244,18 +2996,30 @@ fn aws_profile(get: &dyn Fn(&str) -> Option<String>, declared: Option<String>) -
 /// resolver may still open an SSM door for it.
 fn aws_rows_skipped(cfg: Option<&config::Config>, mode: Option<&str>) -> Option<String> {
     if mode == Some("none") {
-        return Some("GOAT_AWS_MODE=none: no door, no Terraform tree, no AWS call in this run".to_string());
+        return Some(
+            "GOAT_AWS_MODE=none: no door, no Terraform tree, no AWS call in this run".to_string(),
+        );
     }
     let cfg = cfg?;
     if cfg.environments.is_empty() {
         return None;
     }
-    let all_direct = cfg.environments.iter().all(|e| e.transport.as_deref() == Some("direct"));
-    let any_ssm = cfg.environments.iter().any(|e| e.transport.as_deref() == Some("ssm") || e.sites.iter().any(|s| s.transport.as_deref() == Some("ssm")));
-    (all_direct && !any_ssm).then(|| format!(
+    let all_direct = cfg
+        .environments
+        .iter()
+        .all(|e| e.transport.as_deref() == Some("direct"));
+    let any_ssm = cfg.environments.iter().any(|e| {
+        e.transport.as_deref() == Some("ssm")
+            || e.sites
+                .iter()
+                .any(|s| s.transport.as_deref() == Some("ssm"))
+    });
+    (all_direct && !any_ssm).then(|| {
+        format!(
         "every declared environment ({}) is reached directly at its inventory address; no ssm door",
         cfg.environments.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(", ")
-    ))
+    )
+    })
 }
 
 /// Whether the AWS config declares the profile: a read of a file, which unlocks
@@ -2265,7 +3029,11 @@ fn aws_profile_declared(profile: &str) -> Option<bool> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".aws/config")))?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(text.lines().map(str::trim).any(|l| l == format!("[profile {profile}]") || l == format!("[{profile}]")))
+    Some(
+        text.lines()
+            .map(str::trim)
+            .any(|l| l == format!("[profile {profile}]") || l == format!("[{profile}]")),
+    )
 }
 
 /// What the lite preset derived from the four facts (ADR 1213 D2), in one row,
@@ -2276,8 +3044,14 @@ fn lite_summary(l: &config::Lite, store: Option<&str>) -> String {
         Some(i) => format!(
             "internet zone {}{}{} (declared; growing out is not built yet)",
             i.zone,
-            i.aws_profile.as_deref().map(|p| format!(", aws profile {p}")).unwrap_or_default(),
-            i.cloudflare_token_ref.as_deref().map(|r| format!(", cloudflare token ref {r}")).unwrap_or_default()
+            i.aws_profile
+                .as_deref()
+                .map(|p| format!(", aws profile {p}"))
+                .unwrap_or_default(),
+            i.cloudflare_token_ref
+                .as_deref()
+                .map(|r| format!(", cloudflare token ref {r}"))
+                .unwrap_or_default()
         ),
     };
     format!(
@@ -2308,22 +3082,38 @@ fn lite_summary(l: &config::Lite, store: Option<&str>) -> String {
 /// default this reads the AWS config and says so; `--credentials` exercises it.
 fn aws_vault_check(repo: &Path, skip: Option<&str>, deep: bool) -> Vec<Check> {
     let mut out = Vec::new();
-    let (profile, note) = aws_profile(&|k| std::env::var(k).ok(), crate::settings::declared_aws_profile(repo));
+    let (profile, note) = aws_profile(
+        &|k| std::env::var(k).ok(),
+        crate::settings::declared_aws_profile(repo),
+    );
     if let Some(n) = note {
         out.push(ok("tool:aws-profile", n));
     }
     // A goatnet that declares it needs no AWS says so here, rather than the row
     // going quiet (ADR 1213: a LAN goatnet reaches no door).
     if let Some(reason) = skip {
-        out.push(ok("tool:aws-vault", format!("sts get-caller-identity skipped: declared: {reason}")));
+        out.push(ok(
+            "tool:aws-vault",
+            format!("sts get-caller-identity skipped: declared: {reason}"),
+        ));
         return out;
     }
-    let keychain = std::env::var("AWS_VAULT_KEYCHAIN_NAME").ok().filter(|v| !v.is_empty());
+    let keychain = std::env::var("AWS_VAULT_KEYCHAIN_NAME")
+        .ok()
+        .filter(|v| !v.is_empty());
     if !which("aws-vault") {
-        out.push(refused("tool:aws-vault", "aws-vault is not on PATH (the SSM doors and ansible-preflight run under it)".to_string(), &format!("brew install aws-vault && aws-vault add {profile}")));
+        out.push(refused(
+            "tool:aws-vault",
+            "aws-vault is not on PATH (the SSM doors and ansible-preflight run under it)"
+                .to_string(),
+            &format!("brew install aws-vault && aws-vault add {profile}"),
+        ));
         return out;
     }
-    let keychain_note = keychain.as_ref().map(|k| format!("; AWS_VAULT_KEYCHAIN_NAME={k} is set in this environment")).unwrap_or_default();
+    let keychain_note = keychain
+        .as_ref()
+        .map(|k| format!("; AWS_VAULT_KEYCHAIN_NAME={k} is set in this environment"))
+        .unwrap_or_default();
     if !deep {
         out.push(match aws_profile_declared(&profile) {
             Some(false) => refused("tool:aws-vault", format!("no profile {profile} in the AWS config{keychain_note}"), &format!("aws-vault add {profile}")),
@@ -2333,14 +3123,39 @@ fn aws_vault_check(repo: &Path, skip: Option<&str>, deep: bool) -> Vec<Check> {
         });
         return out;
     }
-    let (okay, text) = run_with_deadline("aws-vault", &["exec", &profile, "--no-session", "--", "aws", "sts", "get-caller-identity"], 25);
+    let (okay, text) = run_with_deadline(
+        "aws-vault",
+        &[
+            "exec",
+            &profile,
+            "--no-session",
+            "--",
+            "aws",
+            "sts",
+            "get-caller-identity",
+        ],
+        25,
+    );
     if okay {
-        out.push(ok("tool:aws-vault", format!("profile {profile} answers sts get-caller-identity{keychain_note}")));
+        out.push(ok(
+            "tool:aws-vault",
+            format!("profile {profile} answers sts get-caller-identity{keychain_note}"),
+        ));
         return out;
     }
-    let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
+    let first = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .to_string();
     let fix = aws_vault_fix(&profile, keychain.is_some(), &text);
-    out.push(refused("tool:aws-vault", format!("profile {profile} does not answer sts get-caller-identity: {first}{keychain_note}"), &fix));
+    out.push(refused(
+        "tool:aws-vault",
+        format!(
+            "profile {profile} does not answer sts get-caller-identity: {first}{keychain_note}"
+        ),
+        &fix,
+    ));
     out
 }
 
@@ -2364,7 +3179,10 @@ fn aws_vault_fix(profile: &str, keychain_set: bool, out: &str) -> String {
 /// so a missing crane reads as "image not found" for an image that exists.
 fn crane_check() -> Check {
     if which("crane") {
-        ok("tool:crane", "resolves image digests for a candidate".to_string())
+        ok(
+            "tool:crane",
+            "resolves image digests for a candidate".to_string(),
+        )
     } else {
         refused("tool:crane", "crane is not on PATH: a candidate's digest cannot be resolved, and the refusal reads as the image not existing".to_string(), "brew install crane")
     }
@@ -2376,7 +3194,10 @@ fn crane_check() -> Check {
 /// to exist under ~/.goat/contexts with an onboard_endpoint, or the onboarding
 /// calls go to the portal (HTTP 405).
 fn goat_contexts_check(repo: &Path) -> Vec<Check> {
-    goat_contexts_check_in(repo, std::env::var_os("GOAT_PROFILE_DIR").map(PathBuf::from))
+    goat_contexts_check_in(
+        repo,
+        std::env::var_os("GOAT_PROFILE_DIR").map(PathBuf::from),
+    )
 }
 
 /// `goat_contexts_check` with the goat profile directory given (`GOAT_PROFILE_DIR`,
@@ -2385,31 +3206,64 @@ fn goat_contexts_check_in(repo: &Path, profile_dir: Option<PathBuf>) -> Vec<Chec
     let path = repo.join("ops/validation/goatnet-runners.yaml");
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
-        Err(e) => return vec![refused("tool:goat-contexts", format!("{}: {e}", rel(repo, &path)), "restore ops/validation/goatnet-runners.yaml from main")],
+        Err(e) => {
+            return vec![refused(
+                "tool:goat-contexts",
+                format!("{}: {e}", rel(repo, &path)),
+                "restore ops/validation/goatnet-runners.yaml from main",
+            )]
+        }
     };
     let doc: serde_yaml::Value = match serde_yaml::from_str(&text) {
         Ok(d) => d,
-        Err(e) => return vec![refused("tool:goat-contexts", format!("{}: {e}", rel(repo, &path)), "fix the yaml")],
+        Err(e) => {
+            return vec![refused(
+                "tool:goat-contexts",
+                format!("{}: {e}", rel(repo, &path)),
+                "fix the yaml",
+            )]
+        }
     };
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let contexts = profile_dir.unwrap_or_else(|| home.join(".goat")).join("contexts");
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let contexts = profile_dir
+        .unwrap_or_else(|| home.join(".goat"))
+        .join("contexts");
     let mut out = Vec::new();
     let Some(goatnets) = doc.get("goatnets").and_then(|g| g.as_mapping()) else {
-        return vec![refused("tool:goat-contexts", format!("{} has no goatnets:", rel(repo, &path)), "fix the yaml")];
+        return vec![refused(
+            "tool:goat-contexts",
+            format!("{} has no goatnets:", rel(repo, &path)),
+            "fix the yaml",
+        )];
     };
     for (key, runner) in goatnets {
         let key = key.as_str().unwrap_or("?");
-        let via = runner.get("goat_via").and_then(|v| v.as_str()).unwrap_or("");
+        let via = runner
+            .get("goat_via")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if !via.is_empty() {
-            out.push(ok(&format!("tool:goat-contexts:{key}"), format!("goat runs on {via} for this goatnet's rows; no local context needed")));
+            out.push(ok(
+                &format!("tool:goat-contexts:{key}"),
+                format!("goat runs on {via} for this goatnet's rows; no local context needed"),
+            ));
             continue;
         }
         let mut missing = Vec::new();
         let mut no_endpoint = Vec::new();
         let mut present = Vec::new();
         let values = runner.get("values").and_then(|v| v.as_str()).unwrap_or("");
-        let values: serde_yaml::Value = std::fs::read_to_string(repo.join(values)).ok().and_then(|t| serde_yaml::from_str(&t).ok()).unwrap_or_default();
-        if let Some(name) = values.get("goat_sponsor_context").and_then(|v| v.as_str()).filter(|n| !n.is_empty()) {
+        let values: serde_yaml::Value = std::fs::read_to_string(repo.join(values))
+            .ok()
+            .and_then(|t| serde_yaml::from_str(&t).ok())
+            .unwrap_or_default();
+        if let Some(name) = values
+            .get("goat_sponsor_context")
+            .and_then(|v| v.as_str())
+            .filter(|n| !n.is_empty())
+        {
             let profile = contexts.join(name).join("profile.toml");
             match std::fs::read_to_string(&profile) {
                 Ok(t) if t.contains("onboard_endpoint") => present.push(name.to_string()),
@@ -2418,12 +3272,22 @@ fn goat_contexts_check_in(repo: &Path, profile_dir: Option<PathBuf>) -> Vec<Chec
             }
         }
         if missing.is_empty() && no_endpoint.is_empty() {
-            out.push(ok(&format!("tool:goat-contexts:{key}"), format!("contexts {} present with onboard_endpoint", present.join(", "))));
+            out.push(ok(
+                &format!("tool:goat-contexts:{key}"),
+                format!(
+                    "contexts {} present with onboard_endpoint",
+                    present.join(", ")
+                ),
+            ));
             continue;
         }
         let mut detail = Vec::new();
         if !missing.is_empty() {
-            detail.push(format!("no profile for context {} under {}", missing.join(", "), contexts.display()));
+            detail.push(format!(
+                "no profile for context {} under {}",
+                missing.join(", "),
+                contexts.display()
+            ));
         }
         if !no_endpoint.is_empty() {
             detail.push(format!("context {} has no onboard_endpoint, so onboarding calls would go to the portal (HTTP 405)", no_endpoint.join(", ")));
@@ -2450,7 +3314,10 @@ fn chromium_installed() -> bool {
     }
     dirs.iter().any(|d| {
         std::fs::read_dir(d)
-            .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with("chromium")))
+            .map(|rd| {
+                rd.flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with("chromium"))
+            })
             .unwrap_or(false)
     })
 }
@@ -2468,16 +3335,29 @@ pub fn site_inputs(repo: &Path, site: &str) -> Vec<Check> {
     let mut _plan_file = None;
     if crate::joinnode::site_is_joiner(repo, site) {
         let group = format!("{}_hosts", site.replace('-', "_"));
-        let Some(node) = crate::standup::inventory_hosts(repo, &[&group], false).into_iter().next() else {
+        let Some(node) = crate::standup::inventory_hosts(repo, &[&group], false)
+            .into_iter()
+            .next()
+        else {
             return vec![refused("inputs", format!("{site} joins a goatnet, so the input scan reads join-node's plan for its first core, the first host of {group}, and the inventory names no host of {group}"), &format!("declare the site's first core under [{group}] in ops/ansible/inventory/mgmt-hosts.ini, then run this again"))];
         };
         let text = match crate::joinnode::first_core_plan_text(repo, site, &node) {
             Ok(t) => t,
             Err(e) => return vec![refused("inputs", format!("{site} joins a goatnet, so the input scan reads join-node's plan for its first core, and join-node refuses it: {e:#}"), "fix what join-node names, then run this again")],
         };
-        let file = PlanFile(std::env::temp_dir().join(format!("goatbuilder-join-node-plan-{site}-{}.txt", std::process::id())));
+        let file = PlanFile(std::env::temp_dir().join(format!(
+            "goatbuilder-join-node-plan-{site}-{}.txt",
+            std::process::id()
+        )));
         if let Err(e) = std::fs::write(&file.0, text) {
-            return vec![refused("inputs", format!("cannot write join-node's plan for {site} where the scan reads it ({}): {e}", file.0.display()), "free space in the temporary directory, then run this again")];
+            return vec![refused(
+                "inputs",
+                format!(
+                    "cannot write join-node's plan for {site} where the scan reads it ({}): {e}",
+                    file.0.display()
+                ),
+                "free space in the temporary directory, then run this again",
+            )];
         }
         cmd.arg("--plan-file").arg(&file.0);
         _plan_file = Some(file);
@@ -2485,13 +3365,23 @@ pub fn site_inputs(repo: &Path, site: &str) -> Vec<Check> {
     let out = cmd.output();
     let out = match out {
         Ok(o) => o,
-        Err(e) => return vec![refused("inputs", format!("cannot run {}: {e}", rel(repo, &script)), "install python3 with PyYAML")],
+        Err(e) => {
+            return vec![refused(
+                "inputs",
+                format!("cannot run {}: {e}", rel(repo, &script)),
+                "install python3 with PyYAML",
+            )]
+        }
     };
     let v: serde_json::Value = match serde_json::from_slice(&out.stdout) {
         Ok(v) => v,
         Err(_) => {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return vec![refused("inputs", format!("the input scan for {site} produced no result: {err}"), "run ops/scripts/standup-required-inputs.py <site> to see why")];
+            return vec![refused(
+                "inputs",
+                format!("the input scan for {site} produced no result: {err}"),
+                "run ops/scripts/standup-required-inputs.py <site> to see why",
+            )];
         }
     };
     site_input_rows(site, &v)
@@ -2507,10 +3397,26 @@ impl Drop for PlanFile {
 }
 
 fn site_input_rows(site: &str, v: &serde_json::Value) -> Vec<Check> {
-    let list = |k: &str| v.get(k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
-    let s = |x: &serde_json::Value, k: &str| x.get(k).and_then(|y| y.as_str()).unwrap_or("").to_string();
+    let list = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let s = |x: &serde_json::Value, k: &str| {
+        x.get(k).and_then(|y| y.as_str()).unwrap_or("").to_string()
+    };
     let by = |x: &serde_json::Value| {
-        x.get("required_by").and_then(|y| y.as_array()).map(|a| a.iter().filter_map(|i| i.as_str()).take(2).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+        x.get("required_by")
+            .and_then(|y| y.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|i| i.as_str())
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
     };
     let mut rows = Vec::new();
     for m in list("missing") {
@@ -2538,28 +3444,70 @@ fn site_input_rows(site: &str, v: &serde_json::Value) -> Vec<Check> {
     for m in list("leaves") {
         rows.push(refused(
             &format!("leaf:{}", s(&m, "group")),
-            format!("GB-071 {} is not at {}: required by {}", s(&m, "leaf"), s(&m, "looked"), by(&m)),
+            format!(
+                "GB-071 {} is not at {}: required by {}",
+                s(&m, "leaf"),
+                s(&m, "looked"),
+                by(&m)
+            ),
             &format!("mint it into the manifest out_dir: {}", s(&m, "mint")),
         ));
     }
     for m in list("conditional") {
-        rows.push(ok(&format!("input:{}", s(&m, "group")), format!("MAYBE {}: required under a condition the scan cannot evaluate ({})", s(&m, "var"), by(&m))));
+        rows.push(ok(
+            &format!("input:{}", s(&m, "group")),
+            format!(
+                "MAYBE {}: required under a condition the scan cannot evaluate ({})",
+                s(&m, "var"),
+                by(&m)
+            ),
+        ));
     }
     for m in list("skipped") {
-        rows.push(ok(&format!("phase {}", s(&m, "phase")), format!("{}: --limit {} selects no host of {}, so the play runs on nothing", s(&m, "play"), s(&m, "limit"), s(&m, "group"))));
+        rows.push(ok(
+            &format!("phase {}", s(&m, "phase")),
+            format!(
+                "{}: --limit {} selects no host of {}, so the play runs on nothing",
+                s(&m, "play"),
+                s(&m, "limit"),
+                s(&m, "group")
+            ),
+        ));
     }
     // What this same run produces (standup-required-inputs.py), one row per producing
     // phase: not a gap, and the reader sees what the run will do about it.
     let produced = list("produced");
-    let mut phases: Vec<(String, String)> = produced.iter().map(|p| (s(p, "phase"), s(p, "step"))).collect();
+    let mut phases: Vec<(String, String)> = produced
+        .iter()
+        .map(|p| (s(p, "phase"), s(p, "step")))
+        .collect();
     phases.dedup();
-    let later: Vec<Check> = phases.iter().map(|(phase, step)| {
-        let names: Vec<String> = produced.iter().filter(|p| s(p, "phase") == *phase).map(|p| s(p, "name")).collect();
-        ok(&format!("later:phase {phase}"), format!("produced by phase {phase} of this run ({step}): {}", names.join(", ")))
-    }).collect();
+    let later: Vec<Check> = phases
+        .iter()
+        .map(|(phase, step)| {
+            let names: Vec<String> = produced
+                .iter()
+                .filter(|p| s(p, "phase") == *phase)
+                .map(|p| s(p, "name"))
+                .collect();
+            ok(
+                &format!("later:phase {phase}"),
+                format!(
+                    "produced by phase {phase} of this run ({step}): {}",
+                    names.join(", ")
+                ),
+            )
+        })
+        .collect();
     if rows.iter().all(|r| r.ok) {
         let n = v.get("checked").and_then(|x| x.as_u64()).unwrap_or(0);
-        rows.insert(0, ok(&format!("inputs:{site}"), format!("{n} requirements checked across the standup's plays; none missing")));
+        rows.insert(
+            0,
+            ok(
+                &format!("inputs:{site}"),
+                format!("{n} requirements checked across the standup's plays; none missing"),
+            ),
+        );
     }
     rows.extend(later);
     rows
@@ -2579,10 +3527,21 @@ pub(crate) fn not_checked(c: &Check) -> bool {
     c.skipped()
 }
 
-pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Option<&str>, color: bool) -> String {
-    let fill = |words: &str, first: &str, rest: &str| crate::tutor::fill(words, first, rest).trim_end().to_string();
+pub fn summary(
+    report: &crate::Report,
+    repo: &Path,
+    env: Option<&str>,
+    site: Option<&str>,
+    color: bool,
+) -> String {
+    let fill = |words: &str, first: &str, rest: &str| {
+        crate::tutor::fill(words, first, rest)
+            .trim_end()
+            .to_string()
+    };
     let failed: Vec<&Check> = report.checks.iter().filter(|c| !c.ok).collect();
-    let is_secret_row = |c: &Check| c.name.starts_with("secrets:") && c.name.matches(':').count() == 2;
+    let is_secret_row =
+        |c: &Check| c.name.starts_with("secrets:") && c.name.matches(':').count() == 2;
     let is_session = |c: &Check| c.name == "tool:op-session" || c.name == "secrets:op-session";
     // One row per component per goatnet, so the same component appears once for
     // each: count the components, which is what the line calls them.
@@ -2598,7 +3557,10 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
     };
     let signed_out = failed.iter().any(|c| is_session(c));
     let has_refs = std::fs::read_dir(repo.join(".envrc.local.d"))
-        .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".refs")))
+        .map(|rd| {
+            rd.flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(".refs"))
+        })
         .unwrap_or(false);
 
     let mut again = String::from("goatbuilder doctor");
@@ -2610,25 +3572,48 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
     }
     let bold = |t: &str| bold_text(t, color);
     let mut entries: Vec<String> = Vec::new();
-    let mark = if color { "\x1b[31m\u{2717}\x1b[0m" } else { "\u{2717}" };
+    let mark = if color {
+        "\x1b[31m\u{2717}\x1b[0m"
+    } else {
+        "\u{2717}"
+    };
     if components > 0 || signed_out {
         let title = if components > 0 {
-            format!("{} {} component{} missing some", bold("Secrets:"), bold(&components.to_string()), if components == 1 { "" } else { "s" })
+            format!(
+                "{} {} component{} missing some",
+                bold("Secrets:"),
+                bold(&components.to_string()),
+                if components == 1 { "" } else { "s" }
+            )
         } else {
             // The store names itself, as the line under it does.
-            format!("{} the {} store is signed out", bold("Secrets:"), crate::secrets::store(repo))
+            format!(
+                "{} the {} store is signed out",
+                bold("Secrets:"),
+                crate::secrets::store(repo)
+            )
         };
         // In the declared store's own words: a team on sops or an env file is
         // never told to sign in to 1Password (ADR 1204). The names stand in for
         // themselves, since `--all` is where they are listed.
-        let (why, steps) = secrets_advice(components, signed_out, &crate::secrets::store(repo), crate::secrets::keeps_references(repo), repo, &["the names --all lists".to_string()]);
+        let (why, steps) = secrets_advice(
+            components,
+            signed_out,
+            &crate::secrets::store(repo),
+            crate::secrets::keeps_references(repo),
+            repo,
+            &["the names --all lists".to_string()],
+        );
         let mut e = format!("  {mark} {title}\n{}\n", fill(&why, "    ", "    "));
         for (i, step) in steps.iter().enumerate() {
             let first = if i == 0 { "    Fix: " } else { "         " };
             // A command too long for the page breaks with ` \` before an option,
             // never inside a quoted value, so it still runs as printed.
             let laid = match step.split_once(" -H ") {
-                Some((head, tail)) if 9 + step.chars().count() > 80 => format!("{first}{head} \\\n           -H {}", tail.replacen(" > ", " \\\n           > ", 1)),
+                Some((head, tail)) if 9 + step.chars().count() > 80 => format!(
+                    "{first}{head} \\\n           -H {}",
+                    tail.replacen(" > ", " \\\n           > ", 1)
+                ),
                 _ => fill(step, first, "         "),
             };
             e.push_str(&yellow_fix(&laid, color));
@@ -2637,8 +3622,15 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
         entries.push(e);
     }
     let repo_text = repo.display().to_string();
-    let plain = |t: &str| t.replace(&format!("{repo_text}/"), "").replace(&repo_text, "This checkout").replace(" \u{2014} ", ": ");
-    for c in failed.iter().filter(|c| !is_secret_row(c) && !is_session(c)) {
+    let plain = |t: &str| {
+        t.replace(&format!("{repo_text}/"), "")
+            .replace(&repo_text, "This checkout")
+            .replace(" \u{2014} ", ": ")
+    };
+    for c in failed
+        .iter()
+        .filter(|c| !is_secret_row(c) && !is_session(c))
+    {
         let title = match c.name.as_str() {
             "checkout" => "Checkout",
             "tool:live-rows" => "Browser tests",
@@ -2647,8 +3639,16 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
         };
         // The row's own name goes with its friendly title, so a reader can find
         // it again in `--all`, where the rows are named and not titled.
-        let head = if title.eq_ignore_ascii_case(&c.name) { title.to_string() } else { format!("{title} ({})", c.name) };
-        let mut e = format!("  {mark} {}\n{}\n", bold(&head), fill(&plain(&c.detail), "    ", "    "));
+        let head = if title.eq_ignore_ascii_case(&c.name) {
+            title.to_string()
+        } else {
+            format!("{title} ({})", c.name)
+        };
+        let mut e = format!(
+            "  {mark} {}\n{}\n",
+            bold(&head),
+            fill(&plain(&c.detail), "    ", "    ")
+        );
         if let Some(fix) = &c.fix {
             e.push_str(&yellow_fix(&fix_lines(&plain(fix)), color));
             e.push('\n');
@@ -2669,9 +3669,28 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
     // check there was.
     let verdict = match (entries.len(), skipped.len()) {
         (0, 0) => format!("All {} checks passed.", bold(&total.to_string())),
-        (0, k) => format!("{} check{} passed, and {} did not run.", bold(&passed.to_string()), if passed == 1 { "" } else { "s" }, bold(&k.to_string())),
-        (n, 0) => format!("{} check{} passed. {} problem{} found.", bold(&passed.to_string()), if passed == 1 { "" } else { "s" }, bold(&n.to_string()), if n == 1 { "" } else { "s" }),
-        (n, k) => format!("{} check{} passed. {} problem{} found, and {} check{} did not run.", bold(&passed.to_string()), if passed == 1 { "" } else { "s" }, bold(&n.to_string()), if n == 1 { "" } else { "s" }, bold(&k.to_string()), if k == 1 { "" } else { "s" }),
+        (0, k) => format!(
+            "{} check{} passed, and {} did not run.",
+            bold(&passed.to_string()),
+            if passed == 1 { "" } else { "s" },
+            bold(&k.to_string())
+        ),
+        (n, 0) => format!(
+            "{} check{} passed. {} problem{} found.",
+            bold(&passed.to_string()),
+            if passed == 1 { "" } else { "s" },
+            bold(&n.to_string()),
+            if n == 1 { "" } else { "s" }
+        ),
+        (n, k) => format!(
+            "{} check{} passed. {} problem{} found, and {} check{} did not run.",
+            bold(&passed.to_string()),
+            if passed == 1 { "" } else { "s" },
+            bold(&n.to_string()),
+            if n == 1 { "" } else { "s" },
+            bold(&k.to_string()),
+            if k == 1 { "" } else { "s" }
+        ),
     };
     // Which checkout was judged, since the fixes run from the top of it.
     let home = std::env::var("HOME").unwrap_or_default();
@@ -2679,37 +3698,78 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => repo_text.clone(),
     };
-    let label = if shown.chars().count() + 10 > 80 { format!("{}\n{shown}", bold("Checkout:")) } else { format!("{} {shown}", bold("Checkout:")) };
+    let label = if shown.chars().count() + 10 > 80 {
+        format!("{}\n{shown}", bold("Checkout:"))
+    } else {
+        format!("{} {shown}", bold("Checkout:"))
+    };
     let mut out = format!("{heading}\n{label}\n\n{verdict}\n");
     for e in &entries {
         out.push('\n');
         out.push_str(e);
     }
     // Not a problem with this machine, but a real deploy from this shell needs it.
-    let refs_loaded = std::env::vars_os().any(|(_, v)| ["op://", "bao://", "bw://"].iter().any(|r| v.to_string_lossy().starts_with(r)));
+    let refs_loaded = std::env::vars_os().any(|(_, v)| {
+        ["op://", "bao://", "bw://"]
+            .iter()
+            .any(|r| v.to_string_lossy().starts_with(r))
+    });
     let resolved = std::env::var_os("GOAT_SECRETS_RESOLVED").is_some();
     if has_refs && !refs_loaded && !resolved {
         let note = fill("Note: This shell has not loaded .envrc. A real deploy needs it: run the deploy with direnv exec . in front of it.", "", "      ");
-        out.push_str(&format!("\n{}\n", note.replacen("Note:", &bold("Note:"), 1)));
+        out.push_str(&format!(
+            "\n{}\n",
+            note.replacen("Note:", &bold("Note:"), 1)
+        ));
     }
     for c in report.checks.iter().filter(|c| c.ok && c.fix.is_some()) {
-        let note = fill(&format!("Note: {}. Fix: {}", plain(&c.detail), plain(c.fix.as_deref().unwrap_or_default())), "", "    ");
-        out.push_str(&format!("\n{}\n", note.replacen("Note:", &bold("Note:"), 1)));
+        let note = fill(
+            &format!(
+                "Note: {}. Fix: {}",
+                plain(&c.detail),
+                plain(c.fix.as_deref().unwrap_or_default())
+            ),
+            "",
+            "    ",
+        );
+        out.push_str(&format!(
+            "\n{}\n",
+            note.replacen("Note:", &bold("Note:"), 1)
+        ));
     }
     // Rows skipped as declared (the run needs none of them) are named apart
     // from the rows --credentials would check.
-    let (declared, unprobed): (Vec<&Check>, Vec<&Check>) = skipped.iter().partition(|c| c.detail.starts_with(DECLARED_SKIP));
+    let (declared, unprobed): (Vec<&Check>, Vec<&Check>) = skipped
+        .iter()
+        .partition(|c| c.detail.starts_with(DECLARED_SKIP));
     if !declared.is_empty() {
         let names: Vec<&str> = declared.iter().map(|c| c.name.as_str()).collect();
-        let line = fill(&format!("Not checked, as declared: {}. This run does not need them; each row says why.", names.join(", ")), "", "      ");
-        out.push_str(&format!("\n{}\n", line.replacen("Not checked, as declared:", &bold("Not checked, as declared:"), 1)));
+        let line = fill(
+            &format!(
+                "Not checked, as declared: {}. This run does not need them; each row says why.",
+                names.join(", ")
+            ),
+            "",
+            "      ",
+        );
+        out.push_str(&format!(
+            "\n{}\n",
+            line.replacen(
+                "Not checked, as declared:",
+                &bold("Not checked, as declared:"),
+                1
+            )
+        ));
     }
     if !unprobed.is_empty() {
         // Named, so nobody has to pass --all to find out what was left out, and
         // nobody reads a green page as a statement about their credentials.
         let names: Vec<&str> = unprobed.iter().map(|c| c.name.as_str()).collect();
         let line = fill(&format!("Not checked: {}. Nothing unlocked your credential store or asked for a password. To check these too, add --credentials.", names.join(", ")), "", "      ");
-        out.push_str(&format!("\n{}\n", line.replacen("Not checked:", &bold("Not checked:"), 1)));
+        out.push_str(&format!(
+            "\n{}\n",
+            line.replacen("Not checked:", &bold("Not checked:"), 1)
+        ));
     }
     out.push_str(&format!("\n{} {again} --all", bold("To see every check:")));
     out
@@ -2718,7 +3778,14 @@ pub fn summary(report: &crate::Report, repo: &Path, env: Option<&str>, site: Opt
 /// Why secrets are missing and what to run, in the words of the store this
 /// checkout declares (`secrets: store:`, ADR 1204). Whether this machine holds
 /// them does not depend on the shell, so a step is never a rerun of the check.
-fn secrets_advice(components: usize, signed_out: bool, store: &str, references: bool, repo: &Path, names: &[String]) -> (String, Vec<String>) {
+fn secrets_advice(
+    components: usize,
+    signed_out: bool,
+    store: &str,
+    references: bool,
+    repo: &Path,
+    names: &[String],
+) -> (String, Vec<String>) {
     // A reference store keeps pointers here and fetches values per command; the
     // others keep the values. Either way, the store says how to supply them,
     // and which kind this one is comes from the posture, not from a list here.
@@ -2739,7 +3806,8 @@ fn secrets_advice(components: usize, signed_out: bool, store: &str, references: 
             steps.push("mkdir -p .envrc.local.d &&".to_string());
             steps.push(format!("gh api repos/{owner}/goat-credentials/contents/refs/goat.refs -H 'Accept: application/vnd.github.raw' > .envrc.local.d/00-goat.refs.new &&"));
             steps.push("chmod 600 .envrc.local.d/00-goat.refs.new &&".to_string());
-            steps.push("mv .envrc.local.d/00-goat.refs.new .envrc.local.d/00-goat.refs".to_string());
+            steps
+                .push("mv .envrc.local.d/00-goat.refs.new .envrc.local.d/00-goat.refs".to_string());
         }
         if signed_out {
             steps.push("eval $(op signin)".to_string());
@@ -2794,7 +3862,11 @@ pub(crate) fn is_command(fix: &str) -> bool {
     let head = fix.split_whitespace().next().unwrap_or("");
     // `OP_ACCOUNT=... op run ...`: an environment assignment is a command's
     // first word as much as the command's own name is.
-    let assignment = head.split_once('=').is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'));
+    let assignment = head.split_once('=').is_some_and(|(k, _)| {
+        !k.is_empty()
+            && k.chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    });
     if assignment {
         return true;
     }
@@ -2804,9 +3876,32 @@ pub(crate) fn is_command(fix: &str) -> bool {
         || head.contains('/')
         || matches!(
             head,
-            "git" | "gh" | "goatbuilder" | "goat" | "eval" | "npm" | "npx" | "python3" | "direnv"
-                | "echo" | "aws-vault" | "aws" | "env" | "op" | "bao" | "ssh" | "sudo" | "docker"
-                | "cargo" | "make" | "bats" | "cd" | "export" | "unset" | "chmod" | "mkdir"
+            "git"
+                | "gh"
+                | "goatbuilder"
+                | "goat"
+                | "eval"
+                | "npm"
+                | "npx"
+                | "python3"
+                | "direnv"
+                | "echo"
+                | "aws-vault"
+                | "aws"
+                | "env"
+                | "op"
+                | "bao"
+                | "ssh"
+                | "sudo"
+                | "docker"
+                | "cargo"
+                | "make"
+                | "bats"
+                | "cd"
+                | "export"
+                | "unset"
+                | "chmod"
+                | "mkdir"
         )
 }
 
@@ -2847,7 +3942,11 @@ fn one_step(fix: &str, first: &str, rest: &str) -> String {
         // Nowhere safe to break. A command then stays on one long line, because
         // a line a person can copy is worth more than a line that fits and does
         // not run; a sentence wraps, because a sentence always reads.
-        return if is_command(fix) { format!("{first}{fix}\n") } else { format!("{one}\n") };
+        return if is_command(fix) {
+            format!("{first}{fix}\n")
+        } else {
+            format!("{one}\n")
+        };
     }
     // One command per line, whole. A command wrapped inside itself does not run,
     // so a part too long for the page is left too long for the page.
@@ -2855,7 +3954,10 @@ fn one_step(fix: &str, first: &str, rest: &str) -> String {
     let mut out = String::new();
     for (i, part) in parts.iter().enumerate() {
         let tail = if i + 1 < parts.len() { " &&" } else { "" };
-        out.push_str(&format!("{}{part}{tail}\n", if i == 0 { first } else { rest }));
+        out.push_str(&format!(
+            "{}{part}{tail}\n",
+            if i == 0 { first } else { rest }
+        ));
     }
     out
 }
@@ -2871,7 +3973,10 @@ mod fix_layout_tests {
         let long = "(cd /very/long/path/that/goes/on/and/on/for/ever/and/ever/and/then/some/more && npm ci && npx playwright install chromium)";
         let laid = fix_lines_at(long, "        fix: ", "             ");
         for l in laid.lines() {
-            assert!(l.trim_end().ends_with("&&") || l.contains("chromium)"), "a line that is not a command: {l}");
+            assert!(
+                l.trim_end().ends_with("&&") || l.contains("chromium)"),
+                "a line that is not a command: {l}"
+            );
         }
         assert_eq!(laid.lines().count(), 3, "{laid}");
         // A sentence with a long list wraps to the page, because it only reads.
@@ -2884,8 +3989,14 @@ mod fix_layout_tests {
         let three = "put a reference line for each name (NAME=op://<vault>/<item>/<field>) in .envrc.local.d/<file>.refs (goat's are in the goat-credentials repository, refs/goat.refs); sign in: eval $(op signin); then run: ops/scripts/with-secrets <this same command>";
         let laid = fix_lines_at(three, "        fix: ", "             ");
         assert!(laid.lines().all(|l| l.chars().count() <= 80), "{laid}");
-        assert!(laid.contains("\n             sign in: eval $(op signin)\n"), "{laid}");
-        assert!(laid.lines().last().unwrap().contains("with-secrets"), "{laid}");
+        assert!(
+            laid.contains("\n             sign in: eval $(op signin)\n"),
+            "{laid}"
+        );
+        assert!(
+            laid.lines().last().unwrap().contains("with-secrets"),
+            "{laid}"
+        );
         // A command with nowhere safe to break is left long, and runs.
         let one = "gh api repos/o/r/contents/refs/goat.refs > .envrc.local.d/00-goat.refs-but-much-much-longer-than-the-page-allows";
         let laid = fix_lines_at(one, "        fix: ", "             ");
@@ -2896,7 +4007,11 @@ mod fix_layout_tests {
 
 /// Which models of the type's families prepare the encryption it requires,
 /// and which do not, from each model's entry (design section 3.1).
-fn models_delivering(targets: &crate::targets::Targets, t: &crate::targets::TargetType, scope: &str) -> String {
+fn models_delivering(
+    targets: &crate::targets::Targets,
+    t: &crate::targets::TargetType,
+    scope: &str,
+) -> String {
     let (mut yes, mut no) = (Vec::new(), Vec::new());
     for f in &t.families {
         for (m, s) in targets.models(f).map(|m| m.scopes()).unwrap_or_default() {
@@ -2907,8 +4022,18 @@ fn models_delivering(targets: &crate::targets::Targets, t: &crate::targets::Targ
             }
         }
     }
-    let none = |v: &Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
-    format!("Of its families' models, these prepare an encrypted {scope}: {}; these do not: {}", none(&yes), none(&no))
+    let none = |v: &Vec<String>| {
+        if v.is_empty() {
+            "none".to_string()
+        } else {
+            v.join(", ")
+        }
+    };
+    format!(
+        "Of its families' models, these prepare an encrypted {scope}: {}; these do not: {}",
+        none(&yes),
+        none(&no)
+    )
 }
 
 /// `doctor --target <type> --site <site>`: the site's machines of one target
@@ -2918,7 +4043,13 @@ fn models_delivering(targets: &crate::targets::Targets, t: &crate::targets::Targ
 /// only and reaches no host. With `live` it also reads each machine of a type
 /// that declares a tap (tap_machine.rs); any other end state is a row that says
 /// it is not checked yet.
-pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live: bool) -> Result<Report> {
+pub fn target(
+    repo: &Path,
+    type_name: &str,
+    site: &str,
+    node: Option<&str>,
+    live: bool,
+) -> Result<Report> {
     let targets = crate::targets::load(repo)?;
     let t = targets.require(type_name)?;
     let converged = targets.converged(t)?;
@@ -2928,7 +4059,11 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
         format!(
             "{type_name} at {site}: inventory group [{group}], families {}{}",
             t.families.join(", "),
-            if converged.name != t.name { format!(", converges as {}", converged.name) } else { String::new() }
+            if converged.name != t.name {
+                format!(", converges as {}", converged.name)
+            } else {
+                String::new()
+            }
         ),
     )];
     let machines: Vec<String> = match node {
@@ -2936,7 +4071,10 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
         None => crate::standup::inventory_hosts(repo, &[&group], false),
     };
     if machines.is_empty() {
-        checks.push(ok("machines", format!("not checked: no machine in inventory group [{group}] yet")));
+        checks.push(ok(
+            "machines",
+            format!("not checked: no machine in inventory group [{group}] yet"),
+        ));
     }
     for m in &machines {
         // This machine's NetBird client, where it would make every ssh to the
@@ -2960,7 +4098,11 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             let name = format!("input {m} {}", i.var);
             checks.push(match crate::targets::input(repo, t, site, m, i) {
                 Ok((line, at)) => ok(&name, format!("{line} ({at})")),
-                Err(e) => refused(&name, format!("{e:#}"), "set it in the site's group_vars, as the message says"),
+                Err(e) => refused(
+                    &name,
+                    format!("{e:#}"),
+                    "set it in the site's group_vars, as the message says",
+                ),
             });
         }
     }
@@ -2973,7 +4115,10 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             });
         }
     }
-    if t.declares.iter().any(|d| d == crate::goatrope_roles::DECLARES) {
+    if t.declares
+        .iter()
+        .any(|d| d == crate::goatrope_roles::DECLARES)
+    {
         for m in &machines {
             let name = format!("{} {m}", crate::goatrope_roles::DECLARES);
             checks.push(match crate::goatrope_roles::required(repo, type_name, m) {
@@ -2999,17 +4144,31 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     // A tap's transport is required, as before; a small computer's, when it
     // cannot be decided, is a row and not the end of the report.
     let transport = match (live, is_tap, small.is_empty()) {
-        (true, true, _) => Some(crate::push::transport(repo, site, std::slice::from_ref(&group), false)?),
-        (true, false, false) => match crate::push::transport(repo, site, std::slice::from_ref(&group), false) {
-            Ok(t) => Some(t),
-            Err(e) => {
-                checks.push(refused("live", format!("unknown: the machines were not read: {e:#}"), "correct what the message names, then run this again"));
-                None
+        (true, true, _) => Some(crate::push::transport(
+            repo,
+            site,
+            std::slice::from_ref(&group),
+            false,
+        )?),
+        (true, false, false) => {
+            match crate::push::transport(repo, site, std::slice::from_ref(&group), false) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    checks.push(refused(
+                        "live",
+                        format!("unknown: the machines were not read: {e:#}"),
+                        "correct what the message names, then run this again",
+                    ));
+                    None
+                }
             }
-        },
+        }
         _ => None,
     };
-    let inv = transport.as_ref().map(crate::push::inventory_args).unwrap_or_default();
+    let inv = transport
+        .as_ref()
+        .map(crate::push::inventory_args)
+        .unwrap_or_default();
     if live && is_tap {
         for m in &machines {
             // A machine whose declaration is refused above has nothing to be held to.
@@ -3031,7 +4190,10 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             checks.push(crate::updates_machine::row(repo, &inv, m));
         }
     } else if updates {
-        checks.push(ok("automatic security updates", format!("not checked: {type_name} requires them; --live reads each machine")));
+        checks.push(ok(
+            "automatic security updates",
+            format!("not checked: {type_name} requires them; --live reads each machine"),
+        ));
     }
     let boundary = t.checks.iter().any(|c| c == crate::simple_bn_machine::KEY);
     if live && boundary {
@@ -3063,7 +4225,10 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     } else if scapegoat {
         checks.push(ok("scapegoat", format!("not checked: --live reads on each machine of {type_name} its installed version, the release it came from, its scapegoat.toml and its service")));
     }
-    let bridges = t.checks.iter().any(|c| c == crate::vendor_bridges_machine::KEY);
+    let bridges = t
+        .checks
+        .iter()
+        .any(|c| c == crate::vendor_bridges_machine::KEY);
     if live && bridges {
         let transport = crate::push::transport(repo, site, std::slice::from_ref(&group), false)?;
         let inv = crate::push::inventory_args(&transport);
@@ -3084,7 +4249,8 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
         let transport = crate::push::transport(repo, site, std::slice::from_ref(&group), false)?;
         let inv = crate::push::inventory_args(&transport);
         // The platform's pin, as join-node reads it: with none, nothing is installed.
-        let unpinned = match crate::release_deploy::pinned_anywhere(repo, "billie-platform", &group) {
+        let unpinned = match crate::release_deploy::pinned_anywhere(repo, "billie-platform", &group)
+        {
             Ok(crate::release_deploy::Pinned::No(why)) => Some(why),
             _ => None,
         };
@@ -3095,8 +4261,16 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
                 checks.push(Check { name: format!("billie {m}"), ok: false, detail: format!("refused: {why}"), fix: Some(format!("name one machine of inventory group [{group}] with --node, or leave --node out")) });
                 continue;
             }
-            let declared = crate::sensors::declared(repo, m).map(|(s, _)| s.into_iter().map(|s| s.kid).collect()).map_err(|e| format!("{e:#}"));
-            checks.extend(crate::billie_machine::rows(repo, &inv, m, declared, unpinned.as_deref()));
+            let declared = crate::sensors::declared(repo, m)
+                .map(|(s, _)| s.into_iter().map(|s| s.kid).collect())
+                .map_err(|e| format!("{e:#}"));
+            checks.extend(crate::billie_machine::rows(
+                repo,
+                &inv,
+                m,
+                declared,
+                unpinned.as_deref(),
+            ));
         }
     } else if billie {
         checks.push(ok("billie", format!("not checked: --live reads on each machine of {type_name} which kids run against its declared sensors, and runs billie verify")));
@@ -3111,7 +4285,15 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             checks.extend(rows);
         }
     }
-    if live && !is_tap && !updates && !boundary && !first_bite && !billie && !bridges && small.is_empty() {
+    if live
+        && !is_tap
+        && !updates
+        && !boundary
+        && !first_bite
+        && !billie
+        && !bridges
+        && small.is_empty()
+    {
         checks.push(ok("live", format!("not checked: {type_name} declares nothing this reads on a machine, and no machine of it declares the {} family", crate::small_computer::FAMILY)));
     }
     let unread = machines.is_empty() || machines.iter().any(|m| !read_roots.contains(m));
@@ -3133,12 +4315,21 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     // Each play once: a step may run one play twice (obs's baseline leg runs
     // mgmt-host-luks.yml before and after the baseline).
     let mut plays: Vec<&crate::targets::Play> = Vec::new();
-    for p in converged.phases.iter().filter(|e| e.applies(joiner)).flat_map(|e| &e.plays) {
+    for p in converged
+        .phases
+        .iter()
+        .filter(|e| e.applies(joiner))
+        .flat_map(|e| &e.plays)
+    {
         if !plays.iter().any(|q| q.play == p.play && q.from == p.from) {
             plays.push(p);
         }
     }
-    let whose = if joiner { format!(" ({site} joins a goatnet: the plays a joining site runs)") } else { String::new() };
+    let whose = if joiner {
+        format!(" ({site} joins a goatnet: the plays a joining site runs)")
+    } else {
+        String::new()
+    };
     checks.push(match crate::targets::missing_play_refusal(repo, &t.name, plays.iter().copied(), "") {
         Some(e) => refused("plays", format!("{e:#}"), "run from a tree that has the play, as the message says"),
         None => {
@@ -3149,15 +4340,32 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
             }
         }
     });
-    for c in converged.phases.iter().filter_map(|e| e.component.as_deref()) {
+    for c in converged
+        .phases
+        .iter()
+        .filter_map(|e| e.component.as_deref())
+    {
         let name = format!("component {c}");
         // A type's components are pinned for the goatnet's groups: its env is
         // the one that has this group as a member.
-        checks.push(match crate::release_deploy::pinned_anywhere(repo, c, &group) {
-            Ok(crate::release_deploy::Pinned::Yes { pin, .. }) => ok(&name, format!("pinned at {pin}; join-node fetches and verifies it, and doctor does not")),
-            Ok(crate::release_deploy::Pinned::No(why)) => ok(&name, format!("not checked: not installed: {why}")),
-            Err(e) => refused(&name, format!("{e:#}"), "correct the component in ops/pins/fleet-pins.yaml, then: goatbuilder pins"),
-        });
+        checks.push(
+            match crate::release_deploy::pinned_anywhere(repo, c, &group) {
+                Ok(crate::release_deploy::Pinned::Yes { pin, .. }) => ok(
+                    &name,
+                    format!(
+                        "pinned at {pin}; join-node fetches and verifies it, and doctor does not"
+                    ),
+                ),
+                Ok(crate::release_deploy::Pinned::No(why)) => {
+                    ok(&name, format!("not checked: not installed: {why}"))
+                }
+                Err(e) => refused(
+                    &name,
+                    format!("{e:#}"),
+                    "correct the component in ops/pins/fleet-pins.yaml, then: goatbuilder pins",
+                ),
+            },
+        );
     }
     if !t.services.is_empty() {
         let env = crate::services::goatnet_of(repo, &group);
@@ -3195,7 +4403,14 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
 /// standup refuses.
 fn targets_check(repo: &Path) -> Check {
     match crate::targets::load(repo) {
-        Ok(t) => ok("targets", format!("goatbuilder {} reads this checkout's {} machine types and their families", env!("CARGO_PKG_VERSION"), t.names().len())),
+        Ok(t) => ok(
+            "targets",
+            format!(
+                "goatbuilder {} reads this checkout's {} machine types and their families",
+                env!("CARGO_PKG_VERSION"),
+                t.names().len()
+            ),
+        ),
         Err(e) => targets_refused(&e),
     }
 }
@@ -3209,7 +4424,11 @@ fn targets_refused(e: &anyhow::Error) -> Check {
         env!("CARGO_PKG_VERSION")
     );
     match e.downcast_ref::<goat_errors::Coded>() {
-        Some(c) => refused("targets", format!("{e:#} ({})", c.code), &format!("goatbuilder explain {}; {build}", c.code)),
+        Some(c) => refused(
+            "targets",
+            format!("{e:#} ({})", c.code),
+            &format!("goatbuilder explain {}; {build}", c.code),
+        ),
         None => refused("targets", format!("{e:#}"), &build),
     }
 }
@@ -3250,22 +4469,65 @@ mod tests {
     fn a_declared_assay_probe_needs_goat_on_this_machine() {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
-        assert!(!assay_probe_declared(r, "dev-a"), "no group_vars: nothing declared");
-        write(r, "ops/ansible/group_vars/dev_a_hosts/vars.yml", "site_id: dev-a\nassay_probe_enabled: false\n");
+        assert!(
+            !assay_probe_declared(r, "dev-a"),
+            "no group_vars: nothing declared"
+        );
+        write(
+            r,
+            "ops/ansible/group_vars/dev_a_hosts/vars.yml",
+            "site_id: dev-a\nassay_probe_enabled: false\n",
+        );
         assert!(!assay_probe_declared(r, "dev-a"));
-        write(r, "ops/ansible/group_vars/dev_a_hosts/vars.yml", "site_id: dev-a\n  assay_probe_enabled: true\n");
-        assert!(!assay_probe_declared(r, "dev-a"), "an indented key is a field inside a structure");
-        for v in ["true", "True", "yes", "on", "1", "\"true\"", "true  # the assay's goat rows"] {
-            write(r, "ops/ansible/group_vars/dev_a_hosts/vars.yml", &format!("site_id: dev-a\nassay_probe_enabled: {v}\n"));
+        write(
+            r,
+            "ops/ansible/group_vars/dev_a_hosts/vars.yml",
+            "site_id: dev-a\n  assay_probe_enabled: true\n",
+        );
+        assert!(
+            !assay_probe_declared(r, "dev-a"),
+            "an indented key is a field inside a structure"
+        );
+        for v in [
+            "true",
+            "True",
+            "yes",
+            "on",
+            "1",
+            "\"true\"",
+            "true  # the assay's goat rows",
+        ] {
+            write(
+                r,
+                "ops/ansible/group_vars/dev_a_hosts/vars.yml",
+                &format!("site_id: dev-a\nassay_probe_enabled: {v}\n"),
+            );
             assert!(assay_probe_declared(r, "dev-a"), "{v}");
         }
         let missing = assay_goat_row("dev-a", None);
         assert!(!missing.ok);
         assert_eq!(missing.name, "site:dev-a:goat");
-        assert!(missing.detail.contains("goat is not on PATH") && missing.detail.contains("assay_probe_enabled"), "{}", missing.detail);
-        assert!(missing.fix.as_deref().unwrap_or("").contains("docs/tutorials/00-goatlite.md"), "{:?}", missing.fix);
+        assert!(
+            missing.detail.contains("goat is not on PATH")
+                && missing.detail.contains("assay_probe_enabled"),
+            "{}",
+            missing.detail
+        );
+        assert!(
+            missing
+                .fix
+                .as_deref()
+                .unwrap_or("")
+                .contains("docs/tutorials/00-goatlite.md"),
+            "{:?}",
+            missing.fix
+        );
         let here = assay_goat_row("dev-a", Some("goat 0.12.0".into()));
-        assert!(here.ok && here.detail.starts_with("goat 0.12.0"), "{}", here.detail);
+        assert!(
+            here.ok && here.detail.starts_with("goat 0.12.0"),
+            "{}",
+            here.detail
+        );
     }
 
     /// goat-get's release token lives in its role defaults, not group_vars: the
@@ -3276,27 +4538,73 @@ mod tests {
         // founder's at a joining site, the site's own at a founder (onboard-runner's
         // NetBird token). Mirrors tests/test_onboard_runner_joiner_token.py.
         let expr = "{{ lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) + '_NB_API_TOKEN') }}";
-        let vars = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>();
+        let vars = |kv: &[(&str, &str)]| {
+            kv.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
         let none = BTreeMap::new();
-        assert_eq!(binding_alternatives(expr, &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]), &none), Some(vec!["ZAGROS_NB_API_TOKEN".to_string()]));
-        assert_eq!(binding_alternatives(expr, &vars(&[("site_id", "zagros-b")]), &none), Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()]));
-        assert_eq!(binding_alternatives(expr, &vars(&[("site_id", "zagros-b"), ("join_founder_site", "")]), &none), Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()]));
+        assert_eq!(
+            binding_alternatives(
+                expr,
+                &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]),
+                &none
+            ),
+            Some(vec!["ZAGROS_NB_API_TOKEN".to_string()])
+        );
+        assert_eq!(
+            binding_alternatives(expr, &vars(&[("site_id", "zagros-b")]), &none),
+            Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()])
+        );
+        assert_eq!(
+            binding_alternatives(
+                expr,
+                &vars(&[("site_id", "zagros-b"), ("join_founder_site", "")]),
+                &none
+            ),
+            Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()])
+        );
         // A variable holding the name, as the portal reads it.
         let rvals: BTreeMap<String, String> = [("nb_env".to_string(), "{{ (join_founder_site | default(site_id, true)) | upper | replace('-', '_') }}_NB_API_TOKEN".to_string())].into();
         let by_name = "{{ lookup('env', nb_env) }}";
-        assert_eq!(binding_alternatives(by_name, &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]), &rvals), Some(vec!["ZAGROS_NB_API_TOKEN".to_string()]));
-        assert_eq!(binding_alternatives(by_name, &vars(&[("site_id", "zagros-b")]), &rvals), Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()]));
+        assert_eq!(
+            binding_alternatives(
+                by_name,
+                &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]),
+                &rvals
+            ),
+            Some(vec!["ZAGROS_NB_API_TOKEN".to_string()])
+        );
+        assert_eq!(
+            binding_alternatives(by_name, &vars(&[("site_id", "zagros-b")]), &rvals),
+            Some(vec!["ZAGROS_B_NB_API_TOKEN".to_string()])
+        );
         // A site_id-only name is unchanged at a joining site.
         let own = "{{ lookup('env', (site_id | upper | replace('-', '_')) + '_PG_PASS') }}";
-        assert_eq!(binding_alternatives(own, &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]), &none), Some(vec!["BETA_PG_PASS".to_string()]));
+        assert_eq!(
+            binding_alternatives(
+                own,
+                &vars(&[("site_id", "beta"), ("join_founder_site", "zagros")]),
+                &none
+            ),
+            Some(vec!["BETA_PG_PASS".to_string()])
+        );
     }
 
     #[test]
     fn a_role_default_secret_is_required() {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
-        write(r, "ops/ansible/goat-get-deploy.yml", "- hosts: \"{{ target }}\"\n  roles: [goat-get]\n");
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\n");
+        write(
+            r,
+            "ops/ansible/goat-get-deploy.yml",
+            "- hosts: \"{{ target }}\"\n  roles: [goat-get]\n",
+        );
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\n",
+        );
         // The env names are assembled here, not written as lookup('env', 'NAME') literals,
         // so .envrc.example's generator does not take the fixture's names for real ones.
         let env = |n: &str| format!("lookup('env', '{n}')");
@@ -3308,25 +4616,66 @@ mod tests {
             format!("goat_get_key: \"{{{{ {} }}}}\"  # or: FIXTURE_MANY", env("FIXTURE_ONE")),
             format!("goat_get_unused: \"{{{{ {} }}}}\"", env("FIXTURE_UNREAD")),
         ];
-        write(r, "ops/ansible/roles/goat-get/defaults/main.yml", &(defaults.join("\n") + "\n"));
+        write(
+            r,
+            "ops/ansible/roles/goat-get/defaults/main.yml",
+            &(defaults.join("\n") + "\n"),
+        );
         write(
             r,
             "ops/ansible/roles/goat-get/tasks/main.yml",
             "- debug: msg=\"{{ goat_get_github_token }} {{ goat_get_cache }} {{ goat_get_optional }} {{ goat_get_nb }} {{ goat_get_key }}\"\n",
         );
-        let got = secrets_needed(r, &["dev_hosts".into()], "goat-get", "goat-get", &r.join("ops/ansible/goat-get-deploy.yml"));
-        assert_eq!(got.get("goat_get_github_token").map(String::as_str), Some("GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN"));
-        assert_eq!(got.get("goat_get_nb").map(String::as_str), Some("DEV_A_NB_API_TOKEN"));
-        assert_eq!(got.get("goat_get_key").map(String::as_str), Some("FIXTURE_ONE|FIXTURE_MANY"));
-        assert!(!got.contains_key("goat_get_cache"), "a shell path is not a secret");
-        assert!(!got.contains_key("goat_get_optional"), "a literal fallback makes it optional");
-        assert!(!got.contains_key("goat_get_unused"), "a binding nothing reads is not a need");
+        let got = secrets_needed(
+            r,
+            &["dev_hosts".into()],
+            "goat-get",
+            "goat-get",
+            &r.join("ops/ansible/goat-get-deploy.yml"),
+        );
+        assert_eq!(
+            got.get("goat_get_github_token").map(String::as_str),
+            Some("GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN")
+        );
+        assert_eq!(
+            got.get("goat_get_nb").map(String::as_str),
+            Some("DEV_A_NB_API_TOKEN")
+        );
+        assert_eq!(
+            got.get("goat_get_key").map(String::as_str),
+            Some("FIXTURE_ONE|FIXTURE_MANY")
+        );
+        assert!(
+            !got.contains_key("goat_get_cache"),
+            "a shell path is not a secret"
+        );
+        assert!(
+            !got.contains_key("goat_get_optional"),
+            "a literal fallback makes it optional"
+        );
+        assert!(
+            !got.contains_key("goat_get_unused"),
+            "a binding nothing reads is not a need"
+        );
         let have: std::collections::HashSet<String> = ["GH_TOKEN".to_string()].into();
-        assert!(satisfied(&have, "GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN"));
+        assert!(satisfied(
+            &have,
+            "GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN"
+        ));
         assert!(!satisfied(&have, "DEV_A_NB_API_TOKEN"));
         // A member group that sets the variable itself takes it over.
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\ngoat_get_github_token: literal\n");
-        let got = secrets_needed(r, &["dev_hosts".into()], "goat-get", "goat-get", &r.join("ops/ansible/goat-get-deploy.yml"));
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\ngoat_get_github_token: literal\n",
+        );
+        let got = secrets_needed(
+            r,
+            &["dev_hosts".into()],
+            "goat-get",
+            "goat-get",
+            &r.join("ops/ansible/goat-get-deploy.yml"),
+        );
         assert!(!got.contains_key("goat_get_github_token"));
     }
 
@@ -3338,25 +4687,54 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
         let play = r.join("ops/ansible/app-deploy.yml");
-        write(r, "ops/ansible/app-deploy.yml", "- hosts: \"{{ target }}\"\n  roles: [app]\n");
+        write(
+            r,
+            "ops/ansible/app-deploy.yml",
+            "- hosts: \"{{ target }}\"\n  roles: [app]\n",
+        );
         write(r, "ops/ansible/roles/app/tasks/main.yml", "- debug: msg=\"{{ app_org }} {{ app_repo }} {{ app_bare }} {{ app_token }} {{ app_wrap }}\"\n");
         let env = |n: &str| format!("lookup('env', '{n}')");
         let vars = [
             format!("app_org: \"{{{{ {} or 'example' }}}}\"", env("FIXTURE_ORG")),
-            format!("app_repo: \"{{{{ {} | default('example/repo', true) }}}}\"", env("FIXTURE_REPO")),
-            format!("app_bare: \"{{{{ {} | default('') }}}}\"", env("FIXTURE_BARE")),
-            format!("app_wrap: \"{{% if {} %}}{{% else %}}wrapped {{% endif %}}\"", env("FIXTURE_WRAP")),
+            format!(
+                "app_repo: \"{{{{ {} | default('example/repo', true) }}}}\"",
+                env("FIXTURE_REPO")
+            ),
+            format!(
+                "app_bare: \"{{{{ {} | default('') }}}}\"",
+                env("FIXTURE_BARE")
+            ),
+            format!(
+                "app_wrap: \"{{% if {} %}}{{% else %}}wrapped {{% endif %}}\"",
+                env("FIXTURE_WRAP")
+            ),
             format!("app_token: \"{{{{ {} }}}}\"", env("FIXTURE_TOKEN")),
         ]
         .join("\n")
             + "\n";
-        let only_token: BTreeMap<String, String> = [("app_token".to_string(), "FIXTURE_TOKEN".to_string())].into();
+        let only_token: BTreeMap<String, String> =
+            [("app_token".to_string(), "FIXTURE_TOKEN".to_string())].into();
         write(r, "ops/ansible/group_vars/dir_hosts/vars.yml", &vars);
-        assert_eq!(secrets_needed(r, &["dir_hosts".into()], "app", "app", &play), only_token, "a literal fallback is not a need");
+        assert_eq!(
+            secrets_needed(r, &["dir_hosts".into()], "app", "app", &play),
+            only_token,
+            "a literal fallback is not a need"
+        );
         write(r, "ops/ansible/group_vars/file_hosts.yml", &vars);
-        assert_eq!(secrets_needed(r, &["file_hosts".into()], "app", "app", &play), only_token, "a group file is read");
-        write(r, "ops/ansible/group_vars/file_hosts/vars.yml", "site_id: dev-a\n");
-        assert!(secrets_needed(r, &["file_hosts".into()], "app", "app", &play).is_empty(), "a directory hides the file");
+        assert_eq!(
+            secrets_needed(r, &["file_hosts".into()], "app", "app", &play),
+            only_token,
+            "a group file is read"
+        );
+        write(
+            r,
+            "ops/ansible/group_vars/file_hosts/vars.yml",
+            "site_id: dev-a\n",
+        );
+        assert!(
+            secrets_needed(r, &["file_hosts".into()], "app", "app", &play).is_empty(),
+            "a directory hides the file"
+        );
     }
 
     /// A component the environment's groups turn off by its catalog flag
@@ -3370,17 +4748,55 @@ mod tests {
         let r = t.path();
         write(r, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  goat-get:\n    present: {var: goat_get_enabled}\n    ledger: goat-get\n  docs:\n    present: {var: goat_docs_enabled}\n    ledger: goat-docs\n  portal:\n    present: {every_site: true, pin: portal}\n");
         let groups = ["dev_hosts".to_string()];
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\ngoat_get_enabled: false\ngoat_docs_enabled: true\n");
-        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), Some("goat_get_enabled"));
-        assert_eq!(declared_off(r, &groups, "goat-docs").as_deref(), None, "set true");
-        assert_eq!(declared_off(r, &groups, "portal").as_deref(), None, "no flag to turn it off");
-        assert_eq!(declared_off(r, &groups, "elsewhere").as_deref(), None, "not in the catalog");
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\ngoat_get_enabled: False\n");
-        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), Some("goat_get_enabled"), "YAML False");
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\n");
-        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), None, "on by default");
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\ngoat_get_enabled: false\ngoat_docs_enabled: true\n",
+        );
+        assert_eq!(
+            declared_off(r, &groups, "goat-get").as_deref(),
+            Some("goat_get_enabled")
+        );
+        assert_eq!(
+            declared_off(r, &groups, "goat-docs").as_deref(),
+            None,
+            "set true"
+        );
+        assert_eq!(
+            declared_off(r, &groups, "portal").as_deref(),
+            None,
+            "no flag to turn it off"
+        );
+        assert_eq!(
+            declared_off(r, &groups, "elsewhere").as_deref(),
+            None,
+            "not in the catalog"
+        );
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\ngoat_get_enabled: False\n",
+        );
+        assert_eq!(
+            declared_off(r, &groups, "goat-get").as_deref(),
+            Some("goat_get_enabled"),
+            "YAML False"
+        );
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\n",
+        );
+        assert_eq!(
+            declared_off(r, &groups, "goat-get").as_deref(),
+            None,
+            "on by default"
+        );
         let row = declared_off_row("dev", &groups, "goat-get", "goat_get_enabled");
-        assert!(row.ok && row.skipped(), "a declared skip did not run: {row:?}");
+        assert!(
+            row.ok && row.skipped(),
+            "a declared skip did not run: {row:?}"
+        );
         assert_eq!(row.name, "secrets:dev:goat-get");
         assert!(row.detail.starts_with("not checked: declared: goat_get_enabled is false for every group of dev (dev_hosts)"), "{row:?}");
     }
@@ -3392,7 +4808,11 @@ mod tests {
     fn a_component_off_in_one_group_only_still_needs_its_secrets() {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
-        write(r, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  goat-get:\n    present: {var: goat_get_enabled}\n    ledger: goat-get\n");
+        write(
+            r,
+            "ops/goatbuilder/endstate/catalog.yaml",
+            "services:\n  goat-get:\n    present: {var: goat_get_enabled}\n    ledger: goat-get\n",
+        );
         let both = |a: &str, b: &str| {
             write(r, "ops/ansible/group_vars/joiner_hosts/vars.yml", a);
             write(r, "ops/ansible/group_vars/founder_hosts/vars.yml", b);
@@ -3400,12 +4820,28 @@ mod tests {
         let groups = ["joiner_hosts".to_string(), "founder_hosts".to_string()];
         let reversed = ["founder_hosts".to_string(), "joiner_hosts".to_string()];
         both("goat_get_enabled: false\n", "site_id: founder\n");
-        assert_eq!(declared_off(r, &groups, "goat-get"), None, "the founder deploys it by default");
-        assert_eq!(declared_off(r, &reversed, "goat-get"), None, "in either order");
+        assert_eq!(
+            declared_off(r, &groups, "goat-get"),
+            None,
+            "the founder deploys it by default"
+        );
+        assert_eq!(
+            declared_off(r, &reversed, "goat-get"),
+            None,
+            "in either order"
+        );
         both("goat_get_enabled: false\n", "goat_get_enabled: true\n");
-        assert_eq!(declared_off(r, &groups, "goat-get"), None, "a later explicit true is kept");
+        assert_eq!(
+            declared_off(r, &groups, "goat-get"),
+            None,
+            "a later explicit true is kept"
+        );
         both("goat_get_enabled: false\n", "goat_get_enabled: no\n");
-        assert_eq!(declared_off(r, &groups, "goat-get").as_deref(), Some("goat_get_enabled"), "off in every group");
+        assert_eq!(
+            declared_off(r, &groups, "goat-get").as_deref(),
+            Some("goat_get_enabled"),
+            "off in every group"
+        );
     }
 
     /// A component the pin table declares absent for the site's goatnet (the
@@ -3426,18 +4862,61 @@ mod tests {
         let table = crate::pins::load_table(&r.join("ops/pins/fleet-pins.yaml")).unwrap();
         let one = ["meadow_hosts".to_string()];
         let both = ["meadow_hosts".to_string(), "meadow_b_hosts".to_string()];
-        assert_eq!(declared_absent(r, Some(&table), &one, "mesh-health"), None, "absent for the other member only");
-        assert_eq!(declared_absent(r, Some(&table), &["meadow_b_hosts".to_string()], "mesh-health").as_deref(), Some("meadow in ops/pins/fleet-pins.yaml"));
-        assert_eq!(declared_absent(r, Some(&table), &both, "mesh-health"), None, "one group of the environment runs it");
-        assert_eq!(declared_absent(r, Some(&table), &one, "onboard-runner"), None, "the goatnet runs it");
-        assert_eq!(declared_absent(r, Some(&table), &one, "minio"), None, "no pin row: its flag decides");
-        assert_eq!(declared_absent(r, None, &one, "audit-subscriber"), None, "no table read");
-        assert_eq!(declared_absent(r, Some(&table), &one, "audit-subscriber").as_deref(), Some("meadow in ops/pins/fleet-pins.yaml"));
+        assert_eq!(
+            declared_absent(r, Some(&table), &one, "mesh-health"),
+            None,
+            "absent for the other member only"
+        );
+        assert_eq!(
+            declared_absent(
+                r,
+                Some(&table),
+                &["meadow_b_hosts".to_string()],
+                "mesh-health"
+            )
+            .as_deref(),
+            Some("meadow in ops/pins/fleet-pins.yaml")
+        );
+        assert_eq!(
+            declared_absent(r, Some(&table), &both, "mesh-health"),
+            None,
+            "one group of the environment runs it"
+        );
+        assert_eq!(
+            declared_absent(r, Some(&table), &one, "onboard-runner"),
+            None,
+            "the goatnet runs it"
+        );
+        assert_eq!(
+            declared_absent(r, Some(&table), &one, "minio"),
+            None,
+            "no pin row: its flag decides"
+        );
+        assert_eq!(
+            declared_absent(r, None, &one, "audit-subscriber"),
+            None,
+            "no table read"
+        );
+        assert_eq!(
+            declared_absent(r, Some(&table), &one, "audit-subscriber").as_deref(),
+            Some("meadow in ops/pins/fleet-pins.yaml")
+        );
         let mut lite = crate::pins::load_table(&r.join("ops/pins/fleet-pins.yaml")).unwrap();
         lite.lite.insert("meadow".to_string());
-        assert_eq!(declared_absent(r, Some(&lite), &one, "audit-subscriber").as_deref(), Some("meadow in ops/pins/lite-pins.yaml"), "a lite goatnet's deviations are in the sidecar");
-        let row = declared_absent_row("meadow", "audit-subscriber", "meadow in ops/pins/fleet-pins.yaml");
-        assert!(row.ok && row.skipped(), "a declared skip did not run: {row:?}");
+        assert_eq!(
+            declared_absent(r, Some(&lite), &one, "audit-subscriber").as_deref(),
+            Some("meadow in ops/pins/lite-pins.yaml"),
+            "a lite goatnet's deviations are in the sidecar"
+        );
+        let row = declared_absent_row(
+            "meadow",
+            "audit-subscriber",
+            "meadow in ops/pins/fleet-pins.yaml",
+        );
+        assert!(
+            row.ok && row.skipped(),
+            "a declared skip did not run: {row:?}"
+        );
         assert_eq!(row.name, "secrets:meadow:audit-subscriber");
         assert!(row.detail.starts_with("not checked: declared: audit-subscriber is absent for meadow in ops/pins/fleet-pins.yaml"), "{row:?}");
     }
@@ -3450,17 +4929,48 @@ mod tests {
     fn doctor_site_reads_the_secrets_of_what_that_site_runs() {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
-        write(r, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  portal:\n    present: {pin: portal}\n    ledger: portal\n");
+        write(
+            r,
+            "ops/goatbuilder/endstate/catalog.yaml",
+            "services:\n  portal:\n    present: {pin: portal}\n    ledger: portal\n",
+        );
         write(r, "ops/pins/fleet-pins.yaml", "goatnets:\n  meadow:\n    members: [meadow_hosts, meadow_b_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"p@sha256:1\"\n    deviations:\n      meadow_b_hosts:\n        absent: true\n        reason: the admin write surfaces stay at the founder\n");
         let table = crate::pins::load_table(&r.join("ops/pins/fleet-pins.yaml")).unwrap();
-        let env: config::Environment = serde_yaml::from_str("name: meadow\nconverger: push\ngroups: [meadow_hosts, meadow_b_hosts]\n").unwrap();
+        let env: config::Environment = serde_yaml::from_str(
+            "name: meadow\nconverger: push\ngroups: [meadow_hosts, meadow_b_hosts]\n",
+        )
+        .unwrap();
         let joiner = secrets_groups(&env, Some("meadow-b"));
         assert_eq!(joiner, ["meadow_b_hosts"]);
-        assert_eq!(declared_absent(r, Some(&table), &joiner, "portal").as_deref(), Some("meadow in ops/pins/fleet-pins.yaml"), "the joiner runs no portal");
-        assert_eq!(declared_absent(r, Some(&table), &secrets_groups(&env, Some("meadow")), "portal"), None, "the founder runs it");
-        assert_eq!(secrets_groups(&env, None), env.groups, "no --site: the whole environment");
-        assert_eq!(secrets_groups(&env, Some("elsewhere")), env.groups, "an environment without the site keeps every group");
-        assert_eq!(declared_absent(r, Some(&table), &secrets_groups(&env, None), "portal"), None);
+        assert_eq!(
+            declared_absent(r, Some(&table), &joiner, "portal").as_deref(),
+            Some("meadow in ops/pins/fleet-pins.yaml"),
+            "the joiner runs no portal"
+        );
+        assert_eq!(
+            declared_absent(
+                r,
+                Some(&table),
+                &secrets_groups(&env, Some("meadow")),
+                "portal"
+            ),
+            None,
+            "the founder runs it"
+        );
+        assert_eq!(
+            secrets_groups(&env, None),
+            env.groups,
+            "no --site: the whole environment"
+        );
+        assert_eq!(
+            secrets_groups(&env, Some("elsewhere")),
+            env.groups,
+            "an environment without the site keeps every group"
+        );
+        assert_eq!(
+            declared_absent(r, Some(&table), &secrets_groups(&env, None), "portal"),
+            None
+        );
     }
 
     /// A joining site's own secrets are written by its phase 3
@@ -3477,41 +4987,143 @@ mod tests {
             "SPEC=$(cat <<EOF\n${S}_PG_PASS|hex32|postgres superuser\n${S}_KRATOS_COOKIE|hex32|\n${S}_PORTAL_OPERATOR_API_KEYS|pair:|optional\nEOF\n)\n",
         )
         .unwrap();
-        for (g, site, founder) in [("alpha_hosts", "alpha", "true"), ("beta_hosts", "beta", "false"), ("beta_x_hosts", "beta-x", "true")] {
+        for (g, site, founder) in [
+            ("alpha_hosts", "alpha", "true"),
+            ("beta_hosts", "beta", "false"),
+            ("beta_x_hosts", "beta-x", "true"),
+        ] {
             std::fs::create_dir_all(repo.join("ops/ansible/group_vars").join(g)).unwrap();
-            std::fs::write(repo.join("ops/ansible/group_vars").join(g).join("vars.yml"), format!("site_id: {site}\ngoatnet_founder: {founder}\n")).unwrap();
+            std::fs::write(
+                repo.join("ops/ansible/group_vars").join(g).join("vars.yml"),
+                format!("site_id: {site}\ngoatnet_founder: {founder}\n"),
+            )
+            .unwrap();
         }
         let state = t.path().join("state");
         std::fs::create_dir_all(&state).unwrap();
         let mut e = env("zagros");
-        e.groups = vec!["alpha_hosts".to_string(), "beta_hosts".to_string(), "beta_x_hosts".to_string()];
+        e.groups = vec![
+            "alpha_hosts".to_string(),
+            "beta_hosts".to_string(),
+            "beta_x_hosts".to_string(),
+        ];
         let none: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let needed = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<String, String>>();
+        let needed = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<String, String>>()
+        };
 
-        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE"), ("b", "BETA_PG_PASS")]), &none);
+        let row = secrets_row(
+            repo,
+            &state,
+            &e,
+            "kratos",
+            &needed(&[("a", "BETA_KRATOS_COOKIE"), ("b", "BETA_PG_PASS")]),
+            &none,
+        );
         assert!(row.ok && row.skipped(), "{}", row.detail);
-        assert!(row.detail.contains("BETA_KRATOS_COOKIE is made by phase 3"), "{}", row.detail);
-        assert!(row.detail.contains("join-site-secrets.py"), "{}", row.detail);
-        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "ALPHA_KRATOS_COOKIE")]), &none);
-        assert!(!row.ok, "a founder's secret is made before its standup: {}", row.detail);
-        let row = secrets_row(repo, &state, &e, "portal", &needed(&[("a", "BETA_PORTAL_OPERATOR_API_KEYS")]), &none);
-        assert!(!row.ok, "the optional pair is not written by phase 3: {}", row.detail);
+        assert!(
+            row.detail.contains("BETA_KRATOS_COOKIE is made by phase 3"),
+            "{}",
+            row.detail
+        );
+        assert!(
+            row.detail.contains("join-site-secrets.py"),
+            "{}",
+            row.detail
+        );
+        let row = secrets_row(
+            repo,
+            &state,
+            &e,
+            "kratos",
+            &needed(&[("a", "ALPHA_KRATOS_COOKIE")]),
+            &none,
+        );
+        assert!(
+            !row.ok,
+            "a founder's secret is made before its standup: {}",
+            row.detail
+        );
+        let row = secrets_row(
+            repo,
+            &state,
+            &e,
+            "portal",
+            &needed(&[("a", "BETA_PORTAL_OPERATOR_API_KEYS")]),
+            &none,
+        );
+        assert!(
+            !row.ok,
+            "the optional pair is not written by phase 3: {}",
+            row.detail
+        );
 
         // join-node runs a joining site's phase 3 and keeps its own record,
         // join-node-<site>-<node>-timings.tsv. Once it shows phase 3 done, a value
         // still missing fails the row. A record of another site, whose name only
         // starts like this one's, does not count.
-        let rec = |file: &str, row: &str| std::fs::write(state.join(file), format!("{row}\n")).unwrap();
-        rec("join-node-beta-x-node-1-timings.tsv", "2026-12-05T08:00:00Z\t3\tsecrets\t4\t0\tok");
-        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE")]), &none);
-        assert!(row.ok && row.skipped(), "beta-x is another site: {}", row.detail);
-        rec("join-node-beta-node-1-timings.tsv", "2026-12-05T08:00:00Z\t2\tseed\t4\t0\tok");
-        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE")]), &none);
-        assert!(row.ok && row.skipped() && row.detail.contains("shows phase 3 not yet done"), "{}", row.detail);
-        rec("join-node-beta-node-1-timings.tsv", "2026-12-05T08:00:00Z\t3\tsecrets\t4\t0\tok");
-        let row = secrets_row(repo, &state, &e, "kratos", &needed(&[("a", "BETA_KRATOS_COOKIE")]), &none);
-        assert!(!row.ok, "join-node's phase 3 done and the secret missing must fail: {}", row.detail);
-        assert!(row.detail.starts_with("1 of 1 not on this machine: BETA_KRATOS_COOKIE"), "{}", row.detail);
+        let rec =
+            |file: &str, row: &str| std::fs::write(state.join(file), format!("{row}\n")).unwrap();
+        rec(
+            "join-node-beta-x-node-1-timings.tsv",
+            "2026-12-05T08:00:00Z\t3\tsecrets\t4\t0\tok",
+        );
+        let row = secrets_row(
+            repo,
+            &state,
+            &e,
+            "kratos",
+            &needed(&[("a", "BETA_KRATOS_COOKIE")]),
+            &none,
+        );
+        assert!(
+            row.ok && row.skipped(),
+            "beta-x is another site: {}",
+            row.detail
+        );
+        rec(
+            "join-node-beta-node-1-timings.tsv",
+            "2026-12-05T08:00:00Z\t2\tseed\t4\t0\tok",
+        );
+        let row = secrets_row(
+            repo,
+            &state,
+            &e,
+            "kratos",
+            &needed(&[("a", "BETA_KRATOS_COOKIE")]),
+            &none,
+        );
+        assert!(
+            row.ok && row.skipped() && row.detail.contains("shows phase 3 not yet done"),
+            "{}",
+            row.detail
+        );
+        rec(
+            "join-node-beta-node-1-timings.tsv",
+            "2026-12-05T08:00:00Z\t3\tsecrets\t4\t0\tok",
+        );
+        let row = secrets_row(
+            repo,
+            &state,
+            &e,
+            "kratos",
+            &needed(&[("a", "BETA_KRATOS_COOKIE")]),
+            &none,
+        );
+        assert!(
+            !row.ok,
+            "join-node's phase 3 done and the secret missing must fail: {}",
+            row.detail
+        );
+        assert!(
+            row.detail
+                .starts_with("1 of 1 not on this machine: BETA_KRATOS_COOKIE"),
+            "{}",
+            row.detail
+        );
     }
 
     /// The site's NetBird API token is made at phase 11, the first login, so a
@@ -3524,9 +5136,15 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let state = t.path();
         let e = env("meadow");
-        let have: std::collections::HashSet<String> = ["MEADOW_PORTAL_DB".to_string()].into_iter().collect();
+        let have: std::collections::HashSet<String> =
+            ["MEADOW_PORTAL_DB".to_string()].into_iter().collect();
         let none: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let needed = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<String, String>>();
+        let needed = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<String, String>>()
+        };
         let nb_needs = needed(&[("netbird_api_token", "MEADOW_NB_API_TOKEN")]);
         let repo = Path::new("/no/such/repo");
 
@@ -3534,39 +5152,108 @@ mod tests {
         // standup ran on another machine; the row says both.
         let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &have);
         assert!(row.ok && row.skipped(), "row text");
-        assert!(row.detail.starts_with("not checked: declared: no standup record on this machine ("), "names the missing record");
-        assert!(row.detail.contains(state.to_str().unwrap()), "names the state directory");
-        assert!(row.detail.contains("before the first standup, MEADOW_NB_API_TOKEN is made by phase 11"), "names phase 11");
-        assert!(row.detail.contains("if this goatnet's standup ran on another machine, export MEADOW_NB_API_TOKEN here"), "row text");
-        let row = secrets_row(repo, state, &e, "portal", &needed(&[("a", "MEADOW_PORTAL_DB"), ("b", "MEADOW_NB_API_TOKEN"), ("c", "MEADOW_OTHER")]), &have);
+        assert!(
+            row.detail
+                .starts_with("not checked: declared: no standup record on this machine ("),
+            "names the missing record"
+        );
+        assert!(
+            row.detail.contains(state.to_str().unwrap()),
+            "names the state directory"
+        );
+        assert!(
+            row.detail
+                .contains("before the first standup, MEADOW_NB_API_TOKEN is made by phase 11"),
+            "names phase 11"
+        );
+        assert!(
+            row.detail.contains(
+                "if this goatnet's standup ran on another machine, export MEADOW_NB_API_TOKEN here"
+            ),
+            "row text"
+        );
+        let row = secrets_row(
+            repo,
+            state,
+            &e,
+            "portal",
+            &needed(&[
+                ("a", "MEADOW_PORTAL_DB"),
+                ("b", "MEADOW_NB_API_TOKEN"),
+                ("c", "MEADOW_OTHER"),
+            ]),
+            &have,
+        );
         assert!(!row.ok, "row text");
         assert!(row.detail.starts_with("1 of 3 not on this machine: MEADOW_OTHER. Not yet: no standup record on this machine"), "row text");
 
         // A record that stops short of phase 11, one of another site, and a
         // failed phase 11: still not done.
-        let rec = |file: &str, rows: &[&str]| std::fs::write(state.join(file), rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
-        rec("standup-meadow-timings.tsv", &["2026-12-05T08:00:00Z\t1\tcontroller: 16 cores\t0\t0\tcontroller", "2026-12-05T08:01:00Z\t10\tservices\t300\t0\tok", "2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t1\tGB-281"]);
-        rec("standup-other-timings.tsv", &["2026-12-05T08:00:00Z\t12\tacl\t9\t0\tok"]);
+        let rec = |file: &str, rows: &[&str]| {
+            std::fs::write(
+                state.join(file),
+                rows.iter().map(|r| format!("{r}\n")).collect::<String>(),
+            )
+            .unwrap()
+        };
+        rec(
+            "standup-meadow-timings.tsv",
+            &[
+                "2026-12-05T08:00:00Z\t1\tcontroller: 16 cores\t0\t0\tcontroller",
+                "2026-12-05T08:01:00Z\t10\tservices\t300\t0\tok",
+                "2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t1\tGB-281",
+            ],
+        );
+        rec(
+            "standup-other-timings.tsv",
+            &["2026-12-05T08:00:00Z\t12\tacl\t9\t0\tok"],
+        );
         let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &none);
         assert!(row.ok && row.skipped(), "phase 11 not done here");
-        assert!(row.detail.contains("MEADOW_NB_API_TOKEN is made by phase 11 of the standup") && row.detail.contains("shows phase 11 not yet done"), "a record without phase 11 has its own text");
+        assert!(
+            row.detail
+                .contains("MEADOW_NB_API_TOKEN is made by phase 11 of the standup")
+                && row.detail.contains("shows phase 11 not yet done"),
+            "a record without phase 11 has its own text"
+        );
 
         // Phase 11 recorded done, token absent: the row fails.
-        rec("standup-meadow-timings.tsv", &["2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t0\tok"]);
+        rec(
+            "standup-meadow-timings.tsv",
+            &["2026-12-05T08:06:00Z\t11\tbootstrap token\t4\t0\tok"],
+        );
         let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &none);
         assert!(!row.ok, "phase 11 done and the token missing must fail");
-        assert!(row.detail.starts_with("1 of 1 not on this machine: MEADOW_NB_API_TOKEN"), "row text");
+        assert!(
+            row.detail
+                .starts_with("1 of 1 not on this machine: MEADOW_NB_API_TOKEN"),
+            "row text"
+        );
         assert!(!row.detail.contains("Not yet"), "row text");
         // A later phase done says the same.
-        rec("standup-meadow-timings.tsv", &["2026-12-05T08:20:00Z\t12\tacl\t9\t0\tok"]);
+        rec(
+            "standup-meadow-timings.tsv",
+            &["2026-12-05T08:20:00Z\t12\tacl\t9\t0\tok"],
+        );
         assert!(!secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &none).ok);
         // A site with a hyphen: its variable uses `_`.
-        rec("standup-north-gate-timings.tsv", &["2026-12-05T08:20:00Z\t11\tbootstrap token\t4\t0\tok"]);
-        assert_eq!(standup_phase_done(state, "NORTH_GATE_NB_API_TOKEN", 11), Some(true));
-        assert_eq!(standup_phase_done(state, "NORTH_NB_API_TOKEN", 11), None, "no record for site north");
+        rec(
+            "standup-north-gate-timings.tsv",
+            &["2026-12-05T08:20:00Z\t11\tbootstrap token\t4\t0\tok"],
+        );
+        assert_eq!(
+            standup_phase_done(state, "NORTH_GATE_NB_API_TOKEN", 11),
+            Some(true)
+        );
+        assert_eq!(
+            standup_phase_done(state, "NORTH_NB_API_TOKEN", 11),
+            None,
+            "no record for site north"
+        );
 
         // Present: checked like any other variable, before or after.
-        let have: std::collections::HashSet<String> = ["MEADOW_NB_API_TOKEN".to_string()].into_iter().collect();
+        let have: std::collections::HashSet<String> =
+            ["MEADOW_NB_API_TOKEN".to_string()].into_iter().collect();
         let row = secrets_row(repo, state, &e, "onboard-runner", &nb_needs, &have);
         assert!(row.ok && !row.skipped(), "row text");
         assert_eq!(made_by_standup("MEADOW_KRATOS_COOKIE"), None);
@@ -3578,14 +5265,52 @@ mod tests {
     /// replay read secret; set on, or declared elsewhere, it is.
     #[test]
     fn a_switch_that_aliases_another_variable_is_decided_through_it() {
-        let m = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<String, String>>();
-        let rvals = m(&[("portal_replay_enabled", "{{ audit_subscriber_replay_enabled | default(false) }}")]);
-        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[]), &rvals), Some(false), "undeclared: its default");
-        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[("audit_subscriber_replay_enabled", "true")]), &rvals), Some(true));
-        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[("audit_subscriber_replay_enabled", "false")]), &rvals), Some(false));
-        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[("audit_subscriber_replay_enabled", "{{ x }}y")]), &rvals), None, "templated: undecided");
+        let m = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<BTreeMap<String, String>>()
+        };
+        let rvals = m(&[(
+            "portal_replay_enabled",
+            "{{ audit_subscriber_replay_enabled | default(false) }}",
+        )]);
+        assert_eq!(
+            eval_when("portal_replay_enabled | bool", &m(&[]), &rvals),
+            Some(false),
+            "undeclared: its default"
+        );
+        assert_eq!(
+            eval_when(
+                "portal_replay_enabled | bool",
+                &m(&[("audit_subscriber_replay_enabled", "true")]),
+                &rvals
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            eval_when(
+                "portal_replay_enabled | bool",
+                &m(&[("audit_subscriber_replay_enabled", "false")]),
+                &rvals
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            eval_when(
+                "portal_replay_enabled | bool",
+                &m(&[("audit_subscriber_replay_enabled", "{{ x }}y")]),
+                &rvals
+            ),
+            None,
+            "templated: undecided"
+        );
         let bare = m(&[("portal_replay_enabled", "{{ other }}")]);
-        assert_eq!(eval_when("portal_replay_enabled | bool", &m(&[]), &bare), None, "no default and not declared: undecided");
+        assert_eq!(
+            eval_when("portal_replay_enabled | bool", &m(&[]), &bare),
+            None,
+            "no default and not declared: undecided"
+        );
         let cycle = m(&[("a", "{{ b }}"), ("b", "{{ a }}")]);
         assert_eq!(eval_when("a | bool", &m(&[]), &cycle), None, "a cycle ends");
     }
@@ -3596,14 +5321,21 @@ mod tests {
     fn a_declared_skip_is_counted_as_not_run_and_named() {
         let rows = vec![
             ok("tool:git", "the source of record".to_string()),
-            release_row_skipped("tool:gh", "--env checks one environment's stand-up, which cuts no release", "release tags"),
+            release_row_skipped(
+                "tool:gh",
+                "--env checks one environment's stand-up, which cuts no release",
+                "release tags",
+            ),
         ];
         assert!(rows[1].skipped(), "{:?}", rows[1]);
         let r = crate::Report::new("doctor", rows, crate::EXIT_REFUSED);
         let p = summary(&r, Path::new("/no/such/repo"), None, None, false);
         assert!(p.contains("1 check passed, and 1 did not run."), "{p}");
         assert!(p.contains("Not checked, as declared: tool:gh"), "{p}");
-        assert!(!p.contains("--credentials"), "a declared skip is not a credentials question: {p}");
+        assert!(
+            !p.contains("--credentials"),
+            "a declared skip is not a credentials question: {p}"
+        );
     }
 
     /// A store role the component includes holds its database password, named
@@ -3612,21 +5344,43 @@ mod tests {
     fn an_included_store_roles_password_is_required_on_postgres_only() {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
-        write(r, "ops/ansible/app-deploy.yml", "- hosts: \"{{ target }}\"\n  roles: [app]\n");
+        write(
+            r,
+            "ops/ansible/app-deploy.yml",
+            "- hosts: \"{{ target }}\"\n  roles: [app]\n",
+        );
         write(r, "ops/ansible/roles/app/tasks/main.yml", "- name: app | the store\n  ansible.builtin.include_role:\n    name: app-store\n    public: true\n");
         write(
             r,
             "ops/ansible/roles/app-store/defaults/main.yml",
             "app_store: sqlite\napp_db_password_env: \"{{ site_id | upper | replace('-', '_') }}_APP_DB_PASS\"\napp_db_password: \"{{ lookup('env', app_db_password_env) }}\"  # when: app_store=postgres\n",
         );
-        write(r, "ops/ansible/roles/app-store/tasks/main.yml", "- debug: msg=\"{{ app_db_password | length }}\"\n");
+        write(
+            r,
+            "ops/ansible/roles/app-store/tasks/main.yml",
+            "- debug: msg=\"{{ app_db_password | length }}\"\n",
+        );
         let play = r.join("ops/ansible/app-deploy.yml");
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\napp_store: postgres\n");
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\napp_store: postgres\n",
+        );
         let got = secrets_needed(r, &["dev_hosts".into()], "app", "app", &play);
-        assert_eq!(got.get("app_db_password").map(String::as_str), Some("DEV_A_APP_DB_PASS"));
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\napp_store: sqlite\n");
+        assert_eq!(
+            got.get("app_db_password").map(String::as_str),
+            Some("DEV_A_APP_DB_PASS")
+        );
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\napp_store: sqlite\n",
+        );
         let got = secrets_needed(r, &["dev_hosts".into()], "app", "app", &play);
-        assert!(!got.contains_key("app_db_password"), "a sqlite goatnet reads no database password");
+        assert!(
+            !got.contains_key("app_db_password"),
+            "a sqlite goatnet reads no database password"
+        );
     }
 
     /// A secret a task reads (set_fact, an assert), in a later phase reached through an
@@ -3657,14 +5411,35 @@ mod tests {
         let play = r.join("ops/ansible/app-deploy.yml");
         write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\napp_s3_endpoint: http://store:9000\nstore_root_user_envvar: FIXTURE_ROOT_USER\n");
         let got = secrets_needed(r, &["dev_hosts".into()], "app", "app", &play);
-        assert_eq!(got.get("app_s3_key").map(String::as_str), Some("DEV_A_APP_S3_KEY"));
-        assert_eq!(got.get("app_root_user").map(String::as_str), Some("FIXTURE_ROOT_USER"), "a later phase, through an include");
-        assert_eq!(got.get("app-client:FIXTURE_CLIENT").map(String::as_str), Some("FIXTURE_CLIENT"), "a role the play lists");
-        assert!(!got.values().any(|v| v.contains("FIXTURE_OPTIONAL")), "a task guarded by its own lookup is optional");
-        write(r, "ops/ansible/group_vars/dev_hosts/vars.yml", "site_id: dev-a\napp_apply_policy: false\n");
+        assert_eq!(
+            got.get("app_s3_key").map(String::as_str),
+            Some("DEV_A_APP_S3_KEY")
+        );
+        assert_eq!(
+            got.get("app_root_user").map(String::as_str),
+            Some("FIXTURE_ROOT_USER"),
+            "a later phase, through an include"
+        );
+        assert_eq!(
+            got.get("app-client:FIXTURE_CLIENT").map(String::as_str),
+            Some("FIXTURE_CLIENT"),
+            "a role the play lists"
+        );
+        assert!(
+            !got.values().any(|v| v.contains("FIXTURE_OPTIONAL")),
+            "a task guarded by its own lookup is optional"
+        );
+        write(
+            r,
+            "ops/ansible/group_vars/dev_hosts/vars.yml",
+            "site_id: dev-a\napp_apply_policy: false\n",
+        );
         let got = secrets_needed(r, &["dev_hosts".into()], "app", "app", &play);
         assert!(!got.contains_key("app_s3_key"), "no endpoint, no S3 key");
-        assert!(!got.contains_key("app_root_user"), "the policy phase is off");
+        assert!(
+            !got.contains_key("app_root_user"),
+            "the policy phase is off"
+        );
     }
 
     /// The real audit-subscriber play in durable-write mode on a synthetic goatnet.
@@ -3692,12 +5467,31 @@ mod tests {
         };
         copy("roles/audit-subscriber");
         copy("roles/rollback-ledger");
-        std::fs::copy(repo.join("ops/ansible/audit-subscriber-deploy.yml"), a.join("audit-subscriber-deploy.yml")).unwrap();
+        std::fs::copy(
+            repo.join("ops/ansible/audit-subscriber-deploy.yml"),
+            a.join("audit-subscriber-deploy.yml"),
+        )
+        .unwrap();
         let fixture = "site_id: fixture\naudit_subscriber_s3_endpoint: \"http://127.0.0.1:9000\"\nminio_root_user_envvar: \"FIXTURE_MINIO_ROOT_USER\"\nminio_root_password_envvar: \"FIXTURE_MINIO_ROOT_PASSWORD\"\n";
-        write(r, "ops/ansible/group_vars/fixture_hosts/audit-subscriber.yml", fixture);
-        let got = secrets_needed(r, &["fixture_hosts".into()], "audit-subscriber", "audit-subscriber", &a.join("audit-subscriber-deploy.yml"));
+        write(
+            r,
+            "ops/ansible/group_vars/fixture_hosts/audit-subscriber.yml",
+            fixture,
+        );
+        let got = secrets_needed(
+            r,
+            &["fixture_hosts".into()],
+            "audit-subscriber",
+            "audit-subscriber",
+            &a.join("audit-subscriber-deploy.yml"),
+        );
         let names: std::collections::BTreeSet<&str> = got.values().map(String::as_str).collect();
-        for n in ["FIXTURE_AUDIT_SUBSCRIBER_S3_ACCESS_KEY", "FIXTURE_AUDIT_SUBSCRIBER_S3_SECRET_KEY", "FIXTURE_MINIO_ROOT_USER", "FIXTURE_MINIO_ROOT_PASSWORD"] {
+        for n in [
+            "FIXTURE_AUDIT_SUBSCRIBER_S3_ACCESS_KEY",
+            "FIXTURE_AUDIT_SUBSCRIBER_S3_SECRET_KEY",
+            "FIXTURE_MINIO_ROOT_USER",
+            "FIXTURE_MINIO_ROOT_PASSWORD",
+        ] {
             assert!(names.contains(n), "{n} missing from {got:?}");
         }
     }
@@ -3707,8 +5501,17 @@ mod tests {
     fn goat_get_on_zagros_dev_needs_its_release_token() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let play = repo.join("ops/ansible/goat-get-deploy.yml");
-        let got = secrets_needed(&repo, &["zagros_dev_hosts".into()], "goat-get", "goat-get", &play);
-        assert_eq!(got.get("goat_get_github_token").map(String::as_str), Some("GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN"));
+        let got = secrets_needed(
+            &repo,
+            &["zagros_dev_hosts".into()],
+            "goat-get",
+            "goat-get",
+            &play,
+        );
+        assert_eq!(
+            got.get("goat_get_github_token").map(String::as_str),
+            Some("GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN")
+        );
     }
 
     /// An outside alert channel left empty is off, never a missing secret
@@ -3716,16 +5519,38 @@ mod tests {
     #[test]
     fn observability_on_zagros_dev_needs_no_outside_alert_channel() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        if !repo.join("ops/ansible/group_vars/zagros_dev_hosts").is_dir() {
+        if !repo
+            .join("ops/ansible/group_vars/zagros_dev_hosts")
+            .is_dir()
+        {
             eprintln!("skipped: no zagros_dev_hosts in this tree (a goatcore checkout carries no goatnet)");
             return;
         }
         let play = repo.join("ops/ansible/obs.yml");
-        let got = secrets_needed(&repo, &["zagros_dev_hosts".into()], "observability", "observability", &play);
-        for var in ["pagerduty_integration_key", "slack_webhook_url", "smtp_smarthost", "smtp_auth_username", "smtp_auth_password", "email_digest_recipients"] {
-            assert!(!got.contains_key(var), "{var} is an outside alert channel; empty turns it off");
+        let got = secrets_needed(
+            &repo,
+            &["zagros_dev_hosts".into()],
+            "observability",
+            "observability",
+            &play,
+        );
+        for var in [
+            "pagerduty_integration_key",
+            "slack_webhook_url",
+            "smtp_smarthost",
+            "smtp_auth_username",
+            "smtp_auth_password",
+            "email_digest_recipients",
+        ] {
+            assert!(
+                !got.contains_key(var),
+                "{var} is an outside alert channel; empty turns it off"
+            );
         }
-        assert!(got.contains_key("ntfy_alertmanager_webhook_url"), "control: the goatnet's own channel is still a need");
+        assert!(
+            got.contains_key("ntfy_alertmanager_webhook_url"),
+            "control: the goatnet's own channel is still a need"
+        );
         assert!(off_when_empty(&repo).contains("PAGERDUTY_INTEGRATION_KEY"));
     }
 
@@ -3741,7 +5566,9 @@ mod tests {
         let rows = site_input_rows("zagros", &v);
         assert_eq!(rows.iter().filter(|r| !r.ok).count(), 3);
         assert!(rows.iter().any(|r| r.detail.contains("alpha_zone")));
-        assert!(rows.iter().any(|r| r.detail.contains("GALAXY_ALPHA_SECRET")));
+        assert!(rows
+            .iter()
+            .any(|r| r.detail.contains("GALAXY_ALPHA_SECRET")));
     }
 
     /// A joining site's machines are join-node's: standup refuses it (GB-611),
@@ -3758,7 +5585,12 @@ mod tests {
             std::fs::write(f, body).unwrap();
         };
         let copy = |rel: &str| {
-            let out = Command::new("cp").arg("-R").arg(repo.join(rel)).arg(t.path().join(rel)).status().unwrap();
+            let out = Command::new("cp")
+                .arg("-R")
+                .arg(repo.join(rel))
+                .arg(t.path().join(rel))
+                .status()
+                .unwrap();
             assert!(out.success(), "copy {rel}");
         };
         std::fs::create_dir_all(t.path().join("ops/ansible")).unwrap();
@@ -3766,7 +5598,10 @@ mod tests {
         copy("ops/goatbuilder");
         // The scan reads the plays where its own checkout keeps them; the
         // site's values are this checkout's.
-        for e in std::fs::read_dir(repo.join("ops/ansible")).unwrap().flatten() {
+        for e in std::fs::read_dir(repo.join("ops/ansible"))
+            .unwrap()
+            .flatten()
+        {
             let name = e.file_name();
             if name != "group_vars" && name != "inventory" {
                 let rel = format!("ops/ansible/{}", name.to_string_lossy());
@@ -3779,22 +5614,51 @@ mod tests {
         // What join-node needs declared at a joiner that runs its own SPIRE
         // server (ADR 1164), and its key service a standby (GB-487).
         w("ops/ansible/group_vars/beta_hosts/spire.yml", "spire_server_bind_address: 192.0.2.20\ngoat_zenoh_extra_ca_paths: [\"/opt/spire/data/server/spire-ca.pem\"]\nspire_trust_sync_router_trust_file: \"/etc/beta-zenoh/tls/ca-root-cert.pem\"\nspire_trust_sync_restart_containers: [\"beta-zenoh-router\"]\n");
-        w("ops/ansible/group_vars/beta_hosts/grant_keyd.yml", "grant_keyd_standby: true\n");
+        w(
+            "ops/ansible/group_vars/beta_hosts/grant_keyd.yml",
+            "grant_keyd_standby: true\n",
+        );
         w("ops/ansible/inventory/mgmt-hosts.ini", "[mgmt_hosts:children]\nalpha_hosts\nbeta_hosts\n[alpha_hosts]\nmgmt-alpha-01 ansible_host=192.0.2.10\n[beta_hosts]\nmgmt-beta-01 ansible_host=192.0.2.20\n");
         w("ops/enrollment/manifests/beta-certs.yaml", "site_id: beta\nout_dir: /s/beta-leaves\nleaves:\n  - name: router\n    cn: goat-zenoh-router\n");
-        w("ops/dns/beta/mesh-hosts", "# beta mesh DNS\n100.127.0.2 isitup.beta.beta.example\n");
+        w(
+            "ops/dns/beta/mesh-hosts",
+            "# beta mesh DNS\n100.127.0.2 isitup.beta.beta.example\n",
+        );
         w("ops/pins/fleet-pins.yaml", "goatnets:\n  zagros:\n    members: [alpha_hosts, beta_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"ghcr.io/example-org/goat-zenoh-portal@sha256:0\"\n    deviations:\n      beta_hosts:\n        absent: true\n        reason: this site runs no portal\n");
         let rows = site_inputs(t.path(), "beta");
-        let all = rows.iter().map(|r| format!("{} {} {}", r.ok, r.name, r.detail)).collect::<Vec<_>>().join("\n");
-        assert!(!all.contains("produced no result"), "the scan read a plan:\n{all}");
-        assert!(!all.contains("join-node refuses"), "join-node plans the joiner's first core:\n{all}");
+        let all = rows
+            .iter()
+            .map(|r| format!("{} {} {}", r.ok, r.name, r.detail))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !all.contains("produced no result"),
+            "the scan read a plan:\n{all}"
+        );
+        assert!(
+            !all.contains("join-node refuses"),
+            "join-node plans the joiner's first core:\n{all}"
+        );
         // mgmt-host-baseline.yml, join-node's phase 5, needs it and the site sets none.
-        assert!(rows.iter().any(|r| !r.ok && r.detail.contains("admin_authorized_keys")), "the joiner's own gaps are named:\n{all}");
-        assert!(!all.contains("portal_cert_sign_ca_id"), "no portal key at a site whose pins declare the portal absent:\n{all}");
+        assert!(
+            rows.iter()
+                .any(|r| !r.ok && r.detail.contains("admin_authorized_keys")),
+            "the joiner's own gaps are named:\n{all}"
+        );
+        assert!(
+            !all.contains("portal_cert_sign_ca_id"),
+            "no portal key at a site whose pins declare the portal absent:\n{all}"
+        );
         // A joiner the inventory names no machine of has no first core to plan.
         w("ops/ansible/inventory/mgmt-hosts.ini", "[mgmt_hosts:children]\nalpha_hosts\n[alpha_hosts]\nmgmt-alpha-01 ansible_host=192.0.2.10\n");
         let rows = site_inputs(t.path(), "beta");
-        assert!(rows.len() == 1 && !rows[0].ok && rows[0].detail.contains("names no host of beta_hosts"), "{:?}", rows.iter().map(|r| &r.detail).collect::<Vec<_>>());
+        assert!(
+            rows.len() == 1
+                && !rows[0].ok
+                && rows[0].detail.contains("names no host of beta_hosts"),
+            "{:?}",
+            rows.iter().map(|r| &r.detail).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -3808,8 +5672,15 @@ mod tests {
         let rows = site_input_rows("zagros", &v);
         let bad: Vec<_> = rows.iter().filter(|r| !r.ok).collect();
         assert_eq!(bad.len(), 1);
-        assert!(bad[0].detail.contains("GB-071") && bad[0].detail.contains("zagros-leaves/router-cert.pem"));
-        assert!(bad[0].fix.as_deref().unwrap_or("").contains("mint-site-certs.sh zagros --only router"));
+        assert!(
+            bad[0].detail.contains("GB-071")
+                && bad[0].detail.contains("zagros-leaves/router-cert.pem")
+        );
+        assert!(bad[0]
+            .fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("mint-site-certs.sh zagros --only router"));
     }
 
     #[test]
@@ -3821,12 +5692,27 @@ mod tests {
                         {"group": "zagros_hosts", "var": "alpha_zone", "required_by": ["x"]}]
         });
         let rows = site_input_rows("zagros", &v);
-        let fix = |needle: &str| rows.iter().find(|r| r.detail.contains(needle)).and_then(|r| r.fix.clone()).unwrap_or_default();
+        let fix = |needle: &str| {
+            rows.iter()
+                .find(|r| r.detail.contains(needle))
+                .and_then(|r| r.fix.clone())
+                .unwrap_or_default()
+        };
         for f in [fix("OWNER_EMAIL"), fix("hosts-zagros.ini")] {
-            assert!(!f.contains("group_vars/("), "a fix names a group_vars directory that is not a place: {f}");
+            assert!(
+                !f.contains("group_vars/("),
+                "a fix names a group_vars directory that is not a place: {f}"
+            );
         }
-        assert!(fix("OWNER_EMAIL").contains("export OWNER_EMAIL") && fix("OWNER_EMAIL").contains(".envrc.local.d/") && fix("OWNER_EMAIL").contains("ops/scripts/with-secrets"));
-        assert!(fix("hosts-zagros.ini").contains("ops/ansible/inventory/hosts-zagros.ini") && fix("hosts-zagros.ini").contains("generate-relays.sh"));
+        assert!(
+            fix("OWNER_EMAIL").contains("export OWNER_EMAIL")
+                && fix("OWNER_EMAIL").contains(".envrc.local.d/")
+                && fix("OWNER_EMAIL").contains("ops/scripts/with-secrets")
+        );
+        assert!(
+            fix("hosts-zagros.ini").contains("ops/ansible/inventory/hosts-zagros.ini")
+                && fix("hosts-zagros.ini").contains("generate-relays.sh")
+        );
         assert!(fix("alpha_zone").contains("ops/ansible/group_vars/zagros_hosts/"));
     }
 
@@ -3834,17 +5720,28 @@ mod tests {
     fn requirements_collections_are_read_by_name() {
         let d = tempfile::tempdir().unwrap();
         write(d.path(), "ops/ansible/requirements.yml", "collections:\n  - name: ansible.posix\n    version: \">=1.5.0\"   # sysctl\n  - name: community.aws\n");
-        assert_eq!(required_collections(d.path()), vec!["ansible.posix".to_string(), "community.aws".to_string()]);
+        assert_eq!(
+            required_collections(d.path()),
+            vec!["ansible.posix".to_string(), "community.aws".to_string()]
+        );
     }
 
     #[test]
     fn collections_row_names_each_missing_collection_and_the_galaxy_beside_the_playbook() {
         let req = vec!["ansible.posix".to_string(), "community.docker".to_string()];
         let galaxy = Path::new("/venv/bin/ansible-galaxy");
-        let listed = r#"{"/venv/lib/ansible_collections": {"community.docker": {"version": "3.4.0"}}}"#;
+        let listed =
+            r#"{"/venv/lib/ansible_collections": {"community.docker": {"version": "3.4.0"}}}"#;
         let r = collections_row(&req, galaxy, Ok(listed.to_string()));
-        assert!(!r.ok && r.detail.contains("ansible.posix") && !r.detail.contains("community.docker"), "{}", r.detail);
-        assert_eq!(r.fix.as_deref(), Some("/venv/bin/ansible-galaxy collection install -r ops/ansible/requirements.yml"));
+        assert!(
+            !r.ok && r.detail.contains("ansible.posix") && !r.detail.contains("community.docker"),
+            "{}",
+            r.detail
+        );
+        assert_eq!(
+            r.fix.as_deref(),
+            Some("/venv/bin/ansible-galaxy collection install -r ops/ansible/requirements.yml")
+        );
         let both = r#"{"/a": {"community.docker": {"version": "3.4.0"}}, "/b": {"ansible.posix": {"version": "1.5.4"}}}"#;
         assert!(collections_row(&req, galaxy, Ok(both.to_string())).ok);
         assert!(!collections_row(&req, galaxy, Ok("{}".to_string())).ok);
@@ -3856,33 +5753,66 @@ mod tests {
         let err = "[ERROR]: - None of the provided paths were usable. Please specify a valid path with --collections-path\n";
         let listed = galaxy_listing(false, "", err);
         assert_eq!(listed.as_deref(), Ok("{}"));
-        let r = collections_row(&["ansible.posix".to_string()], Path::new("/venv/bin/ansible-galaxy"), listed);
-        assert!(!r.ok && r.detail.starts_with("not installed for /venv/bin/ansible-galaxy: ansible.posix"), "{}", r.detail);
+        let r = collections_row(
+            &["ansible.posix".to_string()],
+            Path::new("/venv/bin/ansible-galaxy"),
+            listed,
+        );
+        assert!(
+            !r.ok
+                && r.detail
+                    .starts_with("not installed for /venv/bin/ansible-galaxy: ansible.posix"),
+            "{}",
+            r.detail
+        );
         assert_eq!(galaxy_listing(false, "", "boom\n"), Err("boom".to_string()));
     }
 
     #[test]
     fn ansible_python_is_read_from_the_version_text() {
         let t = "ansible-playbook [core 2.20.0]\n  config file = None\n  python version = 3.12.3 (main, Nov  6 2025, 13:44:16) [GCC 13.3.0] (/home/op/.venvs/goat/bin/python3)\n  jinja version = 3.1.6\n";
-        assert_eq!(ansible_python(t).as_deref(), Some("/home/op/.venvs/goat/bin/python3"));
+        assert_eq!(
+            ansible_python(t).as_deref(),
+            Some("/home/op/.venvs/goat/bin/python3")
+        );
         assert_eq!(ansible_python("ansible-playbook [core 2.20.0]\n"), None);
     }
 
     #[test]
     fn an_aws_ssm_inventory_needs_boto3_botocore_and_the_session_manager_plugin() {
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(aws_ssm_need(d.path(), None, None, None, None), SsmNeed::default());
+        assert_eq!(
+            aws_ssm_need(d.path(), None, None, None, None),
+            SsmNeed::default()
+        );
         write(d.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[mgmt]\ncore-a ansible_host=192.0.2.10\n# ansible_connection=community.aws.aws_ssm in a comment\n");
-        assert_eq!(aws_ssm_need(d.path(), None, None, None, None), SsmNeed::default());
+        assert_eq!(
+            aws_ssm_need(d.path(), None, None, None, None),
+            SsmNeed::default()
+        );
         write(d.path(), "ops/ansible/inventory/hosts-zagros.ini", "[goat_relay_hosts]\nrelay-1 ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=i-0\n");
         let need = aws_ssm_need(d.path(), None, None, None, None);
-        assert!(need.connection.as_deref().expect("an aws_ssm inventory is a reason").contains("hosts-zagros.ini"), "{need:?}");
+        assert!(
+            need.connection
+                .as_deref()
+                .expect("an aws_ssm inventory is a reason")
+                .contains("hosts-zagros.ini"),
+            "{need:?}"
+        );
         let rows = aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(false)), false);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| !r.ok));
-        assert!(rows[0].fix.as_deref().unwrap_or("").starts_with("/venv/bin/python3 -m pip install -r ops/ansible/requirements.txt"));
+        assert!(rows[0]
+            .fix
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("/venv/bin/python3 -m pip install -r ops/ansible/requirements.txt"));
         assert!(rows[1].name == "tool:session-manager-plugin");
-        assert!(aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(true)), true).iter().all(|r| r.ok));
+        assert!(
+            aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(true)), true)
+                .iter()
+                .all(|r| r.ok)
+        );
     }
 
     /// A refused aws_ssm row carries GB-616, and the catalog entry names what to
@@ -3890,23 +5820,51 @@ mod tests {
     /// Python, and the Session Manager plugin.
     #[test]
     fn a_refused_aws_ssm_row_cites_a_catalogued_code_naming_what_to_install() {
-        let need = SsmNeed { connection: Some("site zagros is an internet site".into()), door: None };
+        let need = SsmNeed {
+            connection: Some("site zagros is an internet site".into()),
+            door: None,
+        };
         let mut rows = aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(false)), false);
-        rows.extend(aws_ssm_rows(&need, "/nowhere/python3", Some(Err(anyhow::anyhow!("no such file"))), true));
+        rows.extend(aws_ssm_rows(
+            &need,
+            "/nowhere/python3",
+            Some(Err(anyhow::anyhow!("no such file"))),
+            true,
+        ));
         for r in rows.iter().filter(|r| !r.ok) {
             assert!(r.detail.starts_with("GB-616 "), "{}: {}", r.name, r.detail);
         }
         assert_eq!(rows.iter().filter(|r| !r.ok).count(), 3);
         let e = goat_errors::explain("GB-616").expect("GB-616 is catalogued");
         let fixes = e.fixes.join("\n");
-        for needle in ["-m pip install -r ops/ansible/requirements.txt", "boto3", "botocore", "session-manager-plugin"] {
-            assert!(fixes.contains(needle) || e.what.contains(needle), "GB-616 does not name {needle}: {fixes}");
+        for needle in [
+            "-m pip install -r ops/ansible/requirements.txt",
+            "boto3",
+            "botocore",
+            "session-manager-plugin",
+        ] {
+            assert!(
+                fixes.contains(needle) || e.what.contains(needle),
+                "GB-616 does not name {needle}: {fixes}"
+            );
         }
     }
 
-    fn env_with_site(name: &str, transport: Option<&str>, site: &str, site_transport: Option<&str>) -> config::Environment {
+    fn env_with_site(
+        name: &str,
+        transport: Option<&str>,
+        site: &str,
+        site_transport: Option<&str>,
+    ) -> config::Environment {
         let mut e = env_t(name, transport);
-        e.sites.push(config::Site { name: site.into(), role: None, joins: None, converger: None, transport: site_transport.map(str::to_string), classes: Default::default() });
+        e.sites.push(config::Site {
+            name: site.into(),
+            role: None,
+            joins: None,
+            converger: None,
+            transport: site_transport.map(str::to_string),
+            classes: Default::default(),
+        });
         e
     }
 
@@ -3915,17 +5873,54 @@ mod tests {
     #[test]
     fn an_internet_site_needs_the_aws_ssm_rows_before_its_relay_inventory_exists() {
         let d = tempfile::tempdir().unwrap();
-        write(d.path(), "ops/ansible/group_vars/zagros_hosts/vars.yml", "dashboard_cert_delivery_mode: acme\n");
-        write(d.path(), "ops/ansible/group_vars/pasture_hosts/vars.yml", "dashboard_cert_delivery_mode: internal\n");
-        let cfg = cfg_with(vec![env_with_site("zagros", Some("direct"), "zagros", None), env_with_site("pasture", Some("direct"), "pasture", None)]);
+        write(
+            d.path(),
+            "ops/ansible/group_vars/zagros_hosts/vars.yml",
+            "dashboard_cert_delivery_mode: acme\n",
+        );
+        write(
+            d.path(),
+            "ops/ansible/group_vars/pasture_hosts/vars.yml",
+            "dashboard_cert_delivery_mode: internal\n",
+        );
+        let cfg = cfg_with(vec![
+            env_with_site("zagros", Some("direct"), "zagros", None),
+            env_with_site("pasture", Some("direct"), "pasture", None),
+        ]);
         let need = aws_ssm_need(d.path(), Some(&cfg), None, None, None);
-        assert!(need.connection.as_deref().is_some_and(|r| r.contains("site zagros") && r.contains("generate-relays.sh")), "{need:?}");
+        assert!(
+            need.connection
+                .as_deref()
+                .is_some_and(|r| r.contains("site zagros") && r.contains("generate-relays.sh")),
+            "{need:?}"
+        );
         assert_eq!(need.door, None);
-        assert!(aws_ssm_need(d.path(), None, None, None, Some("zagros")).connection.is_some(), "--site alone names the site");
-        assert_eq!(aws_ssm_need(d.path(), Some(&cfg), None, None, Some("pasture")), SsmNeed::default(), "a lan site writes no relay inventory");
-        assert_eq!(aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), None), SsmNeed::default(), "--env scopes the sites");
+        assert!(
+            aws_ssm_need(d.path(), None, None, None, Some("zagros"))
+                .connection
+                .is_some(),
+            "--site alone names the site"
+        );
+        assert_eq!(
+            aws_ssm_need(d.path(), Some(&cfg), None, None, Some("pasture")),
+            SsmNeed::default(),
+            "a lan site writes no relay inventory"
+        );
+        assert_eq!(
+            aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), None),
+            SsmNeed::default(),
+            "--env scopes the sites"
+        );
         let rows = aws_ssm_rows(&need, "/venv/bin/python3", Some(Ok(false)), true);
-        assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.ok)).collect::<Vec<_>>(), [("python:aws-ssm", false), ("tool:session-manager-plugin", true)]);
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.name.as_str(), r.ok))
+                .collect::<Vec<_>>(),
+            [
+                ("python:aws-ssm", false),
+                ("tool:session-manager-plugin", true)
+            ]
+        );
     }
 
     /// An ssm door is an aws-CLI port forward and ansible connects through it
@@ -3933,14 +5928,36 @@ mod tests {
     #[test]
     fn an_ssm_door_needs_only_the_session_manager_plugin() {
         let d = tempfile::tempdir().unwrap();
-        let cfg = cfg_with(vec![env_with_site("zagros", Some("ssm"), "zagros", None), env_with_site("pasture", Some("direct"), "pasture", Some("ssm"))]);
+        let cfg = cfg_with(vec![
+            env_with_site("zagros", Some("ssm"), "zagros", None),
+            env_with_site("pasture", Some("direct"), "pasture", Some("ssm")),
+        ]);
         let need = aws_ssm_need(d.path(), Some(&cfg), None, Some("zagros"), None);
         assert_eq!(need.connection, None);
-        assert!(need.door.as_deref().is_some_and(|r| r.contains("environment zagros")), "{need:?}");
+        assert!(
+            need.door
+                .as_deref()
+                .is_some_and(|r| r.contains("environment zagros")),
+            "{need:?}"
+        );
         let rows = aws_ssm_rows(&need, "/venv/bin/python3", None, false);
-        assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.ok)).collect::<Vec<_>>(), [("tool:session-manager-plugin", false)]);
-        assert!(aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), None).door.as_deref().is_some_and(|r| r.contains("site pasture")));
-        assert_eq!(aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), Some("other")).door, None, "--site scopes a site's own door");
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.name.as_str(), r.ok))
+                .collect::<Vec<_>>(),
+            [("tool:session-manager-plugin", false)]
+        );
+        assert!(
+            aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), None)
+                .door
+                .as_deref()
+                .is_some_and(|r| r.contains("site pasture"))
+        );
+        assert_eq!(
+            aws_ssm_need(d.path(), Some(&cfg), None, Some("pasture"), Some("other")).door,
+            None,
+            "--site scopes a site's own door"
+        );
     }
 
     #[test]
@@ -3956,20 +5973,50 @@ mod tests {
         let t = crate::testdir::path("gb-contexts-");
         std::fs::create_dir_all(t.join("ops/validation")).unwrap();
         std::fs::write(t.join("ops/validation/goatnet-runners.yaml"), "schema: goatnet-runners/v0\ngoatnets:\n  a:\n    goat_via: \"\"\n    values: va.yaml\n  c:\n    goat_via: \"\"\n    values: vc.yaml\n  b:\n    goat_via: user@host\n    values: vb.yaml\n").unwrap();
-        std::fs::write(t.join("va.yaml"), "goat_context: a\ngoat_sponsor_context: acceptance\n").unwrap();
+        std::fs::write(
+            t.join("va.yaml"),
+            "goat_context: a\ngoat_sponsor_context: acceptance\n",
+        )
+        .unwrap();
         std::fs::write(t.join("vc.yaml"), "goat_sponsor_context: absent\n").unwrap();
         let profiles = t.join("goat");
         std::fs::create_dir_all(profiles.join("contexts/acceptance")).unwrap();
-        std::fs::write(profiles.join("contexts/acceptance/profile.toml"), "portal = \"x\"\n").unwrap();
+        std::fs::write(
+            profiles.join("contexts/acceptance/profile.toml"),
+            "portal = \"x\"\n",
+        )
+        .unwrap();
         let rows = goat_contexts_check_in(&t, Some(profiles.clone()));
-        let a = rows.iter().find(|r| r.name == "tool:goat-contexts:a").unwrap();
+        let a = rows
+            .iter()
+            .find(|r| r.name == "tool:goat-contexts:a")
+            .unwrap();
         assert!(!a.ok);
-        assert!(a.detail.contains("context acceptance has no onboard_endpoint"), "{}", a.detail);
-        assert!(!a.detail.contains("context a "), "the fabric context is not an invite context: {}", a.detail);
+        assert!(
+            a.detail
+                .contains("context acceptance has no onboard_endpoint"),
+            "{}",
+            a.detail
+        );
+        assert!(
+            !a.detail.contains("context a "),
+            "the fabric context is not an invite context: {}",
+            a.detail
+        );
         assert!(a.fix.as_deref().unwrap_or("").contains("profile init"));
-        let c = rows.iter().find(|r| r.name == "tool:goat-contexts:c").unwrap();
-        assert!(!c.ok && c.detail.contains("no profile for context absent"), "{}", c.detail);
-        let b = rows.iter().find(|r| r.name == "tool:goat-contexts:b").unwrap();
+        let c = rows
+            .iter()
+            .find(|r| r.name == "tool:goat-contexts:c")
+            .unwrap();
+        assert!(
+            !c.ok && c.detail.contains("no profile for context absent"),
+            "{}",
+            c.detail
+        );
+        let b = rows
+            .iter()
+            .find(|r| r.name == "tool:goat-contexts:b")
+            .unwrap();
         assert!(b.ok && b.detail.contains("user@host"));
         let _ = std::fs::remove_dir_all(&t);
     }
@@ -3977,44 +6024,86 @@ mod tests {
     #[test]
     fn under_lite_the_browser_rows_are_skipped_as_declared() {
         let c = live_rows_skipped();
-        assert!(c.ok && c.detail.starts_with("skipped: declared"), "{}", c.detail);
+        assert!(
+            c.ok && c.detail.starts_with("skipped: declared"),
+            "{}",
+            c.detail
+        );
     }
 
     #[test]
     fn under_lite_the_release_rows_are_skipped_as_declared() {
-        for (name, what) in [("tool:gh", "release tags"), ("tool:crane", "a candidate's digest")] {
+        for (name, what) in [
+            ("tool:gh", "release tags"),
+            ("tool:crane", "a candidate's digest"),
+        ] {
             let c = release_row_skipped(name, "a goatlite cuts no release", what);
-            assert!(c.ok && c.fix.is_none() && c.skipped() && c.detail.starts_with("not checked: declared"), "{c:?}");
+            assert!(
+                c.ok && c.fix.is_none()
+                    && c.skipped()
+                    && c.detail.starts_with("not checked: declared"),
+                "{c:?}"
+            );
         }
     }
 
     #[test]
     fn under_lite_a_missing_secrets_file_is_phase_1s_and_other_rows_keep_their_grade() {
-        let missing = Check { name: "secrets:env-file".into(), ok: false, detail: ".envrc.local.d/secrets.env does not exist".into(), fix: Some("goatbuilder secrets init --env <goatnet>".into()) };
+        let missing = Check {
+            name: "secrets:env-file".into(),
+            ok: false,
+            detail: ".envrc.local.d/secrets.env does not exist".into(),
+            fix: Some("goatbuilder secrets init --env <goatnet>".into()),
+        };
         let c = lite_secrets_row(missing);
         // Phase 1's "create the local secrets store" step writes it (standup.rs);
         // phase 3 only adds the per-instance values to a file that exists.
-        assert!(c.ok && c.detail.ends_with("created by phase 1 of the standup"), "{c:?}");
-        let unreadable = Check { name: "secrets:env-file".into(), ok: false, detail: ".envrc.local.d/secrets.env is mode 0644".into(), fix: Some("chmod 600".into()) };
+        assert!(
+            c.ok && c.detail.ends_with("created by phase 1 of the standup"),
+            "{c:?}"
+        );
+        let unreadable = Check {
+            name: "secrets:env-file".into(),
+            ok: false,
+            detail: ".envrc.local.d/secrets.env is mode 0644".into(),
+            fix: Some("chmod 600".into()),
+        };
         assert!(!lite_secrets_row(unreadable).ok);
-        let other = Check { name: "secrets:posture".into(), ok: false, detail: "does not exist".into(), fix: None };
+        let other = Check {
+            name: "secrets:posture".into(),
+            ok: false,
+            detail: "does not exist".into(),
+            fix: None,
+        };
         assert!(!lite_secrets_row(other).ok);
     }
 
     #[cfg(unix)]
     fn output(code: i32, stdout: &str, stderr: &str) -> std::process::Output {
         use std::os::unix::process::ExitStatusExt;
-        std::process::Output { status: std::process::ExitStatus::from_raw(code << 8), stdout: stdout.into(), stderr: stderr.into() }
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
     }
 
     #[cfg(unix)]
     #[test]
     fn an_ansible_that_does_not_start_refuses_and_names_the_python_range() {
         let good = ansible_row(Ok(output(0, "ansible-playbook [core 2.20.11]\n  config file = None\n  python version = 3.14.10 (main) [Clang]\n", "")));
-        assert!(good.ok && good.detail.contains("core 2.20.11") && good.detail.contains("Python 3.14.10"), "{good:?}");
+        assert!(
+            good.ok
+                && good.detail.contains("core 2.20.11")
+                && good.detail.contains("Python 3.14.10"),
+            "{good:?}"
+        );
         let crash = ansible_row(Ok(output(1, "", "Traceback (most recent call last):\nAttributeError: module 'dataclasses' has no attribute '_is_type'\n")));
         assert!(!crash.ok && crash.detail.contains("_is_type"), "{crash:?}");
-        assert!(crash.fix.as_deref().unwrap_or("").contains("python@3.14"), "{crash:?}");
+        assert!(
+            crash.fix.as_deref().unwrap_or("").contains("python@3.14"),
+            "{crash:?}"
+        );
         let gone = ansible_row(Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
         assert!(!gone.ok);
     }
@@ -4022,23 +6111,73 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_peering_environment_needs_docker_compose_on_this_machine() {
-        let good = compose_row("zagros", &["hello-ally"], Ok(output(0, "Docker Compose version v2.29.1\n", "")));
-        assert!(good.ok && good.name == "env:zagros:docker-compose", "{good:?}");
-        assert!(good.detail.contains("Docker Compose version v2.29.1") && good.detail.contains("hello-ally"), "{good:?}");
-        let no_plugin = compose_row("zagros", &["hello-ally"], Ok(output(1, "", "docker: 'compose' is not a docker command.\n")));
-        assert!(!no_plugin.ok && no_plugin.detail.starts_with("GB-543 "), "{no_plugin:?}");
-        assert!(no_plugin.detail.contains("'compose' is not a docker command") && no_plugin.detail.contains("hello-ally"), "{no_plugin:?}");
-        assert!(no_plugin.fix.as_deref().unwrap_or("").contains("docker-compose-plugin"), "{no_plugin:?}");
-        let no_docker = compose_row("zagros", &["hello-ally"], Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
-        assert!(!no_docker.ok && no_docker.detail.starts_with("GB-543 ") && no_docker.detail.contains("no docker"), "{no_docker:?}");
+        let good = compose_row(
+            "zagros",
+            &["hello-ally"],
+            Ok(output(0, "Docker Compose version v2.29.1\n", "")),
+        );
+        assert!(
+            good.ok && good.name == "env:zagros:docker-compose",
+            "{good:?}"
+        );
+        assert!(
+            good.detail.contains("Docker Compose version v2.29.1")
+                && good.detail.contains("hello-ally"),
+            "{good:?}"
+        );
+        let no_plugin = compose_row(
+            "zagros",
+            &["hello-ally"],
+            Ok(output(
+                1,
+                "",
+                "docker: 'compose' is not a docker command.\n",
+            )),
+        );
+        assert!(
+            !no_plugin.ok && no_plugin.detail.starts_with("GB-543 "),
+            "{no_plugin:?}"
+        );
+        assert!(
+            no_plugin
+                .detail
+                .contains("'compose' is not a docker command")
+                && no_plugin.detail.contains("hello-ally"),
+            "{no_plugin:?}"
+        );
+        assert!(
+            no_plugin
+                .fix
+                .as_deref()
+                .unwrap_or("")
+                .contains("docker-compose-plugin"),
+            "{no_plugin:?}"
+        );
+        let no_docker = compose_row(
+            "zagros",
+            &["hello-ally"],
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        );
+        assert!(
+            !no_docker.ok
+                && no_docker.detail.starts_with("GB-543 ")
+                && no_docker.detail.contains("no docker"),
+            "{no_docker:?}"
+        );
         let silent = compose_row("zagros", &["hello-ally"], Ok(output(0, "", "")));
-        assert!(!silent.ok && silent.detail.starts_with("GB-543 "), "{silent:?}");
+        assert!(
+            !silent.ok && silent.detail.starts_with("GB-543 "),
+            "{silent:?}"
+        );
     }
 
     #[test]
     fn the_image_token_row_never_refuses_and_needs_no_token() {
         let unset = image_token_row(false);
-        assert!(unset.ok && unset.fix.is_none() && unset.detail.contains("public"), "{unset:?}");
+        assert!(
+            unset.ok && unset.fix.is_none() && unset.detail.contains("public"),
+            "{unset:?}"
+        );
         let set = image_token_row(true);
         assert!(set.ok && set.fix.is_none());
     }
@@ -4051,11 +6190,21 @@ mod tests {
             {"group": "g", "kind": "secret", "name": "G_NB_API_TOKEN", "phase": "11", "step": "first login"}]});
         let rows = site_input_rows("g", &later);
         assert!(rows.iter().all(|r| r.ok), "{rows:?}");
-        assert!(rows.iter().any(|r| r.name == "later:phase 3" && r.detail.contains("G_PG_PASS")), "{rows:?}");
-        assert!(rows.iter().any(|r| r.name == "later:phase 11" && r.detail.contains("G_NB_API_TOKEN")), "{rows:?}");
+        assert!(
+            rows.iter()
+                .any(|r| r.name == "later:phase 3" && r.detail.contains("G_PG_PASS")),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.name == "later:phase 11" && r.detail.contains("G_NB_API_TOKEN")),
+            "{rows:?}"
+        );
         let gap = serde_json::json!({"checked": 3, "secrets": [{"group": "g", "var": "v", "env": "G_OTHER", "required_by": ["a play"]}],
             "produced": [{"group": "g", "kind": "secret", "name": "G_PG_PASS", "phase": "3", "step": "s"}]});
-        assert!(site_input_rows("g", &gap).iter().any(|r| !r.ok && r.detail.contains("G_OTHER")));
+        assert!(site_input_rows("g", &gap)
+            .iter()
+            .any(|r| !r.ok && r.detail.contains("G_OTHER")));
     }
 
     #[test]
@@ -4065,7 +6214,11 @@ mod tests {
         let c = live_rows_check(&t, true);
         assert!(!c.ok);
         assert!(c.detail.contains("has no node_modules"), "{}", c.detail);
-        assert!(c.fix.as_deref().unwrap_or("").contains("npm ci && npx playwright install chromium"));
+        assert!(c
+            .fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("npm ci && npx playwright install chromium"));
         let _ = std::fs::remove_dir_all(&t);
     }
 
@@ -4077,26 +6230,55 @@ mod tests {
         std::fs::create_dir_all(t.join("ops/goat-id-console/web/e2e")).unwrap();
         let c = live_rows_check(&t, false);
         assert!(c.ok, "{c:?}");
-        assert!(c.detail.contains("has no node_modules") && c.detail.contains("--browser-tests"), "{}", c.detail);
-        assert!(c.fix.as_deref().unwrap_or("").contains("npm ci && npx playwright install chromium"));
+        assert!(
+            c.detail.contains("has no node_modules") && c.detail.contains("--browser-tests"),
+            "{}",
+            c.detail
+        );
+        assert!(c
+            .fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("npm ci && npx playwright install chromium"));
         let r = crate::Report::new("doctor", vec![c], crate::EXIT_REFUSED);
         let p = summary(&r, &t, None, None, false);
         assert!(p.contains("All 1 checks passed."), "{p}");
-        assert!(p.contains("Note: ops/goat-id-console/web/e2e has no node_modules"), "{p}");
-        let r = crate::Report::new("doctor", vec![live_rows_check(&t, false)], crate::EXIT_REFUSED);
+        assert!(
+            p.contains("Note: ops/goat-id-console/web/e2e has no node_modules"),
+            "{p}"
+        );
+        let r = crate::Report::new(
+            "doctor",
+            vec![live_rows_check(&t, false)],
+            crate::EXIT_REFUSED,
+        );
         assert_eq!(r.exit, 0);
-        let r = crate::Report::new("doctor", vec![live_rows_check(&t, true)], crate::EXIT_REFUSED);
+        let r = crate::Report::new(
+            "doctor",
+            vec![live_rows_check(&t, true)],
+            crate::EXIT_REFUSED,
+        );
         assert_eq!(r.exit, crate::EXIT_REFUSED);
         let _ = std::fs::remove_dir_all(&t);
     }
 
     fn git_in(dir: &Path, args: &[&str]) -> String {
-        let o = Command::new("git").args(args).current_dir(dir)
-            .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@example.org")
-            .env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@example.org")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1")
-            .output().unwrap();
-        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.org")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.org")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     }
 
@@ -4120,22 +6302,53 @@ mod tests {
         let ov = t.join("overlay");
         std::fs::create_dir_all(&ov).unwrap();
         std::fs::write(ov.join("assemble.sh"), "#!/bin/sh\n").unwrap();
-        std::fs::write(t.join(crate::fresh::MARKER), format!("goatcore_ref={head}\noverlay_commit={overlay}\noverlay_path={}\n", ov.display())).unwrap();
+        std::fs::write(
+            t.join(crate::fresh::MARKER),
+            format!(
+                "goatcore_ref={head}\noverlay_commit={overlay}\noverlay_path={}\n",
+                ov.display()
+            ),
+        )
+        .unwrap();
         let c = checkout_check(&t, false, false);
         assert!(c.ok && c.fix.is_none(), "{c:?}");
         assert!(c.detail.contains("assembled tree"), "{}", c.detail);
-        assert!(c.detail.contains(&format!("goatcore {}", &head[..9])) && c.detail.contains(&format!("overlay commit {overlay}")), "{}", c.detail);
-        assert_eq!(crate::Report::new("doctor", vec![c], crate::EXIT_REFUSED).exit, 0);
+        assert!(
+            c.detail.contains(&format!("goatcore {}", &head[..9]))
+                && c.detail.contains(&format!("overlay commit {overlay}")),
+            "{}",
+            c.detail
+        );
+        assert_eq!(
+            crate::Report::new("doctor", vec![c], crate::EXIT_REFUSED).exit,
+            0
+        );
         // No overlay checkout with an assemble.sh: release and rc.sh would refuse
         // (GB-009) but a deploy would not, so the row passes with a note.
         std::fs::remove_file(ov.join("assemble.sh")).unwrap();
-        for marker in [format!("goatcore_ref={head}\noverlay_commit={overlay}\noverlay_path={}\n", ov.display()), format!("goatcore_ref={head}\noverlay_commit={overlay}\n")] {
+        for marker in [
+            format!(
+                "goatcore_ref={head}\noverlay_commit={overlay}\noverlay_path={}\n",
+                ov.display()
+            ),
+            format!("goatcore_ref={head}\noverlay_commit={overlay}\n"),
+        ] {
             std::fs::write(t.join(crate::fresh::MARKER), marker).unwrap();
             let c = checkout_check(&t, false, false);
             assert!(c.ok, "{c:?}");
-            assert!(c.detail.contains("GB-009") && c.detail.contains("GOAT_OVERLAY_DIR"), "{}", c.detail);
-            assert!(c.fix.as_deref().unwrap_or("").contains("overlay_path="), "{c:?}");
-            assert_eq!(crate::Report::new("doctor", vec![c], crate::EXIT_REFUSED).exit, 0);
+            assert!(
+                c.detail.contains("GB-009") && c.detail.contains("GOAT_OVERLAY_DIR"),
+                "{}",
+                c.detail
+            );
+            assert!(
+                c.fix.as_deref().unwrap_or("").contains("overlay_path="),
+                "{c:?}"
+            );
+            assert_eq!(
+                crate::Report::new("doctor", vec![c], crate::EXIT_REFUSED).exit,
+                0
+            );
         }
         let _ = std::fs::remove_dir_all(&t);
     }
@@ -4144,15 +6357,36 @@ mod tests {
     fn an_assembled_tree_whose_head_is_not_the_marked_commit_or_is_local_refuses() {
         let (t, head) = detached_checkout("assembled-moved");
         let dirty = "0123456789abcdef0123456789abcdef01234567-dirty";
-        std::fs::write(t.join(crate::fresh::MARKER), format!("goatcore_ref={head}\noverlay_commit={dirty}\n")).unwrap();
+        std::fs::write(
+            t.join(crate::fresh::MARKER),
+            format!("goatcore_ref={head}\noverlay_commit={dirty}\n"),
+        )
+        .unwrap();
         let c = checkout_check(&t, false, false);
-        assert!(!c.ok && c.detail.contains(&format!("overlay_commit={dirty}")), "{c:?}");
-        assert!(c.fix.as_deref().unwrap_or("").contains("re-assemble"), "{c:?}");
+        assert!(
+            !c.ok && c.detail.contains(&format!("overlay_commit={dirty}")),
+            "{c:?}"
+        );
+        assert!(
+            c.fix.as_deref().unwrap_or("").contains("re-assemble"),
+            "{c:?}"
+        );
         let other = "fedcba9876543210fedcba9876543210fedcba98";
-        std::fs::write(t.join(crate::fresh::MARKER), format!("goatcore_ref={other}\noverlay_commit=abc\n")).unwrap();
+        std::fs::write(
+            t.join(crate::fresh::MARKER),
+            format!("goatcore_ref={other}\noverlay_commit=abc\n"),
+        )
+        .unwrap();
         let c = checkout_check(&t, false, false);
-        assert!(!c.ok && c.detail.contains("not what the marker says"), "{c:?}");
-        std::fs::write(t.join(crate::fresh::MARKER), "goatcore_ref=local\noverlay_commit=abc\n").unwrap();
+        assert!(
+            !c.ok && c.detail.contains("not what the marker says"),
+            "{c:?}"
+        );
+        std::fs::write(
+            t.join(crate::fresh::MARKER),
+            "goatcore_ref=local\noverlay_commit=abc\n",
+        )
+        .unwrap();
         let c = checkout_check(&t, false, false);
         assert!(!c.ok && c.detail.contains("goatcore_ref=local"), "{c:?}");
         std::fs::write(t.join(crate::fresh::MARKER), "overlay_commit=abc\n").unwrap();
@@ -4167,19 +6401,28 @@ mod tests {
     #[test]
     fn a_detached_head_at_this_builds_release_tag_passes() {
         let (t, _) = detached_checkout("reltag");
-        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/fresh-source.sh");
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/scripts/fresh-source.sh");
         crate::test_support::copied_executable(&script, &t.join("ops/scripts/fresh-source.sh"));
         let tag = crate::fresh::release_tag();
         git_in(&t, &["tag", &tag]);
         let c = checkout_check(&t, false, false);
         assert!(c.ok && c.fix.is_none(), "{c:?}");
-        assert!(c.detail.contains(&tag) && c.detail.contains("a run is judged against the tag"), "{}", c.detail);
+        assert!(
+            c.detail.contains(&tag) && c.detail.contains("a run is judged against the tag"),
+            "{}",
+            c.detail
+        );
 
         let (t2, _) = detached_checkout("othertag");
         git_in(&t2, &["tag", "goatbuilder/v0.0.1"]);
         let c = checkout_check(&t2, false, false);
         assert!(!c.ok, "{c:?}");
-        assert!(c.detail.contains("F-586") && c.detail.contains(&tag), "{}", c.detail);
+        assert!(
+            c.detail.contains("F-586") && c.detail.contains(&tag),
+            "{}",
+            c.detail
+        );
         let _ = std::fs::remove_dir_all(&t);
         let _ = std::fs::remove_dir_all(&t2);
     }
@@ -4190,7 +6433,8 @@ mod tests {
     #[test]
     fn a_checkout_on_top_of_this_builds_release_tag_passes_doctor() {
         let (t, _) = detached_checkout("reltag-ontop");
-        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/fresh-source.sh");
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/scripts/fresh-source.sh");
         crate::test_support::copied_executable(&script, &t.join("ops/scripts/fresh-source.sh"));
         let tag = crate::fresh::release_tag();
         git_in(&t, &["tag", &tag]);
@@ -4199,11 +6443,22 @@ mod tests {
         git_in(&t, &["commit", "-q", "-m", "own"]);
         let c = checkout_check(&t, false, false);
         assert!(c.ok && c.fix.is_none(), "{c:?}");
-        assert!(c.detail.contains(&format!("on top of the release tag {tag}")) && c.detail.contains("1 commit(s) of its own"), "{}", c.detail);
+        assert!(
+            c.detail
+                .contains(&format!("on top of the release tag {tag}"))
+                && c.detail.contains("1 commit(s) of its own"),
+            "{}",
+            c.detail
+        );
         // The same commits on a branch of the operator's own: the same row.
         git_in(&t, &["switch", "-q", "-c", "site"]);
         let c = checkout_check(&t, false, false);
-        assert!(c.ok && c.detail.contains(&format!("on top of the release tag {tag}")), "on a branch: {c:?}");
+        assert!(
+            c.ok && c
+                .detail
+                .contains(&format!("on top of the release tag {tag}")),
+            "on a branch: {c:?}"
+        );
         git_in(&t, &["checkout", "-q", "--detach"]);
 
         let head = git_in(&t, &["rev-parse", "HEAD"]);
@@ -4225,7 +6480,11 @@ mod tests {
         git_in(&t, &["tag", &tag]);
         let c = checkout_check(&t, false, false);
         assert!(c.ok && c.fix.is_none(), "{c:?}");
-        assert!(c.detail.contains(&tag) && c.detail.contains("predates the release-tag option"), "{}", c.detail);
+        assert!(
+            c.detail.contains(&tag) && c.detail.contains("predates the release-tag option"),
+            "{}",
+            c.detail
+        );
         assert!(!c.detail.contains("judged against the tag"), "{}", c.detail);
         let _ = std::fs::remove_dir_all(&t);
     }
@@ -4237,10 +6496,19 @@ mod tests {
         let (t, _) = detached_checkout("plain-detached");
         let c = checkout_check(&t, false, false);
         assert!(!c.ok, "{c:?}");
-        assert!(c.detail.contains("is on 'a detached HEAD': releases run from a main checkout") && c.detail.contains("F-586"), "{}", c.detail);
+        assert!(
+            c.detail
+                .contains("is on 'a detached HEAD': releases run from a main checkout")
+                && c.detail.contains("F-586"),
+            "{}",
+            c.detail
+        );
         // A goatbuilder built from source, at no release tag, is told which checkout it runs from.
         assert!(c.detail.contains("a goatbuilder built from source runs from a main checkout, not from the commit it was built at"), "{}", c.detail);
-        assert_eq!(c.fix.as_deref(), Some("git checkout main && git pull --ff-only origin main"));
+        assert_eq!(
+            c.fix.as_deref(),
+            Some("git checkout main && git pull --ff-only origin main")
+        );
         let _ = std::fs::remove_dir_all(&t);
     }
 
@@ -4256,18 +6524,33 @@ mod tests {
         std::fs::write(up.join("x"), "1").unwrap();
         git_in(&up, &["add", "x"]);
         git_in(&up, &["commit", "-q", "-m", "one"]);
-        git_in(&t, &["clone", "-q", up.to_str().unwrap(), co.to_str().unwrap()]);
+        git_in(
+            &t,
+            &["clone", "-q", up.to_str().unwrap(), co.to_str().unwrap()],
+        );
         let cached = git_in(&co, &["rev-parse", "origin/main"]);
         std::fs::write(up.join("x"), "2").unwrap();
         git_in(&up, &["commit", "-q", "-am", "two"]);
 
         let c = checkout_check(&co, false, true);
         assert!(c.ok, "{c:?}");
-        assert!(c.detail.contains("cached origin/main (offline: not fetched)"), "{}", c.detail);
-        assert_eq!(git_in(&co, &["rev-parse", "origin/main"]), cached, "an offline doctor moved origin/main");
+        assert!(
+            c.detail
+                .contains("cached origin/main (offline: not fetched)"),
+            "{}",
+            c.detail
+        );
+        assert_eq!(
+            git_in(&co, &["rev-parse", "origin/main"]),
+            cached,
+            "an offline doctor moved origin/main"
+        );
 
         let c = checkout_check(&co, false, false);
-        assert!(!c.ok && c.detail.contains("1 commit(s) behind origin/main"), "{c:?}");
+        assert!(
+            !c.ok && c.detail.contains("1 commit(s) behind origin/main"),
+            "{c:?}"
+        );
 
         // Behind the cached origin is still refused offline.
         let c = checkout_check(&co, false, true);
@@ -4284,14 +6567,21 @@ mod tests {
     fn op_refs_check_names_the_incomplete_variable_and_the_way_around_it() {
         let env = vec![
             ("GOOD".to_string(), "op://vault/item/field".to_string()),
-            ("OTHER_PROJECT_GCP".to_string(), "op://vault/incomplete-item".to_string()),
+            (
+                "OTHER_PROJECT_GCP".to_string(),
+                "op://vault/incomplete-item".to_string(),
+            ),
             ("PLAIN".to_string(), "not a ref".to_string()),
         ];
         let c = op_refs_check(env.into_iter());
         assert!(!c.ok);
         assert!(c.detail.contains("OTHER_PROJECT_GCP"), "{}", c.detail);
         assert!(!c.detail.contains("GOOD"));
-        assert!(c.fix.as_deref().unwrap_or("").contains("env -u OTHER_PROJECT_GCP"));
+        assert!(c
+            .fix
+            .as_deref()
+            .unwrap_or("")
+            .contains("env -u OTHER_PROJECT_GCP"));
         let clean = op_refs_check(vec![("GOOD".to_string(), "op://v/i/f".to_string())].into_iter());
         assert!(clean.ok);
     }
@@ -4337,7 +6627,11 @@ mod tests {
     }
 
     /// A throwaway repository holding only the two files `reach` reads.
-    fn reach_repo(tag: &str, ini: Option<&str>, doors: Option<&str>) -> crate::testdir::Held<PathBuf> {
+    fn reach_repo(
+        tag: &str,
+        ini: Option<&str>,
+        doors: Option<&str>,
+    ) -> crate::testdir::Held<PathBuf> {
         let repo = crate::testdir::path(&format!("goatbuilder-reach-{tag}-"));
         let inv = repo.join("ops/ansible/inventory");
         std::fs::create_dir_all(&inv).unwrap();
@@ -4371,12 +6665,42 @@ mod tests {
     #[test]
     fn doctor_refuses_an_environment_that_declares_the_pull_converger() {
         assert!(pull_agent_check(&env("dev")).is_none());
-        let c = pull_agent_check(&config::Environment { converger: "pull-agent".into(), ..env("dev") }).expect("a row");
+        let c = pull_agent_check(&config::Environment {
+            converger: "pull-agent".into(),
+            ..env("dev")
+        })
+        .expect("a row");
         assert!(!c.ok, "{c:?}");
-        assert!(c.detail.contains(crate::converger::PULL_NOT_BUILT) && c.detail.contains("not built") && c.detail.contains("environment dev"), "{}", c.detail);
-        assert!(c.fix.as_deref().unwrap_or("").contains("push-ansible"), "{c:?}");
+        assert!(
+            c.detail.contains(crate::converger::PULL_NOT_BUILT)
+                && c.detail.contains("not built")
+                && c.detail.contains("environment dev"),
+            "{}",
+            c.detail
+        );
+        assert!(
+            c.fix.as_deref().unwrap_or("").contains("push-ansible"),
+            "{c:?}"
+        );
         let mut by_class = env("dev");
-        by_class.sites.push(config::Site { name: "bravo".into(), role: None, joins: None, converger: None, transport: None, classes: [("core".to_string(), config::Class::default()), ("pod".to_string(), config::Class { converger: Some("pull-agent".into()) })].into_iter().collect() });
+        by_class.sites.push(config::Site {
+            name: "bravo".into(),
+            role: None,
+            joins: None,
+            converger: None,
+            transport: None,
+            classes: [
+                ("core".to_string(), config::Class::default()),
+                (
+                    "pod".to_string(),
+                    config::Class {
+                        converger: Some("pull-agent".into()),
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        });
         let c = pull_agent_check(&by_class).expect("a row for a class");
         assert!(c.detail.contains("site bravo class pod"), "{}", c.detail);
     }
@@ -4385,14 +6709,24 @@ mod tests {
 
     #[test]
     fn mesh_row_and_ssm_door_is_reachable_two_ways() {
-        let repo = reach_repo("both", Some(MESH_ROW), Some("doors:\n  zagros-dev:\n    type: ssm\n    port: 12203\n"));
+        let repo = reach_repo(
+            "both",
+            Some(MESH_ROW),
+            Some("doors:\n  zagros-dev:\n    type: ssm\n    port: 12203\n"),
+        );
         let r = reach(
             &repo.join("ops/ansible/inventory/mgmt-hosts-mesh.ini"),
             &repo.join("ops/ansible/inventory/doors.yaml"),
             "zagros_dev",
         )
         .unwrap();
-        assert_eq!(r, Reach { mesh_row: true, door: Some("ssm".into()) });
+        assert_eq!(
+            r,
+            Reach {
+                mesh_row: true,
+                door: Some("ssm".into())
+            }
+        );
         let c = reach_check(&repo, &env("zagros_dev"));
         assert!(c.ok, "{}", c.detail);
         assert!(c.detail.contains("over the mesh or through the door"));
@@ -4401,7 +6735,11 @@ mod tests {
     /// No mesh row, and the only door an address on one operator's own network.
     #[test]
     fn a_one_machine_door_is_refused() {
-        let repo = reach_repo("tailscale", Some("[zagros_hosts]\nx ansible_host=100.127.0.45\n"), Some("doors:\n  zagros-dev:\n    type: tailscale\n    ip: 100.127.1.7\n"));
+        let repo = reach_repo(
+            "tailscale",
+            Some("[zagros_hosts]\nx ansible_host=100.127.0.45\n"),
+            Some("doors:\n  zagros-dev:\n    type: tailscale\n    ip: 100.127.1.7\n"),
+        );
         let c = reach_check(&repo, &env("zagros_dev"));
         assert!(!c.ok);
         assert!(c.detail.contains("door type 'tailscale'"), "{}", c.detail);
@@ -4410,14 +6748,24 @@ mod tests {
 
     #[test]
     fn nothing_declared_is_refused_and_a_group_without_a_row_does_not_count() {
-        let repo = reach_repo("none", Some("[zagros_dev_hosts]\n# TBD\n\n[zagros_hosts]\nx ansible_host=100.127.0.45\n"), None);
+        let repo = reach_repo(
+            "none",
+            Some("[zagros_dev_hosts]\n# TBD\n\n[zagros_hosts]\nx ansible_host=100.127.0.45\n"),
+            None,
+        );
         let r = reach(
             &repo.join("ops/ansible/inventory/mgmt-hosts-mesh.ini"),
             &repo.join("ops/ansible/inventory/doors.yaml"),
             "zagros_dev",
         )
         .unwrap();
-        assert_eq!(r, Reach { mesh_row: false, door: None });
+        assert_eq!(
+            r,
+            Reach {
+                mesh_row: false,
+                door: None
+            }
+        );
         let c = reach_check(&repo, &env("zagros_dev"));
         assert!(!c.ok);
         assert!(c.detail.contains("no deployer's machine"), "{}", c.detail);
@@ -4436,23 +6784,45 @@ mod tests {
     /// mesh row; `tailscale` stays refused.
     #[test]
     fn a_direct_transport_is_accepted_as_no_door() {
-        let repo = reach_repo("direct", Some("[pasture_hosts]\npasture-box ansible_host=192.0.2.50\n"), Some("doors:\n  pasture:\n    type: direct\n"));
+        let repo = reach_repo(
+            "direct",
+            Some("[pasture_hosts]\npasture-box ansible_host=192.0.2.50\n"),
+            Some("doors:\n  pasture:\n    type: direct\n"),
+        );
         let c = reach_check(&repo, &env("pasture"));
         assert!(c.ok, "{}", c.detail);
-        assert!(c.detail.contains("transport direct") && c.detail.contains("no door"), "{}", c.detail);
-        let repo = reach_repo("direct-norow", Some("[zagros_hosts]\nx ansible_host=100.127.0.45\n"), Some("doors:\n  pasture:\n    type: direct\n"));
+        assert!(
+            c.detail.contains("transport direct") && c.detail.contains("no door"),
+            "{}",
+            c.detail
+        );
+        let repo = reach_repo(
+            "direct-norow",
+            Some("[zagros_hosts]\nx ansible_host=100.127.0.45\n"),
+            Some("doors:\n  pasture:\n    type: direct\n"),
+        );
         let c = reach_check(&repo, &env("pasture"));
         assert!(c.ok, "{}", c.detail);
         assert!(c.detail.contains("no door"), "{}", c.detail);
     }
 
     fn cfg_with(envs: Vec<config::Environment>) -> config::Config {
-        let base = config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml")).unwrap();
-        config::Config { environments: envs, ..base }
+        let base = config::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml"),
+        )
+        .unwrap();
+        config::Config {
+            environments: envs,
+            ..base
+        }
     }
 
     fn env_t(name: &str, transport: Option<&str>) -> config::Environment {
-        config::Environment { transport: transport.map(str::to_string), ..env(name) }
+        config::Environment {
+            transport: transport.map(str::to_string),
+            ..env(name)
+        }
     }
 
     /// goatlite.md §5 row 1: the AWS rows are skipped, as declared, under
@@ -4463,35 +6833,81 @@ mod tests {
         if !crate::config::checkout_declares_a_deployment() {
             return; // a public clone of goatcore ships no deployment
         }
-        assert!(aws_rows_skipped(None, Some("none")).unwrap().contains("GOAT_AWS_MODE=none"));
+        assert!(aws_rows_skipped(None, Some("none"))
+            .unwrap()
+            .contains("GOAT_AWS_MODE=none"));
         assert_eq!(aws_rows_skipped(None, None), None);
         let direct = cfg_with(vec![env_t("pasture", Some("direct"))]);
-        assert!(aws_rows_skipped(Some(&direct), None).unwrap().contains("pasture"));
-        assert!(aws_rows_skipped(Some(&direct), Some("aws-vault")).is_some(), "the mode only forces a skip, never a keep");
-        let mixed = cfg_with(vec![env_t("pasture", Some("direct")), env_t("zagros", Some("ssm"))]);
+        assert!(aws_rows_skipped(Some(&direct), None)
+            .unwrap()
+            .contains("pasture"));
+        assert!(
+            aws_rows_skipped(Some(&direct), Some("aws-vault")).is_some(),
+            "the mode only forces a skip, never a keep"
+        );
+        let mixed = cfg_with(vec![
+            env_t("pasture", Some("direct")),
+            env_t("zagros", Some("ssm")),
+        ]);
         assert_eq!(aws_rows_skipped(Some(&mixed), None), None);
-        let undeclared = cfg_with(vec![env_t("pasture", Some("direct")), env_t("zagros", None)]);
-        assert_eq!(aws_rows_skipped(Some(&undeclared), None), None, "an undeclared transport may still open an SSM door");
+        let undeclared = cfg_with(vec![
+            env_t("pasture", Some("direct")),
+            env_t("zagros", None),
+        ]);
+        assert_eq!(
+            aws_rows_skipped(Some(&undeclared), None),
+            None,
+            "an undeclared transport may still open an SSM door"
+        );
         let mut site_ssm = env_t("pasture", Some("direct"));
-        site_ssm.sites.push(config::Site { name: "pasture".into(), role: None, joins: None, converger: None, transport: Some("ssm".into()), classes: Default::default() });
-        assert_eq!(aws_rows_skipped(Some(&cfg_with(vec![site_ssm])), None), None, "a site's ssm keeps the rows");
+        site_ssm.sites.push(config::Site {
+            name: "pasture".into(),
+            role: None,
+            joins: None,
+            converger: None,
+            transport: Some("ssm".into()),
+            classes: Default::default(),
+        });
+        assert_eq!(
+            aws_rows_skipped(Some(&cfg_with(vec![site_ssm])), None),
+            None,
+            "a site's ssm keeps the rows"
+        );
         // goat's own config declares no transports: its doctor keeps the AWS rows.
-        let own = config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/goatbuilder.yaml")).unwrap();
+        let own = config::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/goatbuilder.yaml"),
+        )
+        .unwrap();
         assert_eq!(aws_rows_skipped(Some(&own), None), None);
         // The skipped rows are rows, not silence, and never refuse.
         let rows = aws_vault_check(Path::new("."), Some("test reason"), false);
-        assert!(rows.iter().any(|c| c.name == "tool:aws-vault" && c.ok && c.detail.contains("skipped: declared: test reason")), "{rows:?}");
+        assert!(
+            rows.iter().any(|c| c.name == "tool:aws-vault"
+                && c.ok
+                && c.detail.contains("skipped: declared: test reason")),
+            "{rows:?}"
+        );
     }
 
     /// The fixture's four facts read back as every decision the preset made.
     #[test]
     fn the_lite_row_names_every_derived_decision() {
-        let cfg = config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/fixtures/goatnet-from-scratch/00-goatlite/goatbuilder.yaml")).unwrap();
-        let row = lite_summary(cfg.lite.as_ref().unwrap(), cfg.secrets.as_ref().map(|s| s.store.as_str()));
+        let cfg = config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../ops/goatbuilder/fixtures/goatnet-from-scratch/00-goatlite/goatbuilder.yaml",
+        ))
+        .unwrap();
+        let row = lite_summary(
+            cfg.lite.as_ref().unwrap(),
+            cfg.secrets.as_ref().map(|s| s.store.as_str()),
+        );
         assert_eq!(row, "goatlite pasture: one box pasture-box.lan as ubuntu, administrator admin@example.org, zone pasture.lan, environment pasture (group pasture_hosts, site pasture, class core), disk encryption on, secrets store env-file, LAN only");
         let mut l = cfg.lite.unwrap();
         l.disk_encryption = Some(false);
-        l.internet = Some(config::LiteInternet { zone: "pasture.example.org".into(), aws_profile: Some("pasture".into()), cloudflare_token_ref: None });
+        l.internet = Some(config::LiteInternet {
+            zone: "pasture.example.org".into(),
+            aws_profile: Some("pasture".into()),
+            cloudflare_token_ref: None,
+        });
         l.data_disk = Some("/dev/sda".into());
         l.ssh_pubkey = Some("~/.ssh/id_ed25519.pub".into());
         let row = lite_summary(&l, Some("sops"));
@@ -4502,14 +6918,36 @@ mod tests {
     /// GOAT_AWS_VAULT_PROFILE still works and is named as deprecated; default usareur-af.
     #[test]
     fn the_aws_profile_is_read_from_one_name_with_the_old_one_deprecated() {
-        let get = |vars: &'static [(&str, &str)]| move |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
+        let get = |vars: &'static [(&str, &str)]| {
+            move |k: &str| {
+                vars.iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
         assert_eq!(aws_profile(&get(&[]), None), ("default".to_string(), None));
-        assert_eq!(aws_profile(&get(&[("GOAT_AWS_PROFILE", "pasture")]), None), ("pasture".to_string(), None));
-        assert_eq!(aws_profile(&get(&[("GOAT_AWS_PROFILE", "pasture"), ("GOAT_AWS_VAULT_PROFILE", "old")]), None), ("pasture".to_string(), None));
+        assert_eq!(
+            aws_profile(&get(&[("GOAT_AWS_PROFILE", "pasture")]), None),
+            ("pasture".to_string(), None)
+        );
+        assert_eq!(
+            aws_profile(
+                &get(&[
+                    ("GOAT_AWS_PROFILE", "pasture"),
+                    ("GOAT_AWS_VAULT_PROFILE", "old")
+                ]),
+                None
+            ),
+            ("pasture".to_string(), None)
+        );
         let (p, note) = aws_profile(&get(&[("GOAT_AWS_VAULT_PROFILE", "old")]), None);
         assert_eq!(p, "old");
         assert!(note.unwrap().contains("deprecated"));
-        assert_eq!(aws_profile(&get(&[("GOAT_AWS_PROFILE", "")]), None), ("default".to_string(), None), "empty is unset");
+        assert_eq!(
+            aws_profile(&get(&[("GOAT_AWS_PROFILE", "")]), None),
+            ("default".to_string(), None),
+            "empty is unset"
+        );
     }
 }
 
@@ -4527,7 +6965,10 @@ mod more_tests {
 
     #[test]
     fn a_direct_mandatory_target_is_an_extra_var() {
-        let t = plays(&[("p.yml", "- name: x\n  hosts: \"{{ target | mandatory }}\"\n")]);
+        let t = plays(&[(
+            "p.yml",
+            "- name: x\n  hosts: \"{{ target | mandatory }}\"\n",
+        )]);
         let m = resolve_target_mode(t.path(), &t.path().join("p.yml")).unwrap();
         assert_eq!(m.mode, "-e target=<group>");
     }
@@ -4537,7 +6978,10 @@ mod more_tests {
         let t = plays(&[
             ("a.yml", "- import_playbook: b.yml\n"),
             ("b.yml", "- import_playbook: c.yml\n"),
-            ("c.yml", "- name: herd\n  hosts: \"{{ herd_target_hosts | mandatory }}\"\n"),
+            (
+                "c.yml",
+                "- name: herd\n  hosts: \"{{ herd_target_hosts | mandatory }}\"\n",
+            ),
         ]);
         let m = resolve_target_mode(t.path(), &t.path().join("a.yml")).unwrap();
         assert_eq!(m.mode, "-e herd_target_hosts=<group>");
@@ -4552,14 +6996,18 @@ mod more_tests {
             ("c.yml", "- import_playbook: d.yml\n"),
             ("d.yml", "- name: d\n  hosts: all\n"),
         ]);
-        let e = resolve_target_mode(t.path(), &t.path().join("a.yml")).unwrap_err().to_string();
+        let e = resolve_target_mode(t.path(), &t.path().join("a.yml"))
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("three import_playbook hops"), "{e}");
     }
 
     #[test]
     fn a_play_with_neither_hosts_nor_an_import_is_refused() {
         let t = plays(&[("p.yml", "- name: tasks only\n  tasks: []\n")]);
-        let e = resolve_target_mode(t.path(), &t.path().join("p.yml")).unwrap_err().to_string();
+        let e = resolve_target_mode(t.path(), &t.path().join("p.yml"))
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("no hosts: line and no import_playbook"), "{e}");
     }
 
@@ -4577,15 +7025,30 @@ mod more_tests {
                 continue;
             }
             let text = std::fs::read_to_string(&p).unwrap_or_default();
-            let Some(line) = text.lines().map(str::trim_start).find(|l| l.starts_with("hosts:") || l.starts_with("- hosts:")) else { continue };
+            let Some(line) = text
+                .lines()
+                .map(str::trim_start)
+                .find(|l| l.starts_with("hosts:") || l.starts_with("- hosts:"))
+            else {
+                continue;
+            };
             if !line.contains("{{") {
                 continue;
             }
-            let m = resolve_target_mode(&ansible, &p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-            assert!(m.mode.starts_with("-e "), "{}: a templated hosts line resolves to `{}`, not an extra var", p.display(), m.mode);
+            let m = resolve_target_mode(&ansible, &p)
+                .unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            assert!(
+                m.mode.starts_with("-e "),
+                "{}: a templated hosts line resolves to `{}`, not an extra var",
+                p.display(),
+                m.mode
+            );
             checked += 1;
         }
-        assert!(checked >= 20, "expected the repository's templated plays, checked {checked}");
+        assert!(
+            checked >= 20,
+            "expected the repository's templated plays, checked {checked}"
+        );
     }
 
     #[test]
@@ -4595,7 +7058,9 @@ mod more_tests {
         // is written this way; the contract is that such a play is refused by
         // name rather than deployed with a guessed target mode.
         let t = plays(&[("p.yml", "- hosts: \"{{ target | mandatory }}\"\n")]);
-        let e = resolve_target_mode(t.path(), &t.path().join("p.yml")).unwrap_err().to_string();
+        let e = resolve_target_mode(t.path(), &t.path().join("p.yml"))
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("p.yml"), "{e}");
     }
 
@@ -4611,12 +7076,23 @@ mod summary_tests {
     use super::*;
 
     fn fail(name: &str, detail: &str, fix: &str) -> Check {
-        Check { name: name.into(), ok: false, detail: detail.into(), fix: Some(fix.into()) }
+        Check {
+            name: name.into(),
+            ok: false,
+            detail: detail.into(),
+            fix: Some(fix.into()),
+        }
     }
 
     fn page(checks: Vec<Check>) -> String {
         let r = crate::Report::new("doctor", checks, crate::EXIT_REFUSED);
-        summary(&r, Path::new("/no/such/repo"), Some("zagros_dev"), None, false)
+        summary(
+            &r,
+            Path::new("/no/such/repo"),
+            Some("zagros_dev"),
+            None,
+            false,
+        )
     }
 
     #[test]
@@ -4624,10 +7100,19 @@ mod summary_tests {
         let checks = vec![fail("checkout", "on a branch", "git checkout main")];
         let r = crate::Report::new("doctor", checks, crate::EXIT_REFUSED);
         let on = summary(&r, Path::new("/no/such/repo"), None, None, true);
-        assert!(on.contains("    \x1b[1mFix:\x1b[0m \x1b[33mgit checkout main\x1b[0m"), "{on:?}");
-        assert!(on.contains("\x1b[1m0\x1b[0m checks passed. \x1b[1m1\x1b[0m problem found."), "{on:?}");
+        assert!(
+            on.contains("    \x1b[1mFix:\x1b[0m \x1b[33mgit checkout main\x1b[0m"),
+            "{on:?}"
+        );
+        assert!(
+            on.contains("\x1b[1m0\x1b[0m checks passed. \x1b[1m1\x1b[0m problem found."),
+            "{on:?}"
+        );
         let off = summary(&r, Path::new("/no/such/repo"), None, None, false);
-        assert!(off.contains("    Fix: git checkout main") && !off.contains('\x1b'), "{off:?}");
+        assert!(
+            off.contains("    Fix: git checkout main") && !off.contains('\x1b'),
+            "{off:?}"
+        );
     }
 
     #[test]
@@ -4644,37 +7129,72 @@ mod summary_tests {
             assert!(got.contains(n), "{n}: {got:?}");
         }
         assert!(!got.contains("FOUR"), "{got:?}");
-        assert!(!got.contains("FIVE"), "an empty value is not a secret on this machine: {got:?}");
-        assert!(!got.contains("SIX"), "a ${{VAR:-}} fallback is not a secret on this machine: {got:?}");
-        assert!(got.iter().all(|n| !n.contains("plaintext") && !n.contains("op://")), "a value was kept: {got:?}");
+        assert!(
+            !got.contains("FIVE"),
+            "an empty value is not a secret on this machine: {got:?}"
+        );
+        assert!(
+            !got.contains("SIX"),
+            "a ${{VAR:-}} fallback is not a secret on this machine: {got:?}"
+        );
+        assert!(
+            got.iter()
+                .all(|n| !n.contains("plaintext") && !n.contains("op://")),
+            "a value was kept: {got:?}"
+        );
     }
 
     #[test]
     fn a_secrets_fix_never_repeats_the_command_that_just_ran() {
         for (components, signed_out) in [(8, false), (8, true), (0, true)] {
-            let (_, steps) = secrets_advice(components, signed_out, "1password", true, Path::new("/no/such/repo"), &[]);
+            let (_, steps) = secrets_advice(
+                components,
+                signed_out,
+                "1password",
+                true,
+                Path::new("/no/such/repo"),
+                &[],
+            );
             assert!(!steps.is_empty());
-            assert!(steps.iter().all(|s| !s.contains("with-secrets") && !s.contains("doctor")), "{steps:?}");
+            assert!(
+                steps
+                    .iter()
+                    .all(|s| !s.contains("with-secrets") && !s.contains("doctor")),
+                "{steps:?}"
+            );
         }
     }
 
-
     #[test]
     fn no_aws_fix_deletes_the_stored_key() {
-        for (keychain, out) in [(true, "credentials missing"), (false, "Please reauthenticate using 'aws login'"), (false, "anything else")] {
+        for (keychain, out) in [
+            (true, "credentials missing"),
+            (false, "Please reauthenticate using 'aws login'"),
+            (false, "anything else"),
+        ] {
             let fix = aws_vault_fix("usareur-af", keychain, out);
             assert!(!fix.contains("remove"), "{fix}");
         }
-        assert_eq!(aws_vault_fix("usareur-af", false, "run aws login"), "aws login");
+        assert_eq!(
+            aws_vault_fix("usareur-af", false, "run aws login"),
+            "aws login"
+        );
         // The way to re-enter a key stays named, for a key that really is bad.
-        assert!(aws_vault_fix("usareur-af", false, "anything else").contains("aws-vault add usareur-af"));
+        assert!(aws_vault_fix("usareur-af", false, "anything else")
+            .contains("aws-vault add usareur-af"));
         let keychain = aws_vault_fix("usareur-af", true, "credentials missing");
-        assert!(keychain.contains("90-local.envrc") && keychain.contains("direnv allow"), "the keychain fix names the way out, not only the diagnostic: {keychain}");
+        assert!(
+            keychain.contains("90-local.envrc") && keychain.contains("direnv allow"),
+            "the keychain fix names the way out, not only the diagnostic: {keychain}"
+        );
     }
 
     #[test]
     fn passing_checks_are_one_count() {
-        let p = page(vec![ok("tool:git", "the source of record".into()), ok("tool:gh", "tags".into())]);
+        let p = page(vec![
+            ok("tool:git", "the source of record".into()),
+            ok("tool:gh", "tags".into()),
+        ]);
         assert!(p.contains("All 2 checks passed."), "{p}");
         assert!(!p.contains("tool:git"), "{p}");
     }
@@ -4687,33 +7207,82 @@ mod summary_tests {
         let p = page(vec![
             ok("tool:git", "x".into()),
             fail("secrets:op-session", "not signed in", "eval $(op signin)"),
-            fail("secrets:zagros_dev:netvis", "3 of 3 not set: A, B, C", "long fix"),
+            fail(
+                "secrets:zagros_dev:netvis",
+                "3 of 3 not set: A, B, C",
+                "long fix",
+            ),
             fail("secrets:zagros_dev:herd", "5 of 5 not set: D", "long fix"),
         ]);
         assert!(p.contains("1 check passed. 1 problem found."), "{p}");
         assert!(p.contains("Secrets: 2 components missing some"), "{p}");
         assert!(!p.contains("with-secrets"), "{p}");
         // The same component on three goatnets is one component (12, not 36).
-        let three = crate::Report::new("doctor", vec![
-            Check { name: "secrets:zagros:portal".into(), ok: false, detail: "1 of 1 not on this machine: A".into(), fix: None },
-            Check { name: "secrets:zagros_dev:portal".into(), ok: false, detail: "1 of 1 not on this machine: A".into(), fix: None },
-            Check { name: "secrets:zagros_prod:portal".into(), ok: false, detail: "1 of 1 not on this machine: A".into(), fix: None },
-        ], crate::EXIT_REFUSED);
+        let three = crate::Report::new(
+            "doctor",
+            vec![
+                Check {
+                    name: "secrets:zagros:portal".into(),
+                    ok: false,
+                    detail: "1 of 1 not on this machine: A".into(),
+                    fix: None,
+                },
+                Check {
+                    name: "secrets:zagros_dev:portal".into(),
+                    ok: false,
+                    detail: "1 of 1 not on this machine: A".into(),
+                    fix: None,
+                },
+                Check {
+                    name: "secrets:zagros_prod:portal".into(),
+                    ok: false,
+                    detail: "1 of 1 not on this machine: A".into(),
+                    fix: None,
+                },
+            ],
+            crate::EXIT_REFUSED,
+        );
         let page = summary(&three, Path::new("/no/such/repo"), None, None, false);
         assert!(page.contains("1 component missing some"), "{page}");
         // The store's own words, never 1Password's, when another store is declared.
-        let (why, steps) = secrets_advice(2, false, "sops", false, Path::new("/no/such/repo"), &["A".to_string()]);
-        assert!(why.contains("not in the sops store") && !why.contains("1Password"), "{why}");
-        assert!(steps.is_empty() || steps.iter().all(|s| !s.contains("op signin")), "{steps:?}");
+        let (why, steps) = secrets_advice(
+            2,
+            false,
+            "sops",
+            false,
+            Path::new("/no/such/repo"),
+            &["A".to_string()],
+        );
+        assert!(
+            why.contains("not in the sops store") && !why.contains("1Password"),
+            "{why}"
+        );
+        assert!(
+            steps.is_empty() || steps.iter().all(|s| !s.contains("op signin")),
+            "{steps:?}"
+        );
         let (why, _) = secrets_advice(0, true, "env-file", false, Path::new("/no/such/repo"), &[]);
-        assert!(why.contains("env-file store") && !why.contains("1Password"), "{why}");
+        assert!(
+            why.contains("env-file store") && !why.contains("1Password"),
+            "{why}"
+        );
         // Under the 1password store the fix is a command, not a description of
         // one. The page above reads the store from its checkout, so ask directly.
         // A checkout declares its owner (repo.source); this one is the repository the test is built in.
-        let (why, steps) = secrets_advice(2, true, "1password", true, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), &[]);
+        let (why, steps) = secrets_advice(
+            2,
+            true,
+            "1password",
+            true,
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            &[],
+        );
         assert!(why.contains("1password store is signed out"), "{why}");
         let script = steps[..4].join("\n");
-        assert!(script.contains("/goat-credentials/contents/refs/goat.refs"), "{script}");
+        assert!(
+            script.contains("/goat-credentials/contents/refs/goat.refs"),
+            "{script}"
+        );
         assert_eq!(steps[4], "eval $(op signin)");
         // Run it: a failed fetch leaves the refs file alone; a good one lands 0600.
         let t = crate::testdir::path("goatbuilder-refs-fix-");
@@ -4722,17 +7291,39 @@ mod summary_tests {
         let run = |gh: &str| {
             let stub = bin.join("gh");
             crate::test_support::executable(&stub, gh);
-            std::process::Command::new("sh").arg("-c").arg(&script).current_dir(&t)
-                .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())).status().unwrap().success()
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(&script)
+                .current_dir(&t)
+                .env(
+                    "PATH",
+                    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+                )
+                .status()
+                .unwrap()
+                .success()
         };
-        assert!(run("#!/bin/sh\necho 'A=op://v/i/f'\n"), "a fresh clone has no .envrc.local.d");
+        assert!(
+            run("#!/bin/sh\necho 'A=op://v/i/f'\n"),
+            "a fresh clone has no .envrc.local.d"
+        );
         let refs = t.join(".envrc.local.d/00-goat.refs");
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&refs).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&refs).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert!(!run("#!/bin/sh\nexit 1\n"));
-        assert_eq!(std::fs::read_to_string(&refs).unwrap(), "A=op://v/i/f\n", "a failed gh emptied the refs file");
+        assert_eq!(
+            std::fs::read_to_string(&refs).unwrap(),
+            "A=op://v/i/f\n",
+            "a failed gh emptied the refs file"
+        );
         let _ = std::fs::remove_dir_all(&t);
-        assert!(p.lines().all(|l| l.chars().count() <= 80), "wider than the page: {p}");
+        assert!(
+            p.lines().all(|l| l.chars().count() <= 80),
+            "wider than the page: {p}"
+        );
         assert!(p.contains("Checkout: /no/such/repo"), "{p}");
         assert!(!p.contains("netvis") && !p.contains("long fix"), "{p}");
     }
@@ -4746,11 +7337,17 @@ mod summary_tests {
         ]);
         assert!(p.contains("This checkout is on 'x': releases"), "{p}");
         assert!(p.contains("Browser tests"), "{p}");
-        assert!(!p.split_once("passed").unwrap().1.contains(repo) && !p.contains('\u{2014}'), "{p}");
+        assert!(
+            !p.split_once("passed").unwrap().1.contains(repo) && !p.contains('\u{2014}'),
+            "{p}"
+        );
         for line in p.lines() {
             assert!(line.chars().count() <= 80, "wider than the page: {line}");
         }
-        assert!(p.contains("npm ci &&\n"), "a long command breaks after &&: {p}");
+        assert!(
+            p.contains("npm ci &&\n"),
+            "a long command breaks after &&: {p}"
+        );
         assert!(!p.contains("\n\n\n"), "one blank line between entries: {p}");
     }
 }
@@ -4767,7 +7364,12 @@ mod targets_tests {
         assert!(!c.ok, "{c:?}");
         assert_eq!(c.detail, "the targets directory cannot be read");
         let fix = c.fix.as_deref().unwrap_or("");
-        assert!(!fix.contains("explain") && !fix.contains("GB-") && fix.contains("cargo build --release --locked -p goatbuilder"), "{fix}");
+        assert!(
+            !fix.contains("explain")
+                && !fix.contains("GB-")
+                && fix.contains("cargo build --release --locked -p goatbuilder"),
+            "{fix}"
+        );
     }
 
     /// A checkout whose machine-type files this goatbuilder cannot read (one
@@ -4778,20 +7380,40 @@ mod targets_tests {
         let t = crate::testdir::path("gb-doctor-targets-");
         let c = targets_check(&t);
         assert!(c.ok, "{c:?}");
-        let shipped = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/targets/billie.yaml")).unwrap();
-        assert!(shipped.contains("checks: [billie]"), "the fixture edits this line");
+        let shipped = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/targets/billie.yaml"),
+        )
+        .unwrap();
+        assert!(
+            shipped.contains("checks: [billie]"),
+            "the fixture edits this line"
+        );
         let f = t.join("ops/goatbuilder/targets/billie.yaml");
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, shipped.replace("checks: [billie]", "checks: [a-check-of-a-newer-release]")).unwrap();
+        std::fs::write(
+            &f,
+            shipped.replace("checks: [billie]", "checks: [a-check-of-a-newer-release]"),
+        )
+        .unwrap();
         let standup = crate::targets::load(&t).map(|_| ()).unwrap_err();
         let c = targets_check(&t);
         assert!(!c.ok, "{c:?}");
-        assert!(c.detail.contains("GB-374") && c.detail.contains(&format!("{standup:#}")), "{}", c.detail);
+        assert!(
+            c.detail.contains("GB-374") && c.detail.contains(&format!("{standup:#}")),
+            "{}",
+            c.detail
+        );
         let fix = c.fix.as_deref().unwrap_or("");
-        assert!(fix.contains("cargo build --release --locked -p goatbuilder"), "{c:?}");
+        assert!(
+            fix.contains("cargo build --release --locked -p goatbuilder"),
+            "{c:?}"
+        );
         // A release binary's other way out: the checkout of its own release tag,
         // whose files are in its own format.
         let tag = format!("goatbuilder/v{}", env!("CARGO_PKG_VERSION"));
-        assert!(fix.contains(&format!("git fetch origin tag {tag} && git checkout {tag}")), "{fix}");
+        assert!(
+            fix.contains(&format!("git fetch origin tag {tag} && git checkout {tag}")),
+            "{fix}"
+        );
     }
 }

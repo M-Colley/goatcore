@@ -372,11 +372,24 @@ fn peering_at(
         .unwrap_or_default();
     let acceptance = acceptance(&f.evidence, &agreement, now);
     let again = again(with, work);
-    let imported = state.as_ref().map(|st| imports(st, work)).unwrap_or_default();
+    let imported = state
+        .as_ref()
+        .map(|st| imports(st, work))
+        .unwrap_or_default();
     let stop = state.as_ref().and_then(handoff_stop);
-    let handoff = stop.as_ref().filter(|s| !s.imported).map(|s| s.object.clone());
+    let handoff = stop
+        .as_ref()
+        .filter(|s| !s.imported)
+        .map(|s| s.object.clone());
     let argv = |o: &serde_json::Value, k: &str| -> String {
-        let words: Vec<String> = o[k].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(String::from)).collect()).unwrap_or_default();
+        let words: Vec<String> = o[k]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|w| w.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
         super::handoff::shell_line(&words)
     };
     let next = if journal.starts_with("unreadable") {
@@ -441,10 +454,12 @@ fn handoff_stop(st: &State) -> Option<HandoffStop> {
     }
     let n = *n;
     let object = r.handoff.clone()?;
-    let imported = st
-        .confirmations
-        .iter()
-        .any(|c| c.kind == "operator-step" && c.phase == n && c.values.contains_key("edge_result") && c.at >= r.at);
+    let imported = st.confirmations.iter().any(|c| {
+        c.kind == "operator-step"
+            && c.phase == n
+            && c.values.contains_key("edge_result")
+            && c.at >= r.at
+    });
     Some(HandoffStop { object, imported })
 }
 
@@ -460,11 +475,22 @@ fn imports(st: &State, work: &Path) -> Vec<Imported> {
             let file_now = match std::fs::read(work.join(file)) {
                 Ok(b) => {
                     let now = format!("sha256:{:x}", Sha256::digest(&b));
-                    if now == c.bound_to { "as imported".to_string() } else { format!("changed: {now}") }
+                    if now == c.bound_to {
+                        "as imported".to_string()
+                    } else {
+                        format!("changed: {now}")
+                    }
                 }
                 Err(e) => format!("unreadable: {e}"),
             };
-            Some(Imported { phase: c.phase, file: file.clone(), sha256: c.bound_to.clone(), at: c.at.clone(), run: c.run.clone(), file_now })
+            Some(Imported {
+                phase: c.phase,
+                file: file.clone(),
+                sha256: c.bound_to.clone(),
+                at: c.at.clone(),
+                run: c.run.clone(),
+                file_now,
+            })
         })
         .collect();
     out.sort_by_key(|i| i.phase);
@@ -545,7 +571,11 @@ fn next_step(
         // no record, or an outcome that is not a pass (a word a later goatbuilder
         // wrote is never one), is not proven done, wherever the last run ended.
         let next = (1..=14)
-            .find(|n| st.phases.get(n).is_none_or(|r| r.outcome != Outcome::Passed))
+            .find(|n| {
+                st.phases
+                    .get(n)
+                    .is_none_or(|r| r.outcome != Outcome::Passed)
+            })
             .unwrap_or(14);
         return format!("{again} --from {next}");
     }
@@ -622,7 +652,10 @@ fn phase_summary(phases: &[PhaseLine]) -> String {
         out.push(format!(
             "{range} {}{}",
             phases[i].outcome,
-            phases[i].note.map(|n| format!(" ({n})")).unwrap_or_default()
+            phases[i]
+                .note
+                .map(|n| format!(" ({n})"))
+                .unwrap_or_default()
         ));
         i = j + 1;
     }
@@ -751,14 +784,36 @@ pub fn table(doc: &StatusDoc) -> String {
             }
         }
         if let Some(h) = &p.handoff {
-            let command: Vec<String> = h["command"].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(String::from)).collect()).unwrap_or_default();
-            out.push_str(&line("Waiting", &format!("phase {} on the edge driver: {}", h["phase"], super::handoff::shell_line(&command))));
+            let command: Vec<String> = h["command"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|w| w.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.push_str(&line(
+                "Waiting",
+                &format!(
+                    "phase {} on the edge driver: {}",
+                    h["phase"],
+                    super::handoff::shell_line(&command)
+                ),
+            ));
         }
         if !p.imported.is_empty() {
             let parts: Vec<String> = p
                 .imported
                 .iter()
-                .map(|i| format!("phase {} {} {} ({})", i.phase, i.file, short(&i.sha256), i.file_now))
+                .map(|i| {
+                    format!(
+                        "phase {} {} {} ({})",
+                        i.phase,
+                        i.file,
+                        short(&i.sha256),
+                        i.file_now
+                    )
+                })
                 .collect();
             out.push_str(&line("Imported", &parts.join("; ")));
         }
@@ -837,8 +892,16 @@ pub fn status(
         peerings,
     };
     match format {
-        Format::Json => println!("{}", serde_json::to_string_pretty(&doc).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?),
-        Format::Yaml => print!("{}", serde_yaml::to_string(&doc).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?),
+        Format::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&doc)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        ),
+        Format::Yaml => print!(
+            "{}",
+            serde_yaml::to_string(&doc)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        ),
         Format::Table => print!("{}", table(&doc)),
     }
     let mut r = Report::new("federate", Vec::new(), EXIT_OK);
@@ -916,12 +979,23 @@ mod tests {
         let mut ph = passed(1..=13);
         ph.push((14, Outcome::Later("deferred".into())));
         journal(d.path(), &ph, "deferred");
-        let p = peering_at("xab", "dev", "alpha", &folders(d.path()), at("2026-11-09T14:00:00Z"));
+        let p = peering_at(
+            "xab",
+            "dev",
+            "alpha",
+            &folders(d.path()),
+            at("2026-11-09T14:00:00Z"),
+        );
         assert_eq!(p.phases.last().unwrap().outcome, "deferred");
         assert_eq!(p.phases.last().unwrap().note, Some(LATER_NOTE));
-        let page = table(&StatusDoc { schema: SCHEMA, peerings: vec![p] });
+        let page = table(&StatusDoc {
+            schema: SCHEMA,
+            peerings: vec![p],
+        });
         assert!(
-            page.contains("  Phases:    1-13 passed, 14 deferred (written by a later goatbuilder)\n"),
+            page.contains(
+                "  Phases:    1-13 passed, 14 deferred (written by a later goatbuilder)\n"
+            ),
             "{page}"
         );
     }
@@ -1151,11 +1225,27 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let f = folders(d.path());
         let mut p = peering_at("xab", "zagros", "site", &f, at("2026-11-16T00:00:00Z"));
-        p.handoff = Some(serde_json::json!({"phase": 12, "command": ["goatbuilder", "federate", "xab", "--side", "edge", "--from", "12", "--to", "12"]}));
-        p.imported = vec![Imported { phase: 11, file: "handoff/11/edge.json".into(), sha256: format!("sha256:{}", "ab".repeat(32)), at: "2026-11-16T00:00:00Z".into(), run: "r1".into(), file_now: "as imported".into() }];
-        let t = table(&StatusDoc { schema: SCHEMA, peerings: vec![p] });
+        p.handoff = Some(
+            serde_json::json!({"phase": 12, "command": ["goatbuilder", "federate", "xab", "--side", "edge", "--from", "12", "--to", "12"]}),
+        );
+        p.imported = vec![Imported {
+            phase: 11,
+            file: "handoff/11/edge.json".into(),
+            sha256: format!("sha256:{}", "ab".repeat(32)),
+            at: "2026-11-16T00:00:00Z".into(),
+            run: "r1".into(),
+            file_now: "as imported".into(),
+        }];
+        let t = table(&StatusDoc {
+            schema: SCHEMA,
+            peerings: vec![p],
+        });
         assert!(t.contains("Waiting") && t.contains("phase 12 on the edge driver: goatbuilder federate xab --side edge --from 12 --to 12"), "{t}");
-        assert!(t.contains("Imported") && t.contains("phase 11 handoff/11/edge.json sha256:abababababab"), "{t}");
+        assert!(
+            t.contains("Imported")
+                && t.contains("phase 11 handoff/11/edge.json sha256:abababababab"),
+            "{t}"
+        );
     }
 
     #[test]

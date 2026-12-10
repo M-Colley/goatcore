@@ -68,7 +68,11 @@ fn last_release(dir: &Path) -> Option<String> {
         .unwrap()
         .lines()
         .filter_map(|t| {
-            let v: Vec<u64> = t.strip_prefix("goatbuilder/v")?.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+            let v: Vec<u64> = t
+                .strip_prefix("goatbuilder/v")?
+                .split('.')
+                .map(|p| p.parse().ok())
+                .collect::<Option<_>>()?;
             (v.len() == 3).then(|| ((v[0], v[1], v[2]), t.to_string()))
         })
         .max()

@@ -61,7 +61,9 @@ pub const KEPT_PAIRS: &str = ".switch-previous";
 /// retired, the gap's new CA current, no next). Nothing else is touched.
 /// Returns what could not be removed (GB-254, naming it), for the run's rows.
 pub fn after_phase_14(paths: &super::run::Paths) -> Vec<String> {
-    let Some(p) = paths.ca_rotation.as_ref() else { return Vec::new() };
+    let Some(p) = paths.ca_rotation.as_ref() else {
+        return Vec::new();
+    };
     let record = ca_rotation::read(p).ok().flatten();
     let stage = record.as_ref().map(|r| r.stage.clone()).unwrap_or_default();
     if let Some(mut r) = record.filter(|r| r.stage == "gap") {
@@ -78,7 +80,9 @@ pub fn after_phase_14(paths: &super::run::Paths) -> Vec<String> {
     }
     match remove_kept(&paths.pki) {
         Ok(()) => Vec::new(),
-        Err(e) => vec![format!("GB-254: {e:#}; the next switch removes it first or is refused")],
+        Err(e) => vec![format!(
+            "GB-254: {e:#}; the next switch removes it first or is refused"
+        )],
     }
 }
 
@@ -89,7 +93,9 @@ fn remove_kept(pki: &Path) -> Result<()> {
     match std::fs::symlink_metadata(&kept) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(file_error(&kept, "cannot be read", e)),
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&kept).map_err(|e| file_error(&kept, "cannot be removed", e)),
+        Ok(m) if m.is_dir() => {
+            std::fs::remove_dir_all(&kept).map_err(|e| file_error(&kept, "cannot be removed", e))
+        }
         Ok(_) => std::fs::remove_file(&kept).map_err(|e| file_error(&kept, "cannot be removed", e)),
     }
 }
@@ -193,10 +199,19 @@ pub const LEAVES: &[&str] = &["edge outward", "edge inward", "core republisher"]
 /// `next_fp` when `next_ca_pem`'s key signed it), and the faults retire refuses
 /// on. retire requires each container started after its leaf file was written
 /// and no restart pending.
-pub fn judge_readback(rows: &[ReadBack], next_ca_pem: &[u8], next_fp: &str) -> (Vec<(String, String)>, Vec<String>) {
+pub fn judge_readback(
+    rows: &[ReadBack],
+    next_ca_pem: &[u8],
+    next_fp: &str,
+) -> (Vec<(String, String)>, Vec<String>) {
     use base64::Engine;
-    let next_der = x509_parser::pem::Pem::iter_from_buffer(next_ca_pem).filter_map(|b| b.ok()).find(|b| b.label == "CERTIFICATE").map(|b| b.contents);
-    let next_cert = next_der.as_deref().and_then(|d| x509_parser::parse_x509_certificate(d).ok().map(|(_, c)| c));
+    let next_der = x509_parser::pem::Pem::iter_from_buffer(next_ca_pem)
+        .filter_map(|b| b.ok())
+        .find(|b| b.label == "CERTIFICATE")
+        .map(|b| b.contents);
+    let next_cert = next_der
+        .as_deref()
+        .and_then(|d| x509_parser::parse_x509_certificate(d).ok().map(|(_, c)| c));
     let mut leaves = Vec::new();
     let mut faults = Vec::new();
     for r in rows {
@@ -224,7 +239,9 @@ pub fn judge_readback(rows: &[ReadBack], next_ca_pem: &[u8], next_fp: &str) -> (
                 }
             }
         }
-        let bytes = base64::engine::general_purpose::STANDARD.decode(r.inside_b64.trim()).unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(r.inside_b64.trim())
+            .unwrap_or_default();
         let read_digest = sha256_of(&bytes);
         if bytes.is_empty() || read_digest.trim_start_matches("sha256:") != r.inside_sha256 {
             faults.push(format!("{label}: the read-back from {} is damaged (its bytes do not match the digest taken beside them)", r.container));
@@ -240,17 +257,31 @@ pub fn judge_readback(rows: &[ReadBack], next_ca_pem: &[u8], next_fp: &str) -> (
             ));
             continue;
         }
-        let parsed = x509_parser::pem::Pem::iter_from_buffer(&bytes).filter_map(|b| b.ok()).find(|b| b.label == "CERTIFICATE");
+        let parsed = x509_parser::pem::Pem::iter_from_buffer(&bytes)
+            .filter_map(|b| b.ok())
+            .find(|b| b.label == "CERTIFICATE");
         let Some(pem) = parsed else {
-            faults.push(format!("{label}: what {} reads at {} is not a certificate", r.container, r.path));
+            faults.push(format!(
+                "{label}: what {} reads at {} is not a certificate",
+                r.container, r.path
+            ));
             continue;
         };
         let Ok((_, leaf)) = x509_parser::parse_x509_certificate(&pem.contents) else {
-            faults.push(format!("{label}: what {} reads at {} is not a readable certificate", r.container, r.path));
+            faults.push(format!(
+                "{label}: what {} reads at {} is not a readable certificate",
+                r.container, r.path
+            ));
             continue;
         };
-        let by_next = next_cert.as_ref().is_some_and(|ca| leaf.issuer() == ca.subject() && leaf.verify_signature(Some(ca.public_key())).is_ok());
-        let by = if by_next { next_fp.to_string() } else { format!("another CA than {next_fp} (issuer {})", leaf.issuer()) };
+        let by_next = next_cert.as_ref().is_some_and(|ca| {
+            leaf.issuer() == ca.subject() && leaf.verify_signature(Some(ca.public_key())).is_ok()
+        });
+        let by = if by_next {
+            next_fp.to_string()
+        } else {
+            format!("another CA than {next_fp} (issuer {})", leaf.issuer())
+        };
         leaves.push((label, by));
     }
     for w in LEAVES {
@@ -266,7 +297,10 @@ pub fn judge_readback(rows: &[ReadBack], next_ca_pem: &[u8], next_fp: &str) -> (
 /// into a new folder under `<work>`. A play that fails is a fault, with what
 /// it printed last.
 fn read_back(repo: &Path, o: &super::Options, work: &Path) -> (Vec<ReadBack>, Vec<String>) {
-    let edge_group = o.edge_group.map(String::from).unwrap_or_else(|| format!("{}_edge", o.with));
+    let edge_group = o
+        .edge_group
+        .map(String::from)
+        .unwrap_or_else(|| format!("{}_edge", o.with));
     let core_group = format!("{}_core", o.with);
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let mut dir = work.join(format!("readback-{stamp}"));
@@ -276,28 +310,77 @@ fn read_back(repo: &Path, o: &super::Options, work: &Path) -> (Vec<ReadBack>, Ve
         dir = work.join(format!("readback-{stamp}-{n}"));
     }
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        return (Vec::new(), vec![format!("the read-back folder {} cannot be made ({e})", dir.display())]);
+        return (
+            Vec::new(),
+            vec![format!(
+                "the read-back folder {} cannot be made ({e})",
+                dir.display()
+            )],
+        );
     }
     let work_s = work.display().to_string();
-    let cmd = super::peering_play(repo, &work_s, &edge_group, &format!("{edge_group},{core_group}"), &format!(" -e fed_readback_dir='{}'", dir.display()), "peering-leaf-readback.yml");
-    let out = crate::runner::Cmd::new("sh").arg("-c").arg(&cmd).stdin(std::process::Stdio::null()).output();
+    let cmd = super::peering_play(
+        repo,
+        &work_s,
+        &edge_group,
+        &format!("{edge_group},{core_group}"),
+        &format!(" -e fed_readback_dir='{}'", dir.display()),
+        "peering-leaf-readback.yml",
+    );
+    let out = crate::runner::Cmd::new("sh")
+        .arg("-c")
+        .arg(&cmd)
+        .stdin(std::process::Stdio::null())
+        .output();
     match out {
         Ok(o) if o.status.success() => {}
         Ok(o) => {
-            let said = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
-            let tail: Vec<&str> = said.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
-            return (Vec::new(), vec![format!("the read-back play failed (exit {}): {}; it ran: {cmd}", o.status.code().unwrap_or(-1), tail.join(" | "))]);
+            let said = String::from_utf8_lossy(&o.stdout).to_string()
+                + &String::from_utf8_lossy(&o.stderr);
+            let tail: Vec<&str> = said
+                .lines()
+                .rev()
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            return (
+                Vec::new(),
+                vec![format!(
+                    "the read-back play failed (exit {}): {}; it ran: {cmd}",
+                    o.status.code().unwrap_or(-1),
+                    tail.join(" | ")
+                )],
+            );
         }
-        Err(e) => return (Vec::new(), vec![format!("the read-back play could not start ({e}): {cmd}")]),
+        Err(e) => {
+            return (
+                Vec::new(),
+                vec![format!("the read-back play could not start ({e}): {cmd}")],
+            )
+        }
     }
     let mut rows = Vec::new();
     let mut faults = Vec::new();
-    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
     files.sort();
     for f in files {
-        match std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Vec<ReadBack>>(&b).ok()) {
+        match std::fs::read(&f)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<ReadBack>>(&b).ok())
+        {
             Some(mut r) => rows.append(&mut r),
-            None => faults.push(format!("the read-back file {} is not readable", f.display())),
+            None => faults.push(format!(
+                "the read-back file {} is not readable",
+                f.display()
+            )),
         }
     }
     (rows, faults)
@@ -314,14 +397,23 @@ fn file_error(path: &Path, what: &str, e: std::io::Error) -> anyhow::Error {
 
 /// GB-318, in the one shape its catalog entry matches.
 fn not_yet(partner: &str, stage: &str, msg: String) -> anyhow::Error {
-    refuse("GB-318", format!("`rotate {partner} ca {stage}` cannot run yet: {msg}"))
+    refuse(
+        "GB-318",
+        format!("`rotate {partner} ca {stage}` cannot run yet: {msg}"),
+    )
 }
 
 /// The stage `word` names, `None` for none (the status). An unknown word is
 /// GB-282.
 pub fn stage_of(partner: &str, word: Option<&str>) -> Result<Option<Stage>> {
     let Some(w) = word else { return Ok(None) };
-    for s in [Stage::Announce, Stage::Switch, Stage::Retire, Stage::Gap, Stage::Distrust] {
+    for s in [
+        Stage::Announce,
+        Stage::Switch,
+        Stage::Retire,
+        Stage::Gap,
+        Stage::Distrust,
+    ] {
         if s.word() == w {
             return Ok(Some(s));
         }
@@ -343,9 +435,15 @@ fn under_way(r: &Option<Record>) -> Option<&Record> {
 /// then the partner CAs this peering distrusted, and what the partner does next.
 pub fn status(f: &Facts) -> String {
     let ours = our_status(f);
-    let Some(r) = f.record.as_ref().filter(|r| !r.partner_retired.is_empty()) else { return ours };
+    let Some(r) = f.record.as_ref().filter(|r| !r.partner_retired.is_empty()) else {
+        return ours;
+    };
     let p = &f.partner;
-    let named: Vec<String> = r.partner_retired.iter().map(|d| format!("{} (since {})", d.fingerprint, d.at)).collect();
+    let named: Vec<String> = r
+        .partner_retired
+        .iter()
+        .map(|d| format!("{} (since {})", d.fingerprint, d.at))
+        .collect();
     format!(
         "{ours} Distrusted CAs of {p}, never trusted again: {}. Next for {p}: a package naming only CAs of theirs this peering trusts, which our phase 5 confirms; a package still naming a distrusted CA is refused (GB-319).",
         named.join(", ")
@@ -377,7 +475,10 @@ fn our_status(f: &Facts) -> String {
                 "gap" => format!("next: the gap rotation completes when the partner has confirmed the agreement naming {next}"),
                 other => format!("the record's stage '{other}' is not one this goatbuilder runs"),
             };
-            format!("our CA's rotation on {p} is {}: current {}, next {next}. {then}.", r.stage, r.current)
+            format!(
+                "our CA's rotation on {p} is {}: current {}, next {next}. {then}.",
+                r.stage, r.current
+            )
         }
     }
 }
@@ -385,7 +486,13 @@ fn our_status(f: &Facts) -> String {
 /// `sha256:<hex>` of `b`.
 pub(crate) fn sha256_of(b: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    format!("sha256:{}", Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>())
+    format!(
+        "sha256:{}",
+        Sha256::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    )
 }
 
 /// The fingerprint of `--next-ca`, checked: exactly one certificate and no
@@ -403,15 +510,27 @@ fn next_ca(f: &Facts, w: &str, resuming: bool) -> Result<String> {
     if text.contains("PRIVATE KEY") {
         return Err(not_yet(p, w, "--next-ca holds a private key; give our next CA's certificate alone, never its key. Nothing ran".to_string()));
     }
-    let blocks: Vec<x509_parser::pem::Pem> = x509_parser::pem::Pem::iter_from_buffer(bytes.as_slice()).filter_map(|b| b.ok()).collect();
+    let blocks: Vec<x509_parser::pem::Pem> =
+        x509_parser::pem::Pem::iter_from_buffer(bytes.as_slice())
+            .filter_map(|b| b.ok())
+            .collect();
     let certs: Vec<_> = blocks.iter().filter(|b| b.label == "CERTIFICATE").collect();
     if certs.len() != 1 || blocks.len() != 1 {
         return Err(not_yet(p, w, format!("--next-ca must hold exactly one certificate, our next CA's (it holds {} PEM blocks, {} of them certificates); nothing ran", blocks.len(), certs.len())));
     }
     let der = certs[0].contents.as_slice();
-    let (_, cert) = x509_parser::parse_x509_certificate(der)
-        .map_err(|e| not_yet(p, w, format!("--next-ca is not a readable certificate ({e}); nothing ran")))?;
-    let is_ca = cert.basic_constraints().ok().flatten().is_some_and(|b| b.value.ca);
+    let (_, cert) = x509_parser::parse_x509_certificate(der).map_err(|e| {
+        not_yet(
+            p,
+            w,
+            format!("--next-ca is not a readable certificate ({e}); nothing ran"),
+        )
+    })?;
+    let is_ca = cert
+        .basic_constraints()
+        .ok()
+        .flatten()
+        .is_some_and(|b| b.value.ca);
     if !is_ca {
         return Err(not_yet(p, w, "--next-ca is not a CA certificate (basicConstraints CA:TRUE); our next CA issues our leaves. Nothing ran".to_string()));
     }
@@ -429,9 +548,19 @@ fn next_ca(f: &Facts, w: &str, resuming: bool) -> Result<String> {
         return Err(not_yet(p, w, format!("--next-ca is valid for {left} more seconds; it must be valid for at least {need}: the longer of the agreement's term ({term} seconds left) and the term the next agreement is offered for (term_days of {}, {declared} seconds), plus a leaf's lifetime ({} seconds). Nothing ran", if f.term_days_source.is_empty() { "the declaration" } else { f.term_days_source.as_str() }, f.min_valid_seconds)));
     }
     use sha2::{Digest, Sha256};
-    let fp = format!("sha256:{}", Sha256::digest(der).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let fp = format!(
+        "sha256:{}",
+        Sha256::digest(der)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
     if fp == f.current && !resuming {
-        return Err(not_yet(p, w, format!("--next-ca is our current CA ({fp}); a next CA is a different CA. Nothing ran")));
+        return Err(not_yet(
+            p,
+            w,
+            format!("--next-ca is our current CA ({fp}); a next CA is a different CA. Nothing ran"),
+        ));
     }
     if f.record.as_ref().is_some_and(|r| r.is_retired(&fp)) {
         return Err(refuse("GB-319", format!("--next-ca is {fp}, a CA this peering retired; a retired CA is never announced, switched to or placed again. Nothing ran")));
@@ -476,7 +605,9 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
             if let Some(r) = under_way(&f.record) {
                 // The same announce again, with the file the record names, resumes it.
                 let resumes = r.stage == "announced"
-                    && f.next_ca.as_ref().is_some_and(|b| r.next_cert_sha256.as_deref() == Some(sha256_of(b).as_str()));
+                    && f.next_ca.as_ref().is_some_and(|b| {
+                        r.next_cert_sha256.as_deref() == Some(sha256_of(b).as_str())
+                    });
                 if !resumes {
                     return Err(not_yet(p, w, format!("a rotation of our CA is under way on {p} (stage {}); finish it before announcing another. `rotate {p} ca` names the next stage. Nothing ran", r.stage)));
                 }
@@ -571,7 +702,10 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
             }
             // The same gap again, with the file the record names, resumes it.
             let resumes = under_way(&f.record).is_some_and(|r| {
-                r.stage == "gap" && f.next_ca.as_ref().is_some_and(|b| r.next_cert_sha256.as_deref() == Some(sha256_of(b).as_str()))
+                r.stage == "gap"
+                    && f.next_ca.as_ref().is_some_and(|b| {
+                        r.next_cert_sha256.as_deref() == Some(sha256_of(b).as_str())
+                    })
             });
             if let Some(r) = under_way(&f.record) {
                 if !f.compromised && !resumes {
@@ -587,7 +721,11 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
                 return Err(not_yet(p, w, format!("`rotate {p} ca distrust` needs --fingerprint <sha256>, the fingerprint of the CA of {p}'s this peering stops trusting, read aloud. Nothing ran")));
             };
             let same = super::prompt::same_value;
-            let ours = f.ours_set.iter().chain(std::iter::once(&f.current)).chain(f.record.iter().flat_map(|r| r.next.iter().chain(r.retired.iter())));
+            let ours = f.ours_set.iter().chain(std::iter::once(&f.current)).chain(
+                f.record
+                    .iter()
+                    .flat_map(|r| r.next.iter().chain(r.retired.iter())),
+            );
             if ours.into_iter().any(|o| same(o, given)) {
                 return Err(not_yet(p, w, format!("{given} is our own CA, not one of {p}'s; distrust stops trusting the partner's CA. A CA of ours that may be compromised rotates with goatbuilder federate rotate {p} ca gap --next-ca <pem> --compromised. Nothing ran")));
             }
@@ -598,7 +736,11 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
                 }
                 return Err(not_yet(p, w, format!("{given} is a CA the agreement on disk does not name for {p} (it names {}); distrust stops trusting one of those. Nothing ran", f.their_set.join(", "))));
             };
-            let left: Vec<&String> = f.their_set.iter().filter(|t| **t != fp && !already(t)).collect();
+            let left: Vec<&String> = f
+                .their_set
+                .iter()
+                .filter(|t| **t != fp && !already(t))
+                .collect();
             if left.is_empty() && !f.data_from_partner_stops {
                 return Err(not_yet(p, w, format!("distrusting {fp} leaves no CA of {p}'s trusted: data from {p} stops until {p} sends a package naming another CA and our phase 5 confirms it. To distrust it all the same, pass --data-from-partner-stops. Nothing ran")));
             }
@@ -611,7 +753,12 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
 /// certificate block kept, in its order, each ending in a newline. Text outside
 /// a certificate block is not kept (their CA file holds certificates alone).
 pub(crate) fn without_cas(pem: &[u8], drop: &[String]) -> Result<Vec<u8>> {
-    let text = std::str::from_utf8(pem).map_err(|e| refuse("GB-318", format!("their CA file is not text ({e}); nothing was changed")))?;
+    let text = std::str::from_utf8(pem).map_err(|e| {
+        refuse(
+            "GB-318",
+            format!("their CA file is not text ({e}); nothing was changed"),
+        )
+    })?;
     let mut out = String::new();
     let mut block: Option<String> = None;
     for line in text.lines() {
@@ -623,7 +770,10 @@ pub(crate) fn without_cas(pem: &[u8], drop: &[String]) -> Result<Vec<u8>> {
             b.push('\n');
             if l.trim() == "-----END CERTIFICATE-----" {
                 let fp = super::confirm::pem_fingerprints(b.as_bytes());
-                if !fp.iter().any(|f| drop.iter().any(|d| super::prompt::same_value(d, f))) {
+                if !fp
+                    .iter()
+                    .any(|f| drop.iter().any(|d| super::prompt::same_value(d, f)))
+                {
                     out.push_str(&b);
                 }
             } else {
@@ -632,11 +782,13 @@ pub(crate) fn without_cas(pem: &[u8], drop: &[String]) -> Result<Vec<u8>> {
         }
     }
     if block.is_some() {
-        return Err(refuse("GB-318", "their CA file ends inside a certificate block; nothing was changed".to_string()));
+        return Err(refuse(
+            "GB-318",
+            "their CA file ends inside a certificate block; nothing was changed".to_string(),
+        ));
     }
     Ok(out.into_bytes())
 }
-
 
 /// retire's decision on the leaves read back from the running containers:
 /// GB-318 on any fault the read-back shows, on no read-back, and on a leaf
@@ -649,7 +801,11 @@ fn retire_leaves(f: &Facts, next: &str) -> Result<()> {
     let Some(leaves) = f.leaves.as_ref() else {
         return Err(not_yet(p, w, format!("the leaves our hosts present for {p} were not read back; retire is decided on the leaves read back from the hosts, never on the controller's copy. Nothing ran")));
     };
-    let old: Vec<String> = leaves.iter().filter(|(_, by)| by.as_str() != next).map(|(w, by)| format!("{w} (issued by {by})")).collect();
+    let old: Vec<String> = leaves
+        .iter()
+        .filter(|(_, by)| by.as_str() != next)
+        .map(|(w, by)| format!("{w} (issued by {by})"))
+        .collect();
     if !old.is_empty() || leaves.is_empty() {
         return Err(not_yet(p, w, format!("retire waits until every leaf our hosts present for {p} is issued by our next CA {next}; read back still under another CA: {}. Nothing ran", if old.is_empty() { "no leaf read back".into() } else { old.join(", ") })));
     }
@@ -658,10 +814,20 @@ fn retire_leaves(f: &Facts, next: &str) -> Result<()> {
 
 /// What a stage would do, for --dry-run and --mock. Its preconditions have
 /// held; nothing is read from a host, no key is checked and nothing is written.
-fn plan(stage: Stage, o: &super::Options, f: &Facts, place: &Path, work: &Path, next: &str) -> crate::Report {
+fn plan(
+    stage: Stage,
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    work: &Path,
+    next: &str,
+) -> crate::Report {
     let p = &f.partner;
     let rot = work.join(super::rotation::RECORD_FILE);
-    let edge_group = o.edge_group.map(String::from).unwrap_or_else(|| format!("{p}_edge"));
+    let edge_group = o
+        .edge_group
+        .map(String::from)
+        .unwrap_or_else(|| format!("{p}_edge"));
     let what = match stage {
         Stage::Announce => format!(
             "check that the CA key phase 8 reaches signs under our next CA {next}; write the CA rotation record {} (stage announced) and a copy of --next-ca beside it; name the rotation in {}; run phases {} to 14, phase 3 announcing {next}",
@@ -710,7 +876,10 @@ fn plan(stage: Stage, o: &super::Options, f: &Facts, place: &Path, work: &Path, 
             o.from.max(11)
         ),
     };
-    plan_report(format!("`goatbuilder federate rotate {p} ca {}` would: {what}", stage.word()))
+    plan_report(format!(
+        "`goatbuilder federate rotate {p} ca {}` would: {what}",
+        stage.word()
+    ))
 }
 
 fn plan_report(detail: String) -> crate::Report {
@@ -729,41 +898,78 @@ fn plan_report(detail: String) -> crate::Report {
 /// Seconds from now to the end of the agreement's term, the day its
 /// `expires` names (UTC); 0 when that is past.
 pub(crate) fn term_left(agreement: &Path) -> std::result::Result<i64, String> {
-    let bytes = std::fs::read(agreement).map_err(|e| format!("no agreement at {} ({e})", agreement.display()))?;
-    let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("the agreement at {} is not JSON ({e})", agreement.display()))?;
+    let bytes = std::fs::read(agreement)
+        .map_err(|e| format!("no agreement at {} ({e})", agreement.display()))?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("the agreement at {} is not JSON ({e})", agreement.display()))?;
     let Some(expires) = v["expires"].as_str() else {
-        return Err(format!("the agreement at {} carries no expires", agreement.display()));
+        return Err(format!(
+            "the agreement at {} carries no expires",
+            agreement.display()
+        ));
     };
-    let day = chrono::NaiveDate::parse_from_str(expires, "%Y-%m-%d").map_err(|_| format!("the agreement's expires '{expires}' is not a YYYY-MM-DD date"))?;
-    let end = day.succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0)).ok_or_else(|| format!("the agreement's expires '{expires}' has no next day"))?.and_utc();
+    let day = chrono::NaiveDate::parse_from_str(expires, "%Y-%m-%d")
+        .map_err(|_| format!("the agreement's expires '{expires}' is not a YYYY-MM-DD date"))?;
+    let end = day
+        .succ_opt()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .ok_or_else(|| format!("the agreement's expires '{expires}' has no next day"))?
+        .and_utc();
     Ok((end - chrono::Utc::now()).num_seconds().max(0))
 }
 
 /// The `term_days` of the declaration phase 3 reads
 /// ([`super::declaration::phase3_declaration`]: the peering's rendered one, or
 /// the goat context's): phase 3 offers our package until today plus it.
-fn declared_term_days(repo: &Path, peering: &crate::config::Peering) -> (std::result::Result<i64, String>, String) {
+fn declared_term_days(
+    repo: &Path,
+    peering: &crate::config::Peering,
+) -> (std::result::Result<i64, String>, String) {
     match super::declaration::phase3_declaration(repo, Some(peering)) {
         Ok(path) => (term_days_at(&path), path.display().to_string()),
-        Err(e) => (Err(format!("the declaration phase 3 reads could not be found ({e})")), String::new()),
+        Err(e) => (
+            Err(format!(
+                "the declaration phase 3 reads could not be found ({e})"
+            )),
+            String::new(),
+        ),
     }
 }
 
 fn term_days_at(path: &Path) -> std::result::Result<i64, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("no declaration at {} ({e})", path.display()))?;
-    let v: toml::Value = toml::from_str(&text).map_err(|e| format!("the declaration {} is not TOML ({e})", path.display()))?;
-    v.get("term_days").and_then(|d| d.as_integer()).ok_or_else(|| format!("the declaration {} carries no integer term_days", path.display()))
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("no declaration at {} ({e})", path.display()))?;
+    let v: toml::Value = toml::from_str(&text)
+        .map_err(|e| format!("the declaration {} is not TOML ({e})", path.display()))?;
+    v.get("term_days")
+        .and_then(|d| d.as_integer())
+        .ok_or_else(|| {
+            format!(
+                "the declaration {} carries no integer term_days",
+                path.display()
+            )
+        })
 }
 
 /// The CA rotation record's place: FED_CA_ROTATION_RECORD, else the edge
 /// group's goat_federation_ca_rotation_record, else beside our CA state. One
 /// inside the working folder is refused (GB-319).
-fn record_place(repo: &Path, o: &super::Options, site: &str, work: &Path) -> Result<std::path::PathBuf> {
-    let edge_group = o.edge_group.map(String::from).unwrap_or_else(|| format!("{}_edge", o.with));
+fn record_place(
+    repo: &Path,
+    o: &super::Options,
+    site: &str,
+    work: &Path,
+) -> Result<std::path::PathBuf> {
+    let edge_group = o
+        .edge_group
+        .map(String::from)
+        .unwrap_or_else(|| format!("{}_edge", o.with));
     let named = super::runenv::var("FED_CA_ROTATION_RECORD")
         .ok()
         .filter(|v| !v.is_empty())
-        .or_else(|| super::preflight::group_var(repo, &edge_group, "goat_federation_ca_rotation_record"))
+        .or_else(|| {
+            super::preflight::group_var(repo, &edge_group, "goat_federation_ca_rotation_record")
+        })
         .map(std::path::PathBuf::from);
     let state = std::path::PathBuf::from(crate::settings::state_dir_abs(repo));
     ca_rotation::record_path(&state, site, o.with, named.as_deref(), work)
@@ -778,14 +984,27 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
     let stage = stage_of(o.with, ca.stage.as_deref())?;
     let cfg_path = super::config_path(repo, o);
     let cfg = crate::config::load(&cfg_path)?;
-    let Some(peering) = cfg.peerings.iter().find(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true)) else {
-        return Err(refuse("GB-149", format!("peering '{}' is not declared in {} peerings — declare it first (C1)", o.with, cfg_path.display())));
+    let Some(peering) = cfg
+        .peerings
+        .iter()
+        .find(|p| p.with == o.with && o.env.map(|e| p.environment == e).unwrap_or(true))
+    else {
+        return Err(refuse(
+            "GB-149",
+            format!(
+                "peering '{}' is not declared in {} peerings — declare it first (C1)",
+                o.with,
+                cfg_path.display()
+            ),
+        ));
     };
     let work = std::path::PathBuf::from(super::work_dir(o));
     let place = record_place(repo, o, &peering.site, &work)?;
     let record = ca_rotation::read(&place)?;
     let ours = json_at(&work.join("ours.canonical.json"));
-    let us = ours.as_ref().and_then(|v| v["sovereign_id"].as_str().map(String::from));
+    let us = ours
+        .as_ref()
+        .and_then(|v| v["sovereign_id"].as_str().map(String::from));
     let current = ours
         .as_ref()
         .and_then(|v| v["identity"]["ca_fingerprint"].as_str().map(String::from))
@@ -793,21 +1012,49 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         .unwrap_or_default();
     let agreement = json_at(&work.join("agreement.json"));
     let agreement_our_next = agreement.as_ref().and_then(|a| {
-        a["parties"].as_array()?.iter().find(|p| Some(p["sovereign_id"].as_str().unwrap_or_default().to_string()) == us)?["ca_fingerprint_next"]
+        a["parties"]
+            .as_array()?
+            .iter()
+            .find(|p| Some(p["sovereign_id"].as_str().unwrap_or_default().to_string()) == us)?
+            ["ca_fingerprint_next"]
             .as_str()
             .map(String::from)
     });
     // The partner's party: the sovereign their half names, else the party that is not us.
-    let them = json_at(&work.join("theirs.canonical.json")).and_then(|v| v["sovereign_id"].as_str().map(String::from));
-    let parties: Vec<serde_json::Value> = agreement.as_ref().and_then(|a| a["parties"].as_array().cloned()).unwrap_or_default();
+    let them = json_at(&work.join("theirs.canonical.json"))
+        .and_then(|v| v["sovereign_id"].as_str().map(String::from));
+    let parties: Vec<serde_json::Value> = agreement
+        .as_ref()
+        .and_then(|a| a["parties"].as_array().cloned())
+        .unwrap_or_default();
     let id = |p: &serde_json::Value| p["sovereign_id"].as_str().unwrap_or_default().to_string();
-    let theirs_party = parties.iter().find(|p| them.as_deref() == Some(id(p).as_str())).or_else(|| parties.iter().find(|p| us.is_some() && us.as_deref() != Some(id(p).as_str())));
-    let ours_party = parties.iter().find(|p| us.as_deref() == Some(id(p).as_str())).or_else(|| parties.iter().find(|p| theirs_party.is_some_and(|t| id(t) != id(p))));
+    let theirs_party = parties
+        .iter()
+        .find(|p| them.as_deref() == Some(id(p).as_str()))
+        .or_else(|| {
+            parties
+                .iter()
+                .find(|p| us.is_some() && us.as_deref() != Some(id(p).as_str()))
+        });
+    let ours_party = parties
+        .iter()
+        .find(|p| us.as_deref() == Some(id(p).as_str()))
+        .or_else(|| {
+            parties
+                .iter()
+                .find(|p| theirs_party.is_some_and(|t| id(t) != id(p)))
+        });
     // A v1 agreement's member that names a next CA is not read (ADR 1242: v1 has none).
-    let v2_agreement = agreement.as_ref().is_some_and(|a| a["spec"].as_str() == Some("federation-agreement/v2"));
+    let v2_agreement = agreement
+        .as_ref()
+        .is_some_and(|a| a["spec"].as_str() == Some("federation-agreement/v2"));
     let set_of = |p: Option<&serde_json::Value>| -> Vec<String> {
         let Some(p) = p else { return Vec::new() };
-        let mut v: Vec<String> = p["ca_fingerprint"].as_str().map(String::from).into_iter().collect();
+        let mut v: Vec<String> = p["ca_fingerprint"]
+            .as_str()
+            .map(String::from)
+            .into_iter()
+            .collect();
         if v2_agreement {
             v.extend(p["ca_fingerprint_next"].as_str().map(String::from));
         }
@@ -816,16 +1063,33 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
     let (their_set, ours_set) = (set_of(theirs_party), set_of(ours_party));
     let state = super::state::State::load(&work, o.with).ok();
     let passed_since = |n: u32| match (state.as_ref(), record.as_ref()) {
-        (Some(st), Some(r)) => st.phases.get(&n).is_some_and(|ph| ph.outcome == super::state::Outcome::Passed && ph.at > r.since),
+        (Some(st), Some(r)) => st
+            .phases
+            .get(&n)
+            .is_some_and(|ph| ph.outcome == super::state::Outcome::Passed && ph.at > r.since),
         _ => false,
     };
-    let (phase_6_since_stage, phase_8_since_stage, phase_14_since_stage) = (passed_since(6), passed_since(8), passed_since(14));
+    let (phase_6_since_stage, phase_8_since_stage, phase_14_since_stage) =
+        (passed_since(6), passed_since(8), passed_since(14));
     let next_ca = match ca.next_ca.as_ref() {
-        Some(path) => Some(std::fs::read(path).map_err(|e| not_yet(o.with, ca.stage.as_deref().unwrap_or("?"), format!("--next-ca {} cannot be read ({e}); nothing ran", path.display())))?),
+        Some(path) => Some(std::fs::read(path).map_err(|e| {
+            not_yet(
+                o.with,
+                ca.stage.as_deref().unwrap_or("?"),
+                format!(
+                    "--next-ca {} cannot be read ({e}); nothing ran",
+                    path.display()
+                ),
+            )
+        })?),
         None => None,
     };
-    let site = super::verbs::resolve_site(&super::verbs::SiteArgs::default()).map_err(|e| e.to_string());
-    let leaf_days: i64 = super::runenv::var("FED_LEAF_DAYS").ok().and_then(|d| d.parse().ok()).unwrap_or(90);
+    let site =
+        super::verbs::resolve_site(&super::verbs::SiteArgs::default()).map_err(|e| e.to_string());
+    let leaf_days: i64 = super::runenv::var("FED_LEAF_DAYS")
+        .ok()
+        .and_then(|d| d.parse().ok())
+        .unwrap_or(90);
     let (term_days, term_days_source) = declared_term_days(repo, peering);
     let f = Facts {
         partner: o.with.to_string(),
@@ -846,20 +1110,35 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         term_days,
         term_days_source,
         leaf_faults: Vec::new(),
-        profile_ca: site.and_then(|site| goat_federation::derive::ca_fingerprint(&site.ca_roots_path, &site.cert_path).outcome),
+        profile_ca: site.and_then(|site| {
+            goat_federation::derive::ca_fingerprint(&site.ca_roots_path, &site.cert_path).outcome
+        }),
         their_set,
         ours_set,
         distrust: ca.fingerprint.clone(),
         data_from_partner_stops: ca.data_from_partner_stops,
     };
     let Some(stage) = stage else {
-        let checks = vec![crate::Check { name: "ca rotation".into(), ok: true, detail: format!("{} (record: {})", status(&f), place.display()), fix: None }];
-        return Ok(crate::Report::new("federate-rotate", checks, crate::EXIT_REFUSED));
+        let checks = vec![crate::Check {
+            name: "ca rotation".into(),
+            ok: true,
+            detail: format!("{} (record: {})", status(&f), place.display()),
+            fix: None,
+        }];
+        return Ok(crate::Report::new(
+            "federate-rotate",
+            checks,
+            crate::EXIT_REFUSED,
+        ));
     };
     let mut f = f;
     if stage == Stage::Switch && ca.back {
         if ca.and_retire {
-            return Err(not_yet(o.with, "switch", "--back and --and-retire undo and make a switch; give one. Nothing ran".into()));
+            return Err(not_yet(
+                o.with,
+                "switch",
+                "--back and --and-retire undo and make a switch; give one. Nothing ran".into(),
+            ));
         }
         return switch_back(repo, o, &f, &place, &work);
     }
@@ -867,7 +1146,14 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
     // --dry-run and --mock print the plan: nothing is read from a host, no key
     // is checked and nothing is written.
     if o.dry_run || o.mock.is_some() {
-        return Ok(plan(stage, o, &f, &place, &work, to.as_deref().unwrap_or_default()));
+        return Ok(plan(
+            stage,
+            o,
+            &f,
+            &place,
+            &work,
+            to.as_deref().unwrap_or_default(),
+        ));
     }
     // retire reads our leaves back from the running containers once its other
     // preconditions hold, and decides on them.
@@ -882,8 +1168,18 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         retire_leaves(&f, &next)?;
     }
     if stage == Stage::Announce {
-        let edge_group = o.edge_group.map(String::from).unwrap_or_else(|| format!("{}_edge", o.with));
-        let inputs = super::preflight::derive_inputs(repo, &cfg, peering, &work.display().to_string(), &edge_group, None);
+        let edge_group = o
+            .edge_group
+            .map(String::from)
+            .unwrap_or_else(|| format!("{}_edge", o.with));
+        let inputs = super::preflight::derive_inputs(
+            repo,
+            &cfg,
+            peering,
+            &work.display().to_string(),
+            &edge_group,
+            None,
+        );
         let next_path = ca.next_ca.clone().unwrap_or_default();
         signing_key_reaches(repo, &f, &inputs, &next_path)?;
     }
@@ -891,7 +1187,9 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
         Stage::Announce => announce(repo, o, &f, &place, to.unwrap_or_default()),
         Stage::Switch if f.and_retire => switch_and_retire(repo, o, &f, &place, &work),
         Stage::Switch => switch(repo, o, &f, &place),
-        Stage::Retire if f.record.as_ref().is_some_and(|r| r.retire) => complete_retire(o, &f, &place, &work),
+        Stage::Retire if f.record.as_ref().is_some_and(|r| r.retire) => {
+            complete_retire(o, &f, &place, &work)
+        }
         Stage::Retire => retire(repo, o, &f, &place, &work),
         Stage::Gap => gap(repo, o, &f, &place, &work, to.unwrap_or_default()),
         Stage::Distrust => distrust(repo, o, &f, &place, &work, to.unwrap_or_default()),
@@ -909,15 +1207,30 @@ pub fn run(repo: &Path, o: &super::Options, ca: &CaArgs) -> Result<crate::Report
 /// of them in either mode, so the edge accepts no leaf they issued. Phase 5 refuses a
 /// package of theirs that still names one (GB-319). The same distrust again
 /// resumes it: the record already names the CA, and the file is written again.
-fn distrust(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, fp: String) -> Result<crate::Report> {
+fn distrust(
+    repo: &Path,
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    work: &Path,
+    fp: String,
+) -> Result<crate::Report> {
     let p = &f.partner;
-    let left: Vec<&String> = f.their_set.iter().filter(|t| **t != fp && !f.record.as_ref().is_some_and(|r| r.is_partner_retired(t))).collect();
+    let left: Vec<&String> = f
+        .their_set
+        .iter()
+        .filter(|t| **t != fp && !f.record.as_ref().is_some_and(|r| r.is_partner_retired(t)))
+        .collect();
     if left.is_empty() {
         eprintln!("distrusting {fp} leaves no CA of {p}'s trusted: data from {p} stops until {p} sends a package naming another CA and our phase 5 confirms it (--data-from-partner-stops)");
     }
     let r = next_record(Change::Distrust, f, &fp).expect("distrust always writes its record");
     ca_rotation::write(place, &r)?;
-    let distrusted: Vec<String> = r.partner_retired.iter().map(|d| d.fingerprint.clone()).collect();
+    let distrusted: Vec<String> = r
+        .partner_retired
+        .iter()
+        .map(|d| d.fingerprint.clone())
+        .collect();
     // Every file an edge trusts as the partner's CA: phase 5's output, which an
     // edge that installs its certificates (goat_zenoh_edge_install_certs) copies,
     // and the file admission wrote for an edge that mounts it
@@ -929,7 +1242,15 @@ fn distrust(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Pat
     let from = o.from.max(11);
     let mut s = super::run::Surface {
         stage: "rotate",
-        again: Some(format!("goatbuilder federate {} {p} ca distrust --fingerprint {fp}{}", super::rotation::VERB, if left.is_empty() { " --data-from-partner-stops" } else { "" })),
+        again: Some(format!(
+            "goatbuilder federate {} {p} ca distrust --fingerprint {fp}{}",
+            super::rotation::VERB,
+            if left.is_empty() {
+                " --data-from-partner-stops"
+            } else {
+                ""
+            }
+        )),
         resume: false,
         ..Default::default()
     };
@@ -953,7 +1274,10 @@ fn drop_distrusted(file: &Path, distrusted: &[String]) -> Result<()> {
         return Ok(());
     }
     let dir = file.parent().unwrap_or(Path::new("."));
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
     let mut kept = dir.join(format!("{name}.distrusted-{stamp}"));
     let mut n = 1;
@@ -962,14 +1286,21 @@ fn drop_distrusted(file: &Path, distrusted: &[String]) -> Result<()> {
         n += 1;
     }
     std::fs::write(&kept, &old).map_err(|e| file_error(&kept, "cannot be written", e))?;
-    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).map_err(|e| file_error(&kept, "cannot be made 0600", e))?;
-    let mode = std::fs::metadata(file).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o644);
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| file_error(&kept, "cannot be made 0600", e))?;
+    let mode = std::fs::metadata(file)
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(0o644);
     let staged = dir.join(format!(".{name}.distrust"));
     {
-        let mut w = std::fs::File::create(&staged).map_err(|e| file_error(&staged, "cannot be written", e))?;
-        w.write_all(&new).and_then(|_| w.sync_all()).map_err(|e| file_error(&staged, "cannot be written", e))?;
+        let mut w = std::fs::File::create(&staged)
+            .map_err(|e| file_error(&staged, "cannot be written", e))?;
+        w.write_all(&new)
+            .and_then(|_| w.sync_all())
+            .map_err(|e| file_error(&staged, "cannot be written", e))?;
     }
-    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode)).map_err(|e| file_error(&staged, "cannot keep the old file's mode", e))?;
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode))
+        .map_err(|e| file_error(&staged, "cannot keep the old file's mode", e))?;
     std::fs::rename(&staged, file).map_err(|e| file_error(file, "cannot be replaced", e))?;
     if let Ok(d) = std::fs::File::open(dir) {
         let _ = d.sync_all();
@@ -1005,7 +1336,12 @@ fn next_record(change: Change, f: &Facts, next: &str) -> Option<Record> {
         Change::Announce => {
             let digest = sha256_of(f.next_ca.as_deref().unwrap_or_default());
             match held() {
-                Some(r) if r.stage == "announced" && r.next_cert_sha256.as_deref() == Some(digest.as_str()) => None,
+                Some(r)
+                    if r.stage == "announced"
+                        && r.next_cert_sha256.as_deref() == Some(digest.as_str()) =>
+                {
+                    None
+                }
                 old => {
                     let mut r = Record::new("announced", &f.current);
                     if let Some(old) = old {
@@ -1045,13 +1381,21 @@ fn next_record(change: Change, f: &Facts, next: &str) -> Option<Record> {
             Some(r)
         }
         Change::Retire | Change::CompleteRetire => Some(retire_record(f).0),
-        Change::Back => Some(back_record(held().expect("switch --back requires a record"))),
+        Change::Back => Some(back_record(
+            held().expect("switch --back requires a record"),
+        )),
         Change::Gap => {
             let digest = sha256_of(f.next_ca.as_deref().unwrap_or_default());
-            let resumed = f.record.as_ref().is_some_and(|r| r.stage == "gap" && r.next_cert_sha256.as_deref() == Some(digest.as_str()));
+            let resumed = f.record.as_ref().is_some_and(|r| {
+                r.stage == "gap" && r.next_cert_sha256.as_deref() == Some(digest.as_str())
+            });
             let mut r = held().unwrap_or_else(|| Record::new("gap", &f.current));
             if !resumed {
-                let old = if f.current.is_empty() { r.current.clone() } else { f.current.clone() };
+                let old = if f.current.is_empty() {
+                    r.current.clone()
+                } else {
+                    f.current.clone()
+                };
                 if !old.is_empty() && old != next && !r.is_retired(&old) {
                     r.retired.push(old);
                 }
@@ -1080,14 +1424,23 @@ fn next_record(change: Change, f: &Facts, next: &str) -> Option<Record> {
 /// FED_NEXT_CA_FINGERPRINT, the directory step's and phase 8's
 /// FED_NEXT_CA_CERT). No CA key is written, and announcing changes no leaf; the
 /// key is read only by the check before it (`signing_key_reaches`).
-fn announce(repo: &Path, o: &super::Options, f: &Facts, place: &Path, next: String) -> Result<crate::Report> {
+fn announce(
+    repo: &Path,
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    next: String,
+) -> Result<crate::Report> {
     let bytes = f.next_ca.clone().unwrap_or_default();
     let record = match next_record(Change::Announce, f, &next) {
         Some(r) => {
             ca_rotation::write(place, &r)?;
             r
         }
-        None => f.record.clone().expect("an announce resumes only from its record"),
+        None => f
+            .record
+            .clone()
+            .expect("an announce resumes only from its record"),
     };
     ca_rotation::write_next_cert(place, &bytes)?;
     let work = std::path::PathBuf::from(super::work_dir(o));
@@ -1095,7 +1448,13 @@ fn announce(repo: &Path, o: &super::Options, f: &Facts, place: &Path, next: Stri
     let from = o.from.max(3);
     let mut s = super::run::Surface {
         stage: "rotate",
-        again: (from <= 3).then(|| format!("goatbuilder federate {} {} ca announce --next-ca <pem>", super::rotation::VERB, o.with)),
+        again: (from <= 3).then(|| {
+            format!(
+                "goatbuilder federate {} {} ca announce --next-ca <pem>",
+                super::rotation::VERB,
+                o.with
+            )
+        }),
         resume: false,
         ..Default::default()
     };
@@ -1107,22 +1466,49 @@ fn announce(repo: &Path, o: &super::Options, f: &Facts, place: &Path, next: Stri
 /// signs: the leaf helper's `--check-signing-key` over the `--next-ca` file, which
 /// keeps nothing. Announce runs it before anything is written, so the switch
 /// that follows can issue under our next CA. GB-318 with what it said otherwise.
-fn signing_key_reaches(repo: &Path, f: &Facts, inputs: &[super::preflight::Input], next_ca: &Path) -> Result<()> {
-    let mut cmd = crate::runner::Cmd::new(repo.join("ops/federation/standup/mint-peering-leaves.sh"));
-    cmd.arg("--check-signing-key").arg(next_ca).stdin(std::process::Stdio::null());
-    for name in ["FED_CA_KEY", "FED_CA_KEY_FROM_AGE", "FED_CA_KEY_AGE", "FED_AGE_IDENTITY", "FED_CA_KEY_TMP"] {
+fn signing_key_reaches(
+    repo: &Path,
+    f: &Facts,
+    inputs: &[super::preflight::Input],
+    next_ca: &Path,
+) -> Result<()> {
+    let mut cmd =
+        crate::runner::Cmd::new(repo.join("ops/federation/standup/mint-peering-leaves.sh"));
+    cmd.arg("--check-signing-key")
+        .arg(next_ca)
+        .stdin(std::process::Stdio::null());
+    for name in [
+        "FED_CA_KEY",
+        "FED_CA_KEY_FROM_AGE",
+        "FED_CA_KEY_AGE",
+        "FED_AGE_IDENTITY",
+        "FED_CA_KEY_TMP",
+    ] {
         let set = super::runenv::var(name).ok().filter(|v| !v.is_empty());
-        let derived = inputs.iter().find(|i| i.name == name).and_then(|i| i.value.clone());
+        let derived = inputs
+            .iter()
+            .find(|i| i.name == name)
+            .and_then(|i| i.value.clone());
         match set.or(derived) {
             Some(v) => cmd.env(name, v),
             None => cmd.env_remove(name),
         };
     }
-    let out = cmd.output().map_err(|e| not_yet(&f.partner, "announce", format!("the CA key check could not start ({e}). Nothing ran")))?;
+    let out = cmd.output().map_err(|e| {
+        not_yet(
+            &f.partner,
+            "announce",
+            format!("the CA key check could not start ({e}). Nothing ran"),
+        )
+    })?;
     if out.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&out.stderr).lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join(" ");
+    let said = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     Err(not_yet(&f.partner, "announce", format!("the CA key phase 8 reaches must sign under our next CA before it is announced (the switch issues our leaves with it), and the check says: {}. Nothing ran", said.trim())))
 }
 
@@ -1163,8 +1549,14 @@ fn replaced(f: &Facts, recorded: &str, next: &str) -> String {
 /// the package names none or already names the next CA. The next CA is never
 /// retired.
 fn retire_record(f: &Facts) -> (Record, String) {
-    let mut r = f.record.clone().expect("retire's preconditions require a record");
-    let next = r.next.take().expect("retire's preconditions require a next CA");
+    let mut r = f
+        .record
+        .clone()
+        .expect("retire's preconditions require a record");
+    let next = r
+        .next
+        .take()
+        .expect("retire's preconditions require a next CA");
     let recorded = std::mem::replace(&mut r.current, next.clone());
     let old = replaced(f, &recorded, &next);
     if !old.is_empty() && old != next && !r.is_retired(&old) {
@@ -1185,7 +1577,13 @@ fn retire_record(f: &Facts) -> (Record, String) {
 /// package names one CA, phase 5 confirms it and phase 6 composes the
 /// agreement naming it alone, so admission and the edge drop the old CA. A run
 /// stopped after the record carries on with the plain run.
-fn retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
+fn retire(
+    repo: &Path,
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    work: &Path,
+) -> Result<crate::Report> {
     let r = next_record(Change::Retire, f, "").expect("retire always writes its record");
     ca_rotation::write(place, &r)?;
     record_rotation(work, &r.id)?;
@@ -1207,7 +1605,14 @@ fn retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path)
 /// recorded for phase 3; then phases 3 to 14 with phase 8 re-issuing our leaves
 /// (`--rotate`), after phase 6 has composed the agreement the partner confirmed.
 /// Phase 14 passing completes the rotation (after_phase_14).
-fn gap(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, next: String) -> Result<crate::Report> {
+fn gap(
+    repo: &Path,
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    work: &Path,
+    next: String,
+) -> Result<crate::Report> {
     let p = &f.partner;
     eprintln!("the gap rotation of our CA on {p}: data stops from whichever side moves first until the other has moved (our package and leaves name {next} alone; the partner trusts it once they confirm the new agreement)");
     let bytes = f.next_ca.clone().unwrap_or_default();
@@ -1219,7 +1624,11 @@ fn gap(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, ne
     // Until phase 8 has re-issued our leaves, the command that carries on is
     // the same gap again (a resume: the record keeps its id); after it, the
     // plain run (rotation::after_phase).
-    let again = format!("goatbuilder federate {} {p} ca gap --next-ca <pem>{}", super::rotation::VERB, if f.compromised { " --compromised" } else { "" });
+    let again = format!(
+        "goatbuilder federate {} {p} ca gap --next-ca <pem>{}",
+        super::rotation::VERB,
+        if f.compromised { " --compromised" } else { "" }
+    );
     let mut s = super::run::Surface {
         stage: "rotate",
         again: (from <= 8).then_some(again),
@@ -1252,7 +1661,13 @@ fn switch(repo: &Path, o: &super::Options, f: &Facts, place: &Path) -> Result<cr
         // Until phase 8 has re-issued our leaves, the command that carries on
         // is the same switch (a resume); after it, the plain run
         // (rotation::after_phase), so following a stop never mints another set.
-        again: (from <= 8).then(|| format!("goatbuilder federate {} {} ca switch", super::rotation::VERB, o.with)),
+        again: (from <= 8).then(|| {
+            format!(
+                "goatbuilder federate {} {} ca switch",
+                super::rotation::VERB,
+                o.with
+            )
+        }),
         rotate_leaves: from <= 8,
         resume: false,
         ..Default::default()
@@ -1268,8 +1683,18 @@ fn switch(repo: &Path, o: &super::Options, f: &Facts, place: &Path) -> Result<cr
 /// profile derives it), phase 6 composes the agreement naming it alone, and
 /// phase 8 issues our leaves under it as our CA. Phases 10 and 12 install the
 /// new leaves and drop our old CA together, so each node restarts once.
-fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
-    let next = f.record.as_ref().and_then(|r| r.next.clone()).unwrap_or_default();
+fn switch_and_retire(
+    repo: &Path,
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    work: &Path,
+) -> Result<crate::Report> {
+    let next = f
+        .record
+        .as_ref()
+        .and_then(|r| r.next.clone())
+        .unwrap_or_default();
     eprintln!("switch --and-retire on {}: our package and the agreement name {next} alone, and phases 10 and 12 install our new leaves and drop our old CA together. The partner applies that agreement (its phases 11 and 12) only after our phase 14 has passed; before it, data from us stops from their edge's restart until ours", o.with);
     let r = match next_record(Change::SwitchAndRetire, f, "") {
         Some(r) => {
@@ -1277,7 +1702,10 @@ fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, w
             ca_rotation::write(place, &r)?;
             r
         }
-        None => f.record.clone().expect("switch's preconditions require a record"),
+        None => f
+            .record
+            .clone()
+            .expect("switch's preconditions require a record"),
     };
     record_rotation(work, &r.id)?;
     let from = o.from.max(3);
@@ -1285,7 +1713,13 @@ fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, w
         stage: "rotate",
         // Until phase 8 has re-issued our leaves, the command that carries on
         // is the same switch --and-retire (a resume); after it, the plain run.
-        again: (from <= 8).then(|| format!("goatbuilder federate {} {} ca switch --and-retire", super::rotation::VERB, o.with)),
+        again: (from <= 8).then(|| {
+            format!(
+                "goatbuilder federate {} {} ca switch --and-retire",
+                super::rotation::VERB,
+                o.with
+            )
+        }),
         rotate_leaves: from <= 8,
         resume: false,
         ..Default::default()
@@ -1296,10 +1730,21 @@ fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, w
 /// retire after a switch --and-retire, once that switch's phases 6 and 14
 /// have passed since its record and the leaves read back are each issued by
 /// our next CA: the record says retired (retire_record) and no phase runs.
-fn complete_retire(o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
-    let before = f.record.as_ref().expect("retire's preconditions require a record");
+fn complete_retire(
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    work: &Path,
+) -> Result<crate::Report> {
+    let before = f
+        .record
+        .as_ref()
+        .expect("retire's preconditions require a record");
     let since = before.since.clone();
-    let next = before.next.clone().expect("retire's preconditions require a next CA");
+    let next = before
+        .next
+        .clone()
+        .expect("retire's preconditions require a next CA");
     let old = replaced(f, &before.current, &next);
     let r = next_record(Change::CompleteRetire, f, "").expect("retire always writes its record");
     ca_rotation::write(place, &r)?;
@@ -1314,9 +1759,18 @@ fn complete_retire(o: &super::Options, f: &Facts, place: &Path, work: &Path) -> 
         fix: None,
     }];
     if let Err(e) = remove_kept(&work.join("pki")) {
-        checks.push(crate::Check { name: "warning".into(), ok: true, detail: format!("GB-254: {e:#}; the next switch removes it first or is refused"), fix: None });
+        checks.push(crate::Check {
+            name: "warning".into(),
+            ok: true,
+            detail: format!("GB-254: {e:#}; the next switch removes it first or is refused"),
+            fix: None,
+        });
     }
-    Ok(crate::Report::new("federate-rotate", checks, crate::EXIT_OK))
+    Ok(crate::Report::new(
+        "federate-rotate",
+        checks,
+        crate::EXIT_OK,
+    ))
 }
 
 /// The record `switch --back` writes: stage switched-back, a new id and time;
@@ -1335,7 +1789,13 @@ fn back_record(mut r: Record) -> Record {
 /// first (stage switched-back), then the pairs, then phases 8 to 14, whose
 /// phase 8 validates our leaves under the current CA again (no
 /// FED_CA_SIGNING). They still verify: the partner holds both of our CAs.
-fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
+fn switch_back(
+    repo: &Path,
+    o: &super::Options,
+    f: &Facts,
+    place: &Path,
+    work: &Path,
+) -> Result<crate::Report> {
     let p = &f.partner;
     let Some(r) = f.record.as_ref() else {
         ca_rotation::require(place, "switch")?;
@@ -1349,7 +1809,12 @@ fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &
     }
     let kept = work.join("pki").join(KEPT_PAIRS);
     let files: Vec<std::path::PathBuf> = match std::fs::symlink_metadata(&kept) {
-        Ok(m) if m.is_dir() => std::fs::read_dir(&kept).map_err(|e| file_error(&kept, "cannot be read", e))?.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect(),
+        Ok(m) if m.is_dir() => std::fs::read_dir(&kept)
+            .map_err(|e| file_error(&kept, "cannot be read", e))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect(),
         _ => Vec::new(),
     };
     if files.is_empty() {
@@ -1368,11 +1833,16 @@ fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &
     ca_rotation::write(place, &r)?;
     for f in &files {
         let name = f.file_name().expect("a file in the kept pairs");
-        std::fs::rename(f, work.join("pki").join(name)).map_err(|e| file_error(f, "cannot be put back", e))?;
+        std::fs::rename(f, work.join("pki").join(name))
+            .map_err(|e| file_error(f, "cannot be put back", e))?;
     }
     std::fs::remove_dir(&kept).map_err(|e| file_error(&kept, "cannot be removed", e))?;
     let from = o.from.max(8);
-    let mut s = super::run::Surface { stage: "rotate", resume: false, ..Default::default() };
+    let mut s = super::run::Surface {
+        stage: "rotate",
+        resume: false,
+        ..Default::default()
+    };
     super::federate_with(repo, &super::Options { from, to: 14, ..*o }, &mut s)
 }
 
@@ -1448,7 +1918,14 @@ mod tests {
     #[test]
     fn a_stage_started_in_the_same_second_as_the_last_gets_a_new_id() {
         let mut r = record("announced", Some(OURS));
-        for prefix in ["ca-announce", "ca-switch", "ca-switch-retire", "ca-retire", "ca-gap", "ca-back"] {
+        for prefix in [
+            "ca-announce",
+            "ca-switch",
+            "ca-switch-retire",
+            "ca-retire",
+            "ca-gap",
+            "ca-back",
+        ] {
             let a = stage_id(prefix, &r);
             assert!(a.starts_with(&format!("{prefix}-")), "{a}");
             r.id = a.clone();
@@ -1477,7 +1954,10 @@ mod tests {
         let e = stage_of("xab", Some("annouce")).unwrap_err();
         assert_eq!(code(&e), "GB-282");
         let m = e.to_string();
-        assert!(m.contains("`rotate xab ca annouce` names no stage of the CA rotation"), "{m}");
+        assert!(
+            m.contains("`rotate xab ca annouce` names no stage of the CA rotation"),
+            "{m}"
+        );
         for w in STAGES {
             assert!(m.contains(w), "{m} names {w}");
         }
@@ -1489,12 +1969,18 @@ mod tests {
     #[test]
     fn the_status_names_the_next_stage() {
         let s = status(&facts(true, None));
-        assert!(s.contains("no rotation of our CA is under way") && s.contains("announce"), "{s}");
+        assert!(
+            s.contains("no rotation of our CA is under way") && s.contains("announce"),
+            "{s}"
+        );
         let s = status(&facts(false, None));
         assert!(s.contains("gap") && s.contains("package v1"), "{s}");
         let next = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
         let s = status(&facts(true, Some(record("announced", Some(next)))));
-        assert!(s.contains("announced") && s.contains(next) && s.contains("switch"), "{s}");
+        assert!(
+            s.contains("announced") && s.contains(next) && s.contains("switch"),
+            "{s}"
+        );
         let s = status(&facts(true, Some(record("switched", Some(next)))));
         assert!(s.contains("switched") && s.contains("retire"), "{s}");
     }
@@ -1557,7 +2043,18 @@ mod tests {
         let cases: Vec<(Option<String>, &str)> = vec![
             (None, "--next-ca"),
             (Some(format!("{a}{b}")), "exactly one certificate"),
-            (Some(format!("{a}{}", ["-----BEGIN ", "PRIVATE KEY-----\nAAAA\n-----END ", "PRIVATE KEY-----\n"].concat())), "private key"),
+            (
+                Some(format!(
+                    "{a}{}",
+                    [
+                        "-----BEGIN ",
+                        "PRIVATE KEY-----\nAAAA\n-----END ",
+                        "PRIVATE KEY-----\n"
+                    ]
+                    .concat()
+                )),
+                "private key",
+            ),
             (Some(cert("leaf", true, 400)), "not a CA"),
             (Some(cert("short", false, 0)), "valid for"),
             (Some("not a certificate".into()), "exactly one certificate"),
@@ -1600,7 +2097,8 @@ mod tests {
         assert_eq!(code(&e), "GB-318");
         assert!(e.to_string().contains("announce"), "{e}");
         let mut f = facts(true, Some(record("announced", Some(next))));
-        f.agreement_our_next = Some("sha256:3333333333333333333333333333333333333333333333333333333333333333".into());
+        f.agreement_our_next =
+            Some("sha256:3333333333333333333333333333333333333333333333333333333333333333".into());
         f.phase_14_since_stage = true;
         let e = check(Stage::Switch, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
@@ -1672,7 +2170,11 @@ mod tests {
             let (r, old) = retire_record(&f);
             assert_eq!(old, OURS, "package names {package_names:?}");
             assert_eq!(r.current, NEXT, "package names {package_names:?}");
-            assert_eq!(r.retired, vec![OURS.to_string()], "package names {package_names:?}");
+            assert_eq!(
+                r.retired,
+                vec![OURS.to_string()],
+                "package names {package_names:?}"
+            );
             assert!(!r.is_retired(&r.current), "package names {package_names:?}");
         }
     }
@@ -1698,10 +2200,16 @@ mod tests {
         let mut f = facts(true, Some(r));
         f.profile_ca = Ok(NEXT.into());
         f.phase_14_since_stage = true;
-        f.leaves = Some(vec![("edge outward".into(), NEXT.into()), ("core republisher".into(), NEXT.into())]);
+        f.leaves = Some(vec![
+            ("edge outward".into(), NEXT.into()),
+            ("core republisher".into(), NEXT.into()),
+        ]);
         let e = check(Stage::Retire, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains("phase 6") && e.to_string().contains("Nothing ran"), "{e}");
+        assert!(
+            e.to_string().contains("phase 6") && e.to_string().contains("Nothing ran"),
+            "{e}"
+        );
         f.phase_6_since_stage = true;
         assert_eq!(check(Stage::Retire, &f).unwrap(), Some(NEXT.to_string()));
     }
@@ -1709,7 +2217,11 @@ mod tests {
     #[test]
     fn retire_needs_every_leaf_read_back_under_the_next_ca() {
         let next = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
-        let e = check(Stage::Retire, &facts(true, Some(record("announced", Some(next))))).unwrap_err();
+        let e = check(
+            Stage::Retire,
+            &facts(true, Some(record("announced", Some(next)))),
+        )
+        .unwrap_err();
         assert_eq!(code(&e), "GB-318");
         assert!(e.to_string().contains("switch"), "{e}");
         let mut f = facts(true, Some(record("switched", Some(next))));
@@ -1725,14 +2237,18 @@ mod tests {
         let e = check(Stage::Retire, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
         assert!(e.to_string().contains("core republisher"), "{e}");
-        f.leaves = Some(vec![("edge outward".into(), next.into()), ("core republisher".into(), next.into())]);
+        f.leaves = Some(vec![
+            ("edge outward".into(), next.into()),
+            ("core republisher".into(), next.into()),
+        ]);
         assert_eq!(check(Stage::Retire, &f).unwrap(), Some(next.to_string()));
     }
 
     // --- distrust -----------------------------------------------------------------
 
     const THEIRS: &str = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
-    const THEIRS_NEXT: &str = "sha256:4444444444444444444444444444444444444444444444444444444444444444";
+    const THEIRS_NEXT: &str =
+        "sha256:4444444444444444444444444444444444444444444444444444444444444444";
 
     /// The facts of a distrust of `fp`, on a v2 peering whose agreement names
     /// their current and next CA.
@@ -1756,13 +2272,23 @@ mod tests {
     /// agreement does not name for them, or one of ours, is refused (GB-318).
     #[test]
     fn distrust_refuses_a_ca_the_agreement_does_not_name_for_them_or_one_of_ours() {
-        let e = check(Stage::Distrust, &distrust_facts(Some("sha256:5555555555555555555555555555555555555555555555555555555555555555"), None)).unwrap_err();
+        let e = check(
+            Stage::Distrust,
+            &distrust_facts(
+                Some("sha256:5555555555555555555555555555555555555555555555555555555555555555"),
+                None,
+            ),
+        )
+        .unwrap_err();
         assert_eq!(code(&e), "GB-318", "{e}");
         assert!(e.to_string().contains("does not name"), "{e}");
         let e = check(Stage::Distrust, &distrust_facts(Some(OURS), None)).unwrap_err();
         assert_eq!(code(&e), "GB-318", "{e}");
         assert!(e.to_string().contains("our own"), "{e}");
-        let mut f = distrust_facts(Some(THEIRS_NEXT), Some(record("announced", Some(THEIRS_NEXT))));
+        let mut f = distrust_facts(
+            Some(THEIRS_NEXT),
+            Some(record("announced", Some(THEIRS_NEXT))),
+        );
         f.their_set = vec![THEIRS.into()];
         let e = check(Stage::Distrust, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318", "{e}");
@@ -1773,10 +2299,19 @@ mod tests {
     #[test]
     fn distrust_of_one_ca_of_two_moves_to_it() {
         let upper = THEIRS_NEXT.to_uppercase().replacen("SHA256:", "sha256:", 1);
-        assert_eq!(check(Stage::Distrust, &distrust_facts(Some(&upper), None)).unwrap(), Some(THEIRS_NEXT.to_string()));
+        assert_eq!(
+            check(Stage::Distrust, &distrust_facts(Some(&upper), None)).unwrap(),
+            Some(THEIRS_NEXT.to_string())
+        );
         // Under a rotation of our own CA, too: distrust leaves our stage alone.
-        let f = distrust_facts(Some(THEIRS_NEXT), Some(record("announced", Some("sha256:22"))));
-        assert_eq!(check(Stage::Distrust, &f).unwrap(), Some(THEIRS_NEXT.to_string()));
+        let f = distrust_facts(
+            Some(THEIRS_NEXT),
+            Some(record("announced", Some("sha256:22"))),
+        );
+        assert_eq!(
+            check(Stage::Distrust, &f).unwrap(),
+            Some(THEIRS_NEXT.to_string())
+        );
     }
 
     /// A distrust that leaves no CA of theirs trusted stops the data from them:
@@ -1793,7 +2328,10 @@ mod tests {
         assert!(e.to_string().contains("--data-from-partner-stops"), "{e}");
         let mut f = distrust_facts(Some(THEIRS), Some(r));
         f.data_from_partner_stops = true;
-        assert_eq!(check(Stage::Distrust, &f).unwrap(), Some(THEIRS.to_string()));
+        assert_eq!(
+            check(Stage::Distrust, &f).unwrap(),
+            Some(THEIRS.to_string())
+        );
     }
 
     /// The same distrust again resumes it: a CA already distrusted is taken.
@@ -1801,14 +2339,20 @@ mod tests {
     fn distrust_of_a_ca_already_distrusted_resumes() {
         let mut r = record("retired", None);
         r.distrust_partner(THEIRS_NEXT, "2026-12-05T00:00:00Z");
-        assert_eq!(check(Stage::Distrust, &distrust_facts(Some(THEIRS_NEXT), Some(r))).unwrap(), Some(THEIRS_NEXT.to_string()));
+        assert_eq!(
+            check(Stage::Distrust, &distrust_facts(Some(THEIRS_NEXT), Some(r))).unwrap(),
+            Some(THEIRS_NEXT.to_string())
+        );
     }
 
     /// Their CA file without the distrusted CAs: every other block kept, in
     /// its order and bytes.
     #[test]
     fn their_ca_file_loses_exactly_the_distrusted_cas() {
-        let (a, b) = (cert("their current", false, 400), cert("their next", false, 400));
+        let (a, b) = (
+            cert("their current", false, 400),
+            cert("their next", false, 400),
+        );
         let both = format!("{a}{b}");
         let kept = without_cas(both.as_bytes(), &[fp(&b)]).unwrap();
         assert_eq!(String::from_utf8(kept).unwrap(), a);
@@ -1853,14 +2397,26 @@ mod tests {
         let next = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
         let mut f = facts(true, Some(record("switched", Some(next))));
         f.phase_14_since_stage = true;
-        f.leaves = Some(vec![("edge outward".into(), next.into()), ("core republisher".into(), next.into())]);
+        f.leaves = Some(vec![
+            ("edge outward".into(), next.into()),
+            ("core republisher".into(), next.into()),
+        ]);
         let e = check(Stage::Retire, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains("profile") && e.to_string().contains("no goat profile in this test"), "{e}");
+        assert!(
+            e.to_string().contains("profile")
+                && e.to_string().contains("no goat profile in this test"),
+            "{e}"
+        );
         f.profile_ca = Ok(OURS.into());
         let e = check(Stage::Retire, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains(OURS) && e.to_string().contains(next) && e.to_string().contains("Nothing ran"), "{e}");
+        assert!(
+            e.to_string().contains(OURS)
+                && e.to_string().contains(next)
+                && e.to_string().contains("Nothing ran"),
+            "{e}"
+        );
         f.profile_ca = Ok(next.into());
         assert_eq!(check(Stage::Retire, &f).unwrap(), Some(next.to_string()));
     }
@@ -1879,7 +2435,10 @@ mod tests {
         f.profile_ca = Ok(OURS.into());
         let e = check(Stage::Gap, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains(OURS) && e.to_string().contains(&fp(&next)), "{e}");
+        assert!(
+            e.to_string().contains(OURS) && e.to_string().contains(&fp(&next)),
+            "{e}"
+        );
         f.profile_ca = Ok(fp(&next));
         assert_eq!(check(Stage::Gap, &f).unwrap(), Some(fp(&next)));
     }
@@ -1895,14 +2454,17 @@ mod tests {
         let ca = p.self_signed(&key).unwrap();
         let leaf_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut lp = rcgen::CertificateParams::new(vec!["fed.xaa.xab.01".into()]).unwrap();
-        lp.distinguished_name.push(rcgen::DnType::CommonName, "fed.xaa.xab.01");
+        lp.distinguished_name
+            .push(rcgen::DnType::CommonName, "fed.xaa.xab.01");
         let leaf = lp.signed_by(&leaf_key, &ca, &key).unwrap();
         (ca.pem(), leaf.pem())
     }
 
     fn row(which: &str, leaf: &str) -> ReadBack {
         use base64::Engine;
-        let digest = sha256_of(leaf.as_bytes()).trim_start_matches("sha256:").to_string();
+        let digest = sha256_of(leaf.as_bytes())
+            .trim_start_matches("sha256:")
+            .to_string();
         ReadBack {
             which: which.into(),
             host: "edge-1".into(),
@@ -1931,7 +2493,10 @@ mod tests {
         assert!(faults.is_empty(), "{faults:?}");
         assert_eq!(leaves.len(), 3);
         assert!(leaves.iter().all(|(_, by)| *by == next_fp), "{leaves:?}");
-        assert!(leaves[0].0.contains("edge outward") && leaves[0].0.contains("edge-1"), "{leaves:?}");
+        assert!(
+            leaves[0].0.contains("edge outward") && leaves[0].0.contains("edge-1"),
+            "{leaves:?}"
+        );
     }
 
     /// A leaf another CA signed is judged issued by another CA, named.
@@ -1939,10 +2504,17 @@ mod tests {
     fn a_leaf_another_ca_signed_is_not_judged_issued_by_the_next_ca() {
         let (next, leaf) = ca_and_leaf("our next CA");
         let (_, old_leaf) = ca_and_leaf("our current CA");
-        let rows = vec![row("edge outward", &leaf), row("edge inward", &old_leaf), row("core republisher", &leaf)];
+        let rows = vec![
+            row("edge outward", &leaf),
+            row("edge inward", &old_leaf),
+            row("core republisher", &leaf),
+        ];
         let (leaves, faults) = judge_readback(&rows, next.as_bytes(), &fp(&next));
         assert!(faults.is_empty(), "{faults:?}");
-        let inward = leaves.iter().find(|(w, _)| w.contains("edge inward")).unwrap();
+        let inward = leaves
+            .iter()
+            .find(|(w, _)| w.contains("edge inward"))
+            .unwrap();
         assert_ne!(inward.1, fp(&next));
         assert!(inward.1.contains("our current CA"), "{inward:?}");
     }
@@ -1956,7 +2528,8 @@ mod tests {
         let next_fp = fp(&next);
         let mut failed = row("edge outward", &leaf);
         failed.read_rc = 1;
-        failed.read_error = "Error response from daemon: No such container: goat-zenoh-edge-xab".into();
+        failed.read_error =
+            "Error response from daemon: No such container: goat-zenoh-edge-xab".into();
         failed.inside_b64.clear();
         failed.inside_sha256.clear();
         let mut differs = row("edge inward", &leaf);
@@ -1965,20 +2538,44 @@ mod tests {
         damaged.inside_sha256 = "1".repeat(64);
         let (_, faults) = judge_readback(&[failed, differs, damaged], next.as_bytes(), &next_fp);
         assert_eq!(faults.len(), 3, "{faults:?}");
-        assert!(faults[0].contains("edge outward") && faults[0].contains("No such container"), "{faults:?}");
-        assert!(faults[1].contains("edge inward") && faults[1].contains("differs from the host"), "{faults:?}");
+        assert!(
+            faults[0].contains("edge outward") && faults[0].contains("No such container"),
+            "{faults:?}"
+        );
+        assert!(
+            faults[1].contains("edge inward") && faults[1].contains("differs from the host"),
+            "{faults:?}"
+        );
         assert!(faults[2].contains("core republisher"), "{faults:?}");
-        let (_, faults) = judge_readback(&[row("edge outward", &leaf), row("edge inward", &leaf)], next.as_bytes(), &next_fp);
-        assert!(faults.len() == 1 && faults[0].contains("core republisher") && faults[0].contains("not read back"), "{faults:?}");
+        let (_, faults) = judge_readback(
+            &[row("edge outward", &leaf), row("edge inward", &leaf)],
+            next.as_bytes(),
+            &next_fp,
+        );
+        assert!(
+            faults.len() == 1
+                && faults[0].contains("core republisher")
+                && faults[0].contains("not read back"),
+            "{faults:?}"
+        );
 
         let mut f = facts(true, Some(record("switched", Some(&next_fp))));
         f.profile_ca = Ok(next_fp.clone());
         f.phase_14_since_stage = true;
-        f.leaves = Some(LEAVES.iter().map(|w| (w.to_string(), next_fp.clone())).collect());
+        f.leaves = Some(
+            LEAVES
+                .iter()
+                .map(|w| (w.to_string(), next_fp.clone()))
+                .collect(),
+        );
         f.leaf_faults = vec!["edge inward on edge-1: differs from the host's file".into()];
         let e = check(Stage::Retire, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains("differs from the host") && e.to_string().contains("Nothing ran"), "{e}");
+        assert!(
+            e.to_string().contains("differs from the host")
+                && e.to_string().contains("Nothing ran"),
+            "{e}"
+        );
         f.leaf_faults.clear();
         assert_eq!(check(Stage::Retire, &f).unwrap(), Some(next_fp));
     }
@@ -1999,15 +2596,34 @@ mod tests {
         unread.started_error = "Error: No such object: goat-fed-republisher-xab".into();
         let (_, faults) = judge_readback(&[pending, early, unread], next.as_bytes(), &next_fp);
         assert_eq!(faults.len(), 3, "{faults:?}");
-        assert!(faults[0].contains("edge outward") && faults[0].contains("restart"), "{faults:?}");
-        assert!(faults[1].contains("edge inward") && faults[1].contains("started at 2001-09-09T01:46:40.2Z"), "{faults:?}");
-        assert!(faults[2].contains("core republisher") && faults[2].contains("No such object"), "{faults:?}");
+        assert!(
+            faults[0].contains("edge outward") && faults[0].contains("restart"),
+            "{faults:?}"
+        );
+        assert!(
+            faults[1].contains("edge inward")
+                && faults[1].contains("started at 2001-09-09T01:46:40.2Z"),
+            "{faults:?}"
+        );
+        assert!(
+            faults[2].contains("core republisher") && faults[2].contains("No such object"),
+            "{faults:?}"
+        );
         let mut no_mtime = row("edge outward", &leaf);
         no_mtime.host_mtime = 0.0;
         let mut later = row("edge inward", &leaf);
         later.started_at = "2001-09-09T01:46:40.3Z".into();
-        let (_, faults) = judge_readback(&[no_mtime, later, row("core republisher", &leaf)], next.as_bytes(), &next_fp);
-        assert!(faults.len() == 1 && faults[0].contains("edge outward") && faults[0].contains("was not read"), "{faults:?}");
+        let (_, faults) = judge_readback(
+            &[no_mtime, later, row("core republisher", &leaf)],
+            next.as_bytes(),
+            &next_fp,
+        );
+        assert!(
+            faults.len() == 1
+                && faults[0].contains("edge outward")
+                && faults[0].contains("was not read"),
+            "{faults:?}"
+        );
     }
 
     /// retire requires phase 14 passed since the switch.
@@ -2016,7 +2632,12 @@ mod tests {
         let next = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
         let mut f = facts(true, Some(record("switched", Some(next))));
         f.profile_ca = Ok(next.into());
-        f.leaves = Some(LEAVES.iter().map(|w| (w.to_string(), next.to_string())).collect());
+        f.leaves = Some(
+            LEAVES
+                .iter()
+                .map(|w| (w.to_string(), next.to_string()))
+                .collect(),
+        );
         let e = check(Stage::Retire, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
         assert!(e.to_string().contains("phase 14"), "{e}");
@@ -2042,11 +2663,24 @@ mod tests {
         crate::federate::ca_rotation::write(&place, &r).unwrap();
         after_phase_14(&paths);
         let got = crate::federate::ca_rotation::read(&place).unwrap().unwrap();
-        assert_eq!((got.stage.as_str(), got.current.as_str(), got.next.as_deref()), ("retired", new, None));
+        assert_eq!(
+            (
+                got.stage.as_str(),
+                got.current.as_str(),
+                got.next.as_deref()
+            ),
+            ("retired", new, None)
+        );
         assert_eq!(got.retired, vec![OURS.to_string()]);
         crate::federate::ca_rotation::write(&place, &record("announced", Some(new))).unwrap();
         after_phase_14(&paths);
-        assert_eq!(crate::federate::ca_rotation::read(&place).unwrap().unwrap().stage, "announced");
+        assert_eq!(
+            crate::federate::ca_rotation::read(&place)
+                .unwrap()
+                .unwrap()
+                .stage,
+            "announced"
+        );
     }
 
     /// Phase 14 passing after a gap clears the pairs a switch kept.
@@ -2078,7 +2712,8 @@ mod tests {
         let kept = paths.pki.join(KEPT_PAIRS);
         std::fs::create_dir_all(&kept).unwrap();
         std::fs::write(kept.join("peering-outward.pem"), "a kept pair").unwrap();
-        crate::federate::ca_rotation::write(&place, &record("switched", Some("sha256:22"))).unwrap();
+        crate::federate::ca_rotation::write(&place, &record("switched", Some("sha256:22")))
+            .unwrap();
         std::fs::set_permissions(&paths.pki, std::fs::Permissions::from_mode(0o500)).unwrap();
         std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o500)).unwrap();
         let root = std::fs::write(kept.join("probe"), "").is_ok();
@@ -2089,7 +2724,10 @@ mod tests {
             // Running as root: a read-only folder is still writable, so the case cannot be made.
             return;
         }
-        assert!(said.len() == 1 && said[0].contains("GB-254") && said[0].contains(".switch-previous"), "{said:?}");
+        assert!(
+            said.len() == 1 && said[0].contains("GB-254") && said[0].contains(".switch-previous"),
+            "{said:?}"
+        );
         assert!(kept.exists());
     }
 
@@ -2106,11 +2744,18 @@ mod tests {
         f.term_seconds = Ok(400 * 86_400);
         let e = check(Stage::Announce, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains("term") && e.to_string().contains(&(400 * 86_400 + 86_400).to_string()), "{e}");
+        assert!(
+            e.to_string().contains("term")
+                && e.to_string().contains(&(400 * 86_400 + 86_400).to_string()),
+            "{e}"
+        );
         f.term_seconds = Err("no agreement at /w/agreement.json".into());
         let e = check(Stage::Announce, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains("no agreement at /w/agreement.json"), "{e}");
+        assert!(
+            e.to_string().contains("no agreement at /w/agreement.json"),
+            "{e}"
+        );
         f.term_seconds = Ok(200 * 86_400);
         assert_eq!(check(Stage::Announce, &f).unwrap(), Some(fp(&short)));
     }
@@ -2129,10 +2774,18 @@ mod tests {
         f.min_valid_seconds = 90 * 86_400;
         let e = check(Stage::Announce, &f).unwrap_err();
         assert_eq!(code(&e), "GB-318");
-        assert!(e.to_string().contains("term_days") && e.to_string().contains(&((365 + 90) * 86_400).to_string()), "{e}");
+        assert!(
+            e.to_string().contains("term_days")
+                && e.to_string().contains(&((365 + 90) * 86_400).to_string()),
+            "{e}"
+        );
         f.term_days = Err("no declaration at /c/federation.toml".into());
         let e = check(Stage::Announce, &f).unwrap_err();
-        assert!(e.to_string().contains("no declaration at /c/federation.toml"), "{e}");
+        assert!(
+            e.to_string()
+                .contains("no declaration at /c/federation.toml"),
+            "{e}"
+        );
         let long = cert("next", false, 460);
         f.next_ca = Some(long.clone().into_bytes());
         f.term_days = Ok(365);
@@ -2153,7 +2806,9 @@ mod tests {
         assert!(term_left(&ag).unwrap_err().contains("31/12/2099"));
         std::fs::write(&ag, r#"{"expires":"2000-01-01"}"#).unwrap();
         assert_eq!(term_left(&ag).unwrap(), 0);
-        let in_ten = (chrono::Utc::now() + chrono::Duration::days(10)).format("%Y-%m-%d").to_string();
+        let in_ten = (chrono::Utc::now() + chrono::Duration::days(10))
+            .format("%Y-%m-%d")
+            .to_string();
         std::fs::write(&ag, format!(r#"{{"expires":"{in_ten}"}}"#)).unwrap();
         let left = term_left(&ag).unwrap();
         assert!(left > 10 * 86_400 - 86_400 && left <= 11 * 86_400, "{left}");
@@ -2271,20 +2926,33 @@ mod tests {
                 any::<bool>(),
                 prop::bool::weighted(0.85),
             )
-                .prop_map(|(run, ca, compromised, agreement_names_next, (phase_14, phase_8, phase_6), profile_derives_next, package_names_next, distrust, data_stops, leaves_issued_by_next)| Inputs {
-                    run,
-                    ca,
-                    compromised,
-                    agreement_names_next,
-                    phase_14,
-                    phase_8,
-                    phase_6,
-                    profile_derives_next,
-                    package_names_next,
-                    distrust,
-                    data_stops,
-                    leaves_issued_by_next,
-                })
+                .prop_map(
+                    |(
+                        run,
+                        ca,
+                        compromised,
+                        agreement_names_next,
+                        (phase_14, phase_8, phase_6),
+                        profile_derives_next,
+                        package_names_next,
+                        distrust,
+                        data_stops,
+                        leaves_issued_by_next,
+                    )| Inputs {
+                        run,
+                        ca,
+                        compromised,
+                        agreement_names_next,
+                        phase_14,
+                        phase_8,
+                        phase_6,
+                        profile_derives_next,
+                        package_names_next,
+                        distrust,
+                        data_stops,
+                        leaves_issued_by_next,
+                    },
+                )
         }
 
         fn op() -> impl Strategy<Value = Op> {
@@ -2299,20 +2967,33 @@ mod tests {
         fn facts_for(v2: bool, record: &Option<Record>, i: &Inputs) -> Facts {
             let pool = pool();
             let next = record.as_ref().and_then(|r| r.next.clone());
-            let recorded = record.as_ref().map(|r| r.current.clone()).unwrap_or_else(|| pool[0].1.clone());
-            let in_use = record.as_ref().is_some_and(|r| r.stage == "switched" || r.stage == "gap");
+            let recorded = record
+                .as_ref()
+                .map(|r| r.current.clone())
+                .unwrap_or_else(|| pool[0].1.clone());
+            let in_use = record
+                .as_ref()
+                .is_some_and(|r| r.stage == "switched" || r.stage == "gap");
             let current = match &next {
                 Some(n) if i.package_names_next && in_use => n.clone(),
                 _ => recorded,
             };
             let given = i.ca.map(|k| pool[k].clone());
             // The CA the stage moves to: the one given for gap, else the record's next.
-            let target = if matches!(i.run, Run::Gap) { given.as_ref().map(|g| g.1.clone()) } else { next.clone() };
+            let target = if matches!(i.run, Run::Gap) {
+                given.as_ref().map(|g| g.1.clone())
+            } else {
+                next.clone()
+            };
             let mut f = facts(v2, record.clone());
             f.current = current.clone();
             f.next_ca = given.map(|g| g.0.into_bytes());
             f.compromised = i.compromised;
-            f.agreement_our_next = if i.agreement_names_next { next.clone() } else { None };
+            f.agreement_our_next = if i.agreement_names_next {
+                next.clone()
+            } else {
+                None
+            };
             f.phase_14_since_stage = i.phase_14;
             f.phase_8_since_stage = i.phase_8;
             f.phase_6_since_stage = i.phase_6;
@@ -2353,18 +3034,40 @@ mod tests {
                 );
             prop_assert!(edge, "the stage moved {} -> {}", from, to);
             if let Some(n) = &r.next {
-                prop_assert!(!r.is_retired(n), "our next CA {} is a retired CA of ours: {:?}", n, r);
+                prop_assert!(
+                    !r.is_retired(n),
+                    "our next CA {} is a retired CA of ours: {:?}",
+                    n,
+                    r
+                );
             }
             let Some(p) = prev else { return Ok(()) };
             for old in &p.retired {
-                prop_assert!(r.is_retired(old), "{} was retired and is no longer: {:?}", old, r);
+                prop_assert!(
+                    r.is_retired(old),
+                    "{} was retired and is no longer: {:?}",
+                    old,
+                    r
+                );
             }
             if r.current != p.current {
-                prop_assert!(!r.is_retired(&r.current), "{} became our current CA and is retired: {:?} -> {:?}", r.current, p, r);
+                prop_assert!(
+                    !r.is_retired(&r.current),
+                    "{} became our current CA and is retired: {:?} -> {:?}",
+                    r.current,
+                    p,
+                    r
+                );
             }
             prop_assert!(!p.compromised || r.compromised, "compromised was cleared");
-            prop_assert!(r.partner_retired.starts_with(&p.partner_retired), "a distrusted CA of theirs was dropped");
-            prop_assert!(r.partner_replaced.starts_with(&p.partner_replaced), "a replaced set was dropped");
+            prop_assert!(
+                r.partner_retired.starts_with(&p.partner_retired),
+                "a distrusted CA of theirs was dropped"
+            );
+            prop_assert!(
+                r.partner_replaced.starts_with(&p.partner_replaced),
+                "a replaced set was dropped"
+            );
             Ok(())
         }
 

@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 /// The digest of the stand-in key's bytes, "key" (sha256sum).
@@ -30,7 +33,13 @@ fn lite_checkout(undigested: bool) -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     let d = t.path();
     std::fs::write(d.join("goatlite.yaml"), "schema: goatbuilder/v1\npreset: lite\nlite:\n  name: pasture\n  host: 192.0.2.10\n  ssh_user: ubuntu\n  admin: admin@example.org\n").unwrap();
-    for f in ["ops/scripts/standup-images.py", "ops/scripts/goatlite-render.py", "ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml", "ops/ansible/group_vars/all.yml"] {
+    for f in [
+        "ops/scripts/standup-images.py",
+        "ops/scripts/goatlite-render.py",
+        "ops/pins/fleet-pins.yaml",
+        "ops/pins/lite-pins.yaml",
+        "ops/ansible/group_vars/all.yml",
+    ] {
         let to = d.join(f);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         if repo().join(f).is_file() {
@@ -39,8 +48,12 @@ fn lite_checkout(undigested: bool) -> tempfile::TempDir {
     }
     copy_dir(&repo().join("ops/consistency"), &d.join("ops/consistency"));
     copy_dir(&repo().join("ops/scripts/lib"), &d.join("ops/scripts/lib"));
-    let undigested_row = if undigested { r#" {"file": "roles/goat-get/tasks/main.yml", "task": "goat-get | fetch the release", "check": "verified-after", "sha256": null, "item": null, "url": "https://example.org/goat-get.tar.gz", "dest": "/opt/goat-get.tar.gz", "kind": "binary"},
-"# } else { "" };
+    let undigested_row = if undigested {
+        r#" {"file": "roles/goat-get/tasks/main.yml", "task": "goat-get | fetch the release", "check": "verified-after", "sha256": null, "item": null, "url": "https://example.org/goat-get.tar.gz", "dest": "/opt/goat-get.tar.gz", "kind": "binary"},
+"#
+    } else {
+        ""
+    };
     let rows = format!(
         r#"[{{"file": "roles/docker-engine/tasks/main.yml", "task": "Add Docker apt signing key", "check": "declared", "sha256": "{DECLARED}", "item": null, "url": null, "dest": "/etc/apt/keyrings/docker.asc", "kind": "key"}},
 {undigested_row} {{"file": "roles/rathole/tasks/main.yml", "task": "rathole | download", "check": "unselected", "sha256": null, "item": null, "url": null, "dest": "/usr/local/bin/rathole", "kind": "binary"}}]"#
@@ -74,14 +87,19 @@ fn fake_crane(dir: &Path) -> PathBuf {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
     }
     bin
 }
 
 /// The site's bundle, as `goatbuilder bundle` writes it with no --ubuntu.
 fn built(t: &tempfile::TempDir) -> PathBuf {
-    let path = format!("{}:{}", fake_crane(t.path()).display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        fake_crane(t.path()).display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
         .args(["bundle", "-C"])
         .arg(t.path())
@@ -91,7 +109,12 @@ fn built(t: &tempfile::TempDir) -> PathBuf {
         .env("HOME", t.path().join("home"))
         .output()
         .unwrap();
-    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     t.path().join("out")
 }
 
@@ -108,7 +131,14 @@ fn standup(t: &tempfile::TempDir, bundle: &Path, offline: bool) -> (bool, String
         .env("HOME", t.path().join("home"))
         .output()
         .unwrap();
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn manifest(b: &Path) -> serde_json::Value {
@@ -128,18 +158,30 @@ fn complete(b: &Path) {
         "url": "https://download.docker.com/linux/ubuntu/gpg", "dest": "/etc/apt/keyrings/docker.asc",
         "file": "roles/docker-engine/tasks/main.yml", "task": "Add Docker apt signing key", "item": null,
     }));
-    std::fs::write(b.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    std::fs::write(
+        b.join("manifest.json"),
+        serde_json::to_string_pretty(&m).unwrap(),
+    )
+    .unwrap();
 }
 
 /// The bundle's binary items, changed by `f`.
 fn binary_items(b: &Path, f: impl Fn(&mut Vec<serde_json::Value>)) {
     let mut m = manifest(b);
     let items = m["items"].as_array_mut().unwrap();
-    let mut bins: Vec<serde_json::Value> = items.iter().filter(|i| i["kind"] == "binary").cloned().collect();
+    let mut bins: Vec<serde_json::Value> = items
+        .iter()
+        .filter(|i| i["kind"] == "binary")
+        .cloned()
+        .collect();
     items.retain(|i| i["kind"] != "binary");
     f(&mut bins);
     items.extend(bins);
-    std::fs::write(b.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    std::fs::write(
+        b.join("manifest.json"),
+        serde_json::to_string_pretty(&m).unwrap(),
+    )
+    .unwrap();
 }
 
 /// The run puts each download in place from the manifest's binary items, so a
@@ -152,12 +194,23 @@ fn a_binary_the_manifest_does_not_place_at_its_roles_dest_is_named() {
     complete(&b);
     binary_items(&b, |v| v.clear());
     let (ok, out) = standup(&t, &b, true);
-    assert!(!ok && out.contains("GB-548") && out.contains("Add Docker apt signing key") && out.contains("no binary item"), "{out}");
+    assert!(
+        !ok && out.contains("GB-548")
+            && out.contains("Add Docker apt signing key")
+            && out.contains("no binary item"),
+        "{out}"
+    );
 
     complete(&b);
-    binary_items(&b, |v| v.iter_mut().for_each(|i| i["dest"] = serde_json::json!("/etc/apt/keyrings/other.asc")));
+    binary_items(&b, |v| {
+        v.iter_mut()
+            .for_each(|i| i["dest"] = serde_json::json!("/etc/apt/keyrings/other.asc"))
+    });
     let (ok, out) = standup(&t, &b, true);
-    assert!(!ok && out.contains("GB-548") && out.contains("/etc/apt/keyrings/docker.asc"), "{out}");
+    assert!(
+        !ok && out.contains("GB-548") && out.contains("/etc/apt/keyrings/docker.asc"),
+        "{out}"
+    );
 }
 
 /// With no manifest the run could put no download in place, so it is refused
@@ -169,7 +222,12 @@ fn a_bundle_with_no_manifest_is_refused_offline() {
     complete(&b);
     std::fs::remove_file(b.join("manifest.json")).unwrap();
     let (ok, out) = standup(&t, &b, true);
-    assert!(!ok && out.contains("GB-458") && out.contains("manifest.json") && out.contains("Nothing was changed"), "{out}");
+    assert!(
+        !ok && out.contains("GB-458")
+            && out.contains("manifest.json")
+            && out.contains("Nothing was changed"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -182,7 +240,10 @@ fn an_offline_run_names_each_item_the_bundle_lacks_before_phase_1() {
     // The packages it says it does not hold, each binary by its task and digest,
     // and the download that has no digest to carry it by.
     assert!(out.contains("packages"), "{out}");
-    assert!(out.contains("Add Docker apt signing key") && out.contains(DECLARED), "{out}");
+    assert!(
+        out.contains("Add Docker apt signing key") && out.contains(DECLARED),
+        "{out}"
+    );
     assert!(out.contains("goat-get | fetch the release"), "{out}");
     // An unselected download is not needed by this site.
     assert!(!out.contains("rathole"), "{out}");
@@ -197,13 +258,20 @@ fn an_image_whose_digest_is_not_in_the_layout_is_named() {
     let b = built(&t);
     complete(&b);
     let index = b.join("images/index.json");
-    let mut i: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
+    let mut i: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
     let gone = i["manifests"][0]["digest"].as_str().unwrap().to_string();
     i["manifests"].as_array_mut().unwrap().remove(0);
     std::fs::write(&index, i.to_string()).unwrap();
     let (ok, out) = standup(&t, &b, true);
-    assert!(!ok && out.contains("GB-548") && out.contains(&gone), "{out}");
-    assert!(!out.contains("Add Docker apt signing key"), "only the missing item is named: {out}");
+    assert!(
+        !ok && out.contains("GB-548") && out.contains(&gone),
+        "{out}"
+    );
+    assert!(
+        !out.contains("Add Docker apt signing key"),
+        "only the missing item is named: {out}"
+    );
 }
 
 #[test]
@@ -248,7 +316,12 @@ fn a_binary_whose_bytes_do_not_have_its_digest_is_named() {
     complete(&b);
     std::fs::write(b.join("bin").join(DECLARED), "another key").unwrap();
     let (ok, out) = standup(&t, &b, true);
-    assert!(!ok && out.contains("GB-548") && out.contains("Add Docker apt signing key") && out.contains("does not have that digest"), "{out}");
+    assert!(
+        !ok && out.contains("GB-548")
+            && out.contains("Add Docker apt signing key")
+            && out.contains("does not have that digest"),
+        "{out}"
+    );
 }
 
 /// The package mirror as `goatbuilder bundle --ubuntu` writes it: the declared
@@ -265,7 +338,11 @@ fn with_packages(b: &Path, pool_has_curl: bool) {
     let items = m["items"].as_array_mut().unwrap();
     items.push(serde_json::json!({"kind": "package", "name": "curl", "version": "8.5.0", "arch": "amd64", "digest": "sha256:00", "source": deb}));
     m["not_in_bundle"] = serde_json::json!([{"kind": "package", "name": "not-in-noble", "why": "the release does not carry it"}]);
-    std::fs::write(b.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    std::fs::write(
+        b.join("manifest.json"),
+        serde_json::to_string_pretty(&m).unwrap(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -279,15 +356,27 @@ fn each_declared_package_is_a_mirrored_item_or_named() {
     // Declared and not mirrored; mirrored but its file is not in the pool; left
     // out by the build, with its reason.
     assert!(out.contains("package chrony"), "{out}");
-    assert!(out.contains("package curl") && out.contains("curl_8.5.0_amd64.deb"), "{out}");
-    assert!(out.contains("package not-in-noble") && out.contains("the release does not carry it"), "{out}");
+    assert!(
+        out.contains("package curl") && out.contains("curl_8.5.0_amd64.deb"),
+        "{out}"
+    );
+    assert!(
+        out.contains("package not-in-noble") && out.contains("the release does not carry it"),
+        "{out}"
+    );
 }
 
 /// Docker's packages, as `goatbuilder bundle --ubuntu` mirrors them from Docker's
 /// own apt source (apt/sources/docker/, ops/goatbuilder/apt-sources.yaml): each a
 /// mirrored item whose file is in the bundle, so the run needs nothing more.
 fn with_docker_source(b: &Path, held: bool) {
-    let names = ["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"];
+    let names = [
+        "docker-ce",
+        "docker-ce-cli",
+        "containerd.io",
+        "docker-buildx-plugin",
+        "docker-compose-plugin",
+    ];
     std::fs::write(b.join("packages.txt"), names.join("\n") + "\n").unwrap();
     let mut m = manifest(b);
     let items = m["items"].as_array_mut().unwrap();
@@ -300,7 +389,11 @@ fn with_docker_source(b: &Path, held: bool) {
         items.push(serde_json::json!({"kind": "package", "name": n, "version": "1", "arch": "amd64", "digest": "sha256:00", "source": deb}));
     }
     m["apt_sources"] = serde_json::json!([{"name": "docker", "uri": "https://download.docker.com/linux/ubuntu", "suite": "noble", "components": ["stable"], "key_sha256": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570", "key": "apt/sources/docker/key.asc"}]);
-    std::fs::write(b.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    std::fs::write(
+        b.join("manifest.json"),
+        serde_json::to_string_pretty(&m).unwrap(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -320,5 +413,10 @@ fn a_package_of_docker_s_source_whose_file_is_not_in_the_bundle_is_named() {
     complete(&b);
     with_docker_source(&b, false);
     let (ok, out) = standup(&t, &b, true);
-    assert!(!ok && out.contains("GB-548") && out.contains("package containerd.io") && out.contains("apt/sources/docker/"), "{out}");
+    assert!(
+        !ok && out.contains("GB-548")
+            && out.contains("package containerd.io")
+            && out.contains("apt/sources/docker/"),
+        "{out}"
+    );
 }

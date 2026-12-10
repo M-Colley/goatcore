@@ -407,7 +407,8 @@ impl State {
         let tmp = work.join(temp_name(std::process::id()));
         let mut f = File::create(&tmp)
             .map_err(|e| io(format!("cannot write the run journal {}", tmp.display()), e))?;
-        let mut text = serde_json::to_string_pretty(self).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?;
+        let mut text = serde_json::to_string_pretty(self)
+            .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?;
         text.push('\n');
         f.write_all(text.as_bytes())
             .map_err(|e| io(format!("cannot write the run journal {}", tmp.display()), e))?;
@@ -867,7 +868,14 @@ mod tests {
         std::fs::write(d.path().join(FILE), LATER).unwrap();
         let mut s = State::load(d.path(), "xab").unwrap();
         let run = s.open_run("federate", 13, 13, false, "");
-        s.record(&run, 13, Outcome::Passed, "sha256:i13".into(), "".into(), "");
+        s.record(
+            &run,
+            13,
+            Outcome::Passed,
+            "sha256:i13".into(),
+            "".into(),
+            "",
+        );
         s.close_run(&run, "passed");
         s.save(d.path()).unwrap();
         let before: serde_json::Value = serde_json::from_str(LATER).unwrap();
@@ -883,9 +891,18 @@ mod tests {
         // written_by keeps the latest goatbuilder that wrote the file.
         assert_eq!(after["written_by"], "goatbuilder 99.0.0");
         assert_eq!(latest_writer("", "0.6.0"), "goatbuilder 0.6.0");
-        assert_eq!(latest_writer("goatbuilder 0.5.1", "0.6.0"), "goatbuilder 0.6.0");
-        assert_eq!(latest_writer("goatbuilder 9.9.0", "0.6.0"), "goatbuilder 9.9.0");
-        assert_eq!(latest_writer("goatbuilder 0.10.0-rc.1", "0.6.0"), "goatbuilder 0.10.0-rc.1");
+        assert_eq!(
+            latest_writer("goatbuilder 0.5.1", "0.6.0"),
+            "goatbuilder 0.6.0"
+        );
+        assert_eq!(
+            latest_writer("goatbuilder 9.9.0", "0.6.0"),
+            "goatbuilder 9.9.0"
+        );
+        assert_eq!(
+            latest_writer("goatbuilder 0.10.0-rc.1", "0.6.0"),
+            "goatbuilder 0.10.0-rc.1"
+        );
     }
 
     #[test]
@@ -1001,14 +1018,44 @@ mod model {
     #[derive(Debug, Clone)]
     enum Op {
         OpenRun,
-        CloseRun { run: usize, passed: bool },
-        Log { run: usize, phase: u32, event: u8 },
-        Burst { run: usize, n: usize },
-        Record { run: usize, phase: u32, outcome: u8, inputs: usize, outputs: usize },
-        Confirm { run: usize, phase: u32, kind: u8, bound: u8, migration: bool },
-        Own { run: usize, kind: u8, value: u8, status: u8 },
+        CloseRun {
+            run: usize,
+            passed: bool,
+        },
+        Log {
+            run: usize,
+            phase: u32,
+            event: u8,
+        },
+        Burst {
+            run: usize,
+            n: usize,
+        },
+        Record {
+            run: usize,
+            phase: u32,
+            outcome: u8,
+            inputs: usize,
+            outputs: usize,
+        },
+        Confirm {
+            run: usize,
+            phase: u32,
+            kind: u8,
+            bound: u8,
+            migration: bool,
+        },
+        Own {
+            run: usize,
+            kind: u8,
+            value: u8,
+            status: u8,
+        },
         Save,
-        KilledWrite { pid: u32, bytes: Vec<u8> },
+        KilledWrite {
+            pid: u32,
+            bytes: Vec<u8>,
+        },
         Sweep,
         Reload,
     }
@@ -1080,18 +1127,41 @@ mod model {
         let ids: Vec<&str> = s.runs.iter().map(|r| r.id.as_str()).collect();
         let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
         prop_assert_eq!(unique.len(), ids.len(), "run ids repeat: {:?}", ids);
-        let runs: Vec<(String, String)> = s.runs.iter().map(|r| (r.id.clone(), r.outcome.clone())).collect();
+        let runs: Vec<(String, String)> = s
+            .runs
+            .iter()
+            .map(|r| (r.id.clone(), r.outcome.clone()))
+            .collect();
         prop_assert_eq!(&runs, &m.runs);
         let phases: BTreeMap<u32, (Outcome, String, String, u32, String)> = s
             .phases
             .iter()
-            .map(|(k, r)| (*k, (r.outcome.clone(), r.inputs.clone(), r.outputs.clone(), r.attempts, r.run.clone())))
+            .map(|(k, r)| {
+                (
+                    *k,
+                    (
+                        r.outcome.clone(),
+                        r.inputs.clone(),
+                        r.outputs.clone(),
+                        r.attempts,
+                        r.run.clone(),
+                    ),
+                )
+            })
             .collect();
         prop_assert_eq!(&phases, &m.phases);
         let confirmations: Vec<(String, u32, String, String, String)> = s
             .confirmations
             .iter()
-            .map(|c| (c.kind.clone(), c.phase, c.how.clone(), c.bound_to.clone(), c.run.clone()))
+            .map(|c| {
+                (
+                    c.kind.clone(),
+                    c.phase,
+                    c.how.clone(),
+                    c.bound_to.clone(),
+                    c.run.clone(),
+                )
+            })
             .collect();
         prop_assert_eq!(&confirmations, &m.confirmations);
         for (kind, phase, _, bound, _) in &m.confirmations {
@@ -1101,11 +1171,22 @@ mod model {
         let owned: Vec<(String, String, String, String, String)> = s
             .owned
             .iter()
-            .map(|o| (o.kind.clone(), o.scope.clone(), o.value.clone(), o.status.clone(), o.run.clone()))
+            .map(|o| {
+                (
+                    o.kind.clone(),
+                    o.scope.clone(),
+                    o.value.clone(),
+                    o.status.clone(),
+                    o.run.clone(),
+                )
+            })
             .collect();
         prop_assert_eq!(&owned, &m.owned);
-        let attempts: Vec<(String, u32, String)> =
-            s.attempts.iter().map(|a| (a.run.clone(), a.phase, a.event.clone())).collect();
+        let attempts: Vec<(String, u32, String)> = s
+            .attempts
+            .iter()
+            .map(|a| (a.run.clone(), a.phase, a.event.clone()))
+            .collect();
         prop_assert_eq!(&attempts, &m.attempts);
         for phase in 0..PHASES {
             for i in DIGESTS {

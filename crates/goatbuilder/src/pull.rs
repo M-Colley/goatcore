@@ -480,7 +480,8 @@ impl Converger for Pull {
             }
         }
         self.published.insert(env.to_string(), serial);
-        self.runs.insert((env.to_string(), component.to_string()), runs);
+        self.runs
+            .insert((env.to_string(), component.to_string()), runs);
         Ok(serial)
     }
 
@@ -858,7 +859,10 @@ mod tests {
         let mut p = Pull::open(t.path()).unwrap();
         // Before any publish, the published intent says who runs portal.
         assert_eq!(p.machines_for("dev", "portal"), ["core1", "core2"]);
-        assert!(!p.observe("dev", "portal", NEW).unwrap().contains_key("obs1"));
+        assert!(!p
+            .observe("dev", "portal", NEW)
+            .unwrap()
+            .contains_key("obs1"));
         p.publish("dev", "portal", NEW, "tester").unwrap();
         // core1 applied serial 7; core2 still reports serial 6 at the old ref;
         // obs1's group (dev_obs) does not run portal, so it is not observed.

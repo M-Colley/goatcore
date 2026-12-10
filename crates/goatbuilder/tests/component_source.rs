@@ -29,7 +29,18 @@ fn copy_tree(from: &Path, to: &Path) {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "init.defaultBranch=main",
+        ])
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -37,7 +48,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
-    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
@@ -61,22 +76,60 @@ impl World {
         let (repo, source) = (r.join("repo"), r.join("private/example-role"));
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         copy_tree(&real.join("ops/scripts"), &repo.join("ops/scripts"));
-        put(&source, "deploy/example.yml", "- name: example\n  hosts: \"{{ target }}\"\n  roles: [example-thing]\n");
-        put(&source, "roles/example-thing/tasks/main.yml", "- ansible.builtin.debug:\n    msg: hello\n");
+        put(
+            &source,
+            "deploy/example.yml",
+            "- name: example\n  hosts: \"{{ target }}\"\n  roles: [example-thing]\n",
+        );
+        put(
+            &source,
+            "roles/example-thing/tasks/main.yml",
+            "- ansible.builtin.debug:\n    msg: hello\n",
+        );
         git(&source, &["init", "-q"]);
         git(&source, &["add", "-A"]);
         git(&source, &["commit", "-q", "-m", "one"]);
         let commit = git(&source, &["rev-parse", "HEAD"]);
-        put(&repo, "ops/release/ladder_gate.py", &std::fs::read_to_string(real.join("ops/release/ladder_gate.py")).unwrap());
+        put(
+            &repo,
+            "ops/release/ladder_gate.py",
+            &std::fs::read_to_string(real.join("ops/release/ladder_gate.py")).unwrap(),
+        );
         // Deploy verifies the goatnet's signed intent before any host (GB-383);
         // the script avenue with the real generate-pins.py.
-        copy_tree(&real.join("ops/consistency/python"), &repo.join("ops/consistency/python"));
-        put(&repo, "ops/pins/generate-pins.py", &std::fs::read_to_string(real.join("ops/pins/generate-pins.py")).unwrap());
-        put(&repo, "ops/secrets/posture.py", "import sys\nsys.exit(0 if sys.argv[1:2] == [\"available\"] else 2)\n");
-        put(&repo, "ops/ansible/roles/goatcore-role/tasks/main.yml", "[]\n");
-        put(&repo, "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nhost-a ansible_host=192.0.2.11\n");
-        put(&repo, "ops/ansible/group_vars/zagros_hosts/pins.yml", &format!("svc_image: \"{IMAGE}\"\n"));
-        test_support::executable(&repo.join("ops/scripts/fresh-source.sh"), "#!/bin/sh\necho 1111111111111111111111111111111111111111\n");
+        copy_tree(
+            &real.join("ops/consistency/python"),
+            &repo.join("ops/consistency/python"),
+        );
+        put(
+            &repo,
+            "ops/pins/generate-pins.py",
+            &std::fs::read_to_string(real.join("ops/pins/generate-pins.py")).unwrap(),
+        );
+        put(
+            &repo,
+            "ops/secrets/posture.py",
+            "import sys\nsys.exit(0 if sys.argv[1:2] == [\"available\"] else 2)\n",
+        );
+        put(
+            &repo,
+            "ops/ansible/roles/goatcore-role/tasks/main.yml",
+            "[]\n",
+        );
+        put(
+            &repo,
+            "ops/ansible/inventory/mgmt-hosts.ini",
+            "[zagros_hosts]\nhost-a ansible_host=192.0.2.11\n",
+        );
+        put(
+            &repo,
+            "ops/ansible/group_vars/zagros_hosts/pins.yml",
+            &format!("svc_image: \"{IMAGE}\"\n"),
+        );
+        test_support::executable(
+            &repo.join("ops/scripts/fresh-source.sh"),
+            "#!/bin/sh\necho 1111111111111111111111111111111111111111\n",
+        );
         test_support::executable(
             &repo.join("ops/scripts/with-aws"),
             &format!(
@@ -95,7 +148,12 @@ esac
             std::fs::create_dir_all(r.join(d)).unwrap();
         }
         test_support::executable(&r.join("bin/netbird"), "#!/bin/sh\nexit 0\n");
-        let w = World { repo, source, commit, root };
+        let w = World {
+            repo,
+            source,
+            commit,
+            root,
+        };
         w.declare(&w.commit, "deploy/example.yml");
         w
     }
@@ -120,7 +178,14 @@ esac
     fn run(&self, mut c: Command) -> Output {
         let r = self.root.path();
         c.env_clear()
-            .env("PATH", format!("{}:{}", r.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    r.join("bin").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
             .env("HOME", r.join("home"))
             .env("TMPDIR", r.join("tmp"))
             .env("GB_STUB_DIR", r.join("stub"))
@@ -139,9 +204,14 @@ esac
 
     fn both(&self, extra: &[&str]) -> [Output; 2] {
         let mut gb = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
-        gb.args(["-o", "json", "--yes", "-C"]).arg(&self.repo).args(["deploy", "--env", "zagros", "--component", "svc"]).args(extra);
+        gb.args(["-o", "json", "--yes", "-C"])
+            .arg(&self.repo)
+            .args(["deploy", "--env", "zagros", "--component", "svc"])
+            .args(extra);
         let mut sh = Command::new("bash");
-        sh.arg(self.repo.join("ops/scripts/deploy-component.sh")).args(["svc", "--goatnet", "zagros"]).args(extra);
+        sh.arg(self.repo.join("ops/scripts/deploy-component.sh"))
+            .args(["svc", "--goatnet", "zagros"])
+            .args(extra);
         [self.run(gb), self.run(sh)]
     }
 
@@ -150,7 +220,10 @@ esac
     }
 
     fn kept(&self) -> PathBuf {
-        self.root.path().join("home/.goat/state/goat-sources/svc").join(&self.commit)
+        self.root
+            .path()
+            .join("home/.goat/state/goat-sources/svc")
+            .join(&self.commit)
     }
 
     /// Both avenues refuse in the same words, and no host is reached.
@@ -163,9 +236,14 @@ esac
                 .map(|o| {
                     let t = text(o);
                     assert_eq!(o.status.code(), Some(1), "{t}");
-                    let at = t.find("refused before any host: svc's play").unwrap_or_else(|| panic!("{check}: {t}"));
+                    let at = t
+                        .find("refused before any host: svc's play")
+                        .unwrap_or_else(|| panic!("{check}: {t}"));
                     let rest = &t[at..];
-                    rest[..rest.find(&format!("(check: {check})")).unwrap_or_else(|| panic!("{check}: {t}"))].to_string()
+                    rest[..rest
+                        .find(&format!("(check: {check})"))
+                        .unwrap_or_else(|| panic!("{check}: {t}"))]
+                        .to_string()
                 })
                 .collect();
             assert_eq!(words[0], words[1], "{check}");
@@ -192,10 +270,21 @@ impl World {
 fn key(dir: &Path, name: &str) -> (PathBuf, String) {
     std::fs::create_dir_all(dir).unwrap();
     let at = dir.join(name);
-    let o = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "", "-f"]).arg(&at).output().unwrap();
+    let o = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "", "-f"])
+        .arg(&at)
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let public = std::fs::read_to_string(at.with_extension("pub")).unwrap();
-    (at, public.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+    (
+        at,
+        public
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// Whether python3 imports PyYAML and jsonschema. A dry run that deploys a
@@ -203,7 +292,11 @@ fn key(dir: &Path, name: &str) -> (PathBuf, String) {
 /// and is refused without them (GB-383); CI installs them. Without them the test
 /// says what is missing and how to install it, then stops, as flows.rs does.
 fn render_deps() -> bool {
-    let ok = Command::new("python3").args(["-c", "import yaml, jsonschema"]).status().map(|s| s.success()).unwrap_or(false);
+    let ok = Command::new("python3")
+        .args(["-c", "import yaml, jsonschema"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
     if !ok {
         eprintln!("skipped: the dry run renders the intent artifact, which needs python3 with PyYAML and jsonschema (pip install pyyaml jsonschema)");
     }
@@ -218,8 +311,26 @@ fn a_signed_tag_pins_a_components_play_by_its_signer() {
         return;
     }
     let w = World::new();
-    let ((k, signer), (other, _)) = (key(&w.root.path().join("keys"), "release"), key(&w.root.path().join("keys"), "other"));
-    let signed = |key: &Path, name: &str| git(&w.source, &["-c", "gpg.format=ssh", "-c", &format!("user.signingkey={}", key.display()), "tag", "-s", name, "-m", name]);
+    let ((k, signer), (other, _)) = (
+        key(&w.root.path().join("keys"), "release"),
+        key(&w.root.path().join("keys"), "other"),
+    );
+    let signed = |key: &Path, name: &str| {
+        git(
+            &w.source,
+            &[
+                "-c",
+                "gpg.format=ssh",
+                "-c",
+                &format!("user.signingkey={}", key.display()),
+                "tag",
+                "-s",
+                name,
+                "-m",
+                name,
+            ],
+        )
+    };
     signed(&k, "v1");
     w.declare_tag("v1", &signer);
     // A dry run judges the tag and records nothing.
@@ -227,12 +338,33 @@ fn a_signed_tag_pins_a_components_play_by_its_signer() {
     for o in w.both(&["--dry-run"]) {
         assert!(o.status.code() == Some(0), "{}", text(&o));
     }
-    assert!(std::fs::read_dir(&records).map(|d| d.flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".accepted"))).unwrap_or(true), "a dry run wrote a record");
-    let play = w.root.path().join(format!("home/.goat/state/goat-sources/svc/{}/deploy/example.yml", w.commit));
+    assert!(
+        std::fs::read_dir(&records)
+            .map(|d| d
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().ends_with(".accepted")))
+            .unwrap_or(true),
+        "a dry run wrote a record"
+    );
+    let play = w.root.path().join(format!(
+        "home/.goat/state/goat-sources/svc/{}/deploy/example.yml",
+        w.commit
+    ));
     for o in w.both(&[]) {
-        assert!(o.status.code() == Some(0) && text(&o).contains("converged on sha256:3c3c"), "{}", text(&o));
+        assert!(
+            o.status.code() == Some(0) && text(&o).contains("converged on sha256:3c3c"),
+            "{}",
+            text(&o)
+        );
     }
-    assert!(w.calls().contains(&format!("-i vars-here.ini {} -e target=zagros_hosts", play.display())), "{}", w.calls());
+    assert!(
+        w.calls().contains(&format!(
+            "-i vars-here.ini {} -e target=zagros_hosts",
+            play.display()
+        )),
+        "{}",
+        w.calls()
+    );
     signed(&other, "v2");
     w.declare_tag("v2", &signer);
     w.refused("signer", "v2 is not signed by the ssh-ed25519 key");
@@ -241,7 +373,18 @@ fn a_signed_tag_pins_a_components_play_by_its_signer() {
 fn text(o: &Output) -> String {
     let out = String::from_utf8_lossy(&o.stdout);
     match serde_json::from_str::<serde_json::Value>(&out) {
-        Ok(v) if v["checks"].is_array() => v["checks"].as_array().unwrap().iter().map(|c| format!("{} {}\n", c["name"].as_str().unwrap_or(""), c["detail"].as_str().unwrap_or(""))).collect(),
+        Ok(v) if v["checks"].is_array() => v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {}\n",
+                    c["name"].as_str().unwrap_or(""),
+                    c["detail"].as_str().unwrap_or("")
+                )
+            })
+            .collect(),
         _ => format!("{out}{}", String::from_utf8_lossy(&o.stderr)),
     }
 }
@@ -255,20 +398,52 @@ fn the_play_is_fetched_at_its_commit_and_run_with_goatcores_roles_first() {
     let play = w.kept().join("deploy/example.yml");
     for o in w.both(&["--dry-run"]) {
         let t = text(&o);
-        assert!(o.status.code() == Some(0) && t.contains(&format!("-i vars-here.ini {} -e target=zagros_hosts", play.display())), "{t}");
+        assert!(
+            o.status.code() == Some(0)
+                && t.contains(&format!(
+                    "-i vars-here.ini {} -e target=zagros_hosts",
+                    play.display()
+                )),
+            "{t}"
+        );
     }
     assert_eq!(w.calls(), "", "a dry run reaches no host");
     // The repository moves on; the pinned commit is still what runs.
-    put(&w.source, "deploy/example.yml", "- name: moved on\n  hosts: all\n  tasks: []\n");
+    put(
+        &w.source,
+        "deploy/example.yml",
+        "- name: moved on\n  hosts: all\n  tasks: []\n",
+    );
     git(&w.source, &["commit", "-qam", "two"]);
     for o in w.both(&[]) {
-        assert!(o.status.code() == Some(0) && text(&o).contains("converged on sha256:3c3c"), "{}", text(&o));
+        assert!(
+            o.status.code() == Some(0) && text(&o).contains("converged on sha256:3c3c"),
+            "{}",
+            text(&o)
+        );
     }
-    assert!(std::fs::read_to_string(&play).unwrap().contains("name: example"));
-    let roles = format!("roles={}:{}:{}", w.repo.join("ops/ansible/roles").display(), w.kept().join("deploy/roles").display(), w.kept().join("roles").display());
+    assert!(std::fs::read_to_string(&play)
+        .unwrap()
+        .contains("name: example"));
+    let roles = format!(
+        "roles={}:{}:{}",
+        w.repo.join("ops/ansible/roles").display(),
+        w.kept().join("deploy/roles").display(),
+        w.kept().join("roles").display()
+    );
     let calls = w.calls();
-    let plays: Vec<&str> = calls.lines().filter(|l| l.contains("ansible-preflight.sh")).collect();
-    assert!(plays.len() == 2 && plays.iter().all(|p| p.contains(&format!("-i vars-here.ini {} -e target=zagros_hosts", play.display())) && p.ends_with(&roles)), "{plays:?}\n{roles}");
+    let plays: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.contains("ansible-preflight.sh"))
+        .collect();
+    assert!(
+        plays.len() == 2
+            && plays.iter().all(|p| p.contains(&format!(
+                "-i vars-here.ini {} -e target=zagros_hosts",
+                play.display()
+            )) && p.ends_with(&roles)),
+        "{plays:?}\n{roles}"
+    );
     // Nothing of it is in the checkout.
     assert!(!w.repo.join("deploy").exists() && !w.repo.join("ops/ansible/example.yml").exists());
 }
@@ -277,7 +452,11 @@ fn the_play_is_fetched_at_its_commit_and_run_with_goatcores_roles_first() {
 fn a_source_that_is_not_exactly_the_commit_is_refused_before_any_host() {
     let w = World::new();
     w.both(&["--dry-run"]);
-    std::fs::write(w.kept().join("deploy/example.yml"), "- name: changed here\n  hosts: all\n  tasks: []\n").unwrap();
+    std::fs::write(
+        w.kept().join("deploy/example.yml"),
+        "- name: changed here\n  hosts: all\n  tasks: []\n",
+    )
+    .unwrap();
     w.refused("commit", "is not the commit's content");
     git(&w.kept(), &["checkout", "-q", "--", "."]);
     put(&w.kept(), "roles/extra/tasks/main.yml", "[]\n");
@@ -292,29 +471,51 @@ fn an_unreachable_repository_a_missing_play_and_a_replaced_role_are_each_refused
     let w = World::new();
     w.declare(&"e".repeat(40), "deploy/example.yml");
     w.refused("fetch", "not fetched with this person's access");
-    assert!(std::fs::read_dir(w.kept().parent().unwrap()).unwrap().flatten().next().is_none(), "nothing is left behind");
+    assert!(
+        std::fs::read_dir(w.kept().parent().unwrap())
+            .unwrap()
+            .flatten()
+            .next()
+            .is_none(),
+        "nothing is left behind"
+    );
     w.declare(&w.commit, "deploy/other.yml");
     w.refused("play", "it has no file deploy/other.yml");
     put(&w.source, "roles/goatcore-role/tasks/main.yml", "[]\n");
     git(&w.source, &["add", "-A"]);
     git(&w.source, &["commit", "-q", "-m", "a role of goatcore's"]);
-    let w2 = World { commit: git(&w.source, &["rev-parse", "HEAD"]), ..w };
+    let w2 = World {
+        commit: git(&w.source, &["rev-parse", "HEAD"]),
+        ..w
+    };
     w2.declare(&w2.commit, "deploy/example.yml");
-    w2.refused("role", "it carries a role goatcore-role, which goatcore has");
+    w2.refused(
+        "role",
+        "it carries a role goatcore-role, which goatcore has",
+    );
     // Variables beside the play would win over the checkout's, and a link's
     // target is not the commit's: both are refused on both avenues.
     git(&w2.source, &["rm", "-rq", "roles/goatcore-role"]);
     put(&w2.source, "deploy/group_vars/all.yml", "ca_id: another\n");
     git(&w2.source, &["add", "-A"]);
     git(&w2.source, &["commit", "-q", "-m", "variables of its own"]);
-    let w3 = World { commit: git(&w2.source, &["rev-parse", "HEAD"]), ..w2 };
+    let w3 = World {
+        commit: git(&w2.source, &["rev-parse", "HEAD"]),
+        ..w2
+    };
     w3.declare(&w3.commit, "deploy/example.yml");
-    w3.refused("tree", "deploy/group_vars/all.yml is in a directory group_vars/ of its own");
+    w3.refused(
+        "tree",
+        "deploy/group_vars/all.yml is in a directory group_vars/ of its own",
+    );
     git(&w3.source, &["rm", "-rq", "deploy/group_vars"]);
     std::os::unix::fs::symlink("/etc", w3.source.join("deploy/outside")).unwrap();
     git(&w3.source, &["add", "-A"]);
     git(&w3.source, &["commit", "-q", "-m", "a link"]);
-    let w2 = World { commit: git(&w3.source, &["rev-parse", "HEAD"]), ..w3 };
+    let w2 = World {
+        commit: git(&w3.source, &["rev-parse", "HEAD"]),
+        ..w3
+    };
     w2.declare(&w2.commit, "deploy/example.yml");
     w2.refused("tree", "deploy/outside is a link");
     std::fs::rename(&w2.source, w2.root.path().join("private/gone")).unwrap();
@@ -327,7 +528,11 @@ fn an_unreachable_repository_a_missing_play_and_a_replaced_role_are_each_refused
 #[test]
 fn an_empty_source_is_refused_on_both_avenues_and_not_taken_for_none() {
     let w = World::new();
-    put(&w.repo, "ops/ansible/svc-deploy.yml", "- name: goatcore's own play\n  hosts: \"{{ target }}\"\n  tasks: []\n");
+    put(
+        &w.repo,
+        "ops/ansible/svc-deploy.yml",
+        "- name: goatcore's own play\n  hosts: \"{{ target }}\"\n  tasks: []\n",
+    );
     let table = w.repo.join("ops/pins/fleet-pins.yaml");
     let good = std::fs::read_to_string(&table).unwrap();
     let at = good.find("    source:\n").unwrap();
@@ -337,8 +542,14 @@ fn an_empty_source_is_refused_on_both_avenues_and_not_taken_for_none() {
         for extra in [&[][..], &["--dry-run"]] {
             for o in w.both(extra) {
                 let t = text(&o);
-                assert!(o.status.code() == Some(1) && t.contains("GB-385"), "source: {empty}: {t}");
-                assert!(!t.contains("svc-deploy.yml"), "source: {empty} took goatcore's play: {t}");
+                assert!(
+                    o.status.code() == Some(1) && t.contains("GB-385"),
+                    "source: {empty}: {t}"
+                );
+                assert!(
+                    !t.contains("svc-deploy.yml"),
+                    "source: {empty} took goatcore's play: {t}"
+                );
             }
         }
     }
@@ -353,20 +564,68 @@ fn both_resolvers_refuse_a_malformed_source_in_the_same_words() {
     let good = std::fs::read_to_string(&table).unwrap();
     for (from, to, says) in [
         (w.commit.as_str(), "main", "a branch or a tag can move"),
-        ("play: deploy/example.yml", "play: ../x.yml", "a play's path inside the repository"),
-        ("play: deploy/example.yml", "play: deploy/example.sh", "a play's path inside the repository"),
-        (w.url().as_str(), "https://user:secret@git.example.invalid/x", "with no credential in it"),
+        (
+            "play: deploy/example.yml",
+            "play: ../x.yml",
+            "a play's path inside the repository",
+        ),
+        (
+            "play: deploy/example.yml",
+            "play: deploy/example.sh",
+            "a play's path inside the repository",
+        ),
+        (
+            w.url().as_str(),
+            "https://user:secret@git.example.invalid/x",
+            "with no credential in it",
+        ),
         (w.url().as_str(), "ext::sh -c id", "is a git URL"),
-        (w.url().as_str(), "ssh://user:secret@git.example.invalid/x", "with no credential in it"),
-        ("      play:", "      branch: main\n      play:", "unknown key 'branch'"),
-        (&format!("      commit: \"{}\"\n", w.commit), "      tag: v1\n", "is pinned only by its signer"),
-        (&format!("      commit: \"{}\"\n", w.commit), "      tag: v1\n      signer: ssh-rsa x\n", "is an SSH public key"),
+        (
+            w.url().as_str(),
+            "ssh://user:secret@git.example.invalid/x",
+            "with no credential in it",
+        ),
+        (
+            "      play:",
+            "      branch: main\n      play:",
+            "unknown key 'branch'",
+        ),
+        (
+            &format!("      commit: \"{}\"\n", w.commit),
+            "      tag: v1\n",
+            "is pinned only by its signer",
+        ),
+        (
+            &format!("      commit: \"{}\"\n", w.commit),
+            "      tag: v1\n      signer: ssh-rsa x\n",
+            "is an SSH public key",
+        ),
         ("      play:", "      tag: v1\n      play:", "not both"),
-        ("      play:", "      signer: ssh-ed25519 AAAA\n      play:", "and there is no tag"),
-        (&format!("      commit: \"{}\"\n", w.commit), "      tag: \"on\"\n      signer: ssh-ed25519 AAAA\n", "is the name of a tag"),
-        (&format!("      commit: \"{}\"\n", w.commit), "      tag: 1e5\n      signer: ssh-ed25519 AAAA\n", "is the name of a tag"),
-        (&format!("      commit: \"{}\"\n", w.commit), "      commit: \"0000000000000000000000000000000000000e12\"\n", "a full commit of 40 hexadecimal characters"),
-        ("    source:\n", "    deploy_playbook: x.yml\n    source:\n", "declares both deploy_playbook and source"),
+        (
+            "      play:",
+            "      signer: ssh-ed25519 AAAA\n      play:",
+            "and there is no tag",
+        ),
+        (
+            &format!("      commit: \"{}\"\n", w.commit),
+            "      tag: \"on\"\n      signer: ssh-ed25519 AAAA\n",
+            "is the name of a tag",
+        ),
+        (
+            &format!("      commit: \"{}\"\n", w.commit),
+            "      tag: 1e5\n      signer: ssh-ed25519 AAAA\n",
+            "is the name of a tag",
+        ),
+        (
+            &format!("      commit: \"{}\"\n", w.commit),
+            "      commit: \"0000000000000000000000000000000000000e12\"\n",
+            "a full commit of 40 hexadecimal characters",
+        ),
+        (
+            "    source:\n",
+            "    deploy_playbook: x.yml\n    source:\n",
+            "declares both deploy_playbook and source",
+        ),
     ] {
         std::fs::write(&table, good.replacen(from, to, 1)).unwrap();
         let mut gb = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
@@ -378,6 +637,9 @@ fn both_resolvers_refuse_a_malformed_source_in_the_same_words() {
         for (t, who) in [(&rust, "goatbuilder"), (&python, "resolve.py")] {
             assert!(t.contains(says), "{who}, {to}: {t}");
         }
-        assert!(!rust.contains("secret@") && !python.contains("secret@"), "no credential is printed");
+        assert!(
+            !rust.contains("secret@") && !python.contains("secret@"),
+            "no credential is printed"
+        );
     }
 }

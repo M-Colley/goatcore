@@ -31,7 +31,12 @@ pub(crate) fn component(repo: &Path, name: &str) -> Option<Component> {
 }
 
 fn of(spec: &Value, name: &str) -> Option<Component> {
-    let s = |k: &str| spec.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let s = |k: &str| {
+        spec.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
     if s("rollback_via") != "play" || s("artifact_type") == "release" {
         return None;
     }
@@ -39,11 +44,21 @@ fn of(spec: &Value, name: &str) -> Option<Component> {
 }
 
 fn row(detail: String) -> Check {
-    Check { name: "rollback".into(), ok: true, detail, fix: None }
+    Check {
+        name: "rollback".into(),
+        ok: true,
+        detail,
+        fix: None,
+    }
 }
 
 fn bad_row(detail: String) -> Check {
-    Check { name: "rollback".into(), ok: false, detail, fix: None }
+    Check {
+        name: "rollback".into(),
+        ok: false,
+        detail,
+        fix: None,
+    }
 }
 
 /// The play's extra vars, as one JSON value: the pin variable at the earlier
@@ -51,7 +66,10 @@ fn bad_row(detail: String) -> Check {
 fn rollback_vars(var: &str, image: &str) -> String {
     let mut m = serde_json::Map::new();
     m.insert(var.to_string(), Value::String(image.to_string()));
-    m.insert("rollback_row_action".into(), Value::String("rollback".into()));
+    m.insert(
+        "rollback_row_action".into(),
+        Value::String("rollback".into()),
+    );
     Value::Object(m).to_string()
 }
 
@@ -70,7 +88,10 @@ impl Tail {
 fn tails(text: &str) -> Vec<Tail> {
     text.lines()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| Tail { host: l.split_whitespace().next().unwrap_or("").to_string(), line: l.to_string() })
+        .map(|l| Tail {
+            host: l.split_whitespace().next().unwrap_or("").to_string(),
+            line: l.to_string(),
+        })
         .collect()
 }
 
@@ -91,7 +112,11 @@ fn target(component: &str, group: &str, rows: &[Tail]) -> std::result::Result<St
             ));
         }
         if action != "deploy" && action != "pending" {
-            return Err(format!("{}: its newest {component} ledger row is not a deploy ({})", t.host, t.line.chars().take(140).collect::<String>()));
+            return Err(format!(
+                "{}: its newest {component} ledger row is not a deploy ({})",
+                t.host,
+                t.line.chars().take(140).collect::<String>()
+            ));
         }
         if prior.is_empty() || prior == "null" {
             return Err(format!("{}: its newest {component} row names no prior_ref, so there is no earlier image recorded", t.host));
@@ -99,14 +124,22 @@ fn target(component: &str, group: &str, rows: &[Tail]) -> std::result::Result<St
         priors.insert(prior);
     }
     if priors.len() != 1 {
-        let each: Vec<String> = rows.iter().map(|t| format!("{} -> {}", t.host, crate::inspect::short(&t.f("prior_ref")))).collect();
+        let each: Vec<String> = rows
+            .iter()
+            .map(|t| format!("{} -> {}", t.host, crate::inspect::short(&t.f("prior_ref"))))
+            .collect();
         return Err(format!("{group}: the hosts go back to different images ({}); a rollback moves a site to one. Deploy the earlier pin instead", each.join(", ")));
     }
     Ok(priors.into_iter().next().unwrap_or_default())
 }
 
 /// `rollback`, `--list` and `--status` of a play-rolled component on one goatnet.
-pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mode) -> Result<Report> {
+pub(crate) fn rollback(
+    repo: &Path,
+    c: &Component,
+    site: Option<&str>,
+    mode: Mode,
+) -> Result<Report> {
     if let Mode::Roll { n, .. } = mode {
         if !(1..=7).contains(&n) {
             return Err(goat_errors::coded("GB-246", format!("N must be 1..7 (got: {n})")).into());
@@ -139,7 +172,11 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
     }
     let t = push::transport(repo, &name, &r.members, dry_run)?;
     let inv = push::inventory_args(&t);
-    let play = r.play.file_name().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let play = r
+        .play
+        .file_name()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
 
     if mode == Mode::List || mode == Mode::Status {
         checks.push(row(format!(
@@ -154,9 +191,22 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
                     continue;
                 }
                 checks.push(row(if mode == Mode::Status {
-                    format!("{}: runs {} ({} {})", tl.host, crate::inspect::short(&tl.f("ref")), tl.f("action"), tl.f("ts"))
+                    format!(
+                        "{}: runs {} ({} {})",
+                        tl.host,
+                        crate::inspect::short(&tl.f("ref")),
+                        tl.f("action"),
+                        tl.f("ts")
+                    )
                 } else {
-                    format!("{}: {} {} {} (prior {})", tl.host, tl.f("ts"), tl.f("action"), crate::inspect::short(&tl.f("ref")), crate::inspect::short(&tl.f("prior_ref")))
+                    format!(
+                        "{}: {} {} {} (prior {})",
+                        tl.host,
+                        tl.f("ts"),
+                        tl.f("action"),
+                        crate::inspect::short(&tl.f("ref")),
+                        crate::inspect::short(&tl.f("prior_ref"))
+                    )
                 }));
             }
             if let Some(code) = status {
@@ -167,7 +217,11 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
     }
 
     checks.push(row(format!("rolling {} on {name} back to each host's previous image, through {play} (its order and its verification)", c.name)));
-    checks.push(row(format!("groups [{}] via {}", r.members.join(" "), t.detail)));
+    checks.push(row(format!(
+        "groups [{}] via {}",
+        r.members.join(" "),
+        t.detail
+    )));
     let mut bad = false;
     let mut moved = 0usize;
     for g in &r.members {
@@ -189,9 +243,14 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
         }
         let want = match target(&c.name, g, &tails(&before)) {
             Ok(w) => w,
-            Err(why) => return Err(goat_errors::coded(CODE, format!("{why}; nothing moved")).into()),
+            Err(why) => {
+                return Err(goat_errors::coded(CODE, format!("{why}; nothing moved")).into())
+            }
         };
-        checks.push(row(format!("{g}: back to {}", crate::inspect::short(&want))));
+        checks.push(row(format!(
+            "{g}: back to {}",
+            crate::inspect::short(&want)
+        )));
         let extra = vec![rollback_vars(&r.var, &want)];
         let args = push::deploy_args(repo, &inv, &r.play, &r.target_flag, g, None, &extra);
         let mut cmd = push::ansible_cmd(repo, "preflight", &args);
@@ -201,29 +260,71 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
         }
         // The ladder judges what is deployed; this goes back to what ran before.
         cmd.env(crate::ladder::CHECKED_ENV, "1");
-        let out = cmd.output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible-preflight.sh: {e}")))?;
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        let recap: Vec<&str> = text.lines().skip_while(|l| !l.contains("PLAY RECAP")).skip(1).take(8).filter(|l| l.contains("ok=")).collect();
+        let out = cmd.output().map_err(|e| {
+            goat_errors::coded(
+                "GB-320",
+                format!("could not start ansible-preflight.sh: {e}"),
+            )
+        })?;
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let recap: Vec<&str> = text
+            .lines()
+            .skip_while(|l| !l.contains("PLAY RECAP"))
+            .skip(1)
+            .take(8)
+            .filter(|l| l.contains("ok="))
+            .collect();
         for l in &recap {
             checks.push(row(format!("{g}: {}", l.trim())));
         }
         if !out.status.success() || recap.is_empty() {
             bad = true;
-            let fatal: Vec<String> = text.lines().filter(|l| l.contains("fatal:") || l.contains("REFUSE")).take(3).map(|l| l.chars().take(300).collect()).collect();
-            checks.push(bad_row(format!("{g}: rollback FAILED: {}", fatal.join(" | "))));
+            let fatal: Vec<String> = text
+                .lines()
+                .filter(|l| l.contains("fatal:") || l.contains("REFUSE"))
+                .take(3)
+                .map(|l| l.chars().take(300).collect())
+                .collect();
+            checks.push(bad_row(format!(
+                "{g}: rollback FAILED: {}",
+                fatal.join(" | ")
+            )));
         }
         let (rows, status) = push::read_tails_status(repo, &inv, g, &r.ledger)?;
         let (expected, _) = push::expected_hosts(repo, &t, g, &r.write_role).unwrap_or_default();
         let mut answered = BTreeSet::new();
         for tl in tails(&rows) {
             answered.insert(tl.host.clone());
-            if tl.f("action") == "rollback" && tl.f("ref") == want && !before.lines().any(|b| b == tl.line) {
+            if tl.f("action") == "rollback"
+                && tl.f("ref") == want
+                && !before.lines().any(|b| b == tl.line)
+            {
                 moved += 1;
-                checks.push(row(format!("{}: rolled back: {} -> {}", tl.host, crate::inspect::short(&tl.f("prior_ref")), crate::inspect::short(&tl.f("ref")))));
+                checks.push(row(format!(
+                    "{}: rolled back: {} -> {}",
+                    tl.host,
+                    crate::inspect::short(&tl.f("prior_ref")),
+                    crate::inspect::short(&tl.f("ref"))
+                )));
             } else {
                 bad = true;
-                let tail: String = tl.line.split_once(">>").map(|x| x.1).unwrap_or(&tl.line).trim().chars().take(140).collect();
-                checks.push(bad_row(format!("{}: NOT rolled back — ledger tail: {tail}", tl.host)));
+                let tail: String = tl
+                    .line
+                    .split_once(">>")
+                    .map(|x| x.1)
+                    .unwrap_or(&tl.line)
+                    .trim()
+                    .chars()
+                    .take(140)
+                    .collect();
+                checks.push(bad_row(format!(
+                    "{}: NOT rolled back — ledger tail: {tail}",
+                    tl.host
+                )));
             }
         }
         if let Some(code) = status {
@@ -232,12 +333,17 @@ pub(crate) fn rollback(repo: &Path, c: &Component, site: Option<&str>, mode: Mod
         }
         for h in expected.iter().filter(|h| !answered.contains(*h)) {
             bad = true;
-            checks.push(bad_row(format!("{h}: NOT rolled back — no ledger row came back from this host")));
+            checks.push(bad_row(format!(
+                "{h}: NOT rolled back — no ledger row came back from this host"
+            )));
         }
     }
     if !dry_run && moved == 0 && !bad {
         bad = true;
-        checks.push(bad_row(format!("{} on {goatnet}: nothing was rolled back — no group had a host", c.name)));
+        checks.push(bad_row(format!(
+            "{} on {goatnet}: nothing was rolled back — no group had a host",
+            c.name
+        )));
     }
     let verdict = match (dry_run, bad) {
         (true, _) => format!("{} on {goatnet}: DRY: nothing was read or changed", c.name),
@@ -264,17 +370,38 @@ mod tests {
 
     #[test]
     fn a_pair_on_one_deploy_goes_back_to_its_prior() {
-        assert_eq!(target("postgres-spock", "g", &[t("a", "deploy", B, A), t("b", "deploy", B, A)]).unwrap(), A);
+        assert_eq!(
+            target(
+                "postgres-spock",
+                "g",
+                &[t("a", "deploy", B, A), t("b", "deploy", B, A)]
+            )
+            .unwrap(),
+            A
+        );
     }
 
     #[test]
     fn a_failed_move_still_goes_back_to_its_prior() {
-        assert_eq!(target("postgres-spock", "g", &[t("a", "pending", B, A), t("b", "deploy", B, A)]).unwrap(), A);
+        assert_eq!(
+            target(
+                "postgres-spock",
+                "g",
+                &[t("a", "pending", B, A), t("b", "deploy", B, A)]
+            )
+            .unwrap(),
+            A
+        );
     }
 
     #[test]
     fn hosts_that_would_go_back_to_different_images_are_refused() {
-        let e = target("postgres-spock", "g", &[t("a", "deploy", B, A), t("b", "deploy", A, B)]).unwrap_err();
+        let e = target(
+            "postgres-spock",
+            "g",
+            &[t("a", "deploy", B, A), t("b", "deploy", A, B)],
+        )
+        .unwrap_err();
         assert!(e.contains("different images"), "{e}");
     }
 
@@ -286,8 +413,12 @@ mod tests {
 
     #[test]
     fn no_prior_and_no_rows_are_refused() {
-        assert!(target("postgres-spock", "g", &[t("a", "deploy", B, "")]).unwrap_err().contains("no prior_ref"));
-        assert!(target("postgres-spock", "g", &[]).unwrap_err().contains("no host answered"));
+        assert!(target("postgres-spock", "g", &[t("a", "deploy", B, "")])
+            .unwrap_err()
+            .contains("no prior_ref"));
+        assert!(target("postgres-spock", "g", &[])
+            .unwrap_err()
+            .contains("no host answered"));
     }
 
     #[test]
@@ -301,7 +432,9 @@ mod tests {
     fn only_a_rollback_via_play_row_is_one() {
         let yes: Value = serde_json::from_str(r#"{"rollback_via": "play", "var": "v"}"#).unwrap();
         let no: Value = serde_json::from_str(r#"{"var": "v"}"#).unwrap();
-        let release: Value = serde_json::from_str(r#"{"rollback_via": "play", "artifact_type": "release"}"#).unwrap();
+        let release: Value =
+            serde_json::from_str(r#"{"rollback_via": "play", "artifact_type": "release"}"#)
+                .unwrap();
         assert!(of(&yes, "c").is_some());
         assert!(of(&no, "c").is_none());
         assert!(of(&release, "c").is_none());

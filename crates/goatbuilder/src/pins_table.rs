@@ -46,7 +46,10 @@ pub fn yaml_to_json(v: &serde_yaml::Value) -> Value {
                     serde_yaml::Value::Bool(b) => b.to_string(),
                     serde_yaml::Value::Number(n) => n.to_string(),
                     serde_yaml::Value::Null => "null".into(),
-                    other => serde_yaml::to_string(other).unwrap_or_default().trim().to_string(),
+                    other => serde_yaml::to_string(other)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string(),
                 };
                 out.insert(key, yaml_to_json(val));
             }
@@ -64,14 +67,24 @@ pub fn parse_yaml(text: &str) -> std::result::Result<Value, serde_yaml::Error> {
     }
     let v: serde_yaml::Value = serde_yaml::from_str(text)?;
     let j = yaml_to_json(&v);
-    Ok(if j.is_object() { j } else { Value::Object(Map::new()) })
+    Ok(if j.is_object() {
+        j
+    } else {
+        Value::Object(Map::new())
+    })
 }
 
 /// Python `str(value)` for a scalar YAML value.
 pub fn py_str(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
-        Value::Bool(b) => if *b { "True".into() } else { "False".into() },
+        Value::Bool(b) => {
+            if *b {
+                "True".into()
+            } else {
+                "False".into()
+            }
+        }
         Value::Number(n) => n.to_string(),
         Value::String(s) => s.clone(),
         other => other.to_string(),
@@ -90,7 +103,10 @@ pub fn get<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
 
 /// A goatnet row's `members:`, each as Python `str`.
 pub fn members_of(spec: &Value) -> Vec<String> {
-    get(spec, "members").and_then(|m| m.as_array()).map(|a| a.iter().map(py_str).collect()).unwrap_or_default()
+    get(spec, "members")
+        .and_then(|m| m.as_array())
+        .map(|a| a.iter().map(py_str).collect())
+        .unwrap_or_default()
 }
 
 /// The merged pin table: fleet-pins.yaml plus the lite sidecar beside it.
@@ -137,10 +153,22 @@ impl Placement {
     /// of them; a group whose types declare none is not a typed group.
     pub fn group_components(&self, member: &str) -> Option<BTreeSet<String>> {
         let literal = |t: &str| t.replace("{site_us}", "").replace("{site}", "").len();
-        let fits: Vec<&(String, BTreeSet<String>)> = self.types.iter().filter(|(t, _)| template_matches(t, member)).collect();
+        let fits: Vec<&(String, BTreeSet<String>)> = self
+            .types
+            .iter()
+            .filter(|(t, _)| template_matches(t, member))
+            .collect();
         let best = fits.iter().map(|(t, _)| literal(t)).max()?;
-        let comps: BTreeSet<String> = fits.iter().filter(|(t, _)| literal(t) == best).flat_map(|(_, c)| c.iter().cloned()).collect();
-        if comps.is_empty() { None } else { Some(comps) }
+        let comps: BTreeSet<String> = fits
+            .iter()
+            .filter(|(t, _)| literal(t) == best)
+            .flat_map(|(_, c)| c.iter().cloned())
+            .collect();
+        if comps.is_empty() {
+            None
+        } else {
+            Some(comps)
+        }
     }
 
     /// Whether `member` carries `cname` (an opt-in component the goatnet did
@@ -148,7 +176,9 @@ impl Placement {
     pub fn carries(&self, cname: &str, spec: &Value, member: &str) -> bool {
         match self.group_components(member) {
             Some(c) => c.contains(cname),
-            None => !(get(spec, "opt_in") == Some(&Value::Bool(true)) && self.declared.contains(cname)),
+            None => {
+                !(get(spec, "opt_in") == Some(&Value::Bool(true)) && self.declared.contains(cname))
+            }
         }
     }
 }
@@ -156,7 +186,10 @@ impl Placement {
 /// Whether a group name is a type's group template at some site: the parts
 /// around `{site_us}` (or `{site}`) match and the site part is not empty.
 fn template_matches(template: &str, group: &str) -> bool {
-    let Some((pre, post)) = template.split_once("{site_us}").or_else(|| template.split_once("{site}")) else {
+    let Some((pre, post)) = template
+        .split_once("{site_us}")
+        .or_else(|| template.split_once("{site}"))
+    else {
         return template == group;
     };
     group.len() > pre.len() + post.len() && group.starts_with(pre) && group.ends_with(post)
@@ -167,7 +200,10 @@ pub const LITE_BASENAME: &str = "lite-pins.yaml";
 /// The merged pin table from fleet-pins.yaml as read ([`parse_yaml`]), and its
 /// lite sidecar, read by `lite` only after the fleet table's shape is checked
 /// (`None`: no sidecar, an empty one).
-pub fn table_from_values(data: Value, lite: impl FnOnce() -> Result<Option<Value>>) -> Result<Table> {
+pub fn table_from_values(
+    data: Value,
+    lite: impl FnOnce() -> Result<Option<Value>>,
+) -> Result<Table> {
     let goatnets = get(&data, "goatnets").and_then(obj).cloned();
     let components = get(&data, "components").and_then(obj).cloned();
     let mut goatnets = match goatnets {
@@ -180,7 +216,9 @@ pub fn table_from_values(data: Value, lite: impl FnOnce() -> Result<Option<Value
     };
     for (cname, spec) in &components {
         if get(spec, OPTED_KEY).is_some() {
-            return die(format!("component '{cname}': `{OPTED_KEY}:` is not a key a table may set"));
+            return die(format!(
+                "component '{cname}': `{OPTED_KEY}:` is not a key a table may set"
+            ));
         }
     }
     let lite = match lite()? {
@@ -191,9 +229,16 @@ pub fn table_from_values(data: Value, lite: impl FnOnce() -> Result<Option<Value
     // A checkout whose only goatnet is a goatlite (an open-source export) declares
     // none in fleet-pins.yaml and one in the sidecar; the merged table must not be empty.
     if goatnets.is_empty() {
-        return die("fleet-pins.yaml + lite-pins.yaml: no goatnet is declared in either table".into());
+        return die(
+            "fleet-pins.yaml + lite-pins.yaml: no goatnet is declared in either table".into(),
+        );
     }
-    Ok(Table { goatnets, components, lite, placement: Placement::default() })
+    Ok(Table {
+        goatnets,
+        components,
+        lite,
+        placement: Placement::default(),
+    })
 }
 
 /// An opt-in component (`opt_in: true`) runs only on a goatnet that names it in
@@ -203,14 +248,24 @@ pub fn table_from_values(data: Value, lite: impl FnOnce() -> Result<Option<Value
 /// no table may write itself.
 pub const OPTED_KEY: &str = "_opted_in";
 
-pub fn apply_opt_in(goatnets: &Map<String, Value>, components: &mut Map<String, Value>) -> Result<()> {
+pub fn apply_opt_in(
+    goatnets: &Map<String, Value>,
+    components: &mut Map<String, Value>,
+) -> Result<()> {
     for (gn, gspec) in goatnets {
-        let Some(listed) = get(gspec, "opt_in") else { continue };
+        let Some(listed) = get(gspec, "opt_in") else {
+            continue;
+        };
         if listed.is_null() {
             continue;
         }
-        let Some(names) = listed.as_array().filter(|a| a.iter().all(|v| v.is_string())) else {
-            return die(format!("goatnet '{gn}': `opt_in:` must be a list of component names"));
+        let Some(names) = listed
+            .as_array()
+            .filter(|a| a.iter().all(|v| v.is_string()))
+        else {
+            return die(format!(
+                "goatnet '{gn}': `opt_in:` must be a list of component names"
+            ));
         };
         for n in names {
             let cname = py_str(n);
@@ -220,7 +275,11 @@ pub fn apply_opt_in(goatnets: &Map<String, Value>, components: &mut Map<String, 
                         return die(format!("goatnet '{gn}': `opt_in:` names '{cname}', which is not an opt-in component (`opt_in: true`)"));
                     }
                 }
-                _ => return die(format!("goatnet '{gn}': `opt_in:` names '{cname}', which is not a component")),
+                _ => {
+                    return die(format!(
+                        "goatnet '{gn}': `opt_in:` names '{cname}', which is not a component"
+                    ))
+                }
             }
         }
     }
@@ -230,7 +289,11 @@ pub fn apply_opt_in(goatnets: &Map<String, Value>, components: &mut Map<String, 
         }
         let opted: Vec<Value> = goatnets
             .iter()
-            .filter(|(_, g)| get(g, "opt_in").and_then(|l| l.as_array()).is_some_and(|a| a.iter().any(|v| v.as_str() == Some(cname.as_str()))))
+            .filter(|(_, g)| {
+                get(g, "opt_in")
+                    .and_then(|l| l.as_array())
+                    .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(cname.as_str())))
+            })
             .map(|(gn, _)| Value::String(gn.clone()))
             .collect();
         if let Some(o) = spec.as_object_mut() {
@@ -243,7 +306,9 @@ pub fn apply_opt_in(goatnets: &Map<String, Value>, components: &mut Map<String, 
 /// True when `spec` is an opt-in component that `goatnet` did not opt in to.
 pub fn opted_out(spec: &Value, goatnet: &str) -> bool {
     get(spec, "opt_in") == Some(&Value::Bool(true))
-        && !get(spec, OPTED_KEY).and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|v| v.as_str() == Some(goatnet)))
+        && !get(spec, OPTED_KEY)
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(goatnet)))
 }
 
 /// Merge the lite sidecar, as read, into the fleet table IN PLACE (resolve.py
@@ -254,14 +319,23 @@ pub fn opted_out(spec: &Value, goatnet: &str) -> bool {
 /// component DEFINITIONS live in fleet-pins.yaml and a sidecar carrying one is
 /// refused. Goatnets union (a name in both is an error); deviations union per
 /// component (a scope in both is an error).
-pub fn merge_lite(data: Value, goatnets: &mut Map<String, Value>, components: &mut Map<String, Value>) -> Result<BTreeSet<String>> {
+pub fn merge_lite(
+    data: Value,
+    goatnets: &mut Map<String, Value>,
+    components: &mut Map<String, Value>,
+) -> Result<BTreeSet<String>> {
     let mut declared = BTreeSet::new();
     let where_ = format!("ops/pins/{LITE_BASENAME}");
     let table = "ops/pins/fleet-pins.yaml";
     let Some(top) = obj(&data) else {
-        return die(format!("{where_}: must be a mapping with `goatnets:` and `components:`"));
+        return die(format!(
+            "{where_}: must be a mapping with `goatnets:` and `components:`"
+        ));
     };
-    let extra: Vec<&String> = top.keys().filter(|k| k.as_str() != "goatnets" && k.as_str() != "components").collect();
+    let extra: Vec<&String> = top
+        .keys()
+        .filter(|k| k.as_str() != "goatnets" && k.as_str() != "components")
+        .collect();
     if !extra.is_empty() {
         return die(format!("{where_}: unknown top-level key(s) {} — the sidecar carries `goatnets:` and `components:` (deviations only)", extra.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(", ")));
     }
@@ -294,14 +368,22 @@ pub fn merge_lite(data: Value, goatnets: &mut Map<String, Value>, components: &m
         if !components.contains_key(cname) {
             return die(format!("{where_}: component '{cname}' is not declared in {table} — component definitions live in fleet-pins.yaml; the sidecar carries deviations only"));
         }
-        let other: Vec<String> = spec.keys().filter(|k| k.as_str() != "deviations").map(|k| format!("`{k}:`")).collect();
+        let other: Vec<String> = spec
+            .keys()
+            .filter(|k| k.as_str() != "deviations")
+            .map(|k| format!("`{k}:`"))
+            .collect();
         if !other.is_empty() {
             return die(format!("{where_}: component '{cname}' carries {} — component definitions live in fleet-pins.yaml; the sidecar carries `deviations:` only", other.join(", ")));
         }
         let devs = match spec.get("deviations") {
             None | Some(Value::Null) => Map::new(),
             Some(Value::Object(d)) => d.clone(),
-            Some(_) => return die(format!("{where_}: component '{cname}': `deviations:` must be a mapping")),
+            Some(_) => {
+                return die(format!(
+                    "{where_}: component '{cname}': `deviations:` must be a mapping"
+                ))
+            }
         };
         let Some(target) = components.get_mut(cname).and_then(|c| c.as_object_mut()) else {
             return die(format!("{table}: component '{cname}' is not a mapping"));
@@ -309,7 +391,10 @@ pub fn merge_lite(data: Value, goatnets: &mut Map<String, Value>, components: &m
         if !matches!(target.get("deviations"), Some(Value::Object(_))) {
             target.insert("deviations".into(), Value::Object(Map::new()));
         }
-        let target_devs = target.get_mut("deviations").and_then(|d| d.as_object_mut()).expect("deviations map just ensured");
+        let target_devs = target
+            .get_mut("deviations")
+            .and_then(|d| d.as_object_mut())
+            .expect("deviations map just ensured");
         for (scope, dev) in devs {
             if !scopes.contains(&scope) {
                 return die(format!("{where_}: component '{cname}': deviation scope '{scope}' is neither a goatnet declared in this sidecar nor one of its members"));

@@ -44,7 +44,10 @@ fn f5_a_failed_phase_carries_its_known_error_s_code_and_fix() {
         .and_then(|r| r.split(". By hand: ").next())
         .unwrap_or_else(|| panic!("no log path: {d}"));
     let text = std::fs::read_to_string(log).unwrap_or_else(|e| panic!("{log}: {e}"));
-    assert!(text.contains("Permission denied (publickey)"), "{log}: {text}");
+    assert!(
+        text.contains("Permission denied (publickey)"),
+        "{log}: {text}"
+    );
     // The command that runs phase 12 by hand.
     let p = goat_errors::phases::explain_phase("federate", "12").unwrap();
     assert!(d.contains(&format!("By hand: {}", p.by_hand)), "{d}");

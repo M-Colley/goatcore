@@ -135,7 +135,10 @@ fn non_test_lines(text: &str) -> Vec<&str> {
             }
             let close = format!("{indent}}}");
             let mut k = j;
-            while k < lines.len() && lines[k].trim_end() != close && lines[k].trim_end() != format!("{close};") {
+            while k < lines.len()
+                && lines[k].trim_end() != close
+                && lines[k].trim_end() != format!("{close};")
+            {
                 k += 1;
             }
             i = k + 1;
@@ -150,7 +153,10 @@ fn non_test_lines(text: &str) -> Vec<&str> {
 /// A message on one line: a string continued with `\` at the end of a line,
 /// and every run of whitespace, read as one space.
 fn one_line(s: &str) -> String {
-    s.replace("\\\n", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    s.replace("\\\n", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Every uncoded place in one file's text.
@@ -171,7 +177,8 @@ fn uncoded_in(file: &str, text: &str) -> Vec<Site> {
             // inside `anyhow::ensure!(`: take the longer.
             let start = pos;
             at = pos + opener.len();
-            if (opener == "anyhow!(" || opener == "ensure!(") && line[..start].ends_with("anyhow::") {
+            if (opener == "anyhow!(" || opener == "ensure!(") && line[..start].ends_with("anyhow::")
+            {
                 continue;
             }
             // The expression: from the opener to the line where its parenthesis closes.
@@ -210,11 +217,18 @@ fn uncoded_in(file: &str, text: &str) -> Vec<Site> {
             let message = match first_literal(&expr).map(|l| one_line(&l)) {
                 Some(l) => l,
                 None => {
-                    let inner = expr[opener.len()..].split_whitespace().collect::<Vec<_>>().join(" ");
+                    let inner = expr[opener.len()..]
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     format!("<{}>", inner.chars().take(60).collect::<String>())
                 }
             };
-            out.push(Site { file: file.to_string(), kind, message });
+            out.push(Site {
+                file: file.to_string(),
+                kind,
+                message,
+            });
         }
         // A bare `?` on a standard library or serde call passes the foreign error
         // up with no code. In a function that returns io::Result or Option the `?`
@@ -226,15 +240,28 @@ fn uncoded_in(file: &str, text: &str) -> Vec<Site> {
             let call = m.as_str().trim_end_matches('?').trim_end();
             let call = call.split_whitespace().collect::<Vec<_>>().join(" ");
             let message = format!("<{}>", call.chars().take(60).collect::<String>());
-            out.push(Site { file: file.to_string(), kind: "question", message });
+            out.push(Site {
+                file: file.to_string(),
+                kind: "question",
+                message,
+            });
         }
         // A directory listing's entry is a `Result` of its own: `let e = e?;` in a
         // loop over `read_dir(…)` passes the system's error up with no code.
         if let Some(var) = read_dir_loop_var(line) {
             if returns_anyhow(&lines, n) {
                 let bare = format!("let {var} = {var}?;");
-                if lines.iter().skip(n + 1).take(3).any(|l| l.split_whitespace().collect::<String>() == bare.replace(' ', "")) {
-                    out.push(Site { file: file.to_string(), kind: "question", message: format!("<read_dir entry {var}>") });
+                if lines
+                    .iter()
+                    .skip(n + 1)
+                    .take(3)
+                    .any(|l| l.split_whitespace().collect::<String>() == bare.replace(' ', ""))
+                {
+                    out.push(Site {
+                        file: file.to_string(),
+                        kind: "question",
+                        message: format!("<read_dir entry {var}>"),
+                    });
                 }
             }
         }
@@ -246,7 +273,8 @@ fn uncoded_in(file: &str, text: &str) -> Vec<Site> {
 fn read_dir_loop_var(line: &str) -> Option<&str> {
     let t = line.trim_start().strip_prefix("for ")?;
     let (var, rest) = t.split_once(" in ")?;
-    (rest.contains("read_dir(") && var.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(var)
+    (rest.contains("read_dir(") && var.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .then_some(var)
 }
 
 /// A standard library or serde call whose error a bare `?` passes up: a file
@@ -270,7 +298,11 @@ fn bare_question() -> &'static regex::Regex {
 fn returns_anyhow(lines: &[&str], n: usize) -> bool {
     let Some(start) = (0..=n).rev().find(|&i| {
         let t = lines[i].trim_start();
-        (t.starts_with("fn ") || t.starts_with("pub fn ") || t.starts_with("pub(crate) fn ") || t.contains(" fn ")) && t.contains('(')
+        (t.starts_with("fn ")
+            || t.starts_with("pub fn ")
+            || t.starts_with("pub(crate) fn ")
+            || t.contains(" fn "))
+            && t.contains('(')
     }) else {
         return false;
     };
@@ -283,15 +315,22 @@ fn returns_anyhow(lines: &[&str], n: usize) -> bool {
             break;
         }
     }
-    let Some((_, ret)) = sig.split_once("->") else { return false };
+    let Some((_, ret)) = sig.split_once("->") else {
+        return false;
+    };
     let ret = ret.trim();
     (ret.starts_with("Result<") || ret.starts_with("anyhow::Result<"))
         && !ret.contains("io::Result")
-        && !ret.split_once('<').map(|(_, a)| a.contains(',')).unwrap_or(false)
+        && !ret
+            .split_once('<')
+            .map(|(_, a)| a.contains(','))
+            .unwrap_or(false)
 }
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
@@ -310,7 +349,11 @@ fn uncoded() -> Vec<Site> {
     rs_files(&root.join("src"), &mut files);
     let mut out = Vec::new();
     for f in files {
-        let rel = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = f
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         // Test support compiled only into tests.
         if rel == "src/test_support.rs" {
             continue;
@@ -456,7 +499,8 @@ mod tests {
             "src/x.rs :: context :: the plan file".to_string(),
             "src/x.rs :: anyhow :: an empty plan: {}".to_string(),
             "src/x.rs :: anyhow :: a refusal with its code, GB-149, inside the message".to_string(),
-            "src/x.rs :: anyhow :: federate is a mutation: pass --yes without a terminal (C10)".to_string(),
+            "src/x.rs :: anyhow :: federate is a mutation: pass --yes without a terminal (C10)"
+                .to_string(),
             "src/x.rs :: ensure :: phase 1 wrote no results to {}".to_string(),
             "src/x.rs :: context :: goatbuilder federate {} (GB-242)".to_string(),
             "src/x.rs :: question :: <std::fs::read_to_string(p)>".to_string(),

@@ -20,10 +20,10 @@
 //! The Ansible run itself stays `ansible-preflight.sh` under `aws-vault`: that
 //! wrapper is the stale-tree guard and the secrets resolver, not the driver.
 
+use crate::runner::Cmd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use crate::runner::Cmd;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -91,8 +91,11 @@ pub struct Options<'a> {
 }
 
 fn yaml(path: &Path) -> Result<serde_yaml::Value> {
-    let text = std::fs::read_to_string(path).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
-    serde_yaml::from_str(&text).map_err(|e| goat_errors::coded("GB-326", format!("{} is not YAML: {e}", path.display())).into())
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
+    serde_yaml::from_str(&text).map_err(|e| {
+        goat_errors::coded("GB-326", format!("{} is not YAML: {e}", path.display())).into()
+    })
 }
 
 fn s(v: Option<&serde_yaml::Value>) -> String {
@@ -122,13 +125,20 @@ pub enum Play {
 pub fn find_play(ansible: &Path, declared: &str, ledger: &str, component: &str) -> Play {
     if !declared.is_empty() {
         let p = ansible.join(declared);
-        return if p.is_file() { Play::Found(p) } else { Play::DeclaredMissing };
+        return if p.is_file() {
+            Play::Found(p)
+        } else {
+            Play::DeclaredMissing
+        };
     }
-    [format!("{ledger}-deploy.yml"), format!("{component}-deploy.yml")]
-        .iter()
-        .map(|n| ansible.join(n))
-        .find(|p| p.is_file())
-        .map_or(Play::NotNamed, Play::Found)
+    [
+        format!("{ledger}-deploy.yml"),
+        format!("{component}-deploy.yml"),
+    ]
+    .iter()
+    .map(|n| ansible.join(n))
+    .find(|p| p.is_file())
+    .map_or(Play::NotNamed, Play::Found)
 }
 
 /// The component whose deploy runs a play after its own, on the same group and
@@ -156,11 +166,18 @@ pub fn then_play(acme: bool) -> &'static str {
 /// The member groups where `component`'s deploy runs [`THEN_ACME`] after its
 /// own play, and the ones where it runs [`THEN_LAN`]; both empty for any other
 /// component. Refused when a play a group needs is not in the checkout.
-pub fn then_groups(repo: &Path, component: &str, members: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+pub fn then_groups(
+    repo: &Path,
+    component: &str,
+    members: &[String],
+) -> Result<(Vec<String>, Vec<String>)> {
     if component != THEN_COMPONENT {
         return Ok((Vec::new(), Vec::new()));
     }
-    let (acme, lan): (Vec<String>, Vec<String>) = members.iter().cloned().partition(|g| crate::federate::preflight::group_var(repo, g, "dashboard_cert_delivery_mode").as_deref() == Some("acme"));
+    let (acme, lan): (Vec<String>, Vec<String>) = members.iter().cloned().partition(|g| {
+        crate::federate::preflight::group_var(repo, g, "dashboard_cert_delivery_mode").as_deref()
+            == Some("acme")
+    });
     for (groups, play) in [(&acme, THEN_ACME), (&lan, THEN_LAN)] {
         if !groups.is_empty() && !repo.join("ops/ansible").join(play).is_file() {
             return Err(goat_errors::coded("GB-005", format!("{THEN_COMPONENT}'s router is rendered by ops/ansible/{play}, which is not here")).into());
@@ -182,19 +199,34 @@ pub fn then_line(acme: &[String], lan: &[String]) -> Option<String> {
 }
 
 /// Step 1: the pins. Same refusals, same words, as the script's inline Python.
-pub fn resolve(repo: &Path, component: &str, goatnet: &str, only_group: Option<&str>) -> Result<Resolved> {
+pub fn resolve(
+    repo: &Path,
+    component: &str,
+    goatnet: &str,
+    only_group: Option<&str>,
+) -> Result<Resolved> {
     let d = declared(repo, component, goatnet, only_group)?;
     let pins = yaml(&repo.join("ops/pins/fleet-pins.yaml"))?;
-    let comp = pins.get("components").and_then(|c| c.get(component)).cloned().unwrap_or_default();
+    let comp = pins
+        .get("components")
+        .and_then(|c| c.get(component))
+        .cloned()
+        .unwrap_or_default();
     let ledger = d.ledger.clone();
     let ansible = repo.join("ops/ansible");
     let declared_play = s(comp.get("deploy_playbook"));
     // A release component with no play of its own runs the one that installs a
     // release file (gate J23).
     let carries_play = comp.get("release").and_then(|r| r.get("play")).is_some();
-    let release_play = ansible.join(if carries_play { crate::release_deploy::ARCHIVE_PLAY } else { crate::release_deploy::PLAY });
+    let release_play = ansible.join(if carries_play {
+        crate::release_deploy::ARCHIVE_PLAY
+    } else {
+        crate::release_deploy::PLAY
+    });
     let is_release = comp.get("artifact_type").and_then(|v| v.as_str()) == Some("release");
-    let source = crate::pins::load_table(&repo.join("ops/pins/fleet-pins.yaml")).ok().and_then(|t| t.components.get(component).and_then(crate::source::of));
+    let source = crate::pins::load_table(&repo.join("ops/pins/fleet-pins.yaml"))
+        .ok()
+        .and_then(|t| t.components.get(component).and_then(crate::source::of));
     if let Some(src) = &source {
         // Its play is in another repository, at a pinned commit (gate J26).
         let play = crate::source::fetch(repo, component, src)?.play;
@@ -205,7 +237,10 @@ pub fn resolve(repo: &Path, component: &str, goatnet: &str, only_group: Option<&
             play,
             hosts_play: mode.play,
             target_flag: mode.mode.trim_end_matches("<group>").to_string(),
-            write_role: placement(&s(comp.get("one_host_var")), &s(comp.get("single_homed_role"))),
+            write_role: placement(
+                &s(comp.get("one_host_var")),
+                &s(comp.get("single_homed_role")),
+            ),
             members: d.members,
             skipped: d.skipped,
         });
@@ -213,7 +248,14 @@ pub fn resolve(repo: &Path, component: &str, goatnet: &str, only_group: Option<&
     if is_release && carries_play && !release_play.is_file() {
         // Never another play in its place: one the tree names after it, or the
         // one that installs the file and never runs the archive's.
-        return Err(goat_errors::coded("GB-005", format!("{component}'s play is in its release, and ops/ansible/{} is not here", crate::release_deploy::ARCHIVE_PLAY)).into());
+        return Err(goat_errors::coded(
+            "GB-005",
+            format!(
+                "{component}'s play is in its release, and ops/ansible/{} is not here",
+                crate::release_deploy::ARCHIVE_PLAY
+            ),
+        )
+        .into());
     }
     let play = match find_play(&ansible, &declared_play, &ledger, component) {
         // The archive's own play wins over one the tree happens to name after it.
@@ -238,7 +280,10 @@ pub fn resolve(repo: &Path, component: &str, goatnet: &str, only_group: Option<&
         play,
         hosts_play: mode.play,
         target_flag,
-        write_role: placement(&s(comp.get("one_host_var")), &s(comp.get("single_homed_role"))),
+        write_role: placement(
+            &s(comp.get("one_host_var")),
+            &s(comp.get("single_homed_role")),
+        ),
         members: d.members,
         skipped: d.skipped,
     })
@@ -248,24 +293,39 @@ pub fn resolve(repo: &Path, component: &str, goatnet: &str, only_group: Option<&
 /// --verify-only`). Reading runs no play, so a component with no deploy play
 /// (GB-005) is still read on the member groups the pins name, as `status` reads
 /// it. Then the play fields are empty and the second value says why there is no play.
-pub fn resolve_to_read(repo: &Path, component: &str, goatnet: &str, only_group: Option<&str>) -> Result<(Resolved, Option<String>)> {
+pub fn resolve_to_read(
+    repo: &Path,
+    component: &str,
+    goatnet: &str,
+    only_group: Option<&str>,
+) -> Result<(Resolved, Option<String>)> {
     let e = match resolve(repo, component, goatnet, only_group) {
         Ok(r) => return Ok((r, None)),
         Err(e) => e,
     };
-    if e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()) != Some("GB-005") {
+    if e.downcast_ref::<goat_errors::Coded>()
+        .map(|c| c.code.as_str())
+        != Some("GB-005")
+    {
         return Err(e);
     }
     let d = declared(repo, component, goatnet, only_group)?;
     let pins = yaml(&repo.join("ops/pins/fleet-pins.yaml"))?;
-    let comp = pins.get("components").and_then(|c| c.get(component)).cloned().unwrap_or_default();
+    let comp = pins
+        .get("components")
+        .and_then(|c| c.get(component))
+        .cloned()
+        .unwrap_or_default();
     let resolved = Resolved {
         var: d.var,
         ledger: d.ledger,
         play: PathBuf::new(),
         hosts_play: PathBuf::new(),
         target_flag: String::new(),
-        write_role: placement(&s(comp.get("one_host_var")), &s(comp.get("single_homed_role"))),
+        write_role: placement(
+            &s(comp.get("one_host_var")),
+            &s(comp.get("single_homed_role")),
+        ),
         members: d.members,
         skipped: d.skipped,
     };
@@ -277,7 +337,11 @@ pub fn resolve_to_read(repo: &Path, component: &str, goatnet: &str, only_group: 
 /// 1084 §D3), `host:<var>` for one that runs on the one host a group variable
 /// names (`one_host_var:`), or empty for every host of the group.
 pub(crate) fn placement(one_host_var: &str, single_homed_role: &str) -> String {
-    if one_host_var.is_empty() { single_homed_role.to_string() } else { format!("{ONE_HOST}{one_host_var}") }
+    if one_host_var.is_empty() {
+        single_homed_role.to_string()
+    } else {
+        format!("{ONE_HOST}{one_host_var}")
+    }
 }
 
 const ONE_HOST: &str = "host:";
@@ -296,16 +360,30 @@ pub(crate) fn placement_text(write_role: &str, host: Option<&str>) -> String {
 /// here, and verification must not guess it.
 pub(crate) fn one_host(repo: &Path, group: &str, var: &str) -> std::result::Result<String, String> {
     let gv = repo.join("ops/ansible/group_vars");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(gv.join(group)).map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "yml")).collect()).unwrap_or_default();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(gv.join(group))
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "yml"))
+                .collect()
+        })
+        .unwrap_or_default();
     files.sort();
     let mut found: Option<serde_yaml::Value> = None;
     for f in &files {
-        if let Some(v) = std::fs::read_to_string(f).ok().and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok()).and_then(|d| d.get(var).cloned()) {
+        if let Some(v) = std::fs::read_to_string(f)
+            .ok()
+            .and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
+            .and_then(|d| d.get(var).cloned())
+        {
             found = Some(v);
         }
     }
     if found.is_none() {
-        found = std::fs::read_to_string(gv.join("all.yml")).ok().and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok()).and_then(|d| d.get(var).cloned());
+        found = std::fs::read_to_string(gv.join("all.yml"))
+            .ok()
+            .and_then(|t| serde_yaml::from_str::<serde_yaml::Value>(&t).ok())
+            .and_then(|d| d.get(var).cloned());
     }
     match found.as_ref().and_then(|v| v.as_str()).map(str::trim) {
         Some(h) if !h.is_empty() && !h.contains("{{") => Ok(h.to_string()),
@@ -315,27 +393,49 @@ pub(crate) fn one_host(repo: &Path, group: &str, var: &str) -> std::result::Resu
 }
 
 /// The pins half of [`resolve`]: var, ledger and members, without the play.
-pub fn declared(repo: &Path, component: &str, goatnet: &str, only_group: Option<&str>) -> Result<Declared> {
+pub fn declared(
+    repo: &Path,
+    component: &str,
+    goatnet: &str,
+    only_group: Option<&str>,
+) -> Result<Declared> {
     // The merged table: a lite goatnet is declared in the sidecar, never in fleet-pins.yaml.
     let table = crate::pins::load_table(&repo.join("ops/pins/fleet-pins.yaml"))?;
-    let pins = serde_yaml::to_value(serde_json::json!({"goatnets": table.goatnets, "components": table.components})).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?;
+    let pins = serde_yaml::to_value(
+        serde_json::json!({"goatnets": table.goatnets, "components": table.components}),
+    )
+    .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?;
     let comp = pins
         .get("components")
         .and_then(|c| c.get(component))
         .ok_or_else(|| goat_errors::coded("GB-001", format!("unknown component {component:?}")))?;
-    let g = pins.get("goatnets").and_then(|g| g.get(goatnet)).ok_or_else(|| {
-        let mut known: Vec<String> = pins
-            .get("goatnets")
-            .and_then(|g| g.as_mapping())
-            .map(|m| m.keys().filter_map(|k| k.as_str().map(String::from)).collect())
-            .unwrap_or_default();
-        known.sort();
-        goat_errors::coded("GB-002", format!("unknown goatnet {goatnet:?}; known: {known:?}"))
-    })?;
+    let g = pins
+        .get("goatnets")
+        .and_then(|g| g.get(goatnet))
+        .ok_or_else(|| {
+            let mut known: Vec<String> = pins
+                .get("goatnets")
+                .and_then(|g| g.as_mapping())
+                .map(|m| {
+                    m.keys()
+                        .filter_map(|k| k.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            known.sort();
+            goat_errors::coded(
+                "GB-002",
+                format!("unknown goatnet {goatnet:?}; known: {known:?}"),
+            )
+        })?;
     let deviations = comp.get("deviations").and_then(|d| d.as_mapping());
     // An opt-in component this goatnet did not opt in to: no member runs it, and
     // there is nothing to deploy or verify (the script avenue, same words).
-    if table.components.get(component).is_some_and(|c| crate::pins::opted_out(c, goatnet)) {
+    if table
+        .components
+        .get(component)
+        .is_some_and(|c| crate::pins::opted_out(c, goatnet))
+    {
         return Err(goat_errors::coded("GB-003", format!("goatnet {goatnet:?} does not run component {component:?}: it is opt-in, and the goatnet does not list it under opt_in:")).into());
     }
     let is_absent = |scope: &str| -> bool {
@@ -348,19 +448,33 @@ pub fn declared(repo: &Path, component: &str, goatnet: &str, only_group: Option<
     let declared: Vec<String> = g
         .get("members")
         .and_then(|m| m.as_sequence())
-        .map(|seq| seq.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
     let (members, skipped) = match only_group {
         Some(req) => {
             if !declared.iter().any(|m| m == req) {
-                return Err(goat_errors::coded("GB-003", format!("--group {req:?} is not a member of goatnet {goatnet:?}")).into());
+                return Err(goat_errors::coded(
+                    "GB-003",
+                    format!("--group {req:?} is not a member of goatnet {goatnet:?}"),
+                )
+                .into());
             }
             // The script takes the FIRST deviation scope that exists, member before goatnet.
             let scope = [req, goatnet].into_iter().find(|sc| {
-                deviations.map(|d| d.contains_key(serde_yaml::Value::String(sc.to_string()))).unwrap_or(false)
+                deviations
+                    .map(|d| d.contains_key(serde_yaml::Value::String(sc.to_string())))
+                    .unwrap_or(false)
             });
             if scope.map(is_absent).unwrap_or(false) {
-                return Err(goat_errors::coded("GB-003", format!("--group {req:?} does not run component {component:?} (absent: true)")).into());
+                return Err(goat_errors::coded(
+                    "GB-003",
+                    format!("--group {req:?} does not run component {component:?} (absent: true)"),
+                )
+                .into());
             }
             (vec![req.to_string()], vec![])
         }
@@ -372,18 +486,35 @@ pub fn declared(repo: &Path, component: &str, goatnet: &str, only_group: Option<
     };
     let var = s(comp.get("var"));
     if var.is_empty() {
-        return Err(goat_errors::coded("GB-004", format!("component {component:?} declares no var in fleet-pins.yaml")).into());
+        return Err(goat_errors::coded(
+            "GB-004",
+            format!("component {component:?} declares no var in fleet-pins.yaml"),
+        )
+        .into());
     }
     let ledger = {
         let l = s(comp.get("ledger_component"));
-        if l.is_empty() { component.to_string() } else { l }
+        if l.is_empty() {
+            component.to_string()
+        } else {
+            l
+        }
     };
-    Ok(Declared { var, ledger, members, skipped })
+    Ok(Declared {
+        var,
+        ledger,
+        members,
+        skipped,
+    })
 }
 
 /// Open group `g`'s verify step, one of deploy's five, as its own phase.
 fn verify_phase(g: &str) {
-    crate::runner::phase(&format!("verify:{g}"), &format!("every host of {g} names the declared ref"), "");
+    crate::runner::phase(
+        &format!("verify:{g}"),
+        &format!("every host of {g} names the declared ref"),
+        "",
+    );
 }
 
 /// A verify step the deploy skips for group `g` is still a phase of the record,
@@ -402,7 +533,9 @@ fn netbird_status_cmd() -> Cmd {
 
 fn netbird_status() -> (String, String) {
     let out = netbird_status_cmd().output();
-    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let text = out
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
     let field = |key: &str| {
         text.lines()
             .find(|l| l.starts_with(key))
@@ -414,7 +547,8 @@ fn netbird_status() -> (String, String) {
 
 /// The first `ansible_host=` of the first member group in the mesh inventory.
 fn mesh_host(repo: &Path, members: &[String]) -> Option<String> {
-    let text = std::fs::read_to_string(repo.join("ops/ansible/inventory/mgmt-hosts-mesh.ini")).ok()?;
+    let text =
+        std::fs::read_to_string(repo.join("ops/ansible/inventory/mgmt-hosts-mesh.ini")).ok()?;
     for g in members {
         let header = format!("[{g}]");
         let mut inside = false;
@@ -429,7 +563,10 @@ fn mesh_host(repo: &Path, members: &[String]) -> Option<String> {
             }
             if inside {
                 if let Some(i) = t.find("ansible_host=") {
-                    let v: String = t[i + "ansible_host=".len()..].chars().take_while(|c| !c.is_whitespace()).collect();
+                    let v: String = t[i + "ansible_host=".len()..]
+                        .chars()
+                        .take_while(|c| !c.is_whitespace())
+                        .collect();
                     if !v.is_empty() {
                         return Some(v);
                     }
@@ -441,14 +578,24 @@ fn mesh_host(repo: &Path, members: &[String]) -> Option<String> {
 }
 
 fn reachable(host: &str, port: u16) -> bool {
-    let addr: Option<SocketAddr> = format!("{host}:{port}").to_socket_addrs().ok().and_then(|mut a| a.next());
-    addr.map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok()).unwrap_or(false)
+    let addr: Option<SocketAddr> = format!("{host}:{port}")
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.next());
+    addr.map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
+        .unwrap_or(false)
 }
 
 fn has_door(repo: &Path, name: &str) -> bool {
     yaml(&repo.join("ops/ansible/inventory/doors.yaml"))
         .ok()
-        .and_then(|d| d.get("doors").and_then(|x| x.get(name)).and_then(|x| x.get("type")).and_then(|t| t.as_str()).map(|t| t == "ssm"))
+        .and_then(|d| {
+            d.get("doors")
+                .and_then(|x| x.get(name))
+                .and_then(|x| x.get("type"))
+                .and_then(|t| t.as_str())
+                .map(|t| t == "ssm")
+        })
         .unwrap_or(false)
 }
 
@@ -473,11 +620,16 @@ fn typed_inventories(repo: &Path, members: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for g in members {
         for ty in targets.names().into_iter().filter_map(|n| targets.get(n)) {
-            let Some(site) = site_of_group(&ty.group_template(), g) else { continue };
+            let Some(site) = site_of_group(&ty.group_template(), g) else {
+                continue;
+            };
             if ty.group(&site) != *g {
                 continue;
             }
-            if let Some(i) = ty.inventory(&site).filter(|i| repo.join("ops/ansible").join(i).is_file()) {
+            if let Some(i) = ty
+                .inventory(&site)
+                .filter(|i| repo.join("ops/ansible").join(i).is_file())
+            {
                 if !out.contains(&i) {
                     out.push(i);
                 }
@@ -491,9 +643,19 @@ fn typed_inventories(repo: &Path, members: &[String]) -> Result<Vec<String>> {
 /// and `zagros_network_jump_hosts` give `zagros`. None when the template holds
 /// no site or does not match.
 fn site_of_group(template: &str, group: &str) -> Option<String> {
-    let (key, at) = ["{site_us}", "{site}"].iter().find_map(|k| template.find(k).map(|at| (*k, at)))?;
-    let mid = group.strip_prefix(&template[..at])?.strip_suffix(&template[at + key.len()..])?;
-    (!mid.is_empty()).then(|| if key == "{site_us}" { mid.replace('_', "-") } else { mid.to_string() })
+    let (key, at) = ["{site_us}", "{site}"]
+        .iter()
+        .find_map(|k| template.find(k).map(|at| (*k, at)))?;
+    let mid = group
+        .strip_prefix(&template[..at])?
+        .strip_suffix(&template[at + key.len()..])?;
+    (!mid.is_empty()).then(|| {
+        if key == "{site_us}" {
+            mid.replace('_', "-")
+        } else {
+            mid.to_string()
+        }
+    })
 }
 
 fn base_transport(repo: &Path, name: &str, members: &[String], dry_run: bool) -> Result<Transport> {
@@ -509,12 +671,16 @@ fn base_transport(repo: &Path, name: &str, members: &[String], dry_run: bool) ->
     }
     // GOAT_MESH_PROBE=0 skips the three-second reach test (CI has no mesh; the
     // parity gate runs both sides without it). The script honours the same variable.
-    let probe = std::env::var("GOAT_MESH_PROBE").map(|v| v != "0").unwrap_or(true);
+    let probe = std::env::var("GOAT_MESH_PROBE")
+        .map(|v| v != "0")
+        .unwrap_or(true);
     if let (Some(h), true) = (&mesh, probe) {
         if reachable(h, 22) {
             return Ok(Transport {
                 kind: "mesh".into(),
-                detail: format!("mesh (this laptop reaches {h}:22; netbird profile reads '{profile}')"),
+                detail: format!(
+                    "mesh (this laptop reaches {h}:22; netbird profile reads '{profile}')"
+                ),
                 inventories: vec![base, "inventory/mgmt-hosts-mesh.ini".into()],
             });
         }
@@ -523,11 +689,19 @@ fn base_transport(repo: &Path, name: &str, members: &[String], dry_run: bool) ->
         let opener = repo.join("ops/scripts/door-open.sh");
         // GOAT_DOOR_OPEN=0 decides the door without opening it: CI's parity gates
         // pin the path where nothing is reachable, and an SSM door there only times out.
-        let open = std::env::var("GOAT_DOOR_OPEN").map(|v| v != "0").unwrap_or(true);
+        let open = std::env::var("GOAT_DOOR_OPEN")
+            .map(|v| v != "0")
+            .unwrap_or(true);
         if !dry_run && open {
-            let st = Cmd::new(&opener).arg(name).output().map(|o| o.status.success()).unwrap_or(false);
+            let st = Cmd::new(&opener)
+                .arg(name)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
             if !st {
-                return Err(goat_errors::coded("GB-006", format!("door to {name} did not open")).into());
+                return Err(
+                    goat_errors::coded("GB-006", format!("door to {name} did not open")).into(),
+                );
             }
         }
         return Ok(Transport {
@@ -536,14 +710,27 @@ fn base_transport(repo: &Path, name: &str, members: &[String], dry_run: bool) ->
             inventories: vec![base, "inventory/doors-groupvars.ini".into()],
         });
     }
-    Ok(Transport { kind: "direct".into(), detail: "direct (mgmt-hosts.ini)".into(), inventories: vec![base] })
+    Ok(Transport {
+        kind: "direct".into(),
+        detail: "direct (mgmt-hosts.ini)".into(),
+        inventories: vec![base],
+    })
 }
 
 pub(crate) fn want(repo: &Path, group: &str, var: &str) -> Option<String> {
-    let text = std::fs::read_to_string(repo.join("ops/ansible/group_vars").join(group).join("pins.yml")).ok()?;
+    let text = std::fs::read_to_string(
+        repo.join("ops/ansible/group_vars")
+            .join(group)
+            .join("pins.yml"),
+    )
+    .ok()?;
     let line = text.lines().find(|l| l.starts_with(&format!("{var}:")))?;
     let v = pin_value(&line[var.len() + 1..]);
-    if v.is_empty() { None } else { Some(v) }
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
 }
 
 /// The value of a pins.yml line as YAML reads it, which is what Ansible
@@ -560,22 +747,50 @@ pub(crate) fn pin_value(raw: &str) -> String {
 
 /// Steps 1–4 without touching a host: what a run would do.
 pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
-    let (resolved, no_play) = if o.verify_only { resolve_to_read(repo, o.component, o.goatnet, o.only_group)? } else { (resolve(repo, o.component, o.goatnet, o.only_group)?, None) };
+    let (resolved, no_play) = if o.verify_only {
+        resolve_to_read(repo, o.component, o.goatnet, o.only_group)?
+    } else {
+        (resolve(repo, o.component, o.goatnet, o.only_group)?, None)
+    };
     let name = o.goatnet.replace('_', "-");
     // With no play there is nothing to template, so no secret is asked for.
-    let mut secrets = if no_play.is_some() { BTreeMap::new() } else { secrets_needed(repo, &resolved.members, o.component, &resolved.ledger, &resolved.hosts_play) };
+    let mut secrets = if no_play.is_some() {
+        BTreeMap::new()
+    } else {
+        secrets_needed(
+            repo,
+            &resolved.members,
+            o.component,
+            &resolved.ledger,
+            &resolved.hosts_play,
+        )
+    };
     // The play after the component's own templates its own secrets, named here
     // with the component's, before any host.
-    let (then_acme, then_lan) = if o.verify_only { (Vec::new(), Vec::new()) } else { then_groups(repo, o.component, &resolved.members)? };
+    let (then_acme, then_lan) = if o.verify_only {
+        (Vec::new(), Vec::new())
+    } else {
+        then_groups(repo, o.component, &resolved.members)?
+    };
     for (groups, play) in [(&then_acme, THEN_ACME), (&then_lan, THEN_LAN)] {
         if !groups.is_empty() {
-            secrets.extend(secrets_needed(repo, groups, "traefik", "traefik", &repo.join("ops/ansible").join(play)));
+            secrets.extend(secrets_needed(
+                repo,
+                groups,
+                "traefik",
+                "traefik",
+                &repo.join("ops/ansible").join(play),
+            ));
         }
     }
     // Presence is the declared posture's (ADR 1204): under a value store the
     // values are in its file, not yet in this shell.
     let have = crate::secrets::available(repo, &secret_names(&secrets));
-    let secrets_missing: Vec<String> = secrets.values().filter(|e| !crate::doctor::satisfied(&have, e)).cloned().collect();
+    let secrets_missing: Vec<String> = secrets
+        .values()
+        .filter(|e| !crate::doctor::satisfied(&have, e))
+        .cloned()
+        .collect();
     // A run that refuses for a secret opens no door; reading ledgers needs none.
     let no_door = o.dry_run || (!o.verify_only && !secrets_missing.is_empty());
     let transport = transport(repo, &name, &resolved.members, no_door)?;
@@ -585,23 +800,56 @@ pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
             wants.insert(g.clone(), w);
         }
     }
-    Ok(Plan { component: o.component.into(), goatnet: o.goatnet.into(), name, resolved, no_play, secrets, secrets_missing, available: have, transport, wants, then_acme, then_lan })
+    Ok(Plan {
+        component: o.component.into(),
+        goatnet: o.goatnet.into(),
+        name,
+        resolved,
+        no_play,
+        secrets,
+        secrets_missing,
+        available: have,
+        transport,
+        wants,
+        then_acme,
+        then_lan,
+    })
 }
 
 /// The variables a plan's play templates from the environment, each once, in
 /// order: the names the presence probe asks for, and no others.
 fn secret_names(secrets: &BTreeMap<String, String>) -> Vec<String> {
-    secrets.values().cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    secrets
+        .values()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn ok(name: &str, detail: String) -> Check {
-    Check { name: name.to_string(), ok: true, detail, fix: None }
+    Check {
+        name: name.to_string(),
+        ok: true,
+        detail,
+        fix: None,
+    }
 }
 fn not_done(name: &str, detail: String) -> Check {
-    Check { name: name.to_string(), ok: false, detail, fix: None }
+    Check {
+        name: name.to_string(),
+        ok: false,
+        detail,
+        fix: None,
+    }
 }
 fn refused(name: &str, detail: String, fix: &str) -> Check {
-    Check { name: name.to_string(), ok: false, detail, fix: Some(fix.to_string()) }
+    Check {
+        name: name.to_string(),
+        ok: false,
+        detail,
+        fix: Some(fix.to_string()),
+    }
 }
 
 pub(crate) fn render_ref(r: &str) -> String {
@@ -622,9 +870,14 @@ const BASE_INVENTORY: &str = "ops/ansible/inventory/mgmt-hosts.ini";
 pub(crate) fn node_refusal(repo: &Path, group: &str, node: &str) -> Option<String> {
     let text = match std::fs::read_to_string(repo.join(BASE_INVENTORY)) {
         Ok(t) => t,
-        Err(e) => return Some(format!("--node {node} cannot be checked: {BASE_INVENTORY} cannot be read ({e})")),
+        Err(e) => {
+            return Some(format!(
+                "--node {node} cannot be checked: {BASE_INVENTORY} cannot be read ({e})"
+            ))
+        }
     };
-    let (mut hosts, mut children): (BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<String>>) = (BTreeMap::new(), BTreeMap::new());
+    let (mut hosts, mut children): (BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<String>>) =
+        (BTreeMap::new(), BTreeMap::new());
     let mut section: Option<(String, &str)> = None;
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -633,10 +886,23 @@ pub(crate) fn node_refusal(repo: &Path, group: &str, node: &str) -> Option<Strin
         if let Some(sec) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             let (g, kind) = sec.split_once(':').unwrap_or((sec, ""));
             hosts.entry(g.to_string()).or_default();
-            section = Some((g.to_string(), if kind == "children" { "children" } else if kind.is_empty() { "hosts" } else { "vars" }));
+            section = Some((
+                g.to_string(),
+                if kind == "children" {
+                    "children"
+                } else if kind.is_empty() {
+                    "hosts"
+                } else {
+                    "vars"
+                },
+            ));
             continue;
         }
-        let word = line.split_whitespace().next().unwrap_or_default().to_string();
+        let word = line
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string();
         match &section {
             Some((g, "hosts")) => hosts.entry(g.clone()).or_default().push(word),
             Some((g, "children")) => children.entry(g.clone()).or_default().push(word),
@@ -644,9 +910,12 @@ pub(crate) fn node_refusal(repo: &Path, group: &str, node: &str) -> Option<Strin
         }
     }
     if hosts.contains_key(node) || children.contains_key(node) {
-        return Some(format!("--node {node} is a group in {BASE_INVENTORY}, not one machine: name a host of {group}"));
+        return Some(format!(
+            "--node {node} is a group in {BASE_INVENTORY}, not one machine: name a host of {group}"
+        ));
     }
-    let (mut seen, mut todo, mut members) = (BTreeSet::new(), vec![group.to_string()], BTreeSet::new());
+    let (mut seen, mut todo, mut members) =
+        (BTreeSet::new(), vec![group.to_string()], BTreeSet::new());
     while let Some(g) = todo.pop() {
         if seen.insert(g.clone()) {
             members.extend(hosts.get(&g).cloned().unwrap_or_default());
@@ -657,13 +926,24 @@ pub(crate) fn node_refusal(repo: &Path, group: &str, node: &str) -> Option<Strin
 }
 
 fn node_name(n: &str) -> bool {
-    regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").unwrap().is_match(n) && !["all", "ungrouped"].contains(&n)
+    regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+        .unwrap()
+        .is_match(n)
+        && !["all", "ungrouped"].contains(&n)
 }
 
 /// The deploy play's arguments for group `g`: the inventories, the play, the
 /// target as two words, the accepted risk (ADR 1211), and each of `extra` (a
 /// release component's variables) as its own `-e`.
-pub(crate) fn deploy_args(repo: &Path, inv: &[String], play: &Path, target_flag: &str, g: &str, accept: Option<&str>, extra: &[String]) -> Vec<String> {
+pub(crate) fn deploy_args(
+    repo: &Path,
+    inv: &[String],
+    play: &Path,
+    target_flag: &str,
+    g: &str,
+    accept: Option<&str>,
+    extra: &[String],
+) -> Vec<String> {
     let mut args = inv.to_vec();
     if crate::source::is_play(repo, play) {
         // Ansible reads group_vars and host_vars beside the play or an inventory
@@ -702,7 +982,8 @@ pub(crate) fn deploy_args(repo: &Path, inv: &[String], play: &Path, target_flag:
 /// The data router's deploy play.
 pub(crate) const ZENOH_PLAY: &str = "zenoh-deploy.yml";
 /// The extra var every run of [`ZENOH_PLAY`] carries.
-pub(crate) const ZENOH_BOOTSTRAP_IF_UNASSIGNED: &str = "zenoh_slot_fragment_bootstrap_if_unassigned=true";
+pub(crate) const ZENOH_BOOTSTRAP_IF_UNASSIGNED: &str =
+    "zenoh_slot_fragment_bootstrap_if_unassigned=true";
 
 /// Run `ansible-preflight.sh` (or `ansible`/`ansible-inventory`) from ops/ansible under ops/scripts/with-aws, as the script does.
 pub(crate) fn ansible_cmd(repo: &Path, tool: &str, args: &[String]) -> Cmd {
@@ -729,7 +1010,10 @@ pub(crate) fn ansible_cmd(repo: &Path, tool: &str, args: &[String]) -> Cmd {
 }
 
 pub(crate) fn inventory_args(t: &Transport) -> Vec<String> {
-    t.inventories.iter().flat_map(|i| ["-i".to_string(), i.clone()]).collect()
+    t.inventories
+        .iter()
+        .flat_map(|i| ["-i".to_string(), i.clone()])
+        .collect()
 }
 
 /// The hosts of a group that are NOT the single-homed writer (ADR 1084 §D3, F-547).
@@ -739,24 +1023,41 @@ pub(crate) fn skip_hosts(repo: &Path, t: &Transport, group: &str, write_role: &s
     }
     if write_role.starts_with(ONE_HOST) {
         // The same split verification uses; an unreadable one skips nobody.
-        return expected_hosts(repo, t, group, write_role).map(|(_, skip)| skip).unwrap_or_default();
+        return expected_hosts(repo, t, group, write_role)
+            .map(|(_, skip)| skip)
+            .unwrap_or_default();
     }
     let mut args = inventory_args(t);
     args.push("--list".into());
     let out = ansible_cmd(repo, "ansible-inventory", &args).output();
     let Ok(out) = out else { return vec![] };
-    let Ok(inv) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { return vec![] };
+    let Ok(inv) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return vec![];
+    };
     let hosts: Vec<String> = inv
         .get(group)
         .and_then(|g| g.get("hosts"))
         .and_then(|h| h.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
-    let meta = inv.get("_meta").and_then(|m| m.get("hostvars")).cloned().unwrap_or_default();
+    let meta = inv
+        .get("_meta")
+        .and_then(|m| m.get("hostvars"))
+        .cloned()
+        .unwrap_or_default();
     hosts
         .into_iter()
         .filter(|h| {
-            meta.get(h).and_then(|v| v.get("router_role")).and_then(|r| r.as_str()).unwrap_or("A").to_uppercase() != write_role.to_uppercase()
+            meta.get(h)
+                .and_then(|v| v.get("router_role"))
+                .and_then(|r| r.as_str())
+                .unwrap_or("A")
+                .to_uppercase()
+                != write_role.to_uppercase()
         })
         .collect()
 }
@@ -765,14 +1066,27 @@ pub(crate) fn skip_hosts(repo: &Path, t: &Transport, group: &str, write_role: &s
 /// must answer a ledger read, and the single-homed non-writers that need not
 /// (ADR 1084 §D3). Unlike [`skip_hosts`], a failed or unreadable inventory is an error:
 /// verification must not read "nothing to check" as "converged" (#1545).
-pub(crate) fn expected_hosts(repo: &Path, t: &Transport, group: &str, write_role: &str) -> std::result::Result<(Vec<String>, Vec<String>), String> {
+pub(crate) fn expected_hosts(
+    repo: &Path,
+    t: &Transport,
+    group: &str,
+    write_role: &str,
+) -> std::result::Result<(Vec<String>, Vec<String>), String> {
     let mut args = inventory_args(t);
     args.push("--list".into());
-    let out = ansible_cmd(repo, "ansible-inventory", &args).output().map_err(|e| format!("cannot run ansible-inventory: {e}"))?;
+    let out = ansible_cmd(repo, "ansible-inventory", &args)
+        .output()
+        .map_err(|e| format!("cannot run ansible-inventory: {e}"))?;
     if !out.status.success() {
-        return Err(format!("ansible-inventory exited {}", out.status.code().map_or("by signal".into(), |c| c.to_string())));
+        return Err(format!(
+            "ansible-inventory exited {}",
+            out.status
+                .code()
+                .map_or("by signal".into(), |c| c.to_string())
+        ));
     }
-    let inv: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| "ansible-inventory output is not JSON".to_string())?;
+    let inv: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| "ansible-inventory output is not JSON".to_string())?;
     match write_role.strip_prefix(ONE_HOST) {
         Some(var) => split_one_host(&inv, group, var, &one_host(repo, group, var)?),
         None => Ok(split_expected(&inv, group, write_role)),
@@ -781,7 +1095,12 @@ pub(crate) fn expected_hosts(repo: &Path, t: &Transport, group: &str, write_role
 
 /// A one-host component's split: (the host `var` names, the group's other hosts).
 /// A host that is not in the group is an error: nothing would be verified.
-fn split_one_host(inv: &serde_json::Value, group: &str, var: &str, host: &str) -> std::result::Result<(Vec<String>, Vec<String>), String> {
+fn split_one_host(
+    inv: &serde_json::Value,
+    group: &str,
+    var: &str,
+    host: &str,
+) -> std::result::Result<(Vec<String>, Vec<String>), String> {
     let (all, _) = split_expected(inv, group, "");
     if !all.iter().any(|h| h == host) {
         return Err(format!("{var} for {group} names {host}, which is not a host of {group} in the loaded inventories"));
@@ -790,11 +1109,25 @@ fn split_one_host(inv: &serde_json::Value, group: &str, var: &str, host: &str) -
 }
 
 /// [`expected_hosts`] on an inventory already read: (expected, skipped).
-fn split_expected(inv: &serde_json::Value, group: &str, write_role: &str) -> (Vec<String>, Vec<String>) {
+fn split_expected(
+    inv: &serde_json::Value,
+    group: &str,
+    write_role: &str,
+) -> (Vec<String>, Vec<String>) {
     let strs = |v: Option<&serde_json::Value>| -> Vec<String> {
-        v.and_then(|h| h.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+        v.and_then(|h| h.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
     };
-    let (mut hosts, mut seen, mut todo) = (Vec::<String>::new(), std::collections::HashSet::new(), vec![group.to_string()]);
+    let (mut hosts, mut seen, mut todo) = (
+        Vec::<String>::new(),
+        std::collections::HashSet::new(),
+        vec![group.to_string()],
+    );
     while let Some(g) = todo.pop() {
         if !seen.insert(g.clone()) {
             continue;
@@ -811,7 +1144,13 @@ fn split_expected(inv: &serde_json::Value, group: &str, write_role: &str) -> (Ve
     let writer = write_role.to_uppercase();
     hosts.into_iter().partition(|h| {
         writer.is_empty()
-            || meta.and_then(|m| m.get(h)).and_then(|v| v.get("router_role")).and_then(|r| r.as_str()).unwrap_or("A").to_uppercase() == writer
+            || meta
+                .and_then(|m| m.get(h))
+                .and_then(|v| v.get("router_role"))
+                .and_then(|r| r.as_str())
+                .unwrap_or("A")
+                .to_uppercase()
+                == writer
     })
 }
 
@@ -840,7 +1179,11 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
     if let Some(n) = o.node {
         // It is an Ansible pattern below: one host's name, and nothing wider.
         if o.only_group.is_none() || !node_name(n) {
-            return Err(goat_errors::coded("GB-003", format!("--node {n:?} is one machine's inventory name, with the --group it is in")).into());
+            return Err(goat_errors::coded(
+                "GB-003",
+                format!("--node {n:?} is one machine's inventory name, with the --group it is in"),
+            )
+            .into());
         }
         // And a host of that group, read from the base inventory before any door
         // opens or play runs: a group's name would play on all its hosts.
@@ -863,7 +1206,9 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
     // with an explicit --ack, whose acceptance is recorded in the ledger row. It
     // does NOT hard-block: a stateful cutover stays possible, knowingly.
     let accept_var: Option<String> = {
-        let facts = crate::preflight::declaration(repo, o.component).ok().map(|d| crate::preflight::grade_facts(&d));
+        let facts = crate::preflight::declaration(repo, o.component)
+            .ok()
+            .map(|d| crate::preflight::grade_facts(&d));
         match &facts {
             Some(f) => {
                 // The readout is informational here (ok rows): the prep phase prints
@@ -910,7 +1255,11 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
     let ladder_judged = !o.verify_only && o.ladder != crate::ladder::Mode::NotJudged;
     if ladder_judged {
         let r = resolve(repo, o.component, o.goatnet, o.only_group)?;
-        let wants: Vec<(String, String)> = r.members.iter().map(|g| (g.clone(), want(repo, g, &r.var).unwrap_or_default())).collect();
+        let wants: Vec<(String, String)> = r
+            .members
+            .iter()
+            .map(|g| (g.clone(), want(repo, g, &r.var).unwrap_or_default()))
+            .collect();
         let gate = match crate::ladder::check(repo, o.component, o.goatnet, &wants, o.ladder) {
             Ok(g) => g,
             Err(e) if o.dry_run => {
@@ -930,11 +1279,26 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         ladder_skip = gate.skip;
         for lg in &gate.lower {
             if o.dry_run {
-                checks.push(ok(&format!("{name}/ladder"), crate::ladder::dry_confirm_line(o.component, lg)));
+                checks.push(ok(
+                    &format!("{name}/ladder"),
+                    crate::ladder::dry_confirm_line(o.component, lg),
+                ));
                 continue;
             }
-            checks.push(ok(&format!("{name}/ladder"), crate::ladder::confirming_line(o.component, lg, o.goatnet)));
-            let below = Options { component: o.component, goatnet: lg, only_group: None, node: None, dry_run: false, verify_only: true, ack: o.ack, ladder: o.ladder };
+            checks.push(ok(
+                &format!("{name}/ladder"),
+                crate::ladder::confirming_line(o.component, lg, o.goatnet),
+            ));
+            let below = Options {
+                component: o.component,
+                goatnet: lg,
+                only_group: None,
+                node: None,
+                dry_run: false,
+                verify_only: true,
+                ack: o.ack,
+                ladder: o.ladder,
+            };
             let (r, _) = deploy_graded(repo, &below)?;
             if !r.ok {
                 return Err(crate::ladder::not_converged(o.component, lg, o.goatnet));
@@ -965,7 +1329,12 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
             Ok(f) => f,
             Err(e) if o.dry_run => crate::fresh::Fresh {
                 trunk: String::new(),
-                check: Check { name: "fresh-source".into(), ok: false, detail: format!("{e:#}"), fix: None },
+                check: Check {
+                    name: "fresh-source".into(),
+                    ok: false,
+                    detail: format!("{e:#}"),
+                    fix: None,
+                },
             },
             Err(e) => return Err(e),
         };
@@ -986,7 +1355,9 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         let r = resolve(repo, o.component, o.goatnet, o.only_group)?;
         let mut unpinned = false;
         for g in &r.members {
-            let Some(w) = want(repo, g, &r.var).filter(|w| !digest_pinned(w)) else { continue };
+            let Some(w) = want(repo, g, &r.var).filter(|w| !digest_pinned(w)) else {
+                continue;
+            };
             unpinned = true;
             checks.push(refused(
                 &format!("{name}/{g}/digest"),
@@ -1010,7 +1381,10 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
             checks.push(ok("probe-ran", line.clone()));
         }
         if intent.why.is_empty() {
-            checks.push(ok(&format!("{name}/intent"), format!("signed intent verified: {}", intent.detail)));
+            checks.push(ok(
+                &format!("{name}/intent"),
+                format!("signed intent verified: {}", intent.detail),
+            ));
         } else {
             checks.push(refused(
                 &format!("{name}/intent"),
@@ -1028,11 +1402,20 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
     // what a real run would refuse; a verify-only run compares each host's file
     // with them, and its dry run reads nothing.
     let release = crate::release_deploy::component(repo, o.component);
-    let mut releases: BTreeMap<String, std::result::Result<crate::release_deploy::Release, String>> = BTreeMap::new();
+    let mut releases: BTreeMap<
+        String,
+        std::result::Result<crate::release_deploy::Release, String>,
+    > = BTreeMap::new();
     if let Some(c) = release.as_ref().filter(|_| !(o.dry_run && o.verify_only)) {
-        let r = if o.verify_only { resolve_to_read(repo, o.component, o.goatnet, o.only_group)?.0 } else { resolve(repo, o.component, o.goatnet, o.only_group)? };
+        let r = if o.verify_only {
+            resolve_to_read(repo, o.component, o.goatnet, o.only_group)?.0
+        } else {
+            resolve(repo, o.component, o.goatnet, o.only_group)?
+        };
         for g in &r.members {
-            let Some(w) = want(repo, g, &r.var) else { continue };
+            let Some(w) = want(repo, g, &r.var) else {
+                continue;
+            };
             let row = format!("{name}/{g}/release");
             match crate::release_deploy::fetch(repo, c, &w) {
                 Ok(f) => {
@@ -1043,7 +1426,11 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
                     releases.insert(g.clone(), Err(crate::release_deploy::not_compared(&e)));
                 }
                 Err(e) => {
-                    checks.push(refused(&row, crate::release_deploy::refusal(&e), "goatbuilder explain GB-381 says what each check means"));
+                    checks.push(refused(
+                        &row,
+                        crate::release_deploy::refusal(&e),
+                        "goatbuilder explain GB-381 says what each check means",
+                    ));
                     if !o.dry_run {
                         return Ok((Report::new("deploy", checks, EXIT_REFUSED), graded));
                     }
@@ -1054,40 +1441,84 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         }
     }
     would_refuse.dedup();
-    crate::runner::phase("transport", "the secrets, and how the hosts are reached", "");
+    crate::runner::phase(
+        "transport",
+        "the secrets, and how the hosts are reached",
+        "",
+    );
     let p = plan(repo, o)?;
     // Every value the run uses, with its source (gate row F2): the run record
     // carries it, and a dry run prints it. A secret by its source only.
     // Listing reads the secrets posture; a dry run prints those probes too.
-    let (listed, listing_probes) = crate::secrets::probes_of(|| crate::inputs::deploy::plan_inputs(repo, o, &p, &|k: &str| std::env::var(k).ok()));
+    let (listed, listing_probes) = crate::secrets::probes_of(|| {
+        crate::inputs::deploy::plan_inputs(repo, o, &p, &|k: &str| std::env::var(k).ok())
+    });
     crate::inputs::record(&listed);
     let r = &p.resolved;
     if !r.skipped.is_empty() {
-        checks.push(ok(&format!("{}/skipped", p.name), format!("absent: true, topology not skew: {}", r.skipped.join(" "))));
+        checks.push(ok(
+            &format!("{}/skipped", p.name),
+            format!("absent: true, topology not skew: {}", r.skipped.join(" ")),
+        ));
     }
     if !p.secrets_missing.is_empty() {
-        let detail = format!("{} on {} templates {} variable(s) from your environment; NOT SET: {}", p.component, p.name, p.secrets.len(), p.secrets_missing.join(" "));
+        let detail = format!(
+            "{} on {} templates {} variable(s) from your environment; NOT SET: {}",
+            p.component,
+            p.name,
+            p.secrets.len(),
+            p.secrets_missing.join(" ")
+        );
         let fix_text = crate::secrets::hint(repo, &p.secrets_missing);
         let fix = fix_text.as_str();
         if o.dry_run {
             // A real run refuses here, before any host; a dry run says so and
             // goes on printing the plan.
-            checks.push(refused(&format!("{}/{}/secrets", p.name, p.component), detail, fix));
+            checks.push(refused(
+                &format!("{}/{}/secrets", p.name, p.component),
+                detail,
+                fix,
+            ));
             would_refuse.push("secrets".into());
         } else if o.verify_only {
             // Reading the ledgers back templates nothing: the secrets gate belongs to the play.
-            checks.push(ok(&format!("{}/{}/secrets", p.name, p.component), format!("{detail}; not needed for --verify-only (no play runs)")));
+            checks.push(ok(
+                &format!("{}/{}/secrets", p.name, p.component),
+                format!("{detail}; not needed for --verify-only (no play runs)"),
+            ));
         } else {
-            checks.push(refused(&format!("{}/{}/secrets", p.name, p.component), detail, fix));
+            checks.push(refused(
+                &format!("{}/{}/secrets", p.name, p.component),
+                detail,
+                fix,
+            ));
             return Ok((Report::new("deploy", checks, EXIT_REFUSED), graded));
         }
     }
-    checks.push(ok(&format!("{}/transport", p.name), format!("groups [{}] via {}", r.members.join(" "), p.transport.detail)));
+    checks.push(ok(
+        &format!("{}/transport", p.name),
+        format!(
+            "groups [{}] via {}",
+            r.members.join(" "),
+            p.transport.detail
+        ),
+    ));
     match &p.no_play {
-        Some(why) => checks.push(ok(&format!("{}/playbook", p.name), format!("none: {why}; reading the ledgers runs no play; ledger component {}", r.ledger))),
+        Some(why) => checks.push(ok(
+            &format!("{}/playbook", p.name),
+            format!(
+                "none: {why}; reading the ledgers runs no play; ledger component {}",
+                r.ledger
+            ),
+        )),
         None => checks.push(ok(
             &format!("{}/playbook", p.name),
-            format!("{} {}<group>; ledger component {}", r.play.file_name().unwrap_or_default().to_string_lossy(), r.target_flag, r.ledger),
+            format!(
+                "{} {}<group>; ledger component {}",
+                r.play.file_name().unwrap_or_default().to_string_lossy(),
+                r.target_flag,
+                r.ledger
+            ),
         )),
     }
     if let Some(line) = then_line(&p.then_acme, &p.then_lan) {
@@ -1099,20 +1530,31 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
     if o.dry_run {
         let names = secret_names(&p.secrets);
         if !names.is_empty() {
-            checks.push(ok("probe-ran", crate::secrets::available_cmd(repo, &names).line()));
+            checks.push(ok(
+                "probe-ran",
+                crate::secrets::available_cmd(repo, &names).line(),
+            ));
         }
         checks.push(ok("probe-ran", netbird_status_cmd().line()));
         checks.extend(listing_probes.iter().map(|l| ok("probe-ran", l.clone())));
         checks.extend(crate::inputs::rows(&listed));
     }
-    let logdir = std::env::var("GOAT_DEPLOY_LOG_DIR").or_else(|_| std::env::var("TMPDIR")).unwrap_or_else(|_| "/tmp".into());
+    let logdir = std::env::var("GOAT_DEPLOY_LOG_DIR")
+        .or_else(|_| std::env::var("TMPDIR"))
+        .unwrap_or_else(|_| "/tmp".into());
     let ts = stamp();
     let inv = inventory_args(&p.transport);
     let mut rc_not_converged = false;
     let mut verified = 0usize;
     for g in &r.members {
         let Some(w) = p.wants.get(g) else {
-            checks.push(ok(&format!("{}/{g}", p.name), format!("no {} in group_vars/{g}/pins.yml — nothing declared, skipping", r.var)));
+            checks.push(ok(
+                &format!("{}/{g}", p.name),
+                format!(
+                    "no {} in group_vars/{g}/pins.yml — nothing declared, skipping",
+                    r.var
+                ),
+            ));
             continue;
         };
         let digest = w.rsplit('@').next().unwrap_or(w).to_string();
@@ -1123,23 +1565,48 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         crate::runner::phase(&format!("deploy:{g}"), &format!("the play on {g}"), "");
         // What is read back: the group, or the one machine of it.
         let who = o.node.unwrap_or(g);
-        let before = if o.dry_run || o.verify_only { String::new() } else { read_tails(repo, &inv, who, &r.ledger)? };
+        let before = if o.dry_run || o.verify_only {
+            String::new()
+        } else {
+            read_tails(repo, &inv, who, &r.ledger)?
+        };
         if !o.verify_only {
             let extra: Vec<String> = match releases.get(g) {
                 Some(Ok(f)) => vec![format!("@{}", f.vars.display())],
                 _ => vec![],
             };
-            let mut args = deploy_args(repo, &inv, &r.play, &r.target_flag, g, accept_var.as_deref(), &extra);
+            let mut args = deploy_args(
+                repo,
+                &inv,
+                &r.play,
+                &r.target_flag,
+                g,
+                accept_var.as_deref(),
+                &extra,
+            );
             if let Some(n) = o.node {
                 args.extend(["-l".to_string(), n.to_string()]);
             }
             if o.dry_run {
-                checks.push(ok("probe", ledger_read_cmd(repo, &inv, who, &r.ledger).line_from(repo)));
+                checks.push(ok(
+                    "probe",
+                    ledger_read_cmd(repo, &inv, who, &r.ledger).line_from(repo),
+                ));
                 // The play's line, built from the argv a real run starts, in the
                 // directory it starts in.
-                checks.push(ok(&format!("{}/{g}/deploy", p.name), format!("DRY: deploying {}: {} > {log}", render_ref(w), ansible_cmd(repo, "preflight", &args).line_from(repo))));
+                checks.push(ok(
+                    &format!("{}/{g}/deploy", p.name),
+                    format!(
+                        "DRY: deploying {}: {} > {log}",
+                        render_ref(w),
+                        ansible_cmd(repo, "preflight", &args).line_from(repo)
+                    ),
+                ));
             } else {
-                checks.push(ok(&format!("{}/{g}/deploy", p.name), format!("deploying {}", render_ref(w))));
+                checks.push(ok(
+                    &format!("{}/{g}/deploy", p.name),
+                    format!("deploying {}", render_ref(w)),
+                ));
                 let mut cmd = ansible_cmd(repo, "preflight", &args);
                 if let Some(roles) = crate::source::roles_path(repo, &r.play) {
                     cmd.env("ANSIBLE_ROLES_PATH", roles);
@@ -1156,25 +1623,59 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
                 if let Some(skip) = &ladder_skip {
                     cmd.env(crate::ladder::SKIP_ENV, skip);
                 }
-                let out = cmd.output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible-preflight.sh: {e}")))?;
-                let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                let out = cmd.output().map_err(|e| {
+                    goat_errors::coded(
+                        "GB-320",
+                        format!("could not start ansible-preflight.sh: {e}"),
+                    )
+                })?;
+                let text = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
                 let _ = std::fs::write(&log, &text);
-                let recap: Vec<&str> = text.lines().skip_while(|l| !l.contains("PLAY RECAP")).skip(1).take(8).filter(|l| l.contains("ok=")).collect();
+                let recap: Vec<&str> = text
+                    .lines()
+                    .skip_while(|l| !l.contains("PLAY RECAP"))
+                    .skip(1)
+                    .take(8)
+                    .filter(|l| l.contains("ok="))
+                    .collect();
                 if recap.is_empty() && text.contains("skipping: no hosts matched") {
                     checks.push(ok(&format!("{}/{g}/hosts", p.name), "no host of this group in the loaded inventories (declared, not built?) — nothing deployed, skipping".into()));
-                    skipped_verify(g, "not checked: no host of this group is in the inventories");
+                    skipped_verify(
+                        g,
+                        "not checked: no host of this group is in the inventories",
+                    );
                     continue;
                 }
                 // A nonzero exit is a failed deploy even when a clean recap printed (#1545).
-                let bad = !out.status.success() || recap.is_empty() || recap.iter().any(|l| recap_count(l, "unreachable") > 0 || recap_count(l, "failed") > 0);
+                let bad = !out.status.success()
+                    || recap.is_empty()
+                    || recap
+                        .iter()
+                        .any(|l| recap_count(l, "unreachable") > 0 || recap_count(l, "failed") > 0);
                 if bad {
                     // fatal: lines from the play, and the wrapper's own refusal (a stale
                     // checkout is refused by ansible-preflight before any play runs).
-                    let fatal: Vec<String> = text.lines().filter(|l| l.contains("fatal:") || l.contains("REFUSE")).take(3).map(|l| l.chars().take(200).collect()).collect();
-                    checks.push(not_done(&format!("{}/{g}/deploy", p.name), format!("deploy FAILED — log {log}; {}", fatal.join(" | "))));
+                    let fatal: Vec<String> = text
+                        .lines()
+                        .filter(|l| l.contains("fatal:") || l.contains("REFUSE"))
+                        .take(3)
+                        .map(|l| l.chars().take(200).collect())
+                        .collect();
+                    checks.push(not_done(
+                        &format!("{}/{g}/deploy", p.name),
+                        format!("deploy FAILED — log {log}; {}", fatal.join(" | ")),
+                    ));
                     // F5: the play's output, kept in its log, matched against the
                     // error catalog under the deploy step's key.
-                    checks.extend(crate::explain_phase::interpreted("deploy", "deploy", Some(&log)));
+                    checks.extend(crate::explain_phase::interpreted(
+                        "deploy",
+                        "deploy",
+                        Some(&log),
+                    ));
                     rc_not_converged = true;
                     skipped_verify(g, "not checked: the deploy failed");
                     continue;
@@ -1200,9 +1701,18 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
                 }
                 let then_log = format!("{logdir}/goat-deploy-{}-{g}-{ts}-then.log", p.component);
                 if o.dry_run {
-                    checks.push(ok(&format!("{}/{g}/then", p.name), format!("DRY: then {then_name}: {} > {then_log}", ansible_cmd(repo, "preflight", &args).line_from(repo))));
+                    checks.push(ok(
+                        &format!("{}/{g}/then", p.name),
+                        format!(
+                            "DRY: then {then_name}: {} > {then_log}",
+                            ansible_cmd(repo, "preflight", &args).line_from(repo)
+                        ),
+                    ));
                 } else {
-                    checks.push(ok(&format!("{}/{g}/then", p.name), format!("then {then_name}, for {}'s router", p.component)));
+                    checks.push(ok(
+                        &format!("{}/{g}/then", p.name),
+                        format!("then {then_name}, for {}'s router", p.component),
+                    ));
                     let mut cmd = ansible_cmd(repo, "preflight", &args);
                     if !trunk.is_empty() {
                         cmd.env(crate::fresh::TRUNK_ENV, &trunk);
@@ -1210,19 +1720,49 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
                     if ladder_judged {
                         cmd.env(crate::ladder::CHECKED_ENV, "1");
                     }
-                    let out = cmd.output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible-preflight.sh: {e}")))?;
-                    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                    let out = cmd.output().map_err(|e| {
+                        goat_errors::coded(
+                            "GB-320",
+                            format!("could not start ansible-preflight.sh: {e}"),
+                        )
+                    })?;
+                    let text = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
                     let _ = std::fs::write(&then_log, &text);
-                    let recap: Vec<&str> = text.lines().skip_while(|l| !l.contains("PLAY RECAP")).skip(1).take(8).filter(|l| l.contains("ok=")).collect();
-                    let bad = !out.status.success() || recap.is_empty() || recap.iter().any(|l| recap_count(l, "unreachable") > 0 || recap_count(l, "failed") > 0);
+                    let recap: Vec<&str> = text
+                        .lines()
+                        .skip_while(|l| !l.contains("PLAY RECAP"))
+                        .skip(1)
+                        .take(8)
+                        .filter(|l| l.contains("ok="))
+                        .collect();
+                    let bad = !out.status.success()
+                        || recap.is_empty()
+                        || recap.iter().any(|l| {
+                            recap_count(l, "unreachable") > 0 || recap_count(l, "failed") > 0
+                        });
                     if bad {
-                        let fatal: Vec<String> = text.lines().filter(|l| l.contains("fatal:") || l.contains("REFUSE")).take(3).map(|l| l.chars().take(200).collect()).collect();
-                        checks.push(not_done(&format!("{}/{g}/then", p.name), format!("{then_name} FAILED — log {then_log}; {}", fatal.join(" | "))));
+                        let fatal: Vec<String> = text
+                            .lines()
+                            .filter(|l| l.contains("fatal:") || l.contains("REFUSE"))
+                            .take(3)
+                            .map(|l| l.chars().take(200).collect())
+                            .collect();
+                        checks.push(not_done(
+                            &format!("{}/{g}/then", p.name),
+                            format!("{then_name} FAILED — log {then_log}; {}", fatal.join(" | ")),
+                        ));
                         // The component's ledger is still read below; the group is not converged.
                         rc_not_converged = true;
                     } else {
                         for l in recap {
-                            checks.push(ok(&format!("{}/{g}/then-recap", p.name), l.trim().to_string()));
+                            checks.push(ok(
+                                &format!("{}/{g}/then-recap", p.name),
+                                l.trim().to_string(),
+                            ));
                         }
                     }
                 }
@@ -1239,7 +1779,10 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         if o.dry_run {
             checks.push(ok(&format!("{}/{g}/verify", p.name), format!("DRY: would read /var/lib/goat/{}/deploy-history.jsonl on {who} and require ref digest {digest}{served_note}", r.ledger)));
             if let Some(c) = &release {
-                checks.push(ok("probe", crate::release_deploy::file_read_cmd(repo, &inv, who, &c.name).line_from(repo)));
+                checks.push(ok(
+                    "probe",
+                    crate::release_deploy::file_read_cmd(repo, &inv, who, &c.name).line_from(repo),
+                ));
                 checks.push(ok(&format!("{}/{g}/file", p.name), format!("DRY: would read the file {} runs on each host of {g} and require the pin's", c.name)));
             }
             continue;
@@ -1249,7 +1792,10 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         let (expected, skip) = match expected_hosts(repo, &p.transport, g, &r.write_role) {
             Ok(x) => x,
             Err(e) => {
-                checks.push(not_done(&format!("{}/{g}/inventory", p.name), format!("inventory read FAILED — {e}")));
+                checks.push(not_done(
+                    &format!("{}/{g}/inventory", p.name),
+                    format!("inventory read FAILED — {e}"),
+                ));
                 rc_not_converged = true;
                 continue;
             }
@@ -1258,7 +1804,10 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         let placed_on = expected.first().cloned();
         let expected = match o.node {
             Some(n) if !expected.iter().chain(&skip).any(|h| h == n) => {
-                checks.push(not_done(&format!("{}/{n}", p.name), format!("NOT converged — {n} is not a host of {g} in the loaded inventories")));
+                checks.push(not_done(
+                    &format!("{}/{n}", p.name),
+                    format!("NOT converged — {n} is not a host of {g} in the loaded inventories"),
+                ));
                 rc_not_converged = true;
                 continue;
             }
@@ -1266,7 +1815,14 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
             None => expected,
         };
         if !skip.is_empty() {
-            checks.push(ok(&format!("{}/{g}/single-homed", p.name), format!("{} — not expected on: {}", placement_text(&r.write_role, placed_on.as_deref()), skip.join(" "))));
+            checks.push(ok(
+                &format!("{}/{g}/single-homed", p.name),
+                format!(
+                    "{} — not expected on: {}",
+                    placement_text(&r.write_role, placed_on.as_deref()),
+                    skip.join(" ")
+                ),
+            ));
         }
         if expected.is_empty() {
             checks.push(ok(&format!("{}/{g}/hosts", p.name), format!("no host of this group is expected to carry {} in the loaded inventories — nothing to verify", r.ledger)));
@@ -1278,7 +1834,11 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         // A release component's file, as each host has it installed.
         let installed = match &release {
             Some(c) => {
-                let out = crate::release_deploy::file_read_cmd(repo, &inv, who, &c.name).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible: {e}")))?;
+                let out = crate::release_deploy::file_read_cmd(repo, &inv, who, &c.name)
+                    .output()
+                    .map_err(|e| {
+                        goat_errors::coded("GB-320", format!("could not start ansible: {e}"))
+                    })?;
                 String::from_utf8_lossy(&out.stdout).to_string()
             }
             None => String::new(),
@@ -1287,82 +1847,204 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         for line in rows.lines().filter(|l| !l.trim().is_empty()) {
             let host = line.split_whitespace().next().unwrap_or("").to_string();
             if skip.contains(&host) {
-                checks.push(ok(&format!("{}/{host}", p.name), if r.write_role.starts_with(ONE_HOST) { format!("skipped — runs {}", placement_text(&r.write_role, placed_on.as_deref())) } else { format!("skipped — single-homed on router_role={} (ADR 1084 §D3)", r.write_role) }));
+                checks.push(ok(
+                    &format!("{}/{host}", p.name),
+                    if r.write_role.starts_with(ONE_HOST) {
+                        format!(
+                            "skipped — runs {}",
+                            placement_text(&r.write_role, placed_on.as_deref())
+                        )
+                    } else {
+                        format!(
+                            "skipped — single-homed on router_role={} (ADR 1084 §D3)",
+                            r.write_role
+                        )
+                    },
+                ));
                 continue;
             }
             answered.insert(host.clone());
             if line.contains("| UNREACHABLE!") || line.contains("| FAILED!") {
                 // Never "not converged": a host that cannot be read is unknown (C7). A read
                 // that FAILED (become refused, no python) read no ledger either.
-                let why = if line.contains("| FAILED!") { "the ledger read FAILED on the host" } else { "host unreachable" };
-                checks.push(not_done(&format!("{}/{host}", p.name), format!("unknown — {why}; its ledger was not read")));
-                let reason = if line.contains("| FAILED!") { "unreadable" } else { "unreachable" };
-                graded.push(crate::Machine::new(&p.name, &host, &p.component, "unknown", reason, &format!("{}/{host}", p.name)));
+                let why = if line.contains("| FAILED!") {
+                    "the ledger read FAILED on the host"
+                } else {
+                    "host unreachable"
+                };
+                checks.push(not_done(
+                    &format!("{}/{host}", p.name),
+                    format!("unknown — {why}; its ledger was not read"),
+                ));
+                let reason = if line.contains("| FAILED!") {
+                    "unreadable"
+                } else {
+                    "unreachable"
+                };
+                graded.push(crate::Machine::new(
+                    &p.name,
+                    &host,
+                    &p.component,
+                    "unknown",
+                    reason,
+                    &format!("{}/{host}", p.name),
+                ));
                 rc_not_converged = true;
                 continue;
             }
-            let tail: String = line.split_once(">>").map(|x| x.1).unwrap_or(line).trim().chars().take(140).collect();
+            let tail: String = line
+                .split_once(">>")
+                .map(|x| x.1)
+                .unwrap_or(line)
+                .trim()
+                .chars()
+                .take(140)
+                .collect();
             let names_digest = line.contains(&digest);
-            let finished = line.contains("\"action\": \"deploy\"") || line.contains("\"action\":\"deploy\"");
+            let finished =
+                line.contains("\"action\": \"deploy\"") || line.contains("\"action\":\"deploy\"");
             if names_digest && finished {
                 // Say whether this run wrote the row or found it: a no-change converge is a
                 // true verdict (C7), but the reader must see that nothing moved.
                 let how = row_provenance(&before, &host, line, o.verify_only);
                 let file = release.as_ref().map(|_| match releases.get(g) {
-                    Some(Ok(f)) => crate::release_deploy::judge(&f.shas(), installed.lines().find(|l| l.split_whitespace().next() == Some(host.as_str()))),
+                    Some(Ok(f)) => crate::release_deploy::judge(
+                        &f.shas(),
+                        installed
+                            .lines()
+                            .find(|l| l.split_whitespace().next() == Some(host.as_str())),
+                    ),
                     Some(Err(why)) => crate::release_deploy::File::Unread(why.clone()),
-                    None => crate::release_deploy::File::Unread("the release was not verified here".into()),
+                    None => crate::release_deploy::File::Unread(
+                        "the release was not verified here".into(),
+                    ),
                 });
                 match file {
                     Some(crate::release_deploy::File::Off(why)) => {
-                        checks.push(not_done(&format!("{}/{host}", p.name), format!("NOT converged — ledger on {digest}, but {why}")));
-                        graded.push(crate::Machine::new(&p.name, &host, &p.component, "pending", "other-ref", &format!("{}/{host}", p.name)));
+                        checks.push(not_done(
+                            &format!("{}/{host}", p.name),
+                            format!("NOT converged — ledger on {digest}, but {why}"),
+                        ));
+                        graded.push(crate::Machine::new(
+                            &p.name,
+                            &host,
+                            &p.component,
+                            "pending",
+                            "other-ref",
+                            &format!("{}/{host}", p.name),
+                        ));
                         rc_not_converged = true;
                         continue;
                     }
                     Some(crate::release_deploy::File::Unread(why)) => {
                         checks.push(not_done(&format!("{}/{host}", p.name), format!("unknown — ledger on {digest}, but its file was not compared: {why}")));
-                        graded.push(crate::Machine::new(&p.name, &host, &p.component, "unknown", "unreadable", &format!("{}/{host}", p.name)));
+                        graded.push(crate::Machine::new(
+                            &p.name,
+                            &host,
+                            &p.component,
+                            "unknown",
+                            "unreadable",
+                            &format!("{}/{host}", p.name),
+                        ));
                         rc_not_converged = true;
                         continue;
                     }
-                    Some(crate::release_deploy::File::Pinned(note)) => checks.push(ok(&format!("{}/{host}/file", p.name), note)),
+                    Some(crate::release_deploy::File::Pinned(note)) => {
+                        checks.push(ok(&format!("{}/{host}/file", p.name), note))
+                    }
                     None => {}
                 }
                 match served_check(repo, &r.ledger, g, line) {
                     (true, note) => {
-                        checks.push(ok(&format!("{}/{host}", p.name), format!("converged on {digest} — {how}")));
-                        graded.push(crate::Machine::new(&p.name, &host, &p.component, "converged", "declared", &format!("{}/{host}", p.name)));
+                        checks.push(ok(
+                            &format!("{}/{host}", p.name),
+                            format!("converged on {digest} — {how}"),
+                        ));
+                        graded.push(crate::Machine::new(
+                            &p.name,
+                            &host,
+                            &p.component,
+                            "converged",
+                            "declared",
+                            &format!("{}/{host}", p.name),
+                        ));
                         if !note.is_empty() {
                             checks.push(ok(&format!("{}/{host}/served", p.name), note));
                         }
                     }
                     (false, note) => {
-                        checks.push(not_done(&format!("{}/{host}", p.name), format!("NOT converged — image on {digest}, but {note}")));
-                        graded.push(crate::Machine::new(&p.name, &host, &p.component, "pending", "served-off", &format!("{}/{host}", p.name)));
+                        checks.push(not_done(
+                            &format!("{}/{host}", p.name),
+                            format!("NOT converged — image on {digest}, but {note}"),
+                        ));
+                        graded.push(crate::Machine::new(
+                            &p.name,
+                            &host,
+                            &p.component,
+                            "pending",
+                            "served-off",
+                            &format!("{}/{host}", p.name),
+                        ));
                         rc_not_converged = true;
                     }
                 }
             } else if names_digest {
-                checks.push(not_done(&format!("{}/{host}", p.name), not_deploy_reason(line, &digest, &tail)));
-                graded.push(crate::Machine::new(&p.name, &host, &p.component, "pending", "unfinished", &format!("{}/{host}", p.name)));
+                checks.push(not_done(
+                    &format!("{}/{host}", p.name),
+                    not_deploy_reason(line, &digest, &tail),
+                ));
+                graded.push(crate::Machine::new(
+                    &p.name,
+                    &host,
+                    &p.component,
+                    "pending",
+                    "unfinished",
+                    &format!("{}/{host}", p.name),
+                ));
                 rc_not_converged = true;
             } else {
-                checks.push(not_done(&format!("{}/{host}", p.name), format!("NOT converged — ledger tail: {tail}")));
+                checks.push(not_done(
+                    &format!("{}/{host}", p.name),
+                    format!("NOT converged — ledger tail: {tail}"),
+                ));
                 // A row that names any image digest is another ref; none at all is no record.
-                let reason = if line.contains("@sha256:") { "other-ref" } else { "no-record" };
-                graded.push(crate::Machine::new(&p.name, &host, &p.component, "pending", reason, &format!("{}/{host}", p.name)));
+                let reason = if line.contains("@sha256:") {
+                    "other-ref"
+                } else {
+                    "no-record"
+                };
+                graded.push(crate::Machine::new(
+                    &p.name,
+                    &host,
+                    &p.component,
+                    "pending",
+                    reason,
+                    &format!("{}/{host}", p.name),
+                ));
                 rc_not_converged = true;
             }
         }
         if let Some(code) = ledger_status {
-            checks.push(not_done(&format!("{}/{g}/ledger", p.name), format!("ledger read FAILED (exit {code})")));
+            checks.push(not_done(
+                &format!("{}/{g}/ledger", p.name),
+                format!("ledger read FAILED (exit {code})"),
+            ));
             rc_not_converged = true;
         }
         // Every expected host must answer; silence is not proof.
         for h in expected.iter().filter(|h| !answered.contains(*h)) {
-            checks.push(not_done(&format!("{}/{h}", p.name), "NOT converged — no ledger row came back from this host".into()));
-            graded.push(crate::Machine::new(&p.name, h, &p.component, "unknown", "no-answer", &format!("{}/{h}", p.name)));
+            checks.push(not_done(
+                &format!("{}/{h}", p.name),
+                "NOT converged — no ledger row came back from this host".into(),
+            ));
+            graded.push(crate::Machine::new(
+                &p.name,
+                h,
+                &p.component,
+                "unknown",
+                "no-answer",
+                &format!("{}/{h}", p.name),
+            ));
             rc_not_converged = true;
         }
         if !rc_not_converged {
@@ -1371,7 +2053,13 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         rc_not_converged |= group_failed_before;
     }
     if !o.dry_run && !rc_not_converged && verified == 0 {
-        checks.push(not_done(&format!("{}/{}/verified", p.name, p.component), format!("nothing was verified — no group had a host expected to carry {}", r.ledger)));
+        checks.push(not_done(
+            &format!("{}/{}/verified", p.name, p.component),
+            format!(
+                "nothing was verified — no group had a host expected to carry {}",
+                r.ledger
+            ),
+        ));
         rc_not_converged = true;
     }
     // A dry run reads no ledger, so it must not say every ledger agrees
@@ -1387,11 +2075,20 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         return Ok((Report::new("deploy", checks, EXIT_REFUSED), graded));
     }
     let verdict = if o.dry_run {
-        format!("{} on {}: DRY: nothing was read; a real run reads every host's ledger", p.component, p.goatnet)
+        format!(
+            "{} on {}: DRY: nothing was read; a real run reads every host's ledger",
+            p.component, p.goatnet
+        )
     } else if rc_not_converged {
-        format!("{} on {}: NOT converged everywhere (see above)", p.component, p.goatnet)
+        format!(
+            "{} on {}: NOT converged everywhere (see above)",
+            p.component, p.goatnet
+        )
     } else {
-        format!("{} on {}: every host's ledger names the declared ref", p.component, p.goatnet)
+        format!(
+            "{} on {}: every host's ledger names the declared ref",
+            p.component, p.goatnet
+        )
     };
     if rc_not_converged {
         checks.push(not_done(&format!("{}/{}", p.name, p.component), verdict));
@@ -1409,7 +2106,11 @@ pub(crate) fn digest_pinned(r: &str) -> bool {
     !r.contains('#')
         && r.rsplit_once('@')
             .and_then(|(_, d)| d.strip_prefix("sha256:"))
-            .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            .is_some_and(|h| {
+                h.len() == 64
+                    && h.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
 }
 
 /// GB-383, in the words the script prints.
@@ -1425,7 +2126,11 @@ fn no_digest_line(var: &str, group: &str, want: &str) -> String {
 /// The payloads a serving surface (goat-get, goat-docs) should serve to one member group,
 /// as main declares them: `ops/scripts/served-payloads.py declared`, the module the script
 /// calls too. Empty when the component serves nothing but its image.
-pub(crate) fn served_declared(repo: &Path, ledger: &str, group: &str) -> std::result::Result<String, String> {
+pub(crate) fn served_declared(
+    repo: &Path,
+    ledger: &str,
+    group: &str,
+) -> std::result::Result<String, String> {
     let out = Cmd::new(crate::endstate::python())
         .arg(repo.join("ops/scripts/served-payloads.py"))
         .args(["declared", "--repo"])
@@ -1454,7 +2159,9 @@ pub(crate) fn served_check(repo: &Path, ledger: &str, group: &str, line: &str) -
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn();
-    let Ok(mut child) = child else { return (false, "served payloads: cannot run python3".into()) };
+    let Ok(mut child) = child else {
+        return (false, "served payloads: cannot run python3".into());
+    };
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(line.as_bytes());
     }
@@ -1482,7 +2189,15 @@ fn recap_count(line: &str, field: &str) -> u32 {
 pub(crate) fn ledger_read_args(inv: &[String], group: &str, ledger: &str) -> Vec<String> {
     let mut args = inv.to_vec();
     args.push(group.to_string());
-    args.extend(["-m".into(), "shell".into(), "-a".into(), format!("tail -n 1 /var/lib/goat/{ledger}/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER"), "-o".into()]);
+    args.extend([
+        "-m".into(),
+        "shell".into(),
+        "-a".into(),
+        format!(
+            "tail -n 1 /var/lib/goat/{ledger}/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER"
+        ),
+        "-o".into(),
+    ]);
     args
 }
 
@@ -1494,15 +2209,28 @@ fn ledger_read_cmd(repo: &Path, inv: &[String], group: &str, ledger: &str) -> Cm
 /// The newest ledger row per host of a group, one `host | … | (stdout) <row>` line each
 /// (ansible `-o`); `NO_LEDGER` where the file is absent.
 fn read_tails(repo: &Path, inv: &[String], group: &str, ledger: &str) -> Result<String> {
-    let out = ledger_read_cmd(repo, inv, group, ledger).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible: {e}")))?;
+    let out = ledger_read_cmd(repo, inv, group, ledger)
+        .output()
+        .map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible: {e}")))?;
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 /// [`read_tails`], plus the ledger read's failure: `Some(exit code)` when ansible did
 /// not exit 0 (an unreachable or failed host), `None` when it did.
-pub(crate) fn read_tails_status(repo: &Path, inv: &[String], group: &str, ledger: &str) -> Result<(String, Option<String>)> {
-    let out = ledger_read_cmd(repo, inv, group, ledger).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible: {e}")))?;
-    let failed = (!out.status.success()).then(|| out.status.code().map_or("by signal".into(), |c| c.to_string()));
+pub(crate) fn read_tails_status(
+    repo: &Path,
+    inv: &[String],
+    group: &str,
+    ledger: &str,
+) -> Result<(String, Option<String>)> {
+    let out = ledger_read_cmd(repo, inv, group, ledger)
+        .output()
+        .map_err(|e| goat_errors::coded("GB-320", format!("could not start ansible: {e}")))?;
+    let failed = (!out.status.success()).then(|| {
+        out.status
+            .code()
+            .map_or("by signal".into(), |c| c.to_string())
+    });
     Ok((String::from_utf8_lossy(&out.stdout).to_string(), failed))
 }
 
@@ -1517,7 +2245,9 @@ fn row_provenance(before: &str, host: &str, line: &str, verify_only: bool) -> St
     if verify_only {
         return format!("ledger row ts {row_ts}");
     }
-    let prior = before.lines().find(|l| l.split_whitespace().next() == Some(host));
+    let prior = before
+        .lines()
+        .find(|l| l.split_whitespace().next() == Some(host));
     if prior == Some(line) {
         format!("already at the declared ref (row ts {row_ts}); this run wrote no new ledger row")
     } else {
@@ -1534,20 +2264,32 @@ mod expected_hosts_tests {
         let inv = serde_json::json!({"g": {"hosts": ["a"], "children": ["c"]}, "c": {"hosts": ["b", "a"]}});
         let (mut want, skip) = split_expected(&inv, "g", "");
         want.sort();
-        assert_eq!((want, skip), (vec!["a".to_string(), "b".to_string()], vec![]));
+        assert_eq!(
+            (want, skip),
+            (vec!["a".to_string(), "b".to_string()], vec![])
+        );
     }
 
     #[test]
     fn a_single_homed_component_expects_only_its_writer_and_unset_roles_read_as_a() {
         let inv = serde_json::json!({"g": {"hosts": ["a", "b", "c"]}, "_meta": {"hostvars": {"b": {"router_role": "B"}, "c": {"router_role": "a"}}}});
-        assert_eq!(split_expected(&inv, "g", "A"), (vec!["a".to_string(), "c".to_string()], vec!["b".to_string()]));
+        assert_eq!(
+            split_expected(&inv, "g", "A"),
+            (
+                vec!["a".to_string(), "c".to_string()],
+                vec!["b".to_string()]
+            )
+        );
     }
 
     #[test]
     fn a_one_host_component_names_its_placement_and_reads_the_host_from_group_vars() {
         assert_eq!(placement("map_host", ""), "host:map_host");
         assert_eq!(placement("", "A"), "A");
-        assert_eq!(placement_text("host:map_host", Some("b")), "on one host, map_host=b");
+        assert_eq!(
+            placement_text("host:map_host", Some("b")),
+            "on one host, map_host=b"
+        );
         assert_eq!(placement_text("A", None), "single-homed on router_role=A");
         let d = crate::testdir::path("goatbuilder-one-host-");
         let g = d.join("ops/ansible/group_vars");
@@ -1555,30 +2297,56 @@ mod expected_hosts_tests {
         std::fs::create_dir_all(g.join("zagros_b_hosts")).unwrap();
         std::fs::write(g.join("zagros_hosts/a.yml"), "map_host: early\n").unwrap();
         std::fs::write(g.join("zagros_hosts/map.yml"), "map_host: \"mgmt-a\"\n").unwrap();
-        std::fs::write(g.join("zagros_b_hosts/map.yml"), "map_host: \"{{ groups[x][0] }}\"\n").unwrap();
-        assert_eq!(one_host(&d, "zagros_hosts", "map_host"), Ok("mgmt-a".to_string()));
-        assert!(one_host(&d, "zagros_b_hosts", "map_host").unwrap_err().contains("is templated"));
-        assert!(one_host(&d, "zagros_hosts", "other_host").unwrap_err().contains("is not set for zagros_hosts"));
+        std::fs::write(
+            g.join("zagros_b_hosts/map.yml"),
+            "map_host: \"{{ groups[x][0] }}\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            one_host(&d, "zagros_hosts", "map_host"),
+            Ok("mgmt-a".to_string())
+        );
+        assert!(one_host(&d, "zagros_b_hosts", "map_host")
+            .unwrap_err()
+            .contains("is templated"));
+        assert!(one_host(&d, "zagros_hosts", "other_host")
+            .unwrap_err()
+            .contains("is not set for zagros_hosts"));
         std::fs::write(g.join("all.yml"), "other_host: mgmt-z\n").unwrap();
-        assert_eq!(one_host(&d, "zagros_hosts", "other_host"), Ok("mgmt-z".to_string()));
+        assert_eq!(
+            one_host(&d, "zagros_hosts", "other_host"),
+            Ok("mgmt-z".to_string())
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_one_host_component_expects_only_the_host_its_var_names() {
         let inv = serde_json::json!({"g": {"hosts": ["a", "b"], "children": ["c"]}, "c": {"hosts": ["d"]}});
-        assert_eq!(split_one_host(&inv, "g", "map_host", "d"), Ok((vec!["d".to_string()], vec!["a".to_string(), "b".to_string()])));
-        assert!(split_one_host(&inv, "g", "map_host", "z").unwrap_err().contains("map_host for g names z, which is not a host of g"));
+        assert_eq!(
+            split_one_host(&inv, "g", "map_host", "d"),
+            Ok((
+                vec!["d".to_string()],
+                vec!["a".to_string(), "b".to_string()]
+            ))
+        );
+        assert!(split_one_host(&inv, "g", "map_host", "z")
+            .unwrap_err()
+            .contains("map_host for g names z, which is not a host of g"));
     }
 
     #[test]
     fn an_absent_group_expects_nobody() {
-        assert_eq!(split_expected(&serde_json::json!({}), "g", ""), (vec![], vec![]));
+        assert_eq!(
+            split_expected(&serde_json::json!({}), "g", ""),
+            (vec![], vec![])
+        );
     }
 
     #[test]
     fn a_child_cycle_terminates() {
-        let inv = serde_json::json!({"g": {"children": ["c"]}, "c": {"hosts": ["a"], "children": ["g"]}});
+        let inv =
+            serde_json::json!({"g": {"children": ["c"]}, "c": {"hosts": ["a"], "children": ["g"]}});
         assert_eq!(split_expected(&inv, "g", "").0, vec!["a".to_string()]);
     }
 }
@@ -1602,13 +2370,19 @@ mod provenance_tests {
     #[test]
     fn a_row_identical_to_the_one_found_before_the_play_means_nothing_changed() {
         let how = row_provenance(OLD, "thor", OLD, false);
-        assert!(how.starts_with("already at the declared ref (row ts 2026-09-15T18:21:22Z)"), "{how}");
+        assert!(
+            how.starts_with("already at the declared ref (row ts 2026-09-15T18:21:22Z)"),
+            "{how}"
+        );
     }
 
     #[test]
     fn a_row_different_from_the_one_before_the_play_was_written_by_this_run() {
         let how = row_provenance(OLD, "thor", NEW, false);
-        assert_eq!(how, "ledger row written by this run (row ts 2026-10-28T07:36:28Z)");
+        assert_eq!(
+            how,
+            "ledger row written by this run (row ts 2026-10-28T07:36:28Z)"
+        );
     }
 
     #[test]
@@ -1629,7 +2403,10 @@ mod provenance_tests {
     #[test]
     fn a_promoted_row_says_when_it_finished() {
         let row = "thor | CHANGED | rc=0 | (stdout) {\"ts\": \"2026-10-29T17:24:46Z\", \"ref\": \"x@sha256:dd\", \"action\": \"deploy\", \"promoted_at\": \"2026-10-29T17:32:10Z\"}";
-        assert_eq!(row_provenance("", "thor", row, true), "ledger row ts 2026-10-29T17:24:46Z, finished 2026-10-29T17:32:10Z");
+        assert_eq!(
+            row_provenance("", "thor", row, true),
+            "ledger row ts 2026-10-29T17:24:46Z, finished 2026-10-29T17:32:10Z"
+        );
     }
 
     #[test]
@@ -1640,16 +2417,25 @@ mod provenance_tests {
             not_deploy_reason(&row, d, "t"),
             "NOT converged — rolled back from ghcr.io/x/demo:v0.2.1@sha256:0123456789ab to ghcr.io/x/demo:v0.2.0@sha256:3a4954cd0000 at 2026-10-29T17:14:19Z; the host is not at the declared ref"
         );
-        let pending = format!("thor | CHANGED | rc=0 | (stdout) {{\"action\": \"pending\", \"ref\": \"h@{d}\"}}");
-        assert!(not_deploy_reason(&pending, d, "t").contains("the play did not finish on this host"));
+        let pending = format!(
+            "thor | CHANGED | rc=0 | (stdout) {{\"action\": \"pending\", \"ref\": \"h@{d}\"}}"
+        );
+        assert!(
+            not_deploy_reason(&pending, d, "t").contains("the play did not finish on this host")
+        );
         let back = format!("thor | CHANGED | rc=0 | (stdout) {{\"ts\": \"T\", \"action\": \"rollback\", \"ref\": \"h@{d}\", \"prior_ref\": \"h@sha256:99\"}}");
-        assert!(not_deploy_reason(&back, d, "t").starts_with("NOT converged — rolled back TO the declared ref at T"));
+        assert!(not_deploy_reason(&back, d, "t")
+            .starts_with("NOT converged — rolled back TO the declared ref at T"));
     }
 
     #[test]
     fn a_row_without_ts_still_gets_a_verdict() {
-        let bare = "thor | CHANGED | rc=0 | (stdout) {\"ref\": \"x@sha256:dd\", \"action\": \"deploy\"}";
-        assert_eq!(row_provenance(OLD, "thor", bare, false), "ledger row written by this run (row ts no ts)");
+        let bare =
+            "thor | CHANGED | rc=0 | (stdout) {\"ref\": \"x@sha256:dd\", \"action\": \"deploy\"}";
+        assert_eq!(
+            row_provenance(OLD, "thor", bare, false),
+            "ledger row written by this run (row ts no ts)"
+        );
     }
 }
 
@@ -1684,8 +2470,17 @@ fn short_ref(r: &str) -> String {
 /// AWAY from it, which is the opposite of an unfinished play. deploy-component.sh
 /// prints the same words.
 pub(crate) fn not_deploy_reason(line: &str, digest: &str, tail: &str) -> String {
-    let row = line.find('{').zip(line.rfind('}')).and_then(|(i, j)| serde_json::from_str::<serde_json::Value>(&line[i..=j]).ok());
-    let field = |k: &str| row.as_ref().and_then(|r| r.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let row = line
+        .find('{')
+        .zip(line.rfind('}'))
+        .and_then(|(i, j)| serde_json::from_str::<serde_json::Value>(&line[i..=j]).ok());
+    let field = |k: &str| {
+        row.as_ref()
+            .and_then(|r| r.get(k))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
     if field("action") == "rollback" {
         let (to, from, ts) = (field("ref"), field("prior_ref"), field("ts"));
         if to.contains(digest) {
@@ -1702,12 +2497,20 @@ pub fn stamp_pub() -> String {
 }
 
 fn stamp() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     // UTC yyyymmddThhmmssZ without a date crate.
     let days = secs / 86_400;
     let (y, m, d) = civil_from_days(days as i64);
     let rem = secs % 86_400;
-    format!("{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+    format!(
+        "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -1738,12 +2541,20 @@ mod tests {
     #[test]
     fn a_ref_is_digest_pinned_only_with_a_sha256_digest_after_its_last_at() {
         let d = "3c".repeat(32);
-        assert!(digest_pinned(&format!("ghcr.io/example-org/portal:v1@sha256:{d}")));
-        assert!(digest_pinned(&format!("{{{{ ghcr_org }}}}/portal@sha256:{d}")));
+        assert!(digest_pinned(&format!(
+            "ghcr.io/example-org/portal:v1@sha256:{d}"
+        )));
+        assert!(digest_pinned(&format!(
+            "{{{{ ghcr_org }}}}/portal@sha256:{d}"
+        )));
         assert!(!digest_pinned("ghcr.io/example-org/portal:v1"));
         assert!(!digest_pinned("ghcr.io/example-org/portal:v1@sha256:"));
-        assert!(!digest_pinned(&format!("ghcr.io/example-org/portal@sha256:{d}@v1")));
-        assert!(!digest_pinned(&format!("ghcr.io/example-org/portal@sha512:{d}")));
+        assert!(!digest_pinned(&format!(
+            "ghcr.io/example-org/portal@sha256:{d}@v1"
+        )));
+        assert!(!digest_pinned(&format!(
+            "ghcr.io/example-org/portal@sha512:{d}"
+        )));
     }
 
     /// Exactly 64 lowercase hex characters: one short, one long, or a non-hex
@@ -1752,20 +2563,46 @@ mod tests {
     fn a_digest_is_exactly_64_lowercase_hex_characters() {
         let d = "3c".repeat(32);
         assert!(!digest_pinned("ghcr.io/example-org/portal:v1@sha256:3c3c"));
-        assert!(!digest_pinned(&format!("ghcr.io/example-org/portal:v1@sha256:{}", &d[1..])));
-        assert!(!digest_pinned(&format!("ghcr.io/example-org/portal:v1@sha256:{d}0")));
-        assert!(!digest_pinned(&format!("ghcr.io/example-org/portal:v1@sha256:{}g", &d[1..])));
-        assert!(!digest_pinned(&format!("ghcr.io/example-org/portal:v1@sha256:{}", d.to_uppercase())));
+        assert!(!digest_pinned(&format!(
+            "ghcr.io/example-org/portal:v1@sha256:{}",
+            &d[1..]
+        )));
+        assert!(!digest_pinned(&format!(
+            "ghcr.io/example-org/portal:v1@sha256:{d}0"
+        )));
+        assert!(!digest_pinned(&format!(
+            "ghcr.io/example-org/portal:v1@sha256:{}g",
+            &d[1..]
+        )));
+        assert!(!digest_pinned(&format!(
+            "ghcr.io/example-org/portal:v1@sha256:{}",
+            d.to_uppercase()
+        )));
     }
 
     /// The value is what YAML reads, so a digest in a trailing comment pins nothing.
     #[test]
     fn a_pin_value_is_read_as_yaml_and_a_comment_is_not_part_of_it() {
         let d = "3c".repeat(32);
-        assert_eq!(pin_value(&format!(" ghcr.io/example-org/portal:v1  # was @sha256:{d}")), "ghcr.io/example-org/portal:v1");
-        assert!(!digest_pinned(&pin_value(&format!(" ghcr.io/example-org/portal:v1  # was @sha256:{d}"))));
-        assert_eq!(pin_value(&format!(" \"ghcr.io/example-org/portal:v1@sha256:{d}\"  # pinned")), format!("ghcr.io/example-org/portal:v1@sha256:{d}"));
-        assert_eq!(pin_value(&format!(" 'ghcr.io/example-org/portal:v1@sha256:{d}'")), format!("ghcr.io/example-org/portal:v1@sha256:{d}"));
+        assert_eq!(
+            pin_value(&format!(
+                " ghcr.io/example-org/portal:v1  # was @sha256:{d}"
+            )),
+            "ghcr.io/example-org/portal:v1"
+        );
+        assert!(!digest_pinned(&pin_value(&format!(
+            " ghcr.io/example-org/portal:v1  # was @sha256:{d}"
+        ))));
+        assert_eq!(
+            pin_value(&format!(
+                " \"ghcr.io/example-org/portal:v1@sha256:{d}\"  # pinned"
+            )),
+            format!("ghcr.io/example-org/portal:v1@sha256:{d}")
+        );
+        assert_eq!(
+            pin_value(&format!(" 'ghcr.io/example-org/portal:v1@sha256:{d}'")),
+            format!("ghcr.io/example-org/portal:v1@sha256:{d}")
+        );
         assert_eq!(pin_value(" "), "");
     }
 
@@ -1774,25 +2611,63 @@ mod tests {
         let inv = vec!["-i".to_string(), "inventory/mgmt-hosts.ini".to_string()];
         let play = Path::new("/r/ops/ansible/microscope-deploy.yml");
         let argv = |flag: &str, accept: Option<&str>| -> Vec<String> {
-            let c = ansible_cmd(Path::new("/r"), "preflight", &deploy_args(Path::new("/r"), &inv, play, flag, "zagros_dev_hosts", accept, &[]));
-            c.get_args().map(|a| a.to_string_lossy().to_string()).collect()
+            let c = ansible_cmd(
+                Path::new("/r"),
+                "preflight",
+                &deploy_args(
+                    Path::new("/r"),
+                    &inv,
+                    play,
+                    flag,
+                    "zagros_dev_hosts",
+                    accept,
+                    &[],
+                ),
+            );
+            c.get_args()
+                .map(|a| a.to_string_lossy().to_string())
+                .collect()
         };
         let head = |v: &[&str]| -> Vec<String> {
-            let mut out: Vec<String> = vec![crate::settings::aws_profile(Path::new("/r")), "--".into(), "../scripts/ansible-preflight.sh".into()];
+            let mut out: Vec<String> = vec![
+                crate::settings::aws_profile(Path::new("/r")),
+                "--".into(),
+                "../scripts/ansible-preflight.sh".into(),
+            ];
             out.extend(v.iter().map(|s| s.to_string()));
             out
         };
         assert_eq!(
             argv("-e target=", None),
-            head(&["-i", "inventory/mgmt-hosts.ini", "microscope-deploy.yml", "-e", "target=zagros_dev_hosts"])
+            head(&[
+                "-i",
+                "inventory/mgmt-hosts.ini",
+                "microscope-deploy.yml",
+                "-e",
+                "target=zagros_dev_hosts"
+            ])
         );
         assert_eq!(
             argv("-l ", None),
-            head(&["-i", "inventory/mgmt-hosts.ini", "microscope-deploy.yml", "-l", "zagros_dev_hosts"])
+            head(&[
+                "-i",
+                "inventory/mgmt-hosts.ini",
+                "microscope-deploy.yml",
+                "-l",
+                "zagros_dev_hosts"
+            ])
         );
         assert_eq!(
             argv("-e target=", Some("true")),
-            head(&["-i", "inventory/mgmt-hosts.ini", "microscope-deploy.yml", "-e", "target=zagros_dev_hosts", "-e", "{\"rollback_preflight_accept\": true}"])
+            head(&[
+                "-i",
+                "inventory/mgmt-hosts.ini",
+                "microscope-deploy.yml",
+                "-e",
+                "target=zagros_dev_hosts",
+                "-e",
+                "{\"rollback_preflight_accept\": true}"
+            ])
         );
     }
 
@@ -1801,7 +2676,15 @@ mod tests {
     #[test]
     fn the_data_routers_play_asks_for_the_first_render_check() {
         let zenoh = Path::new("/r/ops/ansible/zenoh-deploy.yml");
-        let args = deploy_args(Path::new("/r"), &[], zenoh, "-e target=", "zagros_b_hosts", Some("true"), &["@/x/vars.json".to_string()]);
+        let args = deploy_args(
+            Path::new("/r"),
+            &[],
+            zenoh,
+            "-e target=",
+            "zagros_b_hosts",
+            Some("true"),
+            &["@/x/vars.json".to_string()],
+        );
         assert_eq!(
             args[1..],
             [
@@ -1815,8 +2698,19 @@ mod tests {
                 "@/x/vars.json"
             ]
         );
-        let other = deploy_args(Path::new("/r"), &[], Path::new("/r/ops/ansible/spire-deploy.yml"), "-e target=", "zagros_b_hosts", None, &[]);
-        assert!(!other.iter().any(|a| a.contains("bootstrap_if_unassigned")), "{other:?}");
+        let other = deploy_args(
+            Path::new("/r"),
+            &[],
+            Path::new("/r/ops/ansible/spire-deploy.yml"),
+            "-e target=",
+            "zagros_b_hosts",
+            None,
+            &[],
+        );
+        assert!(
+            !other.iter().any(|a| a.contains("bootstrap_if_unassigned")),
+            "{other:?}"
+        );
     }
 
     /// The pins resolution agrees with the script on this repository's real components.
@@ -1837,10 +2731,17 @@ mod tests {
         if !crate::config::checkout_declares_a_deployment() {
             return; // a public clone of goatcore ships no deployment
         }
-        let e = resolve(&repo(), "no-such", "zagros_dev", None).unwrap_err().to_string();
+        let e = resolve(&repo(), "no-such", "zagros_dev", None)
+            .unwrap_err()
+            .to_string();
         assert_eq!(e, "unknown component \"no-such\"");
-        let e = resolve(&repo(), "microscope", "nowhere", None).unwrap_err().to_string();
-        assert!(e.starts_with("unknown goatnet \"nowhere\"; known: ["), "{e}");
+        let e = resolve(&repo(), "microscope", "nowhere", None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.starts_with("unknown goatnet \"nowhere\"; known: ["),
+            "{e}"
+        );
     }
 
     #[test]
@@ -1848,8 +2749,13 @@ mod tests {
         if !crate::config::checkout_declares_a_deployment() {
             return; // a public clone of goatcore ships no deployment
         }
-        let e = resolve(&repo(), "microscope", "zagros_dev", Some("zagros_hosts")).unwrap_err().to_string();
-        assert_eq!(e, "--group \"zagros_hosts\" is not a member of goatnet \"zagros_dev\"");
+        let e = resolve(&repo(), "microscope", "zagros_dev", Some("zagros_hosts"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            e,
+            "--group \"zagros_hosts\" is not a member of goatnet \"zagros_dev\""
+        );
     }
 
     /// A lite goatnet lives in the sidecar (ADR 1213), and the rollout verbs see it:
@@ -1859,10 +2765,16 @@ mod tests {
         let d = crate::testdir::path("goatbuilder-push-lite-");
         std::fs::create_dir_all(d.join("ops/pins")).unwrap();
         std::fs::write(d.join("ops/pins/fleet-pins.yaml"), "goatnets: {}\ncomponents:\n  alpha:\n    var: alpha_image\n    fleet: \"a@sha256:1\"\n").unwrap();
-        std::fs::write(d.join("ops/pins/lite-pins.yaml"), "goatnets:\n  pasture:\n    members: [pasture_hosts]\ncomponents: {}\n").unwrap();
+        std::fs::write(
+            d.join("ops/pins/lite-pins.yaml"),
+            "goatnets:\n  pasture:\n    members: [pasture_hosts]\ncomponents: {}\n",
+        )
+        .unwrap();
         let got = declared(&d, "alpha", "pasture", None).unwrap();
         assert_eq!(got.members, vec!["pasture_hosts"]);
-        let e = declared(&d, "alpha", "nowhere", None).unwrap_err().to_string();
+        let e = declared(&d, "alpha", "nowhere", None)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("known: [\"pasture\"]"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1875,10 +2787,20 @@ mod tests {
         std::fs::create_dir_all(d.join("ops/pins")).unwrap();
         std::fs::write(d.join("ops/pins/fleet-pins.yaml"), "goatnets:\n  zagros:\n    members: [zagros_a_hosts, zagros_b_hosts]\n    opt_in: [map]\n  other:\n    members: [other_hosts]\ncomponents:\n  map:\n    var: map_image\n    opt_in: true\n    fleet: \"m@sha256:1\"\n    deviations:\n      zagros_b_hosts:\n        absent: true\n        reason: one site\n").unwrap();
         let got = declared(&d, "map", "zagros", None).unwrap();
-        assert_eq!((got.members, got.skipped), (vec!["zagros_a_hosts".to_string()], vec!["zagros_b_hosts".to_string()]));
+        assert_eq!(
+            (got.members, got.skipped),
+            (
+                vec!["zagros_a_hosts".to_string()],
+                vec!["zagros_b_hosts".to_string()]
+            )
+        );
         for group in [None, Some("other_hosts")] {
             let e = declared(&d, "map", "other", group).unwrap_err();
-            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-003"));
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some("GB-003")
+            );
             assert!(e.to_string().contains("goatnet \"other\" does not run component \"map\": it is opt-in, and the goatnet does not list it under opt_in:"), "{e}");
         }
         let _ = std::fs::remove_dir_all(&d);
@@ -1892,23 +2814,66 @@ mod tests {
         std::fs::create_dir_all(d.join("ops/pins")).unwrap();
         std::fs::create_dir_all(d.join("ops/ansible")).unwrap();
         std::fs::write(d.join("ops/pins/fleet-pins.yaml"), "goatnets:\n  zagros:\n    members: [zagros_hosts]\ncomponents:\n  tool:\n    var: tool_file\n    artifact_type: release\n    fleet: \"example-org/tool@v1.0.0@sha256:1\"\n  svc:\n    var: svc_image\n    fleet: \"a@sha256:1\"\n").unwrap();
-        std::fs::write(d.join("ops/ansible").join(crate::release_deploy::PLAY), "- name: r\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n").unwrap();
+        std::fs::write(
+            d.join("ops/ansible").join(crate::release_deploy::PLAY),
+            "- name: r\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n",
+        )
+        .unwrap();
         let r = resolve(&d, "tool", "zagros", None).unwrap();
-        assert_eq!((r.play.file_name().unwrap().to_str().unwrap(), r.target_flag.as_str()), (crate::release_deploy::PLAY, "-e target="));
+        assert_eq!(
+            (
+                r.play.file_name().unwrap().to_str().unwrap(),
+                r.target_flag.as_str()
+            ),
+            (crate::release_deploy::PLAY, "-e target=")
+        );
         // An image component is never given it.
         let e = resolve(&d, "svc", "zagros", None).unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-005"));
-        let args = deploy_args(Path::new("/r"), &[], &r.play, &r.target_flag, "zagros_hosts", None, &["@/x/vars.json".to_string()]);
-        assert_eq!(args[1..], ["-e", "target=zagros_hosts", "-e", "@/x/vars.json"]);
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-005")
+        );
+        let args = deploy_args(
+            Path::new("/r"),
+            &[],
+            &r.play,
+            &r.target_flag,
+            "zagros_hosts",
+            None,
+            &["@/x/vars.json".to_string()],
+        );
+        assert_eq!(
+            args[1..],
+            ["-e", "target=zagros_hosts", "-e", "@/x/vars.json"]
+        );
         // One whose archive carries its play runs the wrapper that imports it, over
         // a play the tree names after it; with no wrapper, none.
         let pins = std::fs::read_to_string(d.join("ops/pins/fleet-pins.yaml")).unwrap();
         std::fs::write(d.join("ops/pins/fleet-pins.yaml"), pins.replace("    fleet: \"example-org/tool@v1.0.0@sha256:1\"\n", "    fleet: \"example-org/tool@v1.0.0@sha256:1\"\n    release: {play: deploy/play.yml}\n")).unwrap();
-        std::fs::write(d.join("ops/ansible/tool-deploy.yml"), "- name: t\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n").unwrap();
+        std::fs::write(
+            d.join("ops/ansible/tool-deploy.yml"),
+            "- name: t\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n",
+        )
+        .unwrap();
         let e = resolve(&d, "tool", "zagros", None).unwrap_err().to_string();
         assert!(e.contains("tool's play is in its release, and ops/ansible/release-archive-play.yml is not here"), "{e}");
-        std::fs::write(d.join("ops/ansible").join(crate::release_deploy::ARCHIVE_PLAY), "- name: r\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n").unwrap();
-        assert_eq!(resolve(&d, "tool", "zagros", None).unwrap().play.file_name().unwrap().to_str().unwrap(), crate::release_deploy::ARCHIVE_PLAY);
+        std::fs::write(
+            d.join("ops/ansible")
+                .join(crate::release_deploy::ARCHIVE_PLAY),
+            "- name: r\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve(&d, "tool", "zagros", None)
+                .unwrap()
+                .play
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            crate::release_deploy::ARCHIVE_PLAY
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1925,30 +2890,92 @@ mod tests {
             "goatnets:\n  zagros:\n    members: [zagros_a_hosts, zagros_b_hosts]\ncomponents:\n  svc:\n    var: svc_image\n    ledger_component: svc-ledger\n    single_homed_role: c\n    fleet: \"a@sha256:1\"\n    deviations:\n      zagros_b_hosts:\n        absent: true\n        reason: one site\n",
         )
         .unwrap();
-        let read = |dry_run| Options { component: "svc", goatnet: "zagros", only_group: None, node: None, dry_run, verify_only: true, ack: "", ladder: Default::default() };
+        let read = |dry_run| Options {
+            component: "svc",
+            goatnet: "zagros",
+            only_group: None,
+            node: None,
+            dry_run,
+            verify_only: true,
+            ack: "",
+            ladder: Default::default(),
+        };
         let r = deploy(&d, &read(true)).unwrap();
-        let play = r.checks.iter().find(|c| c.name == "zagros/playbook").expect("a playbook row");
-        assert!(play.ok && play.detail.starts_with("none: no deploy playbook for svc") && play.detail.ends_with("reading the ledgers runs no play; ledger component svc-ledger"), "{}", play.detail);
-        let groups = r.checks.iter().find(|c| c.name == "zagros/transport").expect("a transport row");
-        assert!(groups.detail.starts_with("groups [zagros_a_hosts] via"), "{}", groups.detail);
-        assert!(r.checks.iter().all(|c| !c.name.ends_with("/secrets")), "{:?}", r.checks);
+        let play = r
+            .checks
+            .iter()
+            .find(|c| c.name == "zagros/playbook")
+            .expect("a playbook row");
+        assert!(
+            play.ok
+                && play.detail.starts_with("none: no deploy playbook for svc")
+                && play
+                    .detail
+                    .ends_with("reading the ledgers runs no play; ledger component svc-ledger"),
+            "{}",
+            play.detail
+        );
+        let groups = r
+            .checks
+            .iter()
+            .find(|c| c.name == "zagros/transport")
+            .expect("a transport row");
+        assert!(
+            groups.detail.starts_with("groups [zagros_a_hosts] via"),
+            "{}",
+            groups.detail
+        );
+        assert!(
+            r.checks.iter().all(|c| !c.name.ends_with("/secrets")),
+            "{:?}",
+            r.checks
+        );
         let (got, why) = resolve_to_read(&d, "svc", "zagros", None).unwrap();
-        assert_eq!((got.var.as_str(), got.ledger.as_str(), got.write_role.as_str()), ("svc_image", "svc-ledger", "c"));
-        assert_eq!((got.members, got.skipped), (vec!["zagros_a_hosts".to_string()], vec!["zagros_b_hosts".to_string()]));
+        assert_eq!(
+            (
+                got.var.as_str(),
+                got.ledger.as_str(),
+                got.write_role.as_str()
+            ),
+            ("svc_image", "svc-ledger", "c")
+        );
+        assert_eq!(
+            (got.members, got.skipped),
+            (
+                vec!["zagros_a_hosts".to_string()],
+                vec!["zagros_b_hosts".to_string()]
+            )
+        );
         assert!(got.play.as_os_str().is_empty() && why.is_some());
         // A deploy, dry or real, still needs the play.
         for dry_run in [false, true] {
-            let o = Options { verify_only: false, ..read(dry_run) };
+            let o = Options {
+                verify_only: false,
+                ..read(dry_run)
+            };
             let e = deploy(&d, &o).unwrap_err();
-            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-005"), "{e:#}");
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some("GB-005"),
+                "{e:#}"
+            );
         }
         // With a play, a read resolves as a deploy does and gives no reason.
-        std::fs::write(d.join("ops/ansible/svc-ledger-deploy.yml"), "- name: s\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n").unwrap();
+        std::fs::write(
+            d.join("ops/ansible/svc-ledger-deploy.yml"),
+            "- name: s\n  hosts: \"{{ target | mandatory }}\"\n  tasks: []\n",
+        )
+        .unwrap();
         let (got, why) = resolve_to_read(&d, "svc", "zagros", None).unwrap();
         assert!(got.play.ends_with("svc-ledger-deploy.yml") && why.is_none());
         // Every other refusal stands.
         let e = resolve_to_read(&d, "nope", "zagros", None).unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-001"));
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-001")
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1970,14 +2997,33 @@ mod pull_agent_tests {
     #[test]
     fn deploy_refuses_a_pull_agent_environment_before_any_step() {
         let t = tempfile::tempdir().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml");
-        let text = std::fs::read_to_string(fixture).unwrap().replacen("- name: dev\n    converger: push-ansible", "- name: dev\n    converger: pull-agent", 1);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml");
+        let text = std::fs::read_to_string(fixture).unwrap().replacen(
+            "- name: dev\n    converger: push-ansible",
+            "- name: dev\n    converger: pull-agent",
+            1,
+        );
         std::fs::create_dir_all(t.path().join("ops/goatbuilder")).unwrap();
         std::fs::write(t.path().join("ops/goatbuilder/goatbuilder.yaml"), text).unwrap();
         for dry_run in [false, true] {
-            let o = Options { component: "portal", goatnet: "dev", only_group: None, node: None, dry_run, verify_only: false, ack: "", ladder: Default::default() };
+            let o = Options {
+                component: "portal",
+                goatnet: "dev",
+                only_group: None,
+                node: None,
+                dry_run,
+                verify_only: false,
+                ack: "",
+                ladder: Default::default(),
+            };
             let e = deploy(t.path(), &o).unwrap_err();
-            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some(crate::converger::PULL_NOT_BUILT), "{e:#}");
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some(crate::converger::PULL_NOT_BUILT),
+                "{e:#}"
+            );
         }
     }
 }
@@ -2031,7 +3077,10 @@ mod more_tests {
     }
 
     fn repo() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap()
     }
 
     #[test]
@@ -2050,22 +3099,36 @@ mod more_tests {
         assert_eq!(s.len(), 16, "{s}");
         assert_eq!(&s[8..9], "T");
         assert!(s.ends_with('Z'));
-        assert!(s[0..8].chars().all(|c| c.is_ascii_digit()) && s[9..15].chars().all(|c| c.is_ascii_digit()));
+        assert!(
+            s[0..8].chars().all(|c| c.is_ascii_digit())
+                && s[9..15].chars().all(|c| c.is_ascii_digit())
+        );
     }
 
     #[test]
     fn a_ledger_row_ts_is_read_from_the_raw_line() {
         let line = r#"thor | CHANGED | rc=0 | (stdout) {"ts": "2026-10-28T07:36:28Z", "ref": "x"}"#;
         assert_eq!(ledger_row_ts(line).as_deref(), Some("2026-10-28T07:36:28Z"));
-        assert_eq!(ledger_row_ts(r#"{"ts":"2026-01-01T00:00:00Z"}"#).as_deref(), Some("2026-01-01T00:00:00Z"));
+        assert_eq!(
+            ledger_row_ts(r#"{"ts":"2026-01-01T00:00:00Z"}"#).as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
         assert_eq!(ledger_row_ts("NO_LEDGER"), None);
     }
 
     #[test]
     fn inventory_args_pair_each_inventory_with_its_flag() {
-        let t = Transport { kind: "mesh".into(), detail: String::new(), inventories: vec!["a.ini".into(), "b.ini".into()] };
+        let t = Transport {
+            kind: "mesh".into(),
+            detail: String::new(),
+            inventories: vec!["a.ini".into(), "b.ini".into()],
+        };
         assert_eq!(inventory_args(&t), vec!["-i", "a.ini", "-i", "b.ini"]);
-        let none = Transport { kind: "x".into(), detail: String::new(), inventories: vec![] };
+        let none = Transport {
+            kind: "x".into(),
+            detail: String::new(),
+            inventories: vec![],
+        };
         assert!(inventory_args(&none).is_empty());
     }
 
@@ -2086,9 +3149,21 @@ mod more_tests {
         let r = resolve(&repo(), "netvis", "zagros_dev", None).unwrap();
         assert_eq!(r.var, "netvis_image");
         assert_eq!(r.ledger, "netvis");
-        assert!(r.members.contains(&"zagros_dev_hosts".to_string()), "{:?}", r.members);
-        assert!(r.play.ends_with("netvis-deploy.yml"), "{}", r.play.display());
-        assert!(r.target_flag.starts_with("-e target=") || r.target_flag.starts_with("-l "), "{}", r.target_flag);
+        assert!(
+            r.members.contains(&"zagros_dev_hosts".to_string()),
+            "{:?}",
+            r.members
+        );
+        assert!(
+            r.play.ends_with("netvis-deploy.yml"),
+            "{}",
+            r.play.display()
+        );
+        assert!(
+            r.target_flag.starts_with("-e target=") || r.target_flag.starts_with("-l "),
+            "{}",
+            r.target_flag
+        );
     }
 
     #[test]
@@ -2097,8 +3172,16 @@ mod more_tests {
             return; // a public clone of goatcore ships no deployment
         }
         let r = resolve(&repo(), "microscope", "zagros_dev", None).unwrap();
-        assert!(r.play.ends_with("microscope-deploy.yml"), "{}", r.play.display());
-        assert!(r.hosts_play.ends_with("microscope.yml"), "the alias's imported play declares hosts: {}", r.hosts_play.display());
+        assert!(
+            r.play.ends_with("microscope-deploy.yml"),
+            "{}",
+            r.play.display()
+        );
+        assert!(
+            r.hosts_play.ends_with("microscope.yml"),
+            "the alias's imported play declares hosts: {}",
+            r.hosts_play.display()
+        );
         assert_eq!(r.target_flag, "-e target=");
     }
 
@@ -2108,7 +3191,10 @@ mod more_tests {
             return; // a public clone of goatcore ships no deployment
         }
         let r = resolve(&repo(), "microscope", "zagros", None).unwrap();
-        assert!(!r.skipped.is_empty(), "single-homed microscope has absent joiner groups");
+        assert!(
+            !r.skipped.is_empty(),
+            "single-homed microscope has absent joiner groups"
+        );
         for g in &r.skipped {
             assert!(!r.members.contains(g), "{g} is both skipped and a member");
         }
@@ -2119,14 +3205,23 @@ mod more_tests {
         if !crate::config::checkout_declares_a_deployment() {
             return; // a public clone of goatcore ships no deployment
         }
-        let e = resolve(&repo(), "no-such", "zagros_dev", None).unwrap_err().to_string();
+        let e = resolve(&repo(), "no-such", "zagros_dev", None)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("unknown component"), "{e}");
-        let e = resolve(&repo(), "netvis", "nowhere", None).unwrap_err().to_string();
-        assert!(e.contains("unknown goatnet") && e.contains("zagros_dev"), "{e}");
-        assert!(resolve(&repo(), "netvis", "zagros_dev", Some("zagros_hosts")).is_err(), "a group from another goatnet is refused");
+        let e = resolve(&repo(), "netvis", "nowhere", None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("unknown goatnet") && e.contains("zagros_dev"),
+            "{e}"
+        );
+        assert!(
+            resolve(&repo(), "netvis", "zagros_dev", Some("zagros_hosts")).is_err(),
+            "a group from another goatnet is refused"
+        );
     }
 }
-
 
 #[cfg(test)]
 mod typed_inventory_tests {
@@ -2141,15 +3236,39 @@ mod typed_inventory_tests {
         let t = tempfile::tempdir().unwrap();
         let inv = t.path().join("ops/ansible/inventory");
         std::fs::create_dir_all(&inv).unwrap();
-        std::fs::write(inv.join("mgmt-hosts.ini"), "[zagros_hosts]\nzagros-core-1 ansible_host=192.0.2.10\n").unwrap();
-        std::fs::write(inv.join("zagros-network-jump.ini"), "[zagros_network_jump_hosts]\nzagros-network-jump-1 ansible_host=192.0.2.20\n").unwrap();
+        std::fs::write(
+            inv.join("mgmt-hosts.ini"),
+            "[zagros_hosts]\nzagros-core-1 ansible_host=192.0.2.10\n",
+        )
+        .unwrap();
+        std::fs::write(
+            inv.join("zagros-network-jump.ini"),
+            "[zagros_network_jump_hosts]\nzagros-network-jump-1 ansible_host=192.0.2.20\n",
+        )
+        .unwrap();
         // No mesh inventory and no door in the fixture: the transport is direct.
-        let members = ["zagros_hosts".to_string(), "zagros_network_jump_hosts".to_string()];
+        let members = [
+            "zagros_hosts".to_string(),
+            "zagros_network_jump_hosts".to_string(),
+        ];
         let tr = transport(t.path(), "zagros", &members, true).unwrap();
-        assert_eq!(tr.inventories, ["inventory/mgmt-hosts.ini", "inventory/zagros-network-jump.ini"], "{tr:?}");
+        assert_eq!(
+            tr.inventories,
+            [
+                "inventory/mgmt-hosts.ini",
+                "inventory/zagros-network-jump.ini"
+            ],
+            "{tr:?}"
+        );
         assert_eq!(tr.detail, "direct (mgmt-hosts.ini)");
         // Another site's jump group: its file is not in the checkout, so nothing is added.
-        let tr = transport(t.path(), "zagros", &["beta_network_jump_hosts".to_string()], true).unwrap();
+        let tr = transport(
+            t.path(),
+            "zagros",
+            &["beta_network_jump_hosts".to_string()],
+            true,
+        )
+        .unwrap();
         assert_eq!(tr.inventories, ["inventory/mgmt-hosts.ini"], "{tr:?}");
     }
 }

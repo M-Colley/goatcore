@@ -846,9 +846,15 @@ pub fn write_edge_half(
         "interface_mtu": half.interface_mtu,
         "applied_mtu": half.applied_mtu,
     });
-    let text = serde_json::to_string_pretty(&v).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))? + "\n";
-    std::fs::write(path, &text)
-        .map_err(|e| goat_errors::coded("GB-323", format!("could not write the edge half to {}: {e}", path.display())))?;
+    let text = serde_json::to_string_pretty(&v)
+        .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        + "\n";
+    std::fs::write(path, &text).map_err(|e| {
+        goat_errors::coded(
+            "GB-323",
+            format!("could not write the edge half to {}: {e}", path.display()),
+        )
+    })?;
     Ok(sha256_hex(text.as_bytes()))
 }
 
@@ -1128,11 +1134,11 @@ impl MeasureArgs {
                 return Err(goat_errors::coded(
                     "GB-325",
                     concat!(
-                        "--side edge takes --half-out <file> (where the edge half is written), and ",
-                        "--side core takes --edge-half <file> (the edge half to join) with ",
-                        "--edge-half-sha256 <digest> (the digest the edge driver printed, confirmed); ",
-                        "none of them is read or written without its side"
-                    ),
+                    "--side edge takes --half-out <file> (where the edge half is written), and ",
+                    "--side core takes --edge-half <file> (the edge half to join) with ",
+                    "--edge-half-sha256 <digest> (the digest the edge driver printed, confirmed); ",
+                    "none of them is read or written without its side"
+                ),
                 )
                 .into())
             }
@@ -1798,7 +1804,11 @@ mod tests {
     #[test]
     fn phase_3_words_name_the_peering_group_router_and_checkout() {
         let w = phase3_words(
-            vec!["init".into(), "--out".into(), "/w/ours.canonical.json".into()],
+            vec![
+                "init".into(),
+                "--out".into(),
+                "/w/ours.canonical.json".into(),
+            ],
             "xab",
             "xab_edge",
             Some("xaa-zenoh-router"),
@@ -1809,7 +1819,13 @@ mod tests {
             "init --out /w/ours.canonical.json --over-ssh xab --ssh-edge-group xab_edge \
              --router-container xaa-zenoh-router --repo /repo"
         );
-        let w = phase3_words(vec!["init".into()], "xab", "xab_edge", Some(""), Path::new("/r"));
+        let w = phase3_words(
+            vec!["init".into()],
+            "xab",
+            "xab_edge",
+            Some(""),
+            Path::new("/r"),
+        );
         assert!(!w.contains(&"--router-container".to_string()), "{w:?}");
     }
 

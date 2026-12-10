@@ -59,9 +59,9 @@ SKIP_PREFIXES = ("ops/enrollment/tests/", "tests/test_enrollment_builds_carry_go
 KNOWN_UNSET = [
     ("crates/goat-cli/src/cmd/admin.rs", 10107, "\"./cmd/bundle-create\".into(),"),
     ("crates/goat-cli/src/cmd/admin.rs", 10182, ".map_err(|e| anyhow::anyhow!(\"spawn `go run ./cmd/bundle-create`: {e}\"))?;"),
-    ("crates/goatbuilder/src/pins.rs", 56, "pub const SIGNER_HINT: &str = \"re-sign with ops/enrollment/cmd/intent-sign (cd ops/enrollment && go run ./cmd/intent-sign --intent <path> --root-key <ca.key.age> --age-identity <keys.txt>) and commit intent.json and intent.json.sig together\";"),
-    ("crates/goatbuilder/src/pins.rs", 2766, ".map_err(|e| goat_errors::coded(\"GB-320\", format!(\"could not start go run ./cmd/intent-sign: {e}\")))?;"),
-    ("crates/goatbuilder/src/pins.rs", 2780, ".args([\"run\", \"./cmd/intent-sign\", \"--intent\", intent.to_str().unwrap_or(\"\"), \"--root-key\", key, \"--age-identity\", &format!(\"{home}/.config/age/keys.txt\"), \"--audit-log\", &audit]);"),
+    ("crates/goatbuilder/src/pins.rs", 76, "pub const SIGNER_HINT: &str = \"re-sign with ops/enrollment/cmd/intent-sign (cd ops/enrollment && go run ./cmd/intent-sign --intent <path> --root-key <ca.key.age> --age-identity <keys.txt>) and commit intent.json and intent.json.sig together\";"),
+    ("crates/goatbuilder/src/pins.rs", 3513, "format!(\"could not start go run ./cmd/intent-sign: {e}\"),"),
+    ("crates/goatbuilder/src/pins.rs", 3541, "\"./cmd/intent-sign\","),
     ("crates/goatbuilder/src/standup.rs", 823, "\"if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '{r}/ops/ansible/group_vars/{g}/vars.yml' 2>/dev/null; then      python3 '{r}/ops/dns/generate-mesh-hosts.py';      if [ -f {ca_key} ]; then        ( cd '{r}/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '{r}/ops/dns/{site}/name-snapshot.json' --root-key {ca_key} --age-identity ~/.config/age/keys.txt --audit-log {audit} );      else echo {no_key}; fi;    else echo 'name_snapshot_enabled not true for {g} — skipping (ADR 1082)'; fi\")));"),
     ("crates/goatbuilder/tests/legibility.rs", 2449, ".any(|l| l.starts_with(\"go run ./cmd/intent-sign\")),"),
     ("ops/ansible/roles/wg-cp0-client/tests/role-fixture.sh", 86, "go build -o \"$WORKDIR/bundle-create\" ./cmd/bundle-create"),

@@ -65,7 +65,11 @@ fn checkout(with_model: bool) -> tempfile::TempDir {
     .unwrap();
     // The founder names its management (GB-497).
     std::fs::create_dir_all(r.join("ops/ansible/group_vars/zagros_hosts")).unwrap();
-    std::fs::write(r.join("ops/ansible/group_vars/zagros_hosts/mgmt.yml"), "public_mgmt_fqdn: zagros.example.org\n").unwrap();
+    std::fs::write(
+        r.join("ops/ansible/group_vars/zagros_hosts/mgmt.yml"),
+        "public_mgmt_fqdn: zagros.example.org\n",
+    )
+    .unwrap();
     // The goatnet's mesh zone, which a joining site's core node serves (ADR 1235).
     std::fs::create_dir_all(r.join("ops/dns/zagros")).unwrap();
     std::fs::write(

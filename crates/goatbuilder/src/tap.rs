@@ -85,7 +85,12 @@ pub(crate) fn declared(repo: &Path, node: &str) -> Result<Option<(Tap, String)>>
 /// one file may set it: which of two Ansible applies is its own precedence, so
 /// a second one is refused (through `refused`, which takes the file and why)
 /// rather than guessed at. None when nothing sets it.
-pub(crate) fn one_host_var(repo: &Path, node: &str, key: &str, refused: impl Fn(&str, String) -> anyhow::Error) -> Result<Option<(Value, String)>> {
+pub(crate) fn one_host_var(
+    repo: &Path,
+    node: &str,
+    key: &str,
+    refused: impl Fn(&str, String) -> anyhow::Error,
+) -> Result<Option<(Value, String)>> {
     let dir = repo.join("ops/ansible/host_vars");
     let mut paths: Vec<std::path::PathBuf> = ["yml", "yaml"]
         .iter()

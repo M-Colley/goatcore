@@ -266,7 +266,9 @@ fn the_newest_pinned_0x_has_its_published_signature_pinned() {
         let p = released::signature_pin(&tag, file)
             .unwrap_or_else(|| panic!("tests/upgrade/signatures.sha256 pins no {tag}/{file}"));
         assert!(
-            p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            p.len() == 64
+                && p.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
             "{tag}/{file}: {p}"
         );
     }
@@ -373,9 +375,17 @@ fn there_and_back(old_v_want: &str, old_bin: &Path, published: impl Fn(Vec<u8>) 
             &format!("back: the build under test runs `update --force`, served the older {old_v}"),
             &o,
         );
-        assert_ne!(o.status.code(), Some(0), "update --force went back: {}", says(&o));
+        assert_ne!(
+            o.status.code(),
+            Some(0),
+            "update --force went back: {}",
+            says(&o)
+        );
         assert!(says(&o).contains("GB-386"), "{}", says(&o));
-        assert!(installed(&i) == new, "update --force installed an older version");
+        assert!(
+            installed(&i) == new,
+            "update --force installed an older version"
+        );
         "--allow-downgrade"
     } else {
         "--force"

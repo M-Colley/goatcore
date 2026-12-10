@@ -340,7 +340,12 @@ fn driver_plan(dc: &DriverCore, partner: &str, dir: &Path) -> Result<serde_json:
             .arg(dir)
             .output(),
     }
-    .map_err(|e| goat_errors::coded("GB-320", format!("could not start {}: {e}", dc.tool.display())))?;
+    .map_err(|e| {
+        goat_errors::coded(
+            "GB-320",
+            format!("could not start {}: {e}", dc.tool.display()),
+        )
+    })?;
     let text = String::from_utf8_lossy(&out.stdout);
     serde_json::from_str(text.trim()).map_err(|_| {
         goat_errors::coded(
@@ -879,12 +884,28 @@ pub fn driver_apply(
         .into());
     }
     let mut placed = vec![(
-        std::fs::read(dir.join("plan").join("org.candidate")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(dir.join("plan").join("org.candidate"))).display())))?,
+        std::fs::read(dir.join("plan").join("org.candidate")).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!(
+                    "{}: {e}",
+                    std::path::Path::new(&(dir.join("plan").join("org.candidate"))).display()
+                ),
+            )
+        })?,
         dc.core.org.clone().expect("checked"),
     )];
     if let Some(out) = &dc.core.out {
         placed.push((
-            std::fs::read(dir.join("plan").join("live.candidate")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(dir.join("plan").join("live.candidate"))).display())))?,
+            std::fs::read(dir.join("plan").join("live.candidate")).map_err(|e| {
+                goat_errors::coded(
+                    "GB-254",
+                    format!(
+                        "{}: {e}",
+                        std::path::Path::new(&(dir.join("plan").join("live.candidate"))).display()
+                    ),
+                )
+            })?,
             out.clone(),
         ));
     }
@@ -980,11 +1001,18 @@ pub fn core_files(repo: &Path, t: &mut Target) -> Result<()> {
                 file.display()
             ))
         })?;
-        let cfg = core.resolved(repo, "goat_zenoh_config_path").map_err(refuse)?;
+        let cfg = core
+            .resolved(repo, "goat_zenoh_config_path")
+            .map_err(refuse)?;
         let cn = super::admit_role::declared_cn(repo, &core.group, &t.partner);
-        for (k, v) in [("goat_zenoh_config_path", Some(&cfg)), ("the partner's CN", cn.as_ref())] {
+        for (k, v) in [
+            ("goat_zenoh_config_path", Some(&cfg)),
+            ("the partner's CN", cn.as_ref()),
+        ] {
             if let Some(v) = v.filter(|v| !plain(v)) {
-                return Err(refuse(format!("{k} '{v}' holds characters a plan line cannot carry safely")));
+                return Err(refuse(format!(
+                    "{k} '{v}' holds characters a plan line cannot carry safely"
+                )));
             }
         }
         t.core_files
@@ -1053,10 +1081,18 @@ pub fn read_records(dir: &Path) -> Result<Vec<HostRecord>> {
         .collect();
     paths.sort();
     for p in paths {
-        let text = std::fs::read_to_string(&p)
-            .map_err(|e| goat_errors::coded("GB-321", format!("cannot read the back-out host record {}: {e}", p.display())))?;
-        let rec: HostRecord = serde_json::from_str(&text)
-            .map_err(|e| goat_errors::coded("GB-321", format!("{} is not a back-out host record ({e})", p.display())))?;
+        let text = std::fs::read_to_string(&p).map_err(|e| {
+            goat_errors::coded(
+                "GB-321",
+                format!("cannot read the back-out host record {}: {e}", p.display()),
+            )
+        })?;
+        let rec: HostRecord = serde_json::from_str(&text).map_err(|e| {
+            goat_errors::coded(
+                "GB-321",
+                format!("{} is not a back-out host record ({e})", p.display()),
+            )
+        })?;
         out.push(rec);
     }
     Ok(out)
@@ -1293,7 +1329,12 @@ pub fn slot_recheck(repo: &Path, env: Option<&str>, run: bool) -> (String, bool,
 fn slot_pool_rows(repo: &Path, role: &super::admit_role::RoleCore, partner: &str) -> Vec<Row> {
     let shown = |f: &Path| f.strip_prefix(repo).unwrap_or(f).display().to_string();
     let file = super::admit_role::peerings_file(repo, &role.group);
-    let resource = |f: &Path| format!("zenoh_sovereign_peerings[sovereign={partner}] in {}", shown(f));
+    let resource = |f: &Path| {
+        format!(
+            "zenoh_sovereign_peerings[sovereign={partner}] in {}",
+            shown(f)
+        )
+    };
     let row = |f: &Path, action: &str, note: String| Row {
         component: "core admission".into(),
         resource: resource(f),
@@ -1355,8 +1396,7 @@ fn run_bash(repo: &Path, cmd: &str) -> Result<bool> {
     if crate::settings::sets_aws_mode_none_with(repo, &|k| crate::federate::runenv::var(k).ok()) {
         c.env("GOAT_AWS_MODE", "none");
     }
-    Ok(c
-        .args(["-euo", "pipefail", "-c", cmd])
+    Ok(c.args(["-euo", "pipefail", "-c", cmd])
         .current_dir(repo)
         .status()
         .map_err(|e| goat_errors::coded("GB-320", format!("could not start bash: {e}")))?
@@ -1558,11 +1598,11 @@ pub fn backout_with(
     // zenoh_sovereign_peerings entry alone: the driver surveys that entry.
     let slot_role = match &role_drop {
         Some((role, _)) => Some(role.clone()),
-        None if driver.is_none() => super::admit::role_core(repo, &t.partner, |k| {
-            crate::federate::runenv::var(k).ok()
-        })
-        .ok()
-        .flatten(),
+        None if driver.is_none() => {
+            super::admit::role_core(repo, &t.partner, |k| crate::federate::runenv::var(k).ok())
+                .ok()
+                .flatten()
+        }
         None => None,
     }
     .filter(|r| r.slot_pool(repo));
@@ -2238,7 +2278,13 @@ pub fn backout_with(
     // 7 the partner record, then the survey again
     if core_done && rec_ours == Some(true) {
         std::fs::remove_file(&rec_path).map_err(|e| {
-            goat_errors::coded("GB-323", format!("cannot delete {} from the checkout: {e}", rec_path.display()))
+            goat_errors::coded(
+                "GB-323",
+                format!(
+                    "cannot delete {} from the checkout: {e}",
+                    rec_path.display()
+                ),
+            )
         })?;
         checks.push(row(
             "partner-record",
@@ -2265,7 +2311,12 @@ pub fn backout_with(
     // A resource the survey after could not read may still be there.
     let unread: Vec<String> = after
         .iter()
-        .flat_map(|r| r.rows.iter().filter(|w| w.state == "unknown").map(move |w| format!("{}: {}", r.host, w.resource)))
+        .flat_map(|r| {
+            r.rows
+                .iter()
+                .filter(|w| w.state == "unknown")
+                .map(move |w| format!("{}: {}", r.host, w.resource))
+        })
         .collect();
     if !after_ok || left.to_remove > 0 {
         checks.push(row(
@@ -2287,7 +2338,10 @@ pub fn backout_with(
                 unread.join("; "),
                 t.partner
             ),
-            Some(format!("read why on that host, then run goatbuilder federate backout {}", t.partner)),
+            Some(format!(
+                "read why on that host, then run goatbuilder federate backout {}",
+                t.partner
+            )),
         ));
         exit = EXIT_NOT_CONVERGED;
     } else if left.role_declared {
@@ -2331,7 +2385,9 @@ pub fn backout_with(
     });
     let _ = std::fs::write(
         base.join("result.json"),
-        serde_json::to_string_pretty(&result).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))? + "\n",
+        serde_json::to_string_pretty(&result)
+            .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+            + "\n",
     );
     let mut r = Report::new("federate-backout", checks, EXIT_NOT_CONVERGED);
     r.exit = exit;
@@ -2352,18 +2408,35 @@ mod catalog_tests {
     fn the_phase_catalog_describes_backouts_steps() {
         let source = include_str!("backout.rs");
         let step = regex::Regex::new(r"(?m)^//!\s+(\d+)\s+([a-z]+)\s").unwrap();
-        let documented: std::collections::BTreeSet<(String, String)> =
-            step.captures_iter(source).map(|c| (c[1].to_string(), c[2].to_string())).collect();
-        assert_eq!(documented.len(), 7, "the module documentation numbers seven steps: {documented:?}");
+        let documented: std::collections::BTreeSet<(String, String)> = step
+            .captures_iter(source)
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .collect();
+        assert_eq!(
+            documented.len(),
+            7,
+            "the module documentation numbers seven steps: {documented:?}"
+        );
         let entries = goat_errors::phases::phases().of("federate-backout");
-        let keys: std::collections::BTreeSet<(String, String)> =
-            entries.iter().map(|e| (e.phase.to_string(), e.id.clone())).collect();
-        assert_eq!(keys, documented, "the catalog's federate-backout entries are the back-out's numbered steps");
+        let keys: std::collections::BTreeSet<(String, String)> = entries
+            .iter()
+            .map(|e| (e.phase.to_string(), e.id.clone()))
+            .collect();
+        assert_eq!(
+            keys, documented,
+            "the catalog's federate-backout entries are the back-out's numbered steps"
+        );
         for e in &entries {
             for w in e.runs.split([',', ';', ' ']).filter(|w| w.contains('/')) {
-                let name = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '/');
+                let name = w.trim_matches(|c: char| {
+                    !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '/'
+                });
                 let name = name.rsplit('/').next().unwrap_or(name);
-                assert!(source.contains(name), "back-out step {}: `runs` names {w}, which the back-out does not start", e.phase);
+                assert!(
+                    source.contains(name),
+                    "back-out step {}: `runs` names {w}, which the back-out does not start",
+                    e.phase
+                );
             }
         }
     }
@@ -3176,8 +3249,11 @@ mod tests {
             .unwrap();
         }
         for (name, text) in more {
-            std::fs::write(repo.join("ops/ansible/group_vars/core_router").join(name), text)
-                .unwrap();
+            std::fs::write(
+                repo.join("ops/ansible/group_vars/core_router").join(name),
+                text,
+            )
+            .unwrap();
         }
         let leaves = d.path().join("xaa-leaves");
         std::fs::create_dir_all(&leaves).unwrap();
@@ -3431,10 +3507,19 @@ mod tests {
         );
         let role: Vec<&String> = ran
             .iter()
-            .filter(|c| c.contains("zenoh-deploy.yml") && c.contains("goat_zenoh_drop_partner_store"))
+            .filter(|c| {
+                c.contains("zenoh-deploy.yml") && c.contains("goat_zenoh_drop_partner_store")
+            })
             .collect();
-        assert_eq!(role.len(), 2, "the role's dry run, then the deploy that restarts: {ran:?}");
-        assert!(role[0].contains("--check") && !role[1].contains("--check"), "{role:?}");
+        assert_eq!(
+            role.len(),
+            2,
+            "the role's dry run, then the deploy that restarts: {ran:?}"
+        );
+        assert!(
+            role[0].contains("--check") && !role[1].contains("--check"),
+            "{role:?}"
+        );
         assert!(
             r.checks.iter().any(|c| c.name == "resource"
                 && c.detail.contains("driver  core admission  zenoh_sovereign_peerings[sovereign=hello-ally] in ops/ansible/group_vars/core_router/peerings.yml  present  remove")),
@@ -3460,7 +3545,8 @@ mod tests {
         let (ran, _c, _k, r, _d) =
             role_back_out_with(Some(b"THE-LEAF-BEFORE"), None, false, &by_hand);
         assert!(
-            ran.iter().all(|c| !c.contains("goat_zenoh_drop_partner_store")),
+            ran.iter()
+                .all(|c| !c.contains("goat_zenoh_drop_partner_store")),
             "{ran:?}"
         );
         let row = r.checks.iter().find(|c| c.name == "converged").unwrap();
@@ -3479,10 +3565,14 @@ mod tests {
     #[test]
     fn a_slot_pool_back_out_converges_only_when_the_live_configuration_drops_the_partner() {
         let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
-        let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n";
+        let before =
+            "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n";
         let (ran, _c, _k, r, _d) =
             role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode);
-        let plays: Vec<&String> = ran.iter().filter(|c| c.contains("peering-backout.yml")).collect();
+        let plays: Vec<&String> = ran
+            .iter()
+            .filter(|c| c.contains("peering-backout.yml"))
+            .collect();
         assert!(!plays.is_empty(), "{ran:?}");
         for c in &plays {
             assert!(
@@ -3491,7 +3581,11 @@ mod tests {
                 "{c}"
             );
         }
-        assert!(r.checks.iter().find(|c| c.name == "converged").unwrap().ok, "{:?}", r.checks);
+        assert!(
+            r.checks.iter().find(|c| c.name == "converged").unwrap().ok,
+            "{:?}",
+            r.checks
+        );
         // The router still loads the partner's rules after the role's run.
         const PRESENT: &str = r#"{"component":"core admission","resource":"live configuration /etc/xaa-zenoh/config.json5","state":"present","action":"remove","note":"per-uuid-slot-pool: the router loads rules of hello-ally"}"#;
         const UNKNOWN: &str = r#"{"component":"core admission","resource":"live configuration /etc/xaa-zenoh/config.json5","state":"unknown","action":"kept","note":"not readable"}"#;
@@ -3503,7 +3597,11 @@ mod tests {
                 role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode);
             LIVE_ROW.with(|l| *l.borrow_mut() = None);
             let row = r.checks.iter().find(|c| c.name == "converged").unwrap();
-            assert!(!row.ok && row.detail.contains("GB-225"), "{after}: {:?}", r.checks);
+            assert!(
+                !row.ok && row.detail.contains("GB-225"),
+                "{after}: {:?}",
+                r.checks
+            );
             assert_ne!(r.exit, EXIT_OK, "{:?}", r.checks);
         }
     }
@@ -3513,7 +3611,8 @@ mod tests {
     #[test]
     fn the_back_out_takes_the_roles_paths_as_the_core_machine_resolves_them() {
         let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
-        let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n";
+        let before =
+            "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n";
         let vars: serde_json::Map<String, serde_json::Value> = [
             ("zenoh_identity_model", "per-uuid-slot-pool"),
             ("zenoh_stack", "zfab"),
@@ -3523,12 +3622,17 @@ mod tests {
         .map(|(k, v)| (k.to_string(), serde_json::Value::String(v.to_string())))
         .collect();
         super::super::admit_role::set_test_host_vars(Some(Ok(vars)));
-        super::super::admit_role::set_test_inventory_list(Some(serde_json::json!({"core_router": {"hosts": ["xaa-core"]}})));
+        super::super::admit_role::set_test_inventory_list(Some(
+            serde_json::json!({"core_router": {"hosts": ["xaa-core"]}}),
+        ));
         let (ran, _c, _k, r, _d) =
             role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode);
         super::super::admit_role::set_test_host_vars(None);
         super::super::admit_role::set_test_inventory_list(None);
-        let drop: Vec<&String> = ran.iter().filter(|c| c.contains("zenoh-drop-partner-store.yml")).collect();
+        let drop: Vec<&String> = ran
+            .iter()
+            .filter(|c| c.contains("zenoh-drop-partner-store.yml"))
+            .collect();
         assert_eq!(drop.len(), 1, "{ran:?} {:?}", r.checks);
         for want in [
             "-e goat_zenoh_storage_path='/srv/zfab/rocksdb'",
@@ -3538,7 +3642,8 @@ mod tests {
             assert!(drop[0].contains(want), "{want}: {}", drop[0]);
         }
         assert!(
-            ran.iter().any(|c| c.contains("peering-backout.yml") && c.contains("-e peering_backout_core_config='/etc/zfab/config.json5'")),
+            ran.iter().any(|c| c.contains("peering-backout.yml")
+                && c.contains("-e peering_backout_core_config='/etc/zfab/config.json5'")),
             "{ran:?}"
         );
     }
@@ -3549,7 +3654,9 @@ mod tests {
     fn a_bad_sovereign_id_in_the_peerings_stops_the_slot_pool_back_out() {
         let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
         let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n- sovereign: Xac\n  cn: fed.xac.zagros.01\n";
-        let r = std::panic::catch_unwind(|| role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode));
+        let r = std::panic::catch_unwind(|| {
+            role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode)
+        });
         let msg = match r {
             Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
             Ok((ran, _, _, r, _)) => format!("{ran:?} {:?}", r.checks),
@@ -3564,7 +3671,9 @@ mod tests {
     fn a_bad_key_expression_in_another_entry_is_named_by_entry_and_field() {
         let mode = [("mode.yml", "zenoh_identity_model: per-uuid-slot-pool\n")];
         let before = "zenoh_sovereign_peerings:\n- sovereign: hello-ally\n  cn: fed.hello-ally.zagros.01\n- sovereign: xac\n  cn: fed.xac.zagros.01\n  release_key_exprs: ['a b']\n";
-        let r = std::panic::catch_unwind(|| role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode));
+        let r = std::panic::catch_unwind(|| {
+            role_back_out_with(Some(b"THE-LEAF-BEFORE"), Some(before), false, &mode)
+        });
         let msg = match r {
             Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
             Ok((ran, _, _, r, _)) => format!("{ran:?} {:?}", r.checks),

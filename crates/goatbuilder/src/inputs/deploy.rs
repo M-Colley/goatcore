@@ -182,18 +182,27 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
     // A release component's verified files, kept on the operator's machine.
     if let Some(rc) = crate::release_deploy::component(repo, c) {
         for (g, w) in &p.wants {
-            let Some(vars) = crate::release_deploy::vars_path(repo, &rc, w) else { continue };
+            let Some(vars) = crate::release_deploy::vars_path(repo, &rc, w) else {
+                continue;
+            };
             v.push(Input::new(
                 format!("release vars ({g})"),
                 format!("@{}", vars.display()),
-                Source::derived(format!("{} ({g}) (above)", r.var), "<deploy.state_dir>/releases/<component>/<the pin's digest>/deploy-vars.json"),
+                Source::derived(
+                    format!("{} ({g}) (above)", r.var),
+                    "<deploy.state_dir>/releases/<component>/<the pin's digest>/deploy-vars.json",
+                ),
             ));
         }
         v.push(Input::new(
             "release source",
-            set(env, crate::release_deploy::MIRROR_ENV).unwrap_or_else(|| "https://github.com".into()),
+            set(env, crate::release_deploy::MIRROR_ENV)
+                .unwrap_or_else(|| "https://github.com".into()),
             Source::derived(
-                format!("${} when set, else GitHub's release downloads", crate::release_deploy::MIRROR_ENV),
+                format!(
+                    "${} when set, else GitHub's release downloads",
+                    crate::release_deploy::MIRROR_ENV
+                ),
                 "read only for files not already kept",
             ),
         ));
@@ -277,7 +286,10 @@ mod tests {
         );
         // The release-ladder gate deploy runs first (a tree without it is refused,
         // fail-closed); with no ladder.yaml the goatnet is not a live rung.
-        w("ops/release/ladder_gate.py", include_str!("../../../../ops/release/ladder_gate.py"));
+        w(
+            "ops/release/ladder_gate.py",
+            include_str!("../../../../ops/release/ladder_gate.py"),
+        );
         w(
             "ops/ansible/group_vars/dev_hosts/pins.yml",
             &format!("# the declared ref\nportal_image: \"{REF}\"\n"),
@@ -353,8 +365,12 @@ mod tests {
             // `-e target=<group>` is one word in the play's arguments; the line
             // is quoted as a shell reads it (runner::line_of), so it is read back
             // as one.
-            let words = shlex::split(c).unwrap_or_else(|| c.split_whitespace().map(String::from).collect());
-            for w in words.iter().filter_map(|w| w.strip_prefix("-e target=").or_else(|| w.strip_prefix("target="))) {
+            let words =
+                shlex::split(c).unwrap_or_else(|| c.split_whitespace().map(String::from).collect());
+            for w in words.iter().filter_map(|w| {
+                w.strip_prefix("-e target=")
+                    .or_else(|| w.strip_prefix("target="))
+            }) {
                 assert!(
                     inputs.iter().any(|i| i.value() == Some(w) && i.sourced()),
                     "{w}"

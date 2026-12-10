@@ -118,11 +118,17 @@ pub fn summary(p: &Plan, path: &Path) -> String {
         if r.detail.is_empty() {
             s.push_str(&format!("  readiness:  {} {}\n", r.check, r.outcome));
         } else {
-            s.push_str(&format!("  readiness:  {} {}: {}\n", r.check, r.outcome, r.detail));
+            s.push_str(&format!(
+                "  readiness:  {} {}: {}\n",
+                r.check, r.outcome, r.detail
+            ));
         }
     }
     for a in &p.accepted {
-        s.push_str(&format!("  accepted:   {} SKIP, as it read when accepted: {}\n", a.check, a.detail));
+        s.push_str(&format!(
+            "  accepted:   {} SKIP, as it read when accepted: {}\n",
+            a.check, a.detail
+        ));
     }
     if !p.conflicts.is_empty() {
         s.push_str(&format!(
@@ -216,12 +222,7 @@ pub fn recheck(a: &Approved) -> Result<String> {
                 .iter()
                 .map(|c| format!("{c} changed since the plan")),
         );
-        why.extend(
-            r.live
-                .iter()
-                .filter(|l| !r.holds(l))
-                .map(|l| r.why_not(l)),
-        );
+        why.extend(r.live.iter().filter(|l| !r.holds(l)).map(|l| r.why_not(l)));
         for c in fplan::LIVE_CHECKS {
             if !r.live.iter().any(|l| l.check == *c) {
                 why.push(format!("{c} was not answered"));
@@ -306,7 +307,13 @@ pub fn record_baseline(a: &Approved) -> Result<()> {
     let (_, now, _) = fplan::inputs_now(&a.repo, &a.path, &a.peering, None)?;
     let p = baseline_path(a);
     let cannot = |what: &str, e: std::io::Error| {
-        goat_errors::coded("GB-184", format!("cannot write the working folder: {what} {} ({e})", p.display()))
+        goat_errors::coded(
+            "GB-184",
+            format!(
+                "cannot write the working folder: {what} {} ({e})",
+                p.display()
+            ),
+        )
     };
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| cannot("make the folder of", e))?;

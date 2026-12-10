@@ -71,7 +71,10 @@ fn status_reads_the_journal_and_writes_nothing() {
     assert_eq!(p["journal"], "ok");
     assert_eq!(p["last_run"]["outcome"], "stopped");
     assert_eq!(p["phases"].as_array().unwrap().last().unwrap()["phase"], 5);
-    assert!(p["next"].as_str().unwrap().contains("run phase 5 again"), "{p}");
+    assert!(
+        p["next"].as_str().unwrap().contains("run phase 5 again"),
+        "{p}"
+    );
     assert!(p["next"].as_str().unwrap().contains("--from 5"), "{p}");
     assert!(p["next"].as_str().unwrap().contains("--partner-key"), "{p}");
     assert!(!p["next"].as_str().unwrap().contains("--from 6"), "{p}");

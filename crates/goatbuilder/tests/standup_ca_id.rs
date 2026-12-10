@@ -41,10 +41,18 @@ fn checkout(manifest_id: &str, vars_id: &str) -> tempfile::TempDir {
         "ops/enrollment/manifests/zagros-certs.yaml",
         &format!("site_id: zagros\nca:\n  root_cert: ops/enrollment/ca/zagros/root-cert.pem\n  root_key: ~/.goat/state/zagros-ca/ca.key.age\n  ca_id: {manifest_id}            # e.g. dev-<site>-ca-ecdsa-<YYYY-MM-DD>\nleaves: []\n"),
     );
-    write(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n");
+    write(
+        t.path(),
+        "ops/ansible/inventory/mgmt-hosts.ini",
+        "[zagros_hosts]\nmgmt-zagros-01-a\n",
+    );
     let scripts = t.path().join("ops/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
-    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/inventory-hosts.py"), scripts.join("inventory-hosts.py")).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/inventory-hosts.py"),
+        scripts.join("inventory-hosts.py"),
+    )
+    .unwrap();
     t
 }
 
@@ -53,7 +61,15 @@ fn dry_run(root: &Path) -> (i32, String) {
     let o = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
         .args(["-C"])
         .arg(root)
-        .args(["standup", "zagros", "--site", "zagros", "--profile", "lan", "--dry-run"])
+        .args([
+            "standup",
+            "zagros",
+            "--site",
+            "zagros",
+            "--profile",
+            "lan",
+            "--dry-run",
+        ])
         .env("GOAT_NO_FUN", "1")
         .env("GOAT_LANG", "en")
         .env("NO_COLOR", "1")
@@ -61,14 +77,24 @@ fn dry_run(root: &Path) -> (i32, String) {
         .env("GOAT_MESH_PROBE", "0")
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 /// The tutorial's founder: the manifest's `ca.ca_id` set for this goatnet, the
 /// example's `goat_ca_id` left as copied. Refused, naming both.
 #[test]
 fn a_founder_whose_goat_ca_id_is_not_the_manifest_s_ca_is_refused_naming_both() {
-    let t = checkout("dev-zagros-ca-ecdsa-2026-12-07", "dev-zagros-ca-ecdsa-2026-12-05");
+    let t = checkout(
+        "dev-zagros-ca-ecdsa-2026-12-07",
+        "dev-zagros-ca-ecdsa-2026-12-05",
+    );
     let (rc, out) = dry_run(t.path());
     assert_ne!(rc, 0, "{out}");
     for want in [
@@ -82,13 +108,19 @@ fn a_founder_whose_goat_ca_id_is_not_the_manifest_s_ca_is_refused_naming_both() 
     ] {
         assert!(out.contains(want), "{want}: {out}");
     }
-    assert!(!out.contains("=== Phase 1 "), "refused before the plan: {out}");
+    assert!(
+        !out.contains("=== Phase 1 "),
+        "refused before the plan: {out}"
+    );
 }
 
 /// The same two values: the plan is made.
 #[test]
 fn a_founder_whose_goat_ca_id_is_the_manifest_s_ca_plans() {
-    let t = checkout("dev-zagros-ca-ecdsa-2026-12-07", "dev-zagros-ca-ecdsa-2026-12-07");
+    let t = checkout(
+        "dev-zagros-ca-ecdsa-2026-12-07",
+        "dev-zagros-ca-ecdsa-2026-12-07",
+    );
     let (rc, out) = dry_run(t.path());
     assert!(!out.contains("GB-617"), "{out}");
     assert_eq!(rc, 0, "{out}");

@@ -39,8 +39,10 @@ use crate::{Check, Report, EXIT_REFUSED};
 
 // The pin table's text-in part lives in the library target, so the fuzz crate
 // links it (src/pins_table.rs).
-pub use goatbuilder::pins_table::{opted_out, py_str, yaml_to_json, Placement, Table, LITE_BASENAME};
 use goatbuilder::pins_table::{die, get, members_of, obj, parse_yaml, table_from_values};
+pub use goatbuilder::pins_table::{
+    opted_out, py_str, yaml_to_json, Placement, Table, LITE_BASENAME,
+};
 
 // The release pin and signer checks, text in, live in the library target, so
 // the fuzz crate links them (src/release_pin.rs).
@@ -52,7 +54,15 @@ const INTENT_FORMAT: &str = "goat-intent-v1";
 const TTL_SECONDS: i64 = 2_592_000;
 const UNHASHED: [&str; 3] = ["serial", "generated_at", "content_hash"];
 const HISTORY_DEPTH: usize = 10;
-const ARTIFACT_TYPES: [&str; 7] = ["image", "config", "acl", "data", "cert", "forward-only", "release"];
+const ARTIFACT_TYPES: [&str; 7] = [
+    "image",
+    "config",
+    "acl",
+    "data",
+    "cert",
+    "forward-only",
+    "release",
+];
 /// The architectures a `release` component names a file for.
 const RELEASE_ARCHES: [&str; 2] = ["amd64", "arm64"];
 /// The keys of a `release:` declaration.
@@ -73,7 +83,9 @@ pub struct Paths {
 
 impl Paths {
     pub fn new(repo: &Path) -> Self {
-        Paths { repo: repo.to_path_buf() }
+        Paths {
+            repo: repo.to_path_buf(),
+        }
     }
     pub fn table(&self) -> PathBuf {
         self.repo.join("ops/pins/fleet-pins.yaml")
@@ -93,7 +105,10 @@ impl Paths {
             let mut ext: Vec<PathBuf> = rd
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| {
-                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     !name.starts_with('.') && name.ends_with(".yaml")
                 })
                 .collect();
@@ -112,25 +127,42 @@ impl Paths {
         self.repo.join("ops/ansible/roles")
     }
     pub fn intent_schema(&self) -> PathBuf {
-        self.repo.join("ops/consistency/schema/intent-v1.schema.json")
+        self.repo
+            .join("ops/consistency/schema/intent-v1.schema.json")
     }
     pub fn pubkey_dir(&self) -> PathBuf {
         self.repo.join("ops/enrollment/public-keys")
     }
     pub fn intent_path(&self, goatnet: &str) -> PathBuf {
-        self.repo.join("ops/consistency/intent").join(goatnet).join("intent.json")
+        self.repo
+            .join("ops/consistency/intent")
+            .join(goatnet)
+            .join("intent.json")
     }
     pub fn rel(&self, p: &Path) -> String {
-        p.strip_prefix(&self.repo).unwrap_or(p).display().to_string()
+        p.strip_prefix(&self.repo)
+            .unwrap_or(p)
+            .display()
+            .to_string()
     }
 }
 
 // --- YAML as the Python package sees it ----------------------------------------
 
 pub fn read_yaml(path: &Path) -> Result<Value> {
-    let text = std::fs::read_to_string(path).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", path.display()),
+        ))
+    })?;
     // The file was read; what it holds does not parse (GB-329, not GB-254).
-    parse_yaml(&text).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-329", format!("{}: {e}", path.display()))))
+    parse_yaml(&text).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-329",
+            format!("{}: {e}", path.display()),
+        ))
+    })
 }
 
 /// Python truthiness for the values the package tests with `or` / `if`.
@@ -147,7 +179,11 @@ fn truthy(v: Option<&Value>) -> bool {
 
 /// `" ".join(str(text or "").split())`.
 pub fn one_line(v: Option<&Value>) -> String {
-    let s = if truthy(v) { py_str(v.unwrap()) } else { String::new() };
+    let s = if truthy(v) {
+        py_str(v.unwrap())
+    } else {
+        String::new()
+    };
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -160,18 +196,27 @@ fn s_of(v: Option<&Value>) -> String {
 /// The sidecar beside a fleet table — beside a scratch copy too, so a parity run
 /// on a copied tree reads ITS copy, never the checkout's.
 pub fn lite_table_for(path: &Path) -> PathBuf {
-    path.parent().map(|d| d.join(LITE_BASENAME)).unwrap_or_else(|| PathBuf::from(LITE_BASENAME))
+    path.parent()
+        .map(|d| d.join(LITE_BASENAME))
+        .unwrap_or_else(|| PathBuf::from(LITE_BASENAME))
 }
 
 pub fn load_table(path: &Path) -> Result<Table> {
     let lite = lite_table_for(path);
     // A missing sidecar is an empty one. It is read after the fleet table's
     // shape is checked, so a fleet table error is reported first.
-    table_from_values(read_yaml(path)?, || if lite.is_file() { read_yaml(&lite).map(Some) } else { Ok(None) })
+    table_from_values(read_yaml(path)?, || {
+        if lite.is_file() {
+            read_yaml(&lite).map(Some)
+        } else {
+            Ok(None)
+        }
+    })
 }
 
 /// The one-core-host example site's absent list, the block a new goatnet copies.
-pub const EXAMPLE_ABSENT: &str = "ops/ansible/group_vars/_examples/zagros_hosts/absent-components.yaml";
+pub const EXAMPLE_ABSENT: &str =
+    "ops/ansible/group_vars/_examples/zagros_hosts/absent-components.yaml";
 
 /// (component, member, goatnet) for each `fleet: null` component a listed goatnet
 /// neither deviates from nor opts out of, in table order (as resolve.py).
@@ -181,7 +226,10 @@ pub fn unresolved_null_pins(t: &Table) -> Vec<(String, String, String)> {
         if !matches!(get(spec, "fleet"), Some(Value::Null)) {
             continue;
         }
-        let devs = get(spec, "deviations").and_then(|d| d.as_object()).cloned().unwrap_or_default();
+        let devs = get(spec, "deviations")
+            .and_then(|d| d.as_object())
+            .cloned()
+            .unwrap_or_default();
         for (gn, spec_gn) in &t.goatnets {
             if opted_out(spec, gn) {
                 continue;
@@ -204,12 +252,16 @@ pub fn null_pins_refusal(missing: &[(String, String, String)]) -> String {
         missing.len()
     )];
     for (cname, m, gn) in missing {
-        lines.push(format!("  {cname}: '{m}' (goatnet '{gn}') carries no deviation"));
+        lines.push(format!(
+            "  {cname}: '{m}' (goatnet '{gn}') carries no deviation"
+        ));
     }
     lines.push("For each component this goatnet does not run, add under its `deviations:` in ops/pins/fleet-pins.yaml:".into());
     let goatnets: BTreeSet<&String> = missing.iter().map(|(_, _, gn)| gn).collect();
     for gn in goatnets {
-        lines.push(format!("      {gn}:\n        absent: true\n        reason: <why this goatnet does not run it>"));
+        lines.push(format!(
+            "      {gn}:\n        absent: true\n        reason: <why this goatnet does not run it>"
+        ));
     }
     lines.push(format!(
         "A one-core-host site also declares absent the components no standup phase deploys on one host; {EXAMPLE_ABSENT} lists them all (a scaffold from the example prints the block for the new goatnet)."
@@ -220,7 +272,11 @@ pub fn null_pins_refusal(missing: &[(String, String, String)]) -> String {
 fn check_ref(cname: &str, where_: &str, reference: &Value, allow_mutable: bool) -> Result<()> {
     let r = match reference.as_str() {
         Some(r) if !r.trim().is_empty() => r,
-        _ => return die(format!("component '{cname}' {where_}: image ref must be a non-empty string")),
+        _ => {
+            return die(format!(
+                "component '{cname}' {where_}: image ref must be a non-empty string"
+            ))
+        }
     };
     if is_digest(r) {
         return Ok(());
@@ -233,7 +289,10 @@ fn check_ref(cname: &str, where_: &str, reference: &Value, allow_mutable: bool) 
 
 /// A play's path inside an archive, plain and relative.
 fn release_play_path(p: &str) -> bool {
-    regex::Regex::new(r"\A[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml\z").unwrap().is_match(p) && !p.split('/').any(|x| ["", ".", ".."].contains(&x))
+    regex::Regex::new(r"\A[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml\z")
+        .unwrap()
+        .is_match(p)
+        && !p.split('/').any(|x| ["", ".", ".."].contains(&x))
 }
 
 /// A file name of a release: one path segment of `[A-Za-z0-9._+-]`, the names
@@ -245,27 +304,44 @@ fn release_file_name(v: &Value) -> bool {
 
 /// A `release` component (gate J23): its `release:` declaration and every pin
 /// it carries. Mirrors goat_consistency.resolve.check_release word for word.
-fn check_release(cname: &str, spec: &Value, fleet: &Value, devs: &Map<String, Value>) -> Result<()> {
+fn check_release(
+    cname: &str,
+    spec: &Value,
+    fleet: &Value,
+    devs: &Map<String, Value>,
+) -> Result<()> {
     let rel = match get(spec, "release") {
         Some(Value::Object(o)) => o,
         _ => return die(format!("component '{cname}' is artifact_type 'release' but has no `release:` mapping (checksums, files, signer)")),
     };
-    let mut unknown: Vec<&String> = rel.keys().filter(|k| !RELEASE_KEYS.contains(&k.as_str())).collect();
+    let mut unknown: Vec<&String> = rel
+        .keys()
+        .filter(|k| !RELEASE_KEYS.contains(&k.as_str()))
+        .collect();
     unknown.sort();
     if let Some(k) = unknown.first() {
-        return die(format!("component '{cname}': `release:` has an unknown key '{k}' (known: {})", RELEASE_KEYS.join(", ")));
+        return die(format!(
+            "component '{cname}': `release:` has an unknown key '{k}' (known: {})",
+            RELEASE_KEYS.join(", ")
+        ));
     }
     if !rel.get("checksums").map(release_file_name).unwrap_or(false) {
         return die(format!("component '{cname}': `release.checksums:` must name the release's checksums file, one file name"));
     }
-    if rel.get("bundle").is_some_and(|b| !b.as_str().is_some_and(|b| RELEASE_BUNDLES.contains(&b))) {
+    if rel
+        .get("bundle")
+        .is_some_and(|b| !b.as_str().is_some_and(|b| RELEASE_BUNDLES.contains(&b)))
+    {
         return die(format!("component '{cname}': `release.bundle:` must be one of {} (the signature beside the checksums file)", RELEASE_BUNDLES.join(", ")));
     }
     if let Some(p) = rel.get("play") {
         if !p.as_str().is_some_and(release_play_path) {
             return die(format!("component '{cname}': `release.play:` is a play's path inside the release's archive"));
         }
-        if ["deploy_playbook", "source"].iter().any(|k| get(spec, k).is_some()) {
+        if ["deploy_playbook", "source"]
+            .iter()
+            .any(|k| get(spec, k).is_some())
+        {
             return die(format!("component '{cname}' declares `release.play` and deploy_playbook or source; its play is in one place"));
         }
     }
@@ -277,10 +353,15 @@ fn check_release(cname: &str, spec: &Value, fleet: &Value, devs: &Map<String, Va
     arches.sort();
     for arch in arches {
         if !RELEASE_ARCHES.contains(&arch.as_str()) {
-            return die(format!("component '{cname}': `release.files:` names architecture '{arch}' (known: {})", RELEASE_ARCHES.join(", ")));
+            return die(format!(
+                "component '{cname}': `release.files:` names architecture '{arch}' (known: {})",
+                RELEASE_ARCHES.join(", ")
+            ));
         }
         if !release_file_name(&files[arch.as_str()]) {
-            return die(format!("component '{cname}': `release.files.{arch}:` must be one file name"));
+            return die(format!(
+                "component '{cname}': `release.files.{arch}:` must be one file name"
+            ));
         }
     }
     if !is_release_signer(&s_of(rel.get("signer").filter(|v| v.is_string()))) {
@@ -301,7 +382,10 @@ fn check_release(cname: &str, spec: &Value, fleet: &Value, devs: &Map<String, Va
             return die(format!("component '{cname}' {where_}: '{}' is not a release pin <owner>/<repository>@<tag>@sha256:<digest of its checksums file>", py_str(v)));
         }
         let repo = r.split_once('@').map(|(repo, _)| repo).unwrap_or_default();
-        let signer = rel.get("signer").and_then(Value::as_str).unwrap_or_default();
+        let signer = rel
+            .get("signer")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !pin_repository_is_signers(repo, signer) {
             return die(format!("component '{cname}' {where_}: the pin's repository '{repo}' is not the repository of `release.signer:` ('{}'): a release pin's repository must be its signer's repository", signer_repository(signer).unwrap_or_default()));
         }
@@ -312,7 +396,12 @@ fn check_release(cname: &str, spec: &Value, fleet: &Value, devs: &Map<String, Va
 /// Schema + policy validation. Returns member -> goatnet (in the table's order).
 pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
     let mut member_of: Vec<(String, String)> = Vec::new();
-    let claimed = |member_of: &Vec<(String, String)>, m: &str| member_of.iter().find(|(x, _)| x == m).map(|(_, g)| g.clone());
+    let claimed = |member_of: &Vec<(String, String)>, m: &str| {
+        member_of
+            .iter()
+            .find(|(x, _)| x == m)
+            .map(|(_, g)| g.clone())
+    };
     for (gn, spec) in &t.goatnets {
         let members = members_of(spec);
         if members.is_empty() {
@@ -320,10 +409,15 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
         }
         for m in members {
             if let Some(prev) = claimed(&member_of, &m) {
-                return die(format!("member '{m}' is claimed by both '{prev}' and '{gn}'"));
+                return die(format!(
+                    "member '{m}' is claimed by both '{prev}' and '{gn}'"
+                ));
             }
             if !p.group_vars().join(&m).is_dir() {
-                return die(format!("goatnet '{gn}' lists member '{m}', but {}/{m}/ does not exist", p.rel(&p.group_vars())));
+                return die(format!(
+                    "goatnet '{gn}' lists member '{m}', but {}/{m}/ does not exist",
+                    p.rel(&p.group_vars())
+                ));
             }
             member_of.push((m, gn.clone()));
         }
@@ -341,7 +435,9 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
             _ => return die(format!("component '{cname}' has no `var:`")),
         };
         if let Some(prev) = seen_vars.get(&var) {
-            return die(format!("var '{var}' is declared by both component '{prev}' and '{cname}'"));
+            return die(format!(
+                "var '{var}' is declared by both component '{prev}' and '{cname}'"
+            ));
         }
         seen_vars.insert(var, cname.clone());
         let fleet = match get(spec, "fleet") {
@@ -354,19 +450,33 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
         let devs = match get(spec, "deviations") {
             None | Some(Value::Null) => Map::new(),
             Some(Value::Object(o)) => o.clone(),
-            Some(_) => return die(format!("component '{cname}': `deviations:` must be a mapping")),
+            Some(_) => {
+                return die(format!(
+                    "component '{cname}': `deviations:` must be a mapping"
+                ))
+            }
         };
         check_one_host(cname, spec)?;
         check_storage_tls(cname, spec)?;
         check_cutover(cname, spec)?;
         if let Some(o) = get(spec, "opt_in") {
             if !o.is_boolean() {
-                return die(format!("component '{cname}': `opt_in:` must be true or false"));
+                return die(format!(
+                    "component '{cname}': `opt_in:` must be true or false"
+                ));
             }
         }
         for (scope, dev) in &devs {
-            let dev = if dev.is_object() { dev.clone() } else { Value::Object(Map::new()) };
-            let owner = if t.goatnets.contains_key(scope) { Some(scope.clone()) } else { claimed(&member_of, scope) };
+            let dev = if dev.is_object() {
+                dev.clone()
+            } else {
+                Value::Object(Map::new())
+            };
+            let owner = if t.goatnets.contains_key(scope) {
+                Some(scope.clone())
+            } else {
+                claimed(&member_of, scope)
+            };
             if let Some(owner) = owner {
                 if opted_out(spec, &owner) && !truthy(get(&dev, "absent")) {
                     return die(format!("component '{cname}' is opt-in (`opt_in: true`), and '{scope}' sets a value for goatnet '{owner}', which does not list it under `opt_in:`. Add it to that goatnet's `opt_in:` list, or drop the deviation"));
@@ -375,12 +485,17 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
             if !t.goatnets.contains_key(scope) && !member_of.iter().any(|(m, _)| m == scope) {
                 return die(format!("component '{cname}': deviation scope '{scope}' is neither a listed goatnet nor a member host-group"));
             }
-            if s_of(get(&dev, "reason").filter(|v| truthy(Some(v)))).trim().is_empty() {
+            if s_of(get(&dev, "reason").filter(|v| truthy(Some(v))))
+                .trim()
+                .is_empty()
+            {
                 return die(format!("component '{cname}': deviation '{scope}' has no `reason:` — a deviation without a reason is a schema error (design doc §2 principle 2)"));
             }
             if truthy(get(&dev, "absent")) {
                 if get(&dev, "value").is_some() {
-                    return die(format!("component '{cname}': deviation '{scope}' sets both `absent:` and `value:`"));
+                    return die(format!(
+                        "component '{cname}': deviation '{scope}' sets both `absent:` and `value:`"
+                    ));
                 }
                 continue;
             }
@@ -403,7 +518,9 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
                 }
                 let set: BTreeSet<String> = list.iter().map(py_str).collect();
                 if set.len() != list.len() {
-                    return die(format!("component '{cname}': `render_watch:` lists a path twice"));
+                    return die(format!(
+                        "component '{cname}': `render_watch:` lists a path twice"
+                    ));
                 }
                 if matches!(get(spec, "ledger_component"), Some(Value::Null)) {
                     return die(format!("component '{cname}' declares `render_watch:` but `ledger_component: null` — the render manifest lives under /var/lib/goat/<ledger_component>/, so a component with no ledger home has nowhere to record its renders. Give it a deploying role (ADR 1060 coverage) first."));
@@ -445,7 +562,11 @@ const OVER_NONE: &str = "none";
 /// What `goatnet` resolves a component to with no member deviation, as the `over:` token.
 pub fn goatnet_resolution(spec: &Value, goatnet: &str) -> String {
     if let Some(dev) = deviations(spec).get(goatnet) {
-        let dev = if dev.is_object() { dev.clone() } else { Value::Object(Map::new()) };
+        let dev = if dev.is_object() {
+            dev.clone()
+        } else {
+            Value::Object(Map::new())
+        };
         if truthy(get(&dev, "absent")) {
             return OVER_ABSENT.into();
         }
@@ -475,7 +596,11 @@ fn refuse<T>(code: &str, msg: String) -> Result<T> {
 pub fn check_member_over(t: &Table, member_of: &[(String, String)]) -> Result<()> {
     for (cname, spec) in &t.components {
         for (scope, dev) in &deviations(spec) {
-            let dev = if dev.is_object() { dev.clone() } else { Value::Object(Map::new()) };
+            let dev = if dev.is_object() {
+                dev.clone()
+            } else {
+                Value::Object(Map::new())
+            };
             let over = get(&dev, "over");
             if t.goatnets.contains_key(scope) {
                 if over.is_some() {
@@ -522,7 +647,11 @@ pub fn redundant_member_deviations(t: &Table, member_of: &[(String, String)]) ->
         let mut scopes: Vec<(&String, &Value)> = devs.iter().collect();
         scopes.sort_by(|a, b| a.0.cmp(b.0));
         for (scope, dev) in scopes {
-            let dev = if dev.is_object() { dev.clone() } else { Value::Object(Map::new()) };
+            let dev = if dev.is_object() {
+                dev.clone()
+            } else {
+                Value::Object(Map::new())
+            };
             if t.goatnets.contains_key(scope) || truthy(get(&dev, "absent")) {
                 continue;
             }
@@ -550,8 +679,14 @@ fn deviations(spec: &Value) -> Map<String, Value> {
 /// member group the component runs on (push::placement); resolve.py
 /// check_one_host, same words.
 pub fn check_one_host(cname: &str, spec: &Value) -> Result<()> {
-    let Some(v) = get(spec, "one_host_var") else { return Ok(()) };
-    if !v.as_str().is_some_and(|v| regex::Regex::new(r"^[a-z_][a-z0-9_]*$").unwrap().is_match(v)) {
+    let Some(v) = get(spec, "one_host_var") else {
+        return Ok(());
+    };
+    if !v.as_str().is_some_and(|v| {
+        regex::Regex::new(r"^[a-z_][a-z0-9_]*$")
+            .unwrap()
+            .is_match(v)
+    }) {
         return die(format!("component '{cname}': `one_host_var:` is the name of a group variable that names one host, such as example_host"));
     }
     if truthy(get(spec, "single_homed_role")) {
@@ -566,7 +701,8 @@ pub const STORAGE_TLS_VAR: &str = "portal_image";
 
 /// The reason line a tool adds when it copies the row's `storage_tls:` into a
 /// deviation it writes (rc.sh and the promote templates say the same).
-pub const STORAGE_TLS_COPIED: &str = "storage_tls copied from the fleet row: check the image label.";
+pub const STORAGE_TLS_COPIED: &str =
+    "storage_tls copied from the fleet row: check the image label.";
 
 /// `storage_tls:` says whether the pinned image reads its audit storage over
 /// verified HTTPS only: `required` or `none`, from the image's
@@ -577,8 +713,11 @@ pub const STORAGE_TLS_COPIED: &str = "storage_tls copied from the fleet row: che
 /// different image); one that does not inherits the row's. The tools that write a
 /// deviation copy the row's value with a reason that says to check the label.
 pub fn check_storage_tls(cname: &str, spec: &Value) -> Result<()> {
-    let ok = |v: Option<&Value>| matches!(v, Some(Value::String(s)) if s == "required" || s == "none");
-    let bad = || die(format!("component '{cname}': `storage_tls:` is required or none, from the pinned image's io.goat.zenoh-portal.storage-tls label"));
+    let ok =
+        |v: Option<&Value>| matches!(v, Some(Value::String(s)) if s == "required" || s == "none");
+    let bad = || {
+        die(format!("component '{cname}': `storage_tls:` is required or none, from the pinned image's io.goat.zenoh-portal.storage-tls label"))
+    };
     let needed = get(spec, "var").and_then(|v| v.as_str()) == Some(STORAGE_TLS_VAR);
     match get(spec, "storage_tls") {
         Some(_) if !ok(get(spec, "storage_tls")) => return bad(),
@@ -614,7 +753,9 @@ pub const CUTOVER_VAR: &str = "audit_subscriber_image";
 /// inherits the row's.
 pub fn check_cutover(cname: &str, spec: &Value) -> Result<()> {
     let ok = |v: Option<&Value>| matches!(v, Some(Value::String(s)) if s == "v2" || s == "none");
-    let bad = || die(format!("component '{cname}': `cutover:` is v2 or none, from the pinned image's io.goat.audit-subscriber.cutover label"));
+    let bad = || {
+        die(format!("component '{cname}': `cutover:` is v2 or none, from the pinned image's io.goat.audit-subscriber.cutover label"))
+    };
     let needed = get(spec, "var").and_then(|v| v.as_str()) == Some(CUTOVER_VAR);
     match get(spec, "cutover") {
         Some(_) if !ok(get(spec, "cutover")) => return bad(),
@@ -645,7 +786,11 @@ pub fn resolve(spec: &Value, member: &str, goatnet: &str) -> (Option<Value>, Opt
     let devs = deviations(spec);
     for scope in [member, goatnet] {
         if let Some(dev) = devs.get(scope) {
-            let dev = if dev.is_object() { dev.clone() } else { Value::Object(Map::new()) };
+            let dev = if dev.is_object() {
+                dev.clone()
+            } else {
+                Value::Object(Map::new())
+            };
             if truthy(get(&dev, "absent")) {
                 return (None, Some(dev));
             }
@@ -664,18 +809,25 @@ pub fn resolve(spec: &Value, member: &str, goatnet: &str) -> (Option<Value>, Opt
 /// with no deviation is unresolvable, which is a different refusal).
 pub fn declared_absent(t: &Table, cname: &str, member: &str) -> Option<String> {
     let spec = t.components.get(cname)?;
-    let (gn, _) = t.goatnets.iter().find(|(_, g)| members_of(g).iter().any(|m| m == member))?;
+    let (gn, _) = t
+        .goatnets
+        .iter()
+        .find(|(_, g)| members_of(g).iter().any(|m| m == member))?;
     let (value, dev) = resolve(spec, member, gn);
-    let absent = value.is_none() && (opted_out(spec, gn) || dev.is_some_and(|d| truthy(get(&d, "absent"))));
+    let absent =
+        value.is_none() && (opted_out(spec, gn) || dev.is_some_and(|d| truthy(get(&d, "absent"))));
     absent.then(|| gn.clone())
 }
 
 /// Whether deviation scope `scope` belongs to the lite sidecar: a goatnet it
 /// declares, or a member group of one (what `goatlite-render.py` writes).
 pub fn lite_scope(t: &Table, scope: &str) -> bool {
-    t.lite
-        .iter()
-        .any(|gn| gn == scope || t.goatnets.get(gn).is_some_and(|g| members_of(g).iter().any(|m| m == scope)))
+    t.lite.iter().any(|gn| {
+        gn == scope
+            || t.goatnets
+                .get(gn)
+                .is_some_and(|g| members_of(g).iter().any(|m| m == scope))
+    })
 }
 
 pub fn deviation_scope(spec: &Value, member: &str, goatnet: &str) -> Option<String> {
@@ -691,7 +843,11 @@ pub fn deviation_scope(spec: &Value, member: &str, goatnet: &str) -> Option<Stri
 /// The vars the table governs for `goatnet`'s members (resolve.py
 /// governed_vars_for): an opt-in component's var only where the goatnet opted in.
 pub fn governed_vars_for(components: &Map<String, Value>, goatnet: &str) -> BTreeSet<String> {
-    components.iter().filter(|(_, spec)| !opted_out(spec, goatnet)).filter_map(|(_, spec)| get(spec, "var").filter(|v| truthy(Some(v))).map(py_str)).collect()
+    components
+        .iter()
+        .filter(|(_, spec)| !opted_out(spec, goatnet))
+        .filter_map(|(_, spec)| get(spec, "var").filter(|v| truthy(Some(v))).map(py_str))
+        .collect()
 }
 
 pub fn artifact_type(spec: &Value) -> String {
@@ -713,7 +869,12 @@ pub struct Resolution {
 
 fn sorted_yml(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|e| e == "yml").unwrap_or(false) && p.is_file()).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().map(|e| e == "yml").unwrap_or(false) && p.is_file())
+                .collect()
+        })
         .unwrap_or_default();
     out.sort();
     out
@@ -736,12 +897,22 @@ pub fn scope_vars(p: &Paths, directory: &Path) -> Result<BTreeMap<String, (Value
 /// key -> list of (role, value), for the last-resort resolution layer.
 pub fn role_defaults(p: &Paths) -> Result<BTreeMap<String, Vec<(String, Value)>>> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(p.roles())
-        .map(|rd| rd.flatten().map(|e| e.path().join("defaults/main.yml")).filter(|f| f.is_file()).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path().join("defaults/main.yml"))
+                .filter(|f| f.is_file())
+                .collect()
+        })
         .unwrap_or_default();
     paths.sort();
     let mut out: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
     for path in paths {
-        let role = path.parent().and_then(|d| d.parent()).and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let role = path
+            .parent()
+            .and_then(|d| d.parent())
+            .and_then(|r| r.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         if let Value::Object(m) = read_yaml(&path)? {
             for (k, v) in m {
                 out.entry(k).or_default().push((role.clone(), v));
@@ -765,7 +936,12 @@ pub fn all_scope_vars(p: &Paths) -> Result<BTreeMap<String, (Value, String)>> {
     Ok(out)
 }
 
-pub fn resolve_var_full(var: &str, member_scope: &BTreeMap<String, (Value, String)>, all_scope: &BTreeMap<String, (Value, String)>, defaults: &BTreeMap<String, Vec<(String, Value)>>) -> Resolution {
+pub fn resolve_var_full(
+    var: &str,
+    member_scope: &BTreeMap<String, (Value, String)>,
+    all_scope: &BTreeMap<String, (Value, String)>,
+    defaults: &BTreeMap<String, Vec<(String, Value)>>,
+) -> Resolution {
     if let Some((value, source)) = member_scope.get(var) {
         return render_value(value, source);
     }
@@ -779,22 +955,50 @@ pub fn resolve_var_full(var: &str, member_scope: &BTreeMap<String, (Value, Strin
     if hits.len() > 1 {
         let mut roles: Vec<&str> = hits.iter().map(|(r, _)| r.as_str()).collect();
         roles.sort();
-        return Resolution { key: None, state: "unreadable", source: None, detail: Some(format!("defined as a default by {} roles ({}) — no single default to attribute", hits.len(), roles.join(", "))) };
+        return Resolution {
+            key: None,
+            state: "unreadable",
+            source: None,
+            detail: Some(format!(
+                "defined as a default by {} roles ({}) — no single default to attribute",
+                hits.len(),
+                roles.join(", ")
+            )),
+        };
     }
-    Resolution { key: None, state: "unset", source: None, detail: Some("no group_vars entry, no role default".into()) }
+    Resolution {
+        key: None,
+        state: "unset",
+        source: None,
+        detail: Some("no group_vars entry, no role default".into()),
+    }
 }
 
 pub fn render_value(value: &Value, source: &str) -> Resolution {
-    let resolved = |key: String| Resolution { key: Some(key), state: "resolved", source: Some(source.to_string()), detail: None };
+    let resolved = |key: String| Resolution {
+        key: Some(key),
+        state: "resolved",
+        source: Some(source.to_string()),
+        detail: None,
+    };
     match value {
         Value::Bool(b) => resolved(b.to_string()),
         Value::String(s) => {
             if s.contains("{{") || s.contains("lookup(") {
-                return Resolution { key: None, state: "unreadable", source: Some(source.to_string()), detail: Some("templated".into()) };
+                return Resolution {
+                    key: None,
+                    state: "unreadable",
+                    source: Some(source.to_string()),
+                    detail: Some("templated".into()),
+                };
             }
             let low = s.trim().to_lowercase();
             if TRUTHY.contains(&low.as_str()) || FALSY.contains(&low.as_str()) {
-                let norm = if TRUTHY.contains(&low.as_str()) { "true" } else { "false" };
+                let norm = if TRUTHY.contains(&low.as_str()) {
+                    "true"
+                } else {
+                    "false"
+                };
                 return resolved(norm.into());
             }
             resolved(s.clone())
@@ -809,7 +1013,12 @@ pub fn render_value(value: &Value, source: &str) -> Resolution {
 /// Rows keyed by these fields; an extension row with the same key replaces the
 /// row in place, a new key is appended. Under `deviations`, a var an extension
 /// declares carries the extension's scopes only (resolve.py `load_caps`).
-const CAPS_ROW_KEYS: [(&str, &str); 4] = [("capabilities", "var"), ("node_shape", "var"), ("retired", "var"), ("cross_goatnet", "capability")];
+const CAPS_ROW_KEYS: [(&str, &str); 4] = [
+    ("capabilities", "var"),
+    ("node_shape", "var"),
+    ("retired", "var"),
+    ("cross_goatnet", "capability"),
+];
 
 pub fn load_caps(p: &Paths) -> Result<Value> {
     let mut data: Option<Value> = None;
@@ -832,7 +1041,10 @@ pub fn load_caps(p: &Paths) -> Result<Value> {
             };
             for row in rows {
                 let k = get(&row, key).cloned().unwrap_or(Value::Null);
-                match merged.iter().position(|r| get(r, key).cloned().unwrap_or(Value::Null) == k) {
+                match merged
+                    .iter()
+                    .position(|r| get(r, key).cloned().unwrap_or(Value::Null) == k)
+                {
                     Some(i) => merged[i] = row,
                     None => merged.push(row),
                 }
@@ -862,11 +1074,18 @@ fn check_caps(p: &Paths, path: &Path, data: &Value) -> Result<()> {
             Some(_) => return die(format!("{}: `{section}:` must be a list", p.rel(path))),
         };
         for row in rows {
-            let row = if row.is_object() { row } else { Value::Object(Map::new()) };
+            let row = if row.is_object() {
+                row
+            } else {
+                Value::Object(Map::new())
+            };
             if !truthy(get(&row, "var")) {
                 return die(format!("{}: a `{section}:` row has no `var:`", p.rel(path)));
             }
-            if s_of(get(&row, "why").filter(|v| truthy(Some(v)))).trim().is_empty() {
+            if s_of(get(&row, "why").filter(|v| truthy(Some(v))))
+                .trim()
+                .is_empty()
+            {
                 return die(format!("{}: `{section}` row '{}' has no `why:` — a tracked row must say why it earns one", p.rel(path), s_of(get(&row, "var"))));
             }
         }
@@ -879,8 +1098,15 @@ fn check_caps(p: &Paths, path: &Path, data: &Value) -> Result<()> {
     for (var, scopes) in &devs {
         if let Some(scopes) = scopes.as_object() {
             for (scope, dev) in scopes {
-                let dev = if dev.is_object() { dev.clone() } else { Value::Object(Map::new()) };
-                if s_of(get(&dev, "reason").filter(|v| truthy(Some(v)))).trim().is_empty() {
+                let dev = if dev.is_object() {
+                    dev.clone()
+                } else {
+                    Value::Object(Map::new())
+                };
+                if s_of(get(&dev, "reason").filter(|v| truthy(Some(v))))
+                    .trim()
+                    .is_empty()
+                {
                     return die(format!("{}: deviation {var}/{scope} has no `reason:` — a deviation without a reason is a schema error (design doc §2 principle 2)", p.rel(path)));
                 }
             }
@@ -897,10 +1123,19 @@ pub fn load_allowlist(p: &Paths) -> Result<(BTreeSet<String>, usize, Option<usiz
     }
     let mut rows = BTreeSet::new();
     let mut baseline = None;
-    let text = std::fs::read_to_string(&path).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", path.display()),
+        ))
+    })?;
     for raw in text.lines() {
         if let Some(b) = raw.trim().strip_prefix("# baseline:") {
-            if let Some(n) = b.split_whitespace().next().and_then(|x| x.parse::<usize>().ok()) {
+            if let Some(n) = b
+                .split_whitespace()
+                .next()
+                .and_then(|x| x.parse::<usize>().ok())
+            {
                 baseline = Some(n);
             }
         }
@@ -909,7 +1144,10 @@ pub fn load_allowlist(p: &Paths) -> Result<(BTreeSet<String>, usize, Option<usiz
             continue;
         }
         if !line.contains(':') {
-            return die(format!("{}: malformed row '{line}' (want <member_group>:<var>)", p.rel(&path)));
+            return die(format!(
+                "{}: malformed row '{line}' (want <member_group>:<var>)",
+                p.rel(&path)
+            ));
         }
         rows.insert(line.to_string());
     }
@@ -919,14 +1157,21 @@ pub fn load_allowlist(p: &Paths) -> Result<(BTreeSet<String>, usize, Option<usiz
 
 /// Governed-shaped pin keys defined outside pins.yml in a listed member:
 /// (member, key, source path), in the package's scan order.
-pub fn scan_outside_pins(p: &Paths, member_of: &[(String, String)]) -> Result<Vec<(String, String, String)>> {
+pub fn scan_outside_pins(
+    p: &Paths,
+    member_of: &[(String, String)],
+) -> Result<Vec<(String, String, String)>> {
     let re = regex::Regex::new(r"(_image|_release_tag)$").unwrap();
     let mut members: Vec<&String> = member_of.iter().map(|(m, _)| m).collect();
     members.sort();
     let mut found = Vec::new();
     for member in members {
         for path in sorted_yml(&p.group_vars().join(member)) {
-            if path.file_name().map(|n| n == GENERATED_BASENAME).unwrap_or(false) {
+            if path
+                .file_name()
+                .map(|n| n == GENERATED_BASENAME)
+                .unwrap_or(false)
+            {
                 continue;
             }
             if let Value::Object(m) = read_yaml(&path)? {
@@ -996,7 +1241,13 @@ pub fn render_pins(member: &str, goatnet: &str, t: &Table) -> String {
     } else {
         format!("the `{goatnet}` goatnet has one member today; the table row is still the single home so a second node inherits the pins by existing.")
     };
-    let body = HEADER.replace("{member}", member).replace("{goatnet}", goatnet).replace("{members_block}", &wrap_comment(&members_sentence).join("\n"));
+    let body = HEADER
+        .replace("{member}", member)
+        .replace("{goatnet}", goatnet)
+        .replace(
+            "{members_block}",
+            &wrap_comment(&members_sentence).join("\n"),
+        );
 
     let mut lines: Vec<String> = vec![
         "# --- consistency: which generation governs this node (CF-3) ---".into(),
@@ -1051,7 +1302,9 @@ pub fn render_pins(member: &str, goatnet: &str, t: &Table) -> String {
         let reason = |d: &Value| s_of(get(d, "reason")).trim().to_string();
         match value {
             None => {
-                lines.push(format!("# {cname} — NOT DEPLOYED here (declared `absent` in fleet-pins.yaml)."));
+                lines.push(format!(
+                    "# {cname} — NOT DEPLOYED here (declared `absent` in fleet-pins.yaml)."
+                ));
                 let d = dev.unwrap_or(Value::Object(Map::new()));
                 lines.extend(wrap_comment(&format!("Reason: {}", reason(&d))));
                 lines.push(String::new());
@@ -1060,7 +1313,10 @@ pub fn render_pins(member: &str, goatnet: &str, t: &Table) -> String {
             Some(v) => {
                 lines.push(format!("# {cname}"));
                 if let Some(d) = &dev {
-                    lines.extend(wrap_comment(&format!("DEVIATION from the fleet value. Reason: {}", reason(d))));
+                    lines.extend(wrap_comment(&format!(
+                        "DEVIATION from the fleet value. Reason: {}",
+                        reason(d)
+                    )));
                     if truthy(get(d, "until")) {
                         lines.push(format!("# until: {}", s_of(get(d, "until"))));
                     }
@@ -1133,11 +1389,20 @@ pub fn sha256_of(data: &[u8]) -> String {
 }
 
 pub fn sha256_of_file(path: &Path) -> Result<String> {
-    Ok(sha256_of(&std::fs::read(path).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?))
+    Ok(sha256_of(&std::fs::read(path).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", path.display()),
+        ))
+    })?))
 }
 
 pub fn content_hash(body: &Map<String, Value>) -> String {
-    let trimmed: Map<String, Value> = body.iter().filter(|(k, _)| !UNHASHED.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let trimmed: Map<String, Value> = body
+        .iter()
+        .filter(|(k, _)| !UNHASHED.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     sha256_of(canonical_json(&Value::Object(trimmed)).as_bytes())
 }
 
@@ -1156,12 +1421,21 @@ fn var_cell(r: &Resolution) -> Value {
     match r.state {
         "resolved" => {
             cell.insert("state".into(), json!("resolved"));
-            cell.insert("value".into(), r.key.clone().map(Value::String).unwrap_or(Value::Null));
-            cell.insert("source".into(), r.source.clone().map(Value::String).unwrap_or(Value::Null));
+            cell.insert(
+                "value".into(),
+                r.key.clone().map(Value::String).unwrap_or(Value::Null),
+            );
+            cell.insert(
+                "source".into(),
+                r.source.clone().map(Value::String).unwrap_or(Value::Null),
+            );
         }
         "unreadable" => {
             cell.insert("state".into(), json!("unreadable"));
-            cell.insert("detail".into(), r.detail.clone().map(Value::String).unwrap_or(Value::Null));
+            cell.insert(
+                "detail".into(),
+                r.detail.clone().map(Value::String).unwrap_or(Value::Null),
+            );
             if let Some(s) = &r.source {
                 if !s.is_empty() {
                     cell.insert("source".into(), Value::String(s.clone()));
@@ -1170,7 +1444,10 @@ fn var_cell(r: &Resolution) -> Value {
         }
         _ => {
             cell.insert("state".into(), json!("unset"));
-            cell.insert("detail".into(), r.detail.clone().map(Value::String).unwrap_or(Value::Null));
+            cell.insert(
+                "detail".into(),
+                r.detail.clone().map(Value::String).unwrap_or(Value::Null),
+            );
         }
     }
     Value::Object(cell)
@@ -1182,21 +1459,39 @@ struct Tree {
     scopes: BTreeMap<String, BTreeMap<String, (Value, String)>>,
 }
 
-fn var_row(row: &Value, members: &[String], goatnet: &str, tree: &Tree, cap_devs: &Map<String, Value>) -> Value {
+fn var_row(
+    row: &Value,
+    members: &[String],
+    goatnet: &str,
+    tree: &Tree,
+    cap_devs: &Map<String, Value>,
+) -> Value {
     let var = s_of(get(row, "var"));
     let mut out = Map::new();
     out.insert("var".into(), Value::String(var.clone()));
     out.insert("why".into(), Value::String(one_line(get(row, "why"))));
     let mut cells = Map::new();
     for m in members {
-        cells.insert(m.clone(), var_cell(&resolve_var_full(&var, &tree.scopes[m], &tree.all_scope, &tree.defaults)));
+        cells.insert(
+            m.clone(),
+            var_cell(&resolve_var_full(
+                &var,
+                &tree.scopes[m],
+                &tree.all_scope,
+                &tree.defaults,
+            )),
+        );
     }
     out.insert("members".into(), Value::Object(cells));
     let mut declared = Map::new();
     if let Some(Value::Object(scopes)) = cap_devs.get(&var) {
         for (scope, dev) in scopes {
             if members.contains(scope) || scope == goatnet {
-                let dev = if dev.is_object() { dev.clone() } else { Value::Object(Map::new()) };
+                let dev = if dev.is_object() {
+                    dev.clone()
+                } else {
+                    Value::Object(Map::new())
+                };
                 declared.insert(scope.clone(), declared_block(scope, &dev));
             }
         }
@@ -1223,7 +1518,11 @@ fn resolve_ca_id(spec: &Value, members: &[String], tree: &Tree) -> Value {
             Some(k) if r.state == "resolved" && !k.is_empty() => k.clone(),
             _ => continue,
         };
-        if r.source.as_deref().unwrap_or("").starts_with("role default:") {
+        if r.source
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("role default:")
+        {
             continue;
         }
         values.insert(key);
@@ -1237,14 +1536,26 @@ fn resolve_ca_id(spec: &Value, members: &[String], tree: &Tree) -> Value {
 
 /// Everything except serial / generated_at / content_hash — exactly the part that is hashed.
 #[allow(clippy::too_many_arguments)]
-pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: &[(String, String)], allow: &BTreeSet<String>, outside: &[(String, String, String)]) -> Result<Map<String, Value>> {
+pub fn build_body(
+    p: &Paths,
+    goatnet: &str,
+    t: &Table,
+    caps: &Value,
+    member_of: &[(String, String)],
+    allow: &BTreeSet<String>,
+    outside: &[(String, String, String)],
+) -> Result<Map<String, Value>> {
     let spec = &t.goatnets[goatnet];
     let members = members_of(spec);
     let mut scopes = BTreeMap::new();
     for m in &members {
         scopes.insert(m.clone(), scope_vars(p, &p.group_vars().join(m))?);
     }
-    let tree = Tree { all_scope: all_scope_vars(p)?, defaults: role_defaults(p)?, scopes };
+    let tree = Tree {
+        all_scope: all_scope_vars(p)?,
+        defaults: role_defaults(p)?,
+        scopes,
+    };
     let cap_devs = match get(caps, "deviations") {
         Some(Value::Object(o)) => o.clone(),
         _ => Map::new(),
@@ -1258,14 +1569,20 @@ pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: 
         }
         let mut entry = Map::new();
         entry.insert("name".into(), Value::String(cname.clone()));
-        entry.insert("var".into(), get(cspec, "var").cloned().unwrap_or(Value::Null));
+        entry.insert(
+            "var".into(),
+            get(cspec, "var").cloned().unwrap_or(Value::Null),
+        );
         entry.insert("artifact_type".into(), Value::String(artifact_type(cspec)));
         entry.insert("members".into(), Value::Object(Map::new()));
         if let Some(l) = get(cspec, "ledger_component") {
             entry.insert("ledger_component".into(), l.clone());
         }
         if truthy(get(cspec, "render_watch")) {
-            entry.insert("render_watch".into(), get(cspec, "render_watch").cloned().unwrap_or(Value::Null));
+            entry.insert(
+                "render_watch".into(),
+                get(cspec, "render_watch").cloned().unwrap_or(Value::Null),
+            );
         }
         if truthy(get(cspec, "note")) {
             entry.insert("note".into(), Value::String(one_line(get(cspec, "note"))));
@@ -1278,7 +1595,10 @@ pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: 
                 None => {
                     let mut c = Map::new();
                     c.insert("state".into(), json!("absent"));
-                    c.insert("declared".into(), declared_block(&scope, &dev.unwrap_or(Value::Object(Map::new()))));
+                    c.insert(
+                        "declared".into(),
+                        declared_block(&scope, &dev.unwrap_or(Value::Object(Map::new()))),
+                    );
                     cells.insert(m.clone(), Value::Object(c));
                 }
                 Some(v) => {
@@ -1300,11 +1620,16 @@ pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: 
     if let Some(Value::Array(rows)) = get(caps, "retired") {
         for row in rows {
             let var = s_of(get(row, "var"));
-            let mut present: Vec<Value> = members.iter().filter(|m| tree.scopes[*m].contains_key(&var)).map(|m| Value::String(m.clone())).collect();
+            let mut present: Vec<Value> = members
+                .iter()
+                .filter(|m| tree.scopes[*m].contains_key(&var))
+                .map(|m| Value::String(m.clone()))
+                .collect();
             if tree.all_scope.contains_key(&var) {
                 present.push(json!("group_vars/all.yml"));
             }
-            retired.push(json!({"var": var, "why": one_line(get(row, "why")), "present_in": present}));
+            retired
+                .push(json!({"var": var, "why": one_line(get(row, "why")), "present_in": present}));
         }
     }
 
@@ -1318,7 +1643,10 @@ pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: 
 
     let rows = |section: &str| -> Vec<Value> {
         match get(caps, section) {
-            Some(Value::Array(a)) => a.iter().map(|r| var_row(r, &members, goatnet, &tree, &cap_devs)).collect(),
+            Some(Value::Array(a)) => a
+                .iter()
+                .map(|r| var_row(r, &members, goatnet, &tree, &cap_devs))
+                .collect(),
             _ => Vec::new(),
         }
     };
@@ -1332,18 +1660,30 @@ pub fn build_body(p: &Paths, goatnet: &str, t: &Table, caps: &Value, member_of: 
     let mut scopes: BTreeSet<String> = members.iter().cloned().collect();
     scopes.insert(goatnet.to_string());
     let mut sources = Map::new();
-    sources.insert(p.rel(&p.table()), Value::String(slice_hash(&p.table(), goatnet, &scopes)?));
+    sources.insert(
+        p.rel(&p.table()),
+        Value::String(slice_hash(&p.table(), goatnet, &scopes)?),
+    );
     if t.lite.contains(goatnet) {
-        sources.insert(p.rel(&p.lite_table()), Value::String(slice_hash(&p.lite_table(), goatnet, &scopes)?));
+        sources.insert(
+            p.rel(&p.lite_table()),
+            Value::String(slice_hash(&p.lite_table(), goatnet, &scopes)?),
+        );
     }
     for caps_file in p.caps_files() {
-        sources.insert(p.rel(&caps_file), Value::String(sha256_of_file(&caps_file)?));
+        sources.insert(
+            p.rel(&caps_file),
+            Value::String(sha256_of_file(&caps_file)?),
+        );
     }
 
     let mut body = Map::new();
     body.insert("format".into(), json!(INTENT_FORMAT));
     body.insert("goatnet".into(), json!(goatnet));
-    body.insert("members".into(), Value::Array(members.iter().map(|m| Value::String(m.clone())).collect()));
+    body.insert(
+        "members".into(),
+        Value::Array(members.iter().map(|m| Value::String(m.clone())).collect()),
+    );
     body.insert("ttl_seconds".into(), json!(TTL_SECONDS));
     body.insert("ca_id".into(), resolve_ca_id(spec, &members, &tree));
     body.insert("sources".into(), Value::Object(sources));
@@ -1363,7 +1703,12 @@ pub fn goatnet_slice(data: &Value, goatnet: &str, scopes: &BTreeSet<String>) -> 
     let mut out = Map::new();
     for (key, value) in obj(data).into_iter().flatten() {
         let part = match (key.as_str(), value) {
-            ("goatnets", Value::Object(g)) => Value::Object(g.iter().filter(|(gn, _)| gn.as_str() == goatnet).map(|(k, v)| (k.clone(), v.clone())).collect()),
+            ("goatnets", Value::Object(g)) => Value::Object(
+                g.iter()
+                    .filter(|(gn, _)| gn.as_str() == goatnet)
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ),
             ("components", Value::Object(c)) => {
                 let mut comps = Map::new();
                 for (cname, spec) in c {
@@ -1373,7 +1718,10 @@ pub fn goatnet_slice(data: &Value, goatnet: &str, scopes: &BTreeSet<String>) -> 
                     };
                     let mut spec = spec.clone();
                     if let Some(Value::Object(devs)) = spec.remove("deviations") {
-                        let own: Map<String, Value> = devs.into_iter().filter(|(scope, _)| scopes.contains(scope)).collect();
+                        let own: Map<String, Value> = devs
+                            .into_iter()
+                            .filter(|(scope, _)| scopes.contains(scope))
+                            .collect();
                         if !own.is_empty() {
                             spec.insert("deviations".into(), Value::Object(own));
                         }
@@ -1393,18 +1741,35 @@ pub fn goatnet_slice(data: &Value, goatnet: &str, scopes: &BTreeSet<String>) -> 
 
 /// The sha256 of the canonical JSON of `goatnet`'s part of the pin table at `path`.
 fn slice_hash(path: &Path, goatnet: &str, scopes: &BTreeSet<String>) -> Result<String> {
-    Ok(sha256_of(canonical_json(&goatnet_slice(&read_yaml(path)?, goatnet, scopes)).as_bytes()))
+    Ok(sha256_of(
+        canonical_json(&goatnet_slice(&read_yaml(path)?, goatnet, scopes)).as_bytes(),
+    ))
 }
 
 /// The committed artifact, or {} when there isn't a usable one.
 pub fn read_committed(path: &Path) -> Map<String, Value> {
-    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 
 fn has_identity(doc: &Map<String, Value>) -> bool {
-    doc.get("serial").and_then(|s| s.as_i64()).map(|s| s >= 1).unwrap_or(false)
-        && doc.get("content_hash").and_then(|c| c.as_str()).map(|c| !c.is_empty()).unwrap_or(false)
-        && doc.get("generated_at").and_then(|c| c.as_str()).map(|c| !c.is_empty()).unwrap_or(false)
+    doc.get("serial")
+        .and_then(|s| s.as_i64())
+        .map(|s| s >= 1)
+        .unwrap_or(false)
+        && doc
+            .get("content_hash")
+            .and_then(|c| c.as_str())
+            .map(|c| !c.is_empty())
+            .unwrap_or(false)
+        && doc
+            .get("generated_at")
+            .and_then(|c| c.as_str())
+            .map(|c| !c.is_empty())
+            .unwrap_or(false)
 }
 
 fn identity(doc: &Map<String, Value>) -> Value {
@@ -1412,7 +1777,10 @@ fn identity(doc: &Map<String, Value>) -> Value {
 }
 
 fn history_of(doc: &Map<String, Value>) -> Vec<Value> {
-    doc.get("history").and_then(|h| h.as_array()).map(|a| a.iter().filter(|x| x.is_object()).cloned().collect()).unwrap_or_default()
+    doc.get("history")
+        .and_then(|h| h.as_array())
+        .map(|a| a.iter().filter(|x| x.is_object()).cloned().collect())
+        .unwrap_or_default()
 }
 
 fn succeed(committed: &Map<String, Value>) -> Vec<Value> {
@@ -1426,13 +1794,26 @@ fn succeed(committed: &Map<String, Value>) -> Vec<Value> {
 
 /// Attach the history tail and the generation identity. `serial` and
 /// `generated_at` move ONLY when the body changes.
-pub fn render_intent(body: &Map<String, Value>, committed: &Map<String, Value>, now: Option<&str>) -> (String, Map<String, Value>) {
+pub fn render_intent(
+    body: &Map<String, Value>,
+    committed: &Map<String, Value>,
+    now: Option<&str>,
+) -> (String, Map<String, Value>) {
     let mut keep = body.clone();
     keep.insert("history".into(), Value::Array(history_of(committed)));
     let mut digest = content_hash(&keep);
-    let serial = committed.get("serial").and_then(|s| s.as_i64()).filter(|s| *s >= 1);
-    let generated_at = committed.get("generated_at").and_then(|s| s.as_str()).filter(|s| !s.is_empty()).map(String::from);
-    let unchanged = committed.get("content_hash").and_then(|c| c.as_str()) == Some(digest.as_str()) && serial.is_some() && generated_at.is_some();
+    let serial = committed
+        .get("serial")
+        .and_then(|s| s.as_i64())
+        .filter(|s| *s >= 1);
+    let generated_at = committed
+        .get("generated_at")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let unchanged = committed.get("content_hash").and_then(|c| c.as_str()) == Some(digest.as_str())
+        && serial.is_some()
+        && generated_at.is_some();
     let (mut doc, serial, generated_at) = if unchanged {
         (keep, serial.unwrap(), generated_at.unwrap())
     } else {
@@ -1440,7 +1821,9 @@ pub fn render_intent(body: &Map<String, Value>, committed: &Map<String, Value>, 
         doc.insert("history".into(), Value::Array(succeed(committed)));
         digest = content_hash(&doc);
         let serial = serial.map(|s| s + 1).unwrap_or(1);
-        let stamp = now.map(String::from).unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
+        let stamp = now
+            .map(String::from)
+            .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
         (doc, serial, stamp)
     };
     doc.insert("serial".into(), json!(serial));
@@ -1450,21 +1833,54 @@ pub fn render_intent(body: &Map<String, Value>, committed: &Map<String, Value>, 
 }
 
 pub fn self_consistent(doc: &Map<String, Value>) -> (String, String) {
-    (doc.get("content_hash").map(py_str).unwrap_or_else(|| "None".into()), content_hash(doc))
+    (
+        doc.get("content_hash")
+            .map(py_str)
+            .unwrap_or_else(|| "None".into()),
+        content_hash(doc),
+    )
 }
 
 pub fn validate_schema(p: &Paths, doc: &Map<String, Value>, where_: &str) -> Result<()> {
     let schema_path = p.intent_schema();
-    let text = std::fs::read_to_string(&schema_path).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", schema_path.display()))))?;
+    let text = std::fs::read_to_string(&schema_path).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", schema_path.display()),
+        ))
+    })?;
     // Read, but not JSON, or not a draft 7 schema: the checkout's file is damaged (GB-329).
-    let schema: Value = serde_json::from_str(&text).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-329", format!("{} is not JSON: {e}", p.rel(&schema_path)))))?;
-    let compiled = jsonschema::JSONSchema::options().with_draft(jsonschema::Draft::Draft7).compile(&schema).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-329", format!("{} does not compile as a draft 7 schema: {e}", p.rel(&schema_path)))))?;
+    let schema: Value = serde_json::from_str(&text).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-329",
+            format!("{} is not JSON: {e}", p.rel(&schema_path)),
+        ))
+    })?;
+    let compiled = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft7)
+        .compile(&schema)
+        .map_err(|e| {
+            anyhow::Error::from(goat_errors::coded(
+                "GB-329",
+                format!(
+                    "{} does not compile as a draft 7 schema: {e}",
+                    p.rel(&schema_path)
+                ),
+            ))
+        })?;
     let value = Value::Object(doc.clone());
     if let Err(errors) = compiled.validate(&value) {
         if let Some(e) = errors.into_iter().next() {
             let loc = e.instance_path.to_string();
-            let loc = if loc.is_empty() { "(document root)".to_string() } else { loc.trim_start_matches('/').to_string() };
-            return die(format!("{where_} fails {} at {loc}: {e}", p.rel(&schema_path)));
+            let loc = if loc.is_empty() {
+                "(document root)".to_string()
+            } else {
+                loc.trim_start_matches('/').to_string()
+            };
+            return die(format!(
+                "{where_} fails {} at {loc}: {e}",
+                p.rel(&schema_path)
+            ));
         }
     }
     Ok(())
@@ -1496,12 +1912,19 @@ fn clean_spki_pem(path: &Path) -> Option<String> {
     if body.is_empty() {
         return None;
     }
-    Some(format!("-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n", body.join("\n")))
+    Some(format!(
+        "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+        body.join("\n")
+    ))
 }
 
 pub fn verify_file(p: &Paths, path: &Path, doc: &Map<String, Value>) -> Verification {
     use base64::Engine;
-    let failed = |d: String| Verification { state: "failed", detail: d, ran: None };
+    let failed = |d: String| Verification {
+        state: "failed",
+        detail: d,
+        ran: None,
+    };
     let raw = match std::fs::read(path) {
         Ok(r) => r,
         Err(e) => return failed(format!("cannot read {}: {e}", path.display())),
@@ -1520,17 +1943,30 @@ pub fn verify_file(p: &Paths, path: &Path, doc: &Map<String, Value>) -> Verifica
     }
     let pem = match clean_spki_pem(&pubkey_path) {
         Some(x) => x,
-        None => return failed(format!("{} carries no PUBLIC KEY block", p.rel(&pubkey_path))),
+        None => {
+            return failed(format!(
+                "{} carries no PUBLIC KEY block",
+                p.rel(&pubkey_path)
+            ))
+        }
     };
     let openssl = match find_openssl() {
         Some(o) => o,
         None => return Verification { state: "unavailable", detail: format!("cannot verify {}: openssl is not on PATH in this context. Refusing to treat an unverifiable intent as verified (fail closed)", p.rel(path)), ran: None },
     };
-    let sig_der = match std::fs::read_to_string(&sig_path).map_err(|e| e.to_string()).and_then(|t| base64::engine::general_purpose::STANDARD.decode(t.trim()).map_err(|e| e.to_string())) {
+    let sig_der = match std::fs::read_to_string(&sig_path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| {
+            base64::engine::general_purpose::STANDARD
+                .decode(t.trim())
+                .map_err(|e| e.to_string())
+        }) {
         Ok(b) => b,
         Err(e) => return failed(format!("{} is not base64: {e}", p.rel(&sig_path))),
     };
-    let unavailable = |e: String| Verification { state: "unavailable", detail: format!("cannot verify {}: openssl did not run ({e}). Refusing to treat an unverifiable intent as verified (fail closed)", p.rel(path)), ran: None };
+    let unavailable = |e: String| {
+        Verification { state: "unavailable", detail: format!("cannot verify {}: openssl did not run ({e}). Refusing to treat an unverifiable intent as verified (fail closed)", p.rel(path)), ran: None }
+    };
     let (ran, outcome) = openssl_verify(&openssl, ca_id, &raw, &sig_der, &pem);
     let result = match outcome {
         Err(e) => unavailable(e),
@@ -1542,7 +1978,11 @@ pub fn verify_file(p: &Paths, path: &Path, doc: &Map<String, Value>) -> Verifica
 
 /// The `openssl` on PATH, if there is one.
 pub fn find_openssl() -> Option<PathBuf> {
-    std::env::var("PATH").ok().and_then(|pth| std::env::split_paths(&pth).map(|d| d.join("openssl")).find(|f| f.is_file()))
+    std::env::var("PATH").ok().and_then(|pth| {
+        std::env::split_paths(&pth)
+            .map(|d| d.join("openssl"))
+            .find(|f| f.is_file())
+    })
 }
 
 /// Verifies a detached SHA-256 signature (DER) over `body` against an SPKI PEM
@@ -1551,16 +1991,36 @@ pub fn find_openssl() -> Option<PathBuf> {
 /// or `Err` when openssl could not be run (fail closed: never verified). `tag`
 /// names the scratch directory, which also carries the process id and a
 /// counter, so verifications on several threads never share one.
-pub fn openssl_verify(openssl: &Path, tag: &str, body: &[u8], sig_der: &[u8], spki_pem: &str) -> (Option<String>, std::result::Result<bool, String>) {
+pub fn openssl_verify(
+    openssl: &Path,
+    tag: &str,
+    body: &[u8],
+    sig_der: &[u8],
+    spki_pem: &str,
+) -> (Option<String>, std::result::Result<bool, String>) {
     static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!("intent-verify-{}-{}-{run}", std::process::id(), tag));
+    let tmp = std::env::temp_dir().join(format!(
+        "intent-verify-{}-{}-{run}",
+        std::process::id(),
+        tag
+    ));
     let _ = std::fs::create_dir_all(&tmp);
     let (tp, ts, tb) = (tmp.join("spki.pem"), tmp.join("sig.der"), tmp.join("body"));
-    let written = std::fs::write(&tp, spki_pem).and(std::fs::write(&ts, sig_der)).and(std::fs::write(&tb, body));
+    let written = std::fs::write(&tp, spki_pem)
+        .and(std::fs::write(&ts, sig_der))
+        .and(std::fs::write(&tb, body));
     // Run in the scratch directory, by file name: the line is the same each run.
     let mut cmd = Cmd::new(openssl);
-    cmd.current_dir(&tmp).args(["dgst", "-sha256", "-verify", "spki.pem", "-signature", "sig.der", "body"]);
+    cmd.current_dir(&tmp).args([
+        "dgst",
+        "-sha256",
+        "-verify",
+        "spki.pem",
+        "-signature",
+        "sig.der",
+        "body",
+    ]);
     let ran = written.is_ok().then(|| cmd.line());
     let outcome = match written {
         Err(e) => Err(e.to_string()),
@@ -1587,7 +2047,11 @@ pub type RenderedIntent = (String, PathBuf, String, Map<String, Value>, bool);
 
 fn unified_diff(current: &str, text: &str, from: &str, to: &str) -> Vec<String> {
     let diff = similar::TextDiff::from_lines(current, text);
-    let out = diff.unified_diff().context_radius(3).header(from, to).to_string();
+    let out = diff
+        .unified_diff()
+        .context_radius(3)
+        .header(from, to)
+        .to_string();
     out.lines().map(|l| l.to_string()).collect()
 }
 
@@ -1595,8 +2059,22 @@ pub fn run(repo: &Path, check: bool) -> Result<Report> {
     let p = Paths::new(repo);
     let mut rows: Vec<Check> = Vec::new();
     let mut failed = false;
-    let fail = |rows: &mut Vec<Check>, s: String| rows.push(Check { name: "pins".into(), ok: false, detail: s, fix: None });
-    let note = |rows: &mut Vec<Check>, s: String| rows.push(Check { name: "pins".into(), ok: true, detail: s, fix: None });
+    let fail = |rows: &mut Vec<Check>, s: String| {
+        rows.push(Check {
+            name: "pins".into(),
+            ok: false,
+            detail: s,
+            fix: None,
+        })
+    };
+    let note = |rows: &mut Vec<Check>, s: String| {
+        rows.push(Check {
+            name: "pins".into(),
+            ok: true,
+            detail: s,
+            fix: None,
+        })
+    };
 
     let mut t = load_table(&p.table())?;
     t.placement = crate::targets::placement(repo)?;
@@ -1614,13 +2092,26 @@ pub fn run(repo: &Path, check: bool) -> Result<Report> {
             let current = std::fs::read_to_string(&path).unwrap_or_default();
             if current != text {
                 failed = true;
-                fail(&mut rows, format!("FAIL: {relpath} is out of date with ops/pins/fleet-pins.yaml"));
-                for l in unified_diff(&current, &text, &format!("{relpath} (committed)"), &format!("{relpath} (rendered)")) {
+                fail(
+                    &mut rows,
+                    format!("FAIL: {relpath} is out of date with ops/pins/fleet-pins.yaml"),
+                );
+                for l in unified_diff(
+                    &current,
+                    &text,
+                    &format!("{relpath} (committed)"),
+                    &format!("{relpath} (rendered)"),
+                ) {
                     note(&mut rows, format!("  {l}"));
                 }
             }
         } else {
-            std::fs::write(&path, &text).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
+            std::fs::write(&path, &text).map_err(|e| {
+                anyhow::Error::from(goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", path.display()),
+                ))
+            })?;
             note(&mut rows, format!("wrote {relpath}"));
         }
     }
@@ -1654,20 +2145,50 @@ pub fn run(repo: &Path, check: bool) -> Result<Report> {
             let current = std::fs::read_to_string(&path).unwrap_or_default();
             if current != text {
                 failed = true;
-                fail(&mut rows, format!("FAIL: {rp} is out of date with the tree."));
-                for l in unified_diff(&current, &text, &format!("{rp} (committed)"), &format!("{rp} (rendered)")) {
+                fail(
+                    &mut rows,
+                    format!("FAIL: {rp} is out of date with the tree."),
+                );
+                for l in unified_diff(
+                    &current,
+                    &text,
+                    &format!("{rp} (committed)"),
+                    &format!("{rp} (rendered)"),
+                ) {
                     note(&mut rows, format!("  {l}"));
                 }
             }
         } else {
             if let Some(d) = path.parent() {
-                std::fs::create_dir_all(d).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(d)).display())))?;
+                std::fs::create_dir_all(d).map_err(|e| {
+                    goat_errors::coded(
+                        "GB-254",
+                        format!("{}: {e}", std::path::Path::new(&(d)).display()),
+                    )
+                })?;
             }
             let current = std::fs::read_to_string(&path).unwrap_or_default();
-            std::fs::write(&path, &text).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
-            note(&mut rows, format!("wrote {rp} (serial {}, {})", doc["serial"], doc["content_hash"].as_str().unwrap_or("")));
+            std::fs::write(&path, &text).map_err(|e| {
+                anyhow::Error::from(goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", path.display()),
+                ))
+            })?;
+            note(
+                &mut rows,
+                format!(
+                    "wrote {rp} (serial {}, {})",
+                    doc["serial"],
+                    doc["content_hash"].as_str().unwrap_or("")
+                ),
+            );
             if current != text {
-                note(&mut rows, format!("      body changed — the committed signature is now STALE; {SIGNER_HINT}"));
+                note(
+                    &mut rows,
+                    format!(
+                        "      body changed — the committed signature is now STALE; {SIGNER_HINT}"
+                    ),
+                );
             }
         }
     }
@@ -1678,16 +2199,26 @@ pub fn run(repo: &Path, check: bool) -> Result<Report> {
 
     for (member, key, path) in &outside {
         let row = format!("{member}:{key}");
-        let goatnet = member_of.iter().find(|(m, _)| m == member).map(|(_, g)| g.as_str()).unwrap_or("");
+        let goatnet = member_of
+            .iter()
+            .find(|(m, _)| m == member)
+            .map(|(_, g)| g.as_str())
+            .unwrap_or("");
         if governed_vars_for(&t.components, goatnet).contains(key) {
             failed = true;
             fail(&mut rows, format!("FAIL: {path} defines {key} ({member}), which is GOVERNED by ops/pins/fleet-pins.yaml."));
             note(&mut rows, "      vars.yml sorts after pins.yml, so this hand pin silently shadows the generated one. Delete it.".into());
         } else if !allow.contains(&row) {
             failed = true;
-            fail(&mut rows, format!("FAIL: {path} defines {key} ({member}) outside the generated pins.yml."));
+            fail(
+                &mut rows,
+                format!("FAIL: {path} defines {key} ({member}) outside the generated pins.yml."),
+            );
             note(&mut rows, format!("      Migrate it into ops/pins/fleet-pins.yaml, or add '{row}' to ops/pins/unmigrated-pins.txt"));
-            note(&mut rows, "      and raise its `# baseline:` line (a visible, reviewable regression).".into());
+            note(
+                &mut rows,
+                "      and raise its `# baseline:` line (a visible, reviewable regression).".into(),
+            );
         }
     }
     let baseline = match baseline {
@@ -1706,7 +2237,17 @@ pub fn run(repo: &Path, check: bool) -> Result<Report> {
     let stale: Vec<&String> = allow.iter().filter(|r| !present.contains(*r)).collect();
     if !stale.is_empty() {
         failed = true;
-        fail(&mut rows, format!("FAIL: ops/pins/unmigrated-pins.txt lists rows that no longer exist: {}", stale.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+        fail(
+            &mut rows,
+            format!(
+                "FAIL: ops/pins/unmigrated-pins.txt lists rows that no longer exist: {}",
+                stale
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
         note(&mut rows, "      Delete them and lower the `# baseline:` line — the ratchet only pays off if it tightens.".into());
     }
     if failed {
@@ -1753,19 +2294,28 @@ fn check_goatnet_into(repo: &Path, goatnet: &str, c: &mut GoatnetCheck) -> Resul
     if !t.goatnets.contains_key(goatnet) {
         return Err(goat_errors::coded("GB-002", format!("unknown goatnet {goatnet:?}")).into());
     }
-    let mut members: Vec<&String> = member_of.iter().filter(|(_, g)| g == goatnet).map(|(m, _)| m).collect();
+    let mut members: Vec<&String> = member_of
+        .iter()
+        .filter(|(_, g)| g == goatnet)
+        .map(|(m, _)| m)
+        .collect();
     members.sort();
     for m in members {
         let path = p.group_vars().join(m).join(GENERATED_BASENAME);
         if std::fs::read_to_string(&path).unwrap_or_default() != render_pins(m, goatnet, &t) {
-            c.why.push(format!("{} is out of date with ops/pins/fleet-pins.yaml", p.rel(&path)));
+            c.why.push(format!(
+                "{} is out of date with ops/pins/fleet-pins.yaml",
+                p.rel(&path)
+            ));
         }
     }
     let path = p.intent_path(goatnet);
     let rp = p.rel(&path);
     let committed = read_committed(&path);
     if committed.is_empty() {
-        c.why.push(format!("{rp} is not there, or is not a JSON object: goatnet {goatnet} has no signed intent"));
+        c.why.push(format!(
+            "{rp} is not there, or is not a JSON object: goatnet {goatnet} has no signed intent"
+        ));
         return Ok(());
     }
     let (stated, actual) = self_consistent(&committed);
@@ -1803,7 +2353,16 @@ pub fn render_all(repo: &Path) -> Result<Rendered> {
     let outside = scan_outside_pins(&p, &member_of)?;
     let mut sorted: Vec<&(String, String)> = member_of.iter().collect();
     sorted.sort();
-    let pins = sorted.iter().map(|(m, g)| (m.clone(), p.group_vars().join(m).join(GENERATED_BASENAME), render_pins(m, g, &t))).collect();
+    let pins = sorted
+        .iter()
+        .map(|(m, g)| {
+            (
+                m.clone(),
+                p.group_vars().join(m).join(GENERATED_BASENAME),
+                render_pins(m, g, &t),
+            )
+        })
+        .collect();
     let mut goatnets: Vec<&String> = t.goatnets.keys().collect();
     goatnets.sort();
     let mut intents = Vec::new();
@@ -1824,10 +2383,20 @@ mod tests {
     use goatbuilder::pins_table::apply_opt_in;
 
     fn over_table(devs: Value, fleet: Value) -> (Table, Vec<(String, String)>) {
-        let goatnets = serde_json::json!({"zagros": {"members": ["zagros_a_hosts", "zagros_b_hosts"]}});
-        let comps = serde_json::json!({"app": {"var": "app_image", "fleet": fleet, "deviations": devs}});
-        let t = Table { goatnets: goatnets.as_object().unwrap().clone(), components: comps.as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
-        let m = vec![("zagros_a_hosts".to_string(), "zagros".to_string()), ("zagros_b_hosts".to_string(), "zagros".to_string())];
+        let goatnets =
+            serde_json::json!({"zagros": {"members": ["zagros_a_hosts", "zagros_b_hosts"]}});
+        let comps =
+            serde_json::json!({"app": {"var": "app_image", "fleet": fleet, "deviations": devs}});
+        let t = Table {
+            goatnets: goatnets.as_object().unwrap().clone(),
+            components: comps.as_object().unwrap().clone(),
+            lite: BTreeSet::new(),
+            placement: Placement::default(),
+        };
+        let m = vec![
+            ("zagros_a_hosts".to_string(), "zagros".to_string()),
+            ("zagros_b_hosts".to_string(), "zagros".to_string()),
+        ];
         (t, m)
     }
 
@@ -1847,16 +2416,53 @@ mod tests {
             "kept": {"var": "kept_image", "fleet": "k@sha256:1"},
         });
         let goatnets = json!({"meadow": {"members": ["meadow_hosts", "meadow_b_hosts"]}});
-        let t = Table { goatnets: goatnets.as_object().unwrap().clone(), components: comps.as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
-        assert_eq!(declared_absent(&t, "gone", "meadow_hosts").as_deref(), Some("meadow"), "absent for the goatnet");
-        assert_eq!(declared_absent(&t, "gone-here", "meadow_b_hosts").as_deref(), Some("meadow"), "absent for the member");
-        assert_eq!(declared_absent(&t, "gone-here", "meadow_hosts"), None, "the other member runs it");
-        assert_eq!(declared_absent(&t, "moved", "meadow_hosts"), None, "a value deviation runs it");
-        assert_eq!(declared_absent(&t, "extra", "meadow_hosts").as_deref(), Some("meadow"), "opt-in the goatnet did not take");
-        assert_eq!(declared_absent(&t, "unpinned", "meadow_hosts"), None, "unresolvable is not absent");
+        let t = Table {
+            goatnets: goatnets.as_object().unwrap().clone(),
+            components: comps.as_object().unwrap().clone(),
+            lite: BTreeSet::new(),
+            placement: Placement::default(),
+        };
+        assert_eq!(
+            declared_absent(&t, "gone", "meadow_hosts").as_deref(),
+            Some("meadow"),
+            "absent for the goatnet"
+        );
+        assert_eq!(
+            declared_absent(&t, "gone-here", "meadow_b_hosts").as_deref(),
+            Some("meadow"),
+            "absent for the member"
+        );
+        assert_eq!(
+            declared_absent(&t, "gone-here", "meadow_hosts"),
+            None,
+            "the other member runs it"
+        );
+        assert_eq!(
+            declared_absent(&t, "moved", "meadow_hosts"),
+            None,
+            "a value deviation runs it"
+        );
+        assert_eq!(
+            declared_absent(&t, "extra", "meadow_hosts").as_deref(),
+            Some("meadow"),
+            "opt-in the goatnet did not take"
+        );
+        assert_eq!(
+            declared_absent(&t, "unpinned", "meadow_hosts"),
+            None,
+            "unresolvable is not absent"
+        );
         assert_eq!(declared_absent(&t, "kept", "meadow_hosts"), None);
-        assert_eq!(declared_absent(&t, "gone", "elsewhere_hosts"), None, "in no goatnet");
-        assert_eq!(declared_absent(&t, "nothing", "meadow_hosts"), None, "not in the table");
+        assert_eq!(
+            declared_absent(&t, "gone", "elsewhere_hosts"),
+            None,
+            "in no goatnet"
+        );
+        assert_eq!(
+            declared_absent(&t, "nothing", "meadow_hosts"),
+            None,
+            "not in the table"
+        );
     }
 
     #[test]
@@ -1867,12 +2473,25 @@ mod tests {
             "c-three": {"var": "c_three_image", "fleet": null, "deviations": {"meadow": {"absent": true, "reason": "r"}}},
         });
         let goatnets = json!({"meadow": {"members": ["meadow_hosts"]}});
-        let t = Table { goatnets: goatnets.as_object().unwrap().clone(), components: comps.as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
+        let t = Table {
+            goatnets: goatnets.as_object().unwrap().clone(),
+            components: comps.as_object().unwrap().clone(),
+            lite: BTreeSet::new(),
+            placement: Placement::default(),
+        };
         let missing = unresolved_null_pins(&t);
-        let want: Vec<(String, String, String)> = ["a-one", "b-two"].iter().map(|c| (c.to_string(), "meadow_hosts".into(), "meadow".into())).collect();
+        let want: Vec<(String, String, String)> = ["a-one", "b-two"]
+            .iter()
+            .map(|c| (c.to_string(), "meadow_hosts".into(), "meadow".into()))
+            .collect();
         assert_eq!(missing, want);
         let msg = null_pins_refusal(&missing);
-        for needle in ["a-one", "b-two", "      meadow:\n        absent: true", EXAMPLE_ABSENT] {
+        for needle in [
+            "a-one",
+            "b-two",
+            "      meadow:\n        absent: true",
+            EXAMPLE_ABSENT,
+        ] {
             assert!(msg.contains(needle), "{needle} missing from {msg}");
         }
     }
@@ -1884,13 +2503,23 @@ mod tests {
     #[test]
     fn a_member_deviation_written_over_an_older_goatnet_value_is_refused_gb357() {
         let msg = over_refusal(serde_json::json!({"zagros": {"value": FIX, "reason": "hotfix"}, "zagros_b_hosts": {"value": PIN, "over": OLD, "reason": "r"}}), Value::String(OLD.into())).unwrap();
-        assert!(msg.starts_with("GB-357") && msg.contains(&format!("over: \"{FIX}\"")), "{msg}");
+        assert!(
+            msg.starts_with("GB-357") && msg.contains(&format!("over: \"{FIX}\"")),
+            "{msg}"
+        );
     }
 
     #[test]
     fn a_member_value_without_over_is_refused_gb358_with_the_line_to_paste() {
-        let msg = over_refusal(serde_json::json!({"zagros_b_hosts": {"value": PIN, "reason": "r"}}), Value::String(OLD.into())).unwrap();
-        assert!(msg.starts_with("GB-358") && msg.contains(&format!("over: \"{OLD}\"")), "{msg}");
+        let msg = over_refusal(
+            serde_json::json!({"zagros_b_hosts": {"value": PIN, "reason": "r"}}),
+            Value::String(OLD.into()),
+        )
+        .unwrap();
+        assert!(
+            msg.starts_with("GB-358") && msg.contains(&format!("over: \"{OLD}\"")),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -1902,75 +2531,159 @@ mod tests {
 
     #[test]
     fn over_where_it_means_nothing_is_refused_gb358() {
-        let on_goatnet = over_refusal(serde_json::json!({"zagros": {"value": FIX, "over": OLD, "reason": "h"}}), Value::String(OLD.into())).unwrap();
-        assert!(on_goatnet.starts_with("GB-358") && on_goatnet.contains("goatnet deviation"), "{on_goatnet}");
-        let on_absent = over_refusal(serde_json::json!({"zagros_b_hosts": {"absent": true, "over": OLD, "reason": "r"}}), Value::String(OLD.into())).unwrap();
-        assert!(on_absent.starts_with("GB-358") && on_absent.contains("absent"), "{on_absent}");
+        let on_goatnet = over_refusal(
+            serde_json::json!({"zagros": {"value": FIX, "over": OLD, "reason": "h"}}),
+            Value::String(OLD.into()),
+        )
+        .unwrap();
+        assert!(
+            on_goatnet.starts_with("GB-358") && on_goatnet.contains("goatnet deviation"),
+            "{on_goatnet}"
+        );
+        let on_absent = over_refusal(
+            serde_json::json!({"zagros_b_hosts": {"absent": true, "over": OLD, "reason": "r"}}),
+            Value::String(OLD.into()),
+        )
+        .unwrap();
+        assert!(
+            on_absent.starts_with("GB-358") && on_absent.contains("absent"),
+            "{on_absent}"
+        );
     }
 
     #[test]
     fn a_redundant_member_deviation_is_one_warning() {
-        let (t, m) = over_table(serde_json::json!({"zagros_b_hosts": {"value": OLD, "over": OLD, "reason": "r"}}), Value::String(OLD.into()));
+        let (t, m) = over_table(
+            serde_json::json!({"zagros_b_hosts": {"value": OLD, "over": OLD, "reason": "r"}}),
+            Value::String(OLD.into()),
+        );
         assert!(check_member_over(&t, &m).is_ok());
         let w = redundant_member_deviations(&t, &m);
-        assert!(w.len() == 1 && w[0].starts_with("WARN pins") && w[0].contains("zagros_b_hosts"), "{w:?}");
+        assert!(
+            w.len() == 1 && w[0].starts_with("WARN pins") && w[0].contains("zagros_b_hosts"),
+            "{w:?}"
+        );
     }
 
     const REL: &str = "example-org/example-tool@v1.2.0@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
     /// One component in a table with no goatnet: validate() reads only the component.
     fn release_refusal(comp: Value) -> Option<String> {
-        let t = Table { goatnets: Map::new(), components: json!({"tool": comp}).as_object().unwrap().clone(), lite: BTreeSet::new(), placement: Placement::default() };
-        validate(&Paths::new(Path::new("/nonexistent")), &t).err().map(coded_text)
+        let t = Table {
+            goatnets: Map::new(),
+            components: json!({"tool": comp}).as_object().unwrap().clone(),
+            lite: BTreeSet::new(),
+            placement: Placement::default(),
+        };
+        validate(&Paths::new(Path::new("/nonexistent")), &t)
+            .err()
+            .map(coded_text)
     }
 
     /// "<code> <message>" of a coded refusal.
     fn coded_text(e: anyhow::Error) -> String {
-        let code = e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone()).unwrap_or_default();
+        let code = e
+            .downcast_ref::<goat_errors::Coded>()
+            .map(|c| c.code.clone())
+            .unwrap_or_default();
         format!("{code} {e:#}")
     }
 
     #[test]
     fn the_audit_subscriber_row_says_whether_its_image_is_the_v2_writer() {
-        let c = |v: Value| check_cutover("audit-subscriber", &v).err().map(coded_text).unwrap_or_default();
-        assert_eq!(c(json!({"var": "audit_subscriber_image", "cutover": "v2"})), "");
-        assert_eq!(c(json!({"var": "audit_subscriber_image", "cutover": "none"})), "");
-        assert_eq!(c(json!({"var": "other_image"})), "", "only the audit subscriber's row must say");
+        let c = |v: Value| {
+            check_cutover("audit-subscriber", &v)
+                .err()
+                .map(coded_text)
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            c(json!({"var": "audit_subscriber_image", "cutover": "v2"})),
+            ""
+        );
+        assert_eq!(
+            c(json!({"var": "audit_subscriber_image", "cutover": "none"})),
+            ""
+        );
+        assert_eq!(
+            c(json!({"var": "other_image"})),
+            "",
+            "only the audit subscriber's row must say"
+        );
         assert!(c(json!({"var": "audit_subscriber_image"})).contains("component 'audit-subscriber' pins audit_subscriber_image and declares no `cutover:`; set it to v2 or none"));
         for bad in [json!("V2"), json!(true), json!("yes")] {
-            assert!(c(json!({"var": "audit_subscriber_image", "cutover": bad})).contains("`cutover:` is v2 or none"));
+            assert!(c(json!({"var": "audit_subscriber_image", "cutover": bad}))
+                .contains("`cutover:` is v2 or none"));
         }
         let row = |dev: Value| json!({"var": "audit_subscriber_image", "cutover": "none", "deviations": {"net1": dev}});
-        assert_eq!(c(row(json!({"value": "x@sha256:2", "reason": "r", "cutover": "v2"}))), "");
-        assert_eq!(c(row(json!({"value": "x@sha256:1", "reason": "r"}))), "", "a deviation without one inherits the row's");
-        assert!(c(row(json!({"value": "x@sha256:2", "reason": "r", "cutover": "on"}))).contains("`cutover:` is v2 or none"));
+        assert_eq!(
+            c(row(
+                json!({"value": "x@sha256:2", "reason": "r", "cutover": "v2"})
+            )),
+            ""
+        );
+        assert_eq!(
+            c(row(json!({"value": "x@sha256:1", "reason": "r"}))),
+            "",
+            "a deviation without one inherits the row's"
+        );
+        assert!(c(row(
+            json!({"value": "x@sha256:2", "reason": "r", "cutover": "on"})
+        ))
+        .contains("`cutover:` is v2 or none"));
     }
 
     #[test]
     fn the_portal_row_says_whether_its_image_needs_storage_tls() {
-        let c = |v: Value| check_storage_tls("portal", &v).err().map(coded_text).unwrap_or_default();
-        assert_eq!(c(json!({"var": "portal_image", "storage_tls": "required"})), "");
+        let c = |v: Value| {
+            check_storage_tls("portal", &v)
+                .err()
+                .map(coded_text)
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            c(json!({"var": "portal_image", "storage_tls": "required"})),
+            ""
+        );
         assert_eq!(c(json!({"var": "portal_image", "storage_tls": "none"})), "");
         assert_eq!(c(json!({"var": "other_image"})), "");
         assert!(c(json!({"var": "portal_image"})).contains("component 'portal' pins portal_image and declares no `storage_tls:`; set it to required or none"));
         for bad in [json!("yes"), json!(true), json!("")] {
-            assert!(c(json!({"var": "portal_image", "storage_tls": bad})).contains("component 'portal': `storage_tls:` is required or none"));
+            assert!(c(json!({"var": "portal_image", "storage_tls": bad}))
+                .contains("component 'portal': `storage_tls:` is required or none"));
         }
         // A deviation that sets a value pins a different image and says so too.
         let row = |dev: Value| json!({"var": "portal_image", "storage_tls": "none", "deviations": {"net1": dev}});
-        assert_eq!(c(row(json!({"value": "x@sha256:1", "reason": "r", "storage_tls": "required"}))), "");
+        assert_eq!(
+            c(row(
+                json!({"value": "x@sha256:1", "reason": "r", "storage_tls": "required"})
+            )),
+            ""
+        );
         assert_eq!(c(row(json!({"absent": true, "reason": "r"}))), "");
         // A deviation that says nothing inherits the row's.
         assert_eq!(c(row(json!({"value": "x@sha256:1", "reason": "r"}))), "");
-        assert!(c(row(json!({"value": "x@sha256:1", "reason": "r", "storage_tls": "on"}))).contains("`storage_tls:` is required or none"));
+        assert!(c(row(
+            json!({"value": "x@sha256:1", "reason": "r", "storage_tls": "on"})
+        ))
+        .contains("`storage_tls:` is required or none"));
     }
 
     #[test]
     fn one_host_var_is_a_variable_name_and_not_beside_a_single_homed_role() {
-        let c = |v: Value| check_one_host("map", &v).err().map(coded_text).unwrap_or_default();
+        let c = |v: Value| {
+            check_one_host("map", &v)
+                .err()
+                .map(coded_text)
+                .unwrap_or_default()
+        };
         assert_eq!(c(json!({"one_host_var": "map_host"})), "");
         assert_eq!(c(json!({})), "");
-        for bad in [json!({"one_host_var": "Map-Host"}), json!({"one_host_var": 3}), json!({"one_host_var": ""})] {
+        for bad in [
+            json!({"one_host_var": "Map-Host"}),
+            json!({"one_host_var": 3}),
+            json!({"one_host_var": ""}),
+        ] {
             assert!(c(bad).contains("component 'map': `one_host_var:` is the name of a group variable that names one host, such as example_host"));
         }
         assert!(c(json!({"one_host_var": "map_host", "single_homed_role": "A"})).contains("component 'map' declares both `one_host_var:` and `single_homed_role:`; a component runs on one host of each group by one of them"));
@@ -1997,10 +2710,18 @@ mod tests {
         assert_eq!(release_refusal(carried), None);
         let mut unset = release_comp();
         unset["fleet"] = Value::Null;
-        assert_eq!(release_refusal(unset), None, "fleet: null with no goatnet to resolve is not a release-pin question");
+        assert_eq!(
+            release_refusal(unset),
+            None,
+            "fleet: null with no goatnet to resolve is not a release-pin question"
+        );
         let mut slash = release_comp();
         slash["fleet"] = json!(REL.replace("@v1.2.0@", "@tool/v1.2.0@"));
-        assert_eq!(release_refusal(slash), None, "a tag may hold a slash, as goatbuilder/v0.7.3 does");
+        assert_eq!(
+            release_refusal(slash),
+            None,
+            "a tag may hold a slash, as goatbuilder/v0.7.3 does"
+        );
     }
 
     #[test]
@@ -2009,17 +2730,46 @@ mod tests {
             let mut c = release_comp();
             edit(&mut c);
             let msg = release_refusal(c).unwrap_or_default();
-            assert!(msg.starts_with("GB-365") && msg.contains(want), "{want}: {msg}");
+            assert!(
+                msg.starts_with("GB-365") && msg.contains(want),
+                "{want}: {msg}"
+            );
         };
-        case(&|c| { c.as_object_mut().unwrap().remove("release"); }, "has no `release:` mapping");
-        case(&|c| c["release"] = json!("SHA256SUMS"), "has no `release:` mapping");
+        case(
+            &|c| {
+                c.as_object_mut().unwrap().remove("release");
+            },
+            "has no `release:` mapping",
+        );
+        case(
+            &|c| c["release"] = json!("SHA256SUMS"),
+            "has no `release:` mapping",
+        );
         case(&|c| c["release"]["url"] = json!("x"), "unknown key 'url'");
-        case(&|c| c["release"]["bundle"] = json!("other"), "`release.bundle:` must be one of cosign, sigstore, attestation");
-        case(&|c| c["release"]["bundle"] = Value::Null, "`release.bundle:`");
-        case(&|c| c["release"]["bundle"] = json!(["cosign"]), "`release.bundle:`");
-        case(&|c| c["release"]["play"] = json!("../play.yml"), "`release.play:` is a play's path");
-        case(&|c| c["release"]["play"] = json!("deploy/play.sh"), "`release.play:` is a play's path");
-        case(&|c| c["release"]["play"] = Value::Null, "`release.play:` is a play's path");
+        case(
+            &|c| c["release"]["bundle"] = json!("other"),
+            "`release.bundle:` must be one of cosign, sigstore, attestation",
+        );
+        case(
+            &|c| c["release"]["bundle"] = Value::Null,
+            "`release.bundle:`",
+        );
+        case(
+            &|c| c["release"]["bundle"] = json!(["cosign"]),
+            "`release.bundle:`",
+        );
+        case(
+            &|c| c["release"]["play"] = json!("../play.yml"),
+            "`release.play:` is a play's path",
+        );
+        case(
+            &|c| c["release"]["play"] = json!("deploy/play.sh"),
+            "`release.play:` is a play's path",
+        );
+        case(
+            &|c| c["release"]["play"] = Value::Null,
+            "`release.play:` is a play's path",
+        );
         case(
             &|c| {
                 c["release"]["play"] = json!("deploy/play.yml");
@@ -2027,21 +2777,76 @@ mod tests {
             },
             "its play is in one place",
         );
-        case(&|c| { c["release"].as_object_mut().unwrap().remove("checksums"); }, "`release.checksums:`");
-        case(&|c| c["release"]["checksums"] = json!("../SHA256SUMS"), "`release.checksums:`");
-        case(&|c| c["release"]["checksums"] = json!("tool.attestations.json"), "`release.checksums:`");
-        case(&|c| c["release"]["files"]["amd64"] = json!("tool-linux-arm64.attestations.json"), "`release.files.amd64:`");
-        case(&|c| c["release"]["files"] = json!({}), "`release.files:` must map");
-        case(&|c| c["release"]["files"]["riscv64"] = json!("tool"), "architecture 'riscv64'");
-        case(&|c| c["release"]["files"]["amd64"] = json!("bin/tool"), "`release.files.amd64:`");
-        case(&|c| c["release"]["signer"] = json!(" "), "`release.signer:`");
-        case(&|c| c["release"]["signer"] = json!("https://github.com/example-org/example-tool/.github/workflows/release.yml@refs/tags/v1.2.0"), "with no ref");
-        case(&|c| c["release"]["signer"] = json!("example-org/example-tool"), "`release.signer:` is the workflow");
-        case(&|c| c["fleet"] = json!("example-org/example-tool@tool//v1@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"), "is not a release pin");
-        case(&|c| c["fleet"] = json!("ghcr.io/example-org/tool@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"), "is not a release pin");
-        case(&|c| c["fleet"] = json!("example-org/example-tool@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"), "is not a release pin");
-        case(&|c| c["release"]["files"]["amd64"] = json!("tool linux amd64"), "`release.files.amd64:`");
-        case(&|c| c["release"]["checksums"] = json!("SHA256SUMS;x"), "`release.checksums:`");
+        case(
+            &|c| {
+                c["release"].as_object_mut().unwrap().remove("checksums");
+            },
+            "`release.checksums:`",
+        );
+        case(
+            &|c| c["release"]["checksums"] = json!("../SHA256SUMS"),
+            "`release.checksums:`",
+        );
+        case(
+            &|c| c["release"]["checksums"] = json!("tool.attestations.json"),
+            "`release.checksums:`",
+        );
+        case(
+            &|c| c["release"]["files"]["amd64"] = json!("tool-linux-arm64.attestations.json"),
+            "`release.files.amd64:`",
+        );
+        case(
+            &|c| c["release"]["files"] = json!({}),
+            "`release.files:` must map",
+        );
+        case(
+            &|c| c["release"]["files"]["riscv64"] = json!("tool"),
+            "architecture 'riscv64'",
+        );
+        case(
+            &|c| c["release"]["files"]["amd64"] = json!("bin/tool"),
+            "`release.files.amd64:`",
+        );
+        case(
+            &|c| c["release"]["signer"] = json!(" "),
+            "`release.signer:`",
+        );
+        case(
+            &|c| {
+                c["release"]["signer"] = json!("https://github.com/example-org/example-tool/.github/workflows/release.yml@refs/tags/v1.2.0")
+            },
+            "with no ref",
+        );
+        case(
+            &|c| c["release"]["signer"] = json!("example-org/example-tool"),
+            "`release.signer:` is the workflow",
+        );
+        case(
+            &|c| {
+                c["fleet"] = json!("example-org/example-tool@tool//v1@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+            },
+            "is not a release pin",
+        );
+        case(
+            &|c| {
+                c["fleet"] = json!("ghcr.io/example-org/tool@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+            },
+            "is not a release pin",
+        );
+        case(
+            &|c| {
+                c["fleet"] = json!("example-org/example-tool@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+            },
+            "is not a release pin",
+        );
+        case(
+            &|c| c["release"]["files"]["amd64"] = json!("tool linux amd64"),
+            "`release.files.amd64:`",
+        );
+        case(
+            &|c| c["release"]["checksums"] = json!("SHA256SUMS;x"),
+            "`release.checksums:`",
+        );
     }
 
     /// The signer names the workflow, and its repository is the pin's: a pin
@@ -2054,25 +2859,55 @@ mod tests {
         assert!(msg.starts_with("GB-365") && msg.contains("the pin's repository 'other-org/example-tool' is not the repository of `release.signer:` ('example-org/example-tool')"), "{msg}");
         let mut fork = release_comp();
         fork["fleet"] = json!(REL.replace("/example-tool@", "/example-tool-fork@"));
-        assert!(release_refusal(fork).unwrap_or_default().contains("a release pin's repository must be its signer's repository"));
+        assert!(release_refusal(fork)
+            .unwrap_or_default()
+            .contains("a release pin's repository must be its signer's repository"));
         let mut devs = Map::new();
-        devs.insert("zagros".into(), json!({"value": REL.replace("example-org/", "other-org/"), "reason": "r"}));
+        devs.insert(
+            "zagros".into(),
+            json!({"value": REL.replace("example-org/", "other-org/"), "reason": "r"}),
+        );
         let c = release_comp();
-        let msg = check_release("tool", &c, &c["fleet"], &devs).err().map(coded_text).unwrap_or_default();
-        assert!(msg.contains("deviation 'zagros'") && msg.contains("must be its signer's repository"), "{msg}");
+        let msg = check_release("tool", &c, &c["fleet"], &devs)
+            .err()
+            .map(coded_text)
+            .unwrap_or_default();
+        assert!(
+            msg.contains("deviation 'zagros'") && msg.contains("must be its signer's repository"),
+            "{msg}"
+        );
         let mut case = release_comp();
-        case["fleet"] = json!(REL.replace("example-org/example-tool@", "Example-Org/Example-Tool@"));
-        assert_eq!(release_refusal(case), None, "GitHub's names are not case-sensitive");
+        case["fleet"] =
+            json!(REL.replace("example-org/example-tool@", "Example-Org/Example-Tool@"));
+        assert_eq!(
+            release_refusal(case),
+            None,
+            "GitHub's names are not case-sensitive"
+        );
     }
 
     #[test]
     fn a_release_deviation_carries_a_release_pin_too() {
         let mut devs = Map::new();
-        devs.insert("zagros".into(), json!({"value": "example-org/example-tool@v1.3.0-rc.1", "reason": "r"}));
+        devs.insert(
+            "zagros".into(),
+            json!({"value": "example-org/example-tool@v1.3.0-rc.1", "reason": "r"}),
+        );
         let c = release_comp();
-        let msg = check_release("tool", &c, &c["fleet"], &devs).err().map(coded_text).unwrap_or_default();
-        assert!(msg.starts_with("GB-365") && msg.contains("deviation 'zagros'") && msg.contains("is not a release pin"), "{msg}");
-        devs.insert("zagros".into(), json!({"value": REL.replace("v1.2.0", "v1.3.0"), "reason": "r"}));
+        let msg = check_release("tool", &c, &c["fleet"], &devs)
+            .err()
+            .map(coded_text)
+            .unwrap_or_default();
+        assert!(
+            msg.starts_with("GB-365")
+                && msg.contains("deviation 'zagros'")
+                && msg.contains("is not a release pin"),
+            "{msg}"
+        );
+        devs.insert(
+            "zagros".into(),
+            json!({"value": REL.replace("v1.2.0", "v1.3.0"), "reason": "r"}),
+        );
         assert!(check_release("tool", &c, &c["fleet"], &devs).is_ok());
         devs.insert("zagros".into(), json!({"absent": true, "reason": "r"}));
         assert!(check_release("tool", &c, &c["fleet"], &devs).is_ok());
@@ -2084,7 +2919,11 @@ mod tests {
         c["artifact_type"] = json!("image");
         c["fleet"] = json!(OLD);
         let msg = release_refusal(c).unwrap_or_default();
-        assert!(msg.starts_with("GB-365") && msg.contains("declares `release:` but its artifact_type is 'image'"), "{msg}");
+        assert!(
+            msg.starts_with("GB-365")
+                && msg.contains("declares `release:` but its artifact_type is 'image'"),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -2111,24 +2950,36 @@ mod tests {
         }
         let got = wrap_comment("the `zagros` goatnet's mgmt nodes are one fabric (design doc §7 node-parity rule). zagros_hosts and zagros_b_hosts and zagros_cloud_hosts render from the same table row, so bumping one and missing the other is structurally impossible.");
         // the generator counts the trailing space before it decides to wrap
-        assert_eq!(got, vec![
-            "# the `zagros` goatnet's mgmt nodes are one fabric (design doc §7 node-parity",
-            "# rule). zagros_hosts and zagros_b_hosts and zagros_cloud_hosts render from the",
-            "# same table row, so bumping one and missing the other is structurally",
-            "# impossible.",
-        ]);
+        assert_eq!(
+            got,
+            vec![
+                "# the `zagros` goatnet's mgmt nodes are one fabric (design doc §7 node-parity",
+                "# rule). zagros_hosts and zagros_b_hosts and zagros_cloud_hosts render from the",
+                "# same table row, so bumping one and missing the other is structurally",
+                "# impossible.",
+            ]
+        );
         assert!(wrap_comment("   ").is_empty());
     }
 
     #[test]
     fn render_value_normalises_as_the_package_does() {
         assert_eq!(render_value(&json!(true), "s").key.as_deref(), Some("true"));
-        assert_eq!(render_value(&json!("Yes"), "s").key.as_deref(), Some("true"));
-        assert_eq!(render_value(&json!("off"), "s").key.as_deref(), Some("false"));
+        assert_eq!(
+            render_value(&json!("Yes"), "s").key.as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            render_value(&json!("off"), "s").key.as_deref(),
+            Some("false")
+        );
         assert_eq!(render_value(&json!(null), "s").key.as_deref(), Some("null"));
         assert_eq!(render_value(&json!(5), "s").key.as_deref(), Some("5"));
         let r = render_value(&json!("{{ x }}"), "s");
-        assert_eq!((r.state, r.detail.as_deref()), ("unreadable", Some("templated")));
+        assert_eq!(
+            (r.state, r.detail.as_deref()),
+            ("unreadable", Some("templated"))
+        );
         let r = render_value(&json!("a lookup('env', 'X') b"), "s");
         assert_eq!(r.state, "unreadable");
     }
@@ -2147,25 +2998,50 @@ mod tests {
     #[test]
     fn an_opt_in_component_resolves_only_where_a_goatnet_opts_in() {
         let goatnets: Map<String, Value> = serde_json::from_value(json!({
-            "g": {"members": ["m"], "opt_in": ["map"]}, "h": {"members": ["n"]}})).unwrap();
+            "g": {"members": ["m"], "opt_in": ["map"]}, "h": {"members": ["n"]}}))
+        .unwrap();
         let mut comps: Map<String, Value> = serde_json::from_value(json!({
             "map": {"var": "map_image", "opt_in": true, "fleet": "f@sha256:0"},
-            "plain": {"var": "plain_image", "fleet": "p@sha256:0"}})).unwrap();
+            "plain": {"var": "plain_image", "fleet": "p@sha256:0"}}))
+        .unwrap();
         apply_opt_in(&goatnets, &mut comps).unwrap();
-        assert_eq!(resolve(&comps["map"], "m", "g").0, Some(json!("f@sha256:0")));
+        assert_eq!(
+            resolve(&comps["map"], "m", "g").0,
+            Some(json!("f@sha256:0"))
+        );
         assert_eq!(resolve(&comps["map"], "n", "h"), (None, None));
-        assert!(opted_out(&comps["map"], "h") && !opted_out(&comps["map"], "g") && !opted_out(&comps["plain"], "h"));
-        assert_eq!(resolve(&comps["plain"], "n", "h").0, Some(json!("p@sha256:0")));
+        assert!(
+            opted_out(&comps["map"], "h")
+                && !opted_out(&comps["map"], "g")
+                && !opted_out(&comps["plain"], "h")
+        );
+        assert_eq!(
+            resolve(&comps["plain"], "n", "h").0,
+            Some(json!("p@sha256:0"))
+        );
         // Its var is governed only where a goatnet opted in (resolve.py governed_vars_for).
         let names = |g: &str| governed_vars_for(&comps, g).into_iter().collect::<Vec<_>>();
-        assert_eq!((names("g"), names("h")), (vec!["map_image".to_string(), "plain_image".to_string()], vec!["plain_image".to_string()]));
+        assert_eq!(
+            (names("g"), names("h")),
+            (
+                vec!["map_image".to_string(), "plain_image".to_string()],
+                vec!["plain_image".to_string()]
+            )
+        );
         let refused = |g: Value| {
             let g: Map<String, Value> = serde_json::from_value(g).unwrap();
-            apply_opt_in(&g, &mut comps.clone()).err().map(coded_text).unwrap_or_default()
+            apply_opt_in(&g, &mut comps.clone())
+                .err()
+                .map(coded_text)
+                .unwrap_or_default()
         };
         assert!(refused(json!({"g": {"members": ["m"], "opt_in": ["plain"]}})).contains("goatnet 'g': `opt_in:` names 'plain', which is not an opt-in component (`opt_in: true`)"));
-        assert!(refused(json!({"g": {"members": ["m"], "opt_in": ["nope"]}})).contains("which is not a component"));
-        assert!(refused(json!({"g": {"members": ["m"], "opt_in": "map"}})).contains("`opt_in:` must be a list of component names"));
+        assert!(
+            refused(json!({"g": {"members": ["m"], "opt_in": ["nope"]}}))
+                .contains("which is not a component")
+        );
+        assert!(refused(json!({"g": {"members": ["m"], "opt_in": "map"}}))
+            .contains("`opt_in:` must be a list of component names"));
     }
 
     #[test]
@@ -2200,7 +3076,10 @@ mod tests {
         let r = render_all(&repo).expect("render");
         for (m, path, text) in &r.pins {
             let committed = std::fs::read_to_string(path).unwrap_or_default();
-            assert_eq!(&committed, text, "pins.yml for {m} differs from the committed file");
+            assert_eq!(
+                &committed, text,
+                "pins.yml for {m} differs from the committed file"
+            );
         }
         for (g, _path, _text, _doc, changed) in &r.intents {
             assert!(!changed, "intent for {g} differs from the committed file");
@@ -2216,10 +3095,17 @@ mod tests {
 
 fn component_block(s: &str, comp: &str) -> Option<(usize, usize)> {
     let head = format!("  {comp}:\n");
-    let start = if s.starts_with(&head) { Some(0) } else { s.find(&format!("\n{head}")).map(|i| i + 1) }?;
+    let start = if s.starts_with(&head) {
+        Some(0)
+    } else {
+        s.find(&format!("\n{head}")).map(|i| i + 1)
+    }?;
     let after = start + head.len();
     let re = regex::Regex::new(r"(?m)^  [A-Za-z0-9_-]+:\n").unwrap();
-    let end = re.find(&s[after..]).map(|m| after + m.start()).unwrap_or(s.len());
+    let end = re
+        .find(&s[after..])
+        .map(|m| after + m.start())
+        .unwrap_or(s.len());
     Some((start, end))
 }
 
@@ -2231,7 +3117,10 @@ fn drop_value_deviation(block: &str, g: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < lines.len() {
-        if lines[i] == format!("      {g}:\n") && i + 1 < lines.len() && lines[i + 1].starts_with("        value:") {
+        if lines[i] == format!("      {g}:\n")
+            && i + 1 < lines.len()
+            && lines[i + 1].starts_with("        value:")
+        {
             i += 1;
             while i < lines.len() && !key_re.is_match(lines[i]) {
                 i += 1;
@@ -2245,13 +3134,32 @@ fn drop_value_deviation(block: &str, g: &str) -> String {
 }
 
 /// rc.sh `set_deviation`: declare `reference` on goatnet `g` for `comp`, with the reason.
-pub fn edit_set_deviation(path: &Path, comp: &str, g: &str, reference: &str, reason: &str) -> Result<()> {
-    let s = std::fs::read_to_string(path).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
+pub fn edit_set_deviation(
+    path: &Path,
+    comp: &str,
+    g: &str,
+    reference: &str,
+    reason: &str,
+) -> Result<()> {
+    let s = std::fs::read_to_string(path)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
     let table = load_table(path)?;
     if !table.components.contains_key(comp) {
-        return Err(goat_errors::coded("GB-001", format!("AssertionError: {comp} is not a component of {}", path.display())).into());
+        return Err(goat_errors::coded(
+            "GB-001",
+            format!(
+                "AssertionError: {comp} is not a component of {}",
+                path.display()
+            ),
+        )
+        .into());
     }
-    let (start, end) = component_block(&s, comp).ok_or_else(|| goat_errors::coded("GB-257", format!("{comp}: no component block in {}", path.display())))?;
+    let (start, end) = component_block(&s, comp).ok_or_else(|| {
+        goat_errors::coded(
+            "GB-257",
+            format!("{comp}: no component block in {}", path.display()),
+        )
+    })?;
     // A goatnet that already declares this value keeps its deviation as it
     // stands, reason included: the reason carries the day it was declared, so
     // rewriting it on a re-run from a later day changed the table and landed a
@@ -2263,12 +3171,23 @@ pub fn edit_set_deviation(path: &Path, comp: &str, g: &str, reference: &str, rea
     // fact beside the new value, copied from the row: the candidate may be a
     // different image, so the reason says to check its label (issue #1555; rc.sh
     // `set_deviation` holds the same rule).
-    let row_tls = table.components.get(comp).and_then(|c| get(c, "storage_tls")).and_then(|v| v.as_str()).map(str::to_string);
+    let row_tls = table
+        .components
+        .get(comp)
+        .and_then(|c| get(c, "storage_tls"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
     let (tls_line, reason) = match &row_tls {
-        Some(t) => (format!("        storage_tls: {t}\n"), format!("{reason}\n{STORAGE_TLS_COPIED}")),
+        Some(t) => (
+            format!("        storage_tls: {t}\n"),
+            format!("{reason}\n{STORAGE_TLS_COPIED}"),
+        ),
         None => (String::new(), reason.to_string()),
     };
-    let entry = format!("      {g}:\n        value: \"{reference}\"\n{tls_line}        reason: >-\n          {}\n", reason.split('\n').collect::<Vec<_>>().join("\n          "));
+    let entry = format!(
+        "      {g}:\n        value: \"{reference}\"\n{tls_line}        reason: >-\n          {}\n",
+        reason.split('\n').collect::<Vec<_>>().join("\n          ")
+    );
     // An existing value deviation for `g` is replaced where it stands: re-declaring
     // the same value must leave the table byte-identical, so a re-run of a landed
     // step has nothing to land (moving it to the top reordered the map and opened
@@ -2276,30 +3195,80 @@ pub fn edit_set_deviation(path: &Path, comp: &str, g: &str, reference: &str, rea
     let original = &s[start..end];
     let dropped = drop_value_deviation(original, g);
     if dropped.len() != original.len() {
-        let at = original.find(&format!("      {g}:\n        value:")).unwrap_or(0);
+        let at = original
+            .find(&format!("      {g}:\n        value:"))
+            .unwrap_or(0);
         let block = format!("{}{entry}{}", &original[..at], &dropped[at..]);
-        return std::fs::write(path, format!("{}{block}{}", &s[..start], &s[end..])).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))));
+        return std::fs::write(path, format!("{}{block}{}", &s[..start], &s[end..])).map_err(|e| {
+            anyhow::Error::from(goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", path.display()),
+            ))
+        });
     }
     let mut block = dropped;
-    if let Some(i) = regex::Regex::new(r"(?m)^    deviations:\n").unwrap().find(&block).map(|m| m.end()) {
+    if let Some(i) = regex::Regex::new(r"(?m)^    deviations:\n")
+        .unwrap()
+        .find(&block)
+        .map(|m| m.end())
+    {
         block.insert_str(i, &entry);
-    } else if let Some(i) = regex::Regex::new(r"(?m)^    fleet: .*\n").unwrap().find(&block).map(|m| m.end()) {
+    } else if let Some(i) = regex::Regex::new(r"(?m)^    fleet: .*\n")
+        .unwrap()
+        .find(&block)
+        .map(|m| m.end())
+    {
         block.insert_str(i, &format!("    deviations:\n{entry}"));
     }
-    std::fs::write(path, format!("{}{block}{}", &s[..start], &s[end..])).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))
+    std::fs::write(path, format!("{}{block}{}", &s[..start], &s[end..])).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", path.display()),
+        ))
+    })
 }
 
 /// rc.sh's fold step: the candidate becomes `fleet:`; the deviations that carried it are gone.
-pub fn edit_fold_fleet(path: &Path, comp: &str, reference: &str, old: &str, tag: &str, rec: &str, goatnets: &[String]) -> Result<()> {
-    let s = std::fs::read_to_string(path).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
-    let (start, end) = component_block(&s, comp).ok_or_else(|| anyhow::Error::from(goat_errors::coded("GB-257", format!("{comp}: no component block"))))?;
+pub fn edit_fold_fleet(
+    path: &Path,
+    comp: &str,
+    reference: &str,
+    old: &str,
+    tag: &str,
+    rec: &str,
+    goatnets: &[String],
+) -> Result<()> {
+    let s = std::fs::read_to_string(path).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", path.display()),
+        ))
+    })?;
+    let (start, end) = component_block(&s, comp).ok_or_else(|| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-257",
+            format!("{comp}: no component block"),
+        ))
+    })?;
     let mut block = s[start..end].to_string();
     let today = chrono::Local::now().date_naive();
-    let rollback = if old.is_empty() { "<none>".to_string() } else { old.rsplit('/').next().unwrap_or(old).to_string() };
+    let rollback = if old.is_empty() {
+        "<none>".to_string()
+    } else {
+        old.rsplit('/').next().unwrap_or(old).to_string()
+    };
     let cmt = format!("  # {today} graduate {tag} (ADR 1120/1173, record {rec}): the preprod candidate\n  # becomes the fleet value; the per-rung deviations that carried it are gone.\n  # ROLLBACK: {rollback}\n");
     let re = regex::Regex::new(r"(?m)^    fleet: .*\n").unwrap();
-    let m = re.find(&block).ok_or_else(|| anyhow::Error::from(goat_errors::coded("GB-257", format!("AssertionError: {comp}: no fleet: line"))))?;
-    block.replace_range(m.start()..m.end(), &format!("{cmt}    fleet: \"{reference}\"\n"));
+    let m = re.find(&block).ok_or_else(|| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-257",
+            format!("AssertionError: {comp}: no fleet: line"),
+        ))
+    })?;
+    block.replace_range(
+        m.start()..m.end(),
+        &format!("{cmt}    fleet: \"{reference}\"\n"),
+    );
     for g in goatnets {
         block = drop_value_deviation(&block, g);
     }
@@ -2313,7 +3282,12 @@ pub fn edit_fold_fleet(path: &Path, comp: &str, reference: &str, old: &str, tag:
         }
         out.push_str(l);
     }
-    std::fs::write(path, format!("{}{out}{}", &s[..start], &s[end..])).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))
+    std::fs::write(path, format!("{}{out}{}", &s[..start], &s[end..])).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", path.display()),
+        ))
+    })
 }
 
 /// The rungs a graduation folds, and the (rung, value) pairs it keeps.
@@ -2324,17 +3298,37 @@ pub type FoldPlan = (Vec<String>, Vec<(String, String)>);
 /// this candidate (same digest), or, on `prod`, when an open hotfix record
 /// carries it. Any other value deviation is a newer candidate already on its
 /// rung and is kept; returned with its value so the run can say so.
-pub fn fold_rungs(path: &Path, comp: &str, reference: &str, prod: &str, hotfix_refs: &[String], rungs: &[String]) -> Result<FoldPlan> {
+pub fn fold_rungs(
+    path: &Path,
+    comp: &str,
+    reference: &str,
+    prod: &str,
+    hotfix_refs: &[String],
+    rungs: &[String],
+) -> Result<FoldPlan> {
     let pins = read_yaml(path)?;
-    let devs = pins.get("components").and_then(|c| c.get(comp)).and_then(|c| c.get("deviations"));
+    let devs = pins
+        .get("components")
+        .and_then(|c| c.get(comp))
+        .and_then(|c| c.get("deviations"));
     let dig = |v: &str| v.rsplit('@').next().unwrap_or(v).to_string();
     let hot: Vec<String> = hotfix_refs.iter().map(|r| dig(r)).collect();
     let (mut fold, mut kept) = (Vec::new(), Vec::new());
     for g in rungs {
-        match devs.and_then(|d| d.get(g.as_str())).and_then(|d| d.get("value")).and_then(|v| v.as_str()) {
+        match devs
+            .and_then(|d| d.get(g.as_str()))
+            .and_then(|d| d.get("value"))
+            .and_then(|v| v.as_str())
+        {
             // Same candidate = same digest, or the same image tag (a dry run's
             // reference carries a digest placeholder).
-            Some(v) if dig(v) != dig(reference) && v.split('@').next() != reference.split('@').next() && !(g == prod && hot.contains(&dig(v))) => kept.push((g.clone(), v.to_string())),
+            Some(v)
+                if dig(v) != dig(reference)
+                    && v.split('@').next() != reference.split('@').next()
+                    && !(g == prod && hot.contains(&dig(v))) =>
+            {
+                kept.push((g.clone(), v.to_string()))
+            }
             _ => fold.push(g.clone()),
         }
     }
@@ -2343,29 +3337,66 @@ pub fn fold_rungs(path: &Path, comp: &str, reference: &str, prod: &str, hotfix_r
 
 /// fastlane.sh's step 4: move the value of record; clear VALUE deviations; keep `absent: true`.
 /// Returns the lines the script prints.
-pub fn edit_move_fleet(path: &Path, comp: &str, new_ref: &str, old_ref: &str, reason: &str, ack: &str) -> Result<Vec<String>> {
-    let src = std::fs::read_to_string(path).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
+pub fn edit_move_fleet(
+    path: &Path,
+    comp: &str,
+    new_ref: &str,
+    old_ref: &str,
+    reason: &str,
+    ack: &str,
+) -> Result<Vec<String>> {
+    let src = std::fs::read_to_string(path)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
     let head = format!("  {comp}:\n");
-    let m = if src.starts_with(&head) { Some(0) } else { src.find(&format!("\n{head}")).map(|i| i + 1) };
+    let m = if src.starts_with(&head) {
+        Some(0)
+    } else {
+        src.find(&format!("\n{head}")).map(|i| i + 1)
+    };
     let start = match m {
         Some(i) => i + head.len(),
-        None => return Err(goat_errors::coded("GB-001", format!("fastlane: component {comp} not found in fleet-pins.yaml")).into()),
+        None => {
+            return Err(goat_errors::coded(
+                "GB-001",
+                format!("fastlane: component {comp} not found in fleet-pins.yaml"),
+            )
+            .into())
+        }
     };
-    let nxt = regex::Regex::new(r"(?m)^  [a-z0-9][a-z0-9-]*:\n").unwrap().find(&src[start..]).map(|m| start + m.start()).unwrap_or(src.len());
+    let nxt = regex::Regex::new(r"(?m)^  [a-z0-9][a-z0-9-]*:\n")
+        .unwrap()
+        .find(&src[start..])
+        .map(|m| start + m.start())
+        .unwrap_or(src.len());
     let block = &src[start..nxt];
     let today = chrono::Local::now().date_naive();
     let banner = format!("    # FASTLANE {today} (ADR 1127, ack {ack}): {reason}\n    # Went to EVERY goatnet at once with NO soak. Debt is recorded as a\n    # hotfix-class record and renders as hotfix-backfill-owed until this\n    # ref graduates normally.\n    # ROLLBACK: {old_ref}\n");
     let fleet_re = regex::Regex::new(r"(?m)^    fleet: .*$").unwrap();
     let n = fleet_re.find_iter(block).count();
     if n != 1 {
-        return Err(goat_errors::coded("GB-021", format!("fastlane: expected exactly one `fleet:` line in {comp}, found {n}")).into());
+        return Err(goat_errors::coded(
+            "GB-021",
+            format!("fastlane: expected exactly one `fleet:` line in {comp}, found {n}"),
+        )
+        .into());
     }
     let fm = fleet_re.find(block).unwrap();
-    let mut new_block = format!("{}{banner}    fleet: \"{new_ref}\"{}", &block[..fm.start()], &block[fm.end()..]);
+    let mut new_block = format!(
+        "{}{banner}    fleet: \"{new_ref}\"{}",
+        &block[..fm.start()],
+        &block[fm.end()..]
+    );
     let mut printed = Vec::new();
-    if let Some(dm) = regex::Regex::new(r"(?m)^    deviations:\n").unwrap().find(&new_block) {
+    if let Some(dm) = regex::Regex::new(r"(?m)^    deviations:\n")
+        .unwrap()
+        .find(&new_block)
+    {
         let dev_start = dm.end();
-        let dev_end = regex::Regex::new(r"(?m)^    [a-z_]+:").unwrap().find(&new_block[dev_start..]).map(|m| dev_start + m.start()).unwrap_or(new_block.len());
+        let dev_end = regex::Regex::new(r"(?m)^    [a-z_]+:")
+            .unwrap()
+            .find(&new_block[dev_start..])
+            .map(|m| dev_start + m.start())
+            .unwrap_or(new_block.len());
         let body = new_block[dev_start..dev_end].to_string();
         let key_re = regex::Regex::new(r"^      [A-Za-z_][\w-]*:\s*$").unwrap();
         let absent_re = regex::Regex::new(r"^\s*absent:\s*true\s*$").unwrap();
@@ -2390,14 +3421,30 @@ pub fn edit_move_fleet(path: &Path, comp: &str, new_ref: &str, old_ref: &str, re
             kept.extend(cur.iter());
         }
         if !kept.is_empty() {
-            new_block = format!("{}{}{}", &new_block[..dev_start], kept.concat(), &new_block[dev_end..]);
-            printed.push("    deviations: cleared (absent: true markers PRESERVED — topology, not skew)".to_string());
+            new_block = format!(
+                "{}{}{}",
+                &new_block[..dev_start],
+                kept.concat(),
+                &new_block[dev_end..]
+            );
+            printed.push(
+                "    deviations: cleared (absent: true markers PRESERVED — topology, not skew)"
+                    .to_string(),
+            );
         } else {
             new_block = format!("{}{}", &new_block[..dm.start()], &new_block[dev_end..]);
-            printed.push("    deviations for this component: cleared (fastlane converges the fleet)".to_string());
+            printed.push(
+                "    deviations for this component: cleared (fastlane converges the fleet)"
+                    .to_string(),
+            );
         }
     }
-    std::fs::write(path, format!("{}{new_block}{}", &src[..start], &src[nxt..])).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
+    std::fs::write(path, format!("{}{new_block}{}", &src[..start], &src[nxt..])).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", path.display()),
+        ))
+    })?;
     printed.push(format!("    fleet: -> {new_ref}"));
     Ok(printed)
 }
@@ -2416,21 +3463,35 @@ pub fn regenerate(repo: &Path) -> Result<Regen> {
     let p = Paths::new(repo);
     let mut wrote = Vec::new();
     for (_, path, text) in &r.pins {
-        std::fs::write(path, text).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
+        std::fs::write(path, text).map_err(|e| {
+            anyhow::Error::from(goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", path.display()),
+            ))
+        })?;
         wrote.push(p.rel(path));
     }
     let mut changed_intents = Vec::new();
     for (g, path, text, _doc, changed) in &r.intents {
         if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", d.display())))?;
+            std::fs::create_dir_all(d)
+                .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", d.display())))?;
         }
-        std::fs::write(path, text).map_err(|e| anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", path.display()))))?;
+        std::fs::write(path, text).map_err(|e| {
+            anyhow::Error::from(goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", path.display()),
+            ))
+        })?;
         wrote.push(p.rel(path));
         if *changed {
             changed_intents.push(g.clone());
         }
     }
-    Ok(Regen { wrote, changed_intents })
+    Ok(Regen {
+        wrote,
+        changed_intents,
+    })
 }
 
 /// The CA key for a goatnet's intent: `GOAT_CA_KEY_<GOATNET>` when set, else
@@ -2439,20 +3500,38 @@ pub fn regenerate(repo: &Path) -> Result<Regen> {
 /// variable, ca_id); whether the file exists is the caller's refusal, in its
 /// driver's words.
 pub fn ca_key_for(intent: &Path, goatnet: &str) -> Result<(String, String, String)> {
-    let ca = std::fs::read_to_string(intent).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.get("ca_id").and_then(|c| c.as_str()).map(String::from)).unwrap_or_default();
+    let ca = std::fs::read_to_string(intent)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("ca_id").and_then(|c| c.as_str()).map(String::from))
+        .unwrap_or_default();
     if ca.is_empty() {
-        return Err(goat_errors::coded("GB-035", format!("intent for goatnet {goatnet} declares no ca_id")).into());
+        return Err(goat_errors::coded(
+            "GB-035",
+            format!("intent for goatnet {goatnet} declares no ca_id"),
+        )
+        .into());
     }
     let override_var = format!("GOAT_CA_KEY_{}", goatnet.to_uppercase().replace('-', "_"));
     let key = match std::env::var(&override_var) {
         Ok(k) if !k.is_empty() => k,
         _ => {
             let s = ca.trim_start_matches("dev-");
-            let name = match s.find("-ecdsa-") { Some(i) => &s[..i], None => s };
+            let name = match s.find("-ecdsa-") {
+                Some(i) => &s[..i],
+                None => s,
+            };
             if name.is_empty() {
-                return Err(goat_errors::coded("GB-035", format!("cannot derive a CA name from ca_id '{ca}' (goatnet {goatnet})")).into());
+                return Err(goat_errors::coded(
+                    "GB-035",
+                    format!("cannot derive a CA name from ca_id '{ca}' (goatnet {goatnet})"),
+                )
+                .into());
             }
-            format!("{}/{name}/ca.key.age", crate::settings::state_dir_abs_global())
+            format!(
+                "{}/{name}/ca.key.age",
+                crate::settings::state_dir_abs_global()
+            )
         }
     };
     Ok((key, override_var, ca))
@@ -2462,13 +3541,27 @@ pub fn ca_key_for(intent: &Path, goatnet: &str) -> Result<(String, String, Strin
 /// The audit log is the project's (`settings::ca_audit_log_abs_global`), named
 /// on the call, so the entry lands in one file whatever the tool was built from.
 pub fn sign_intent(repo: &Path, intent: &Path, key: &str) -> Result<Vec<String>> {
-    let out = sign_intent_cmd(repo, intent, key)
-        .output()
-        .map_err(|e| goat_errors::coded("GB-320", format!("could not start go run ./cmd/intent-sign: {e}")))?;
+    let out = sign_intent_cmd(repo, intent, key).output().map_err(|e| {
+        goat_errors::coded(
+            "GB-320",
+            format!("could not start go run ./cmd/intent-sign: {e}"),
+        )
+    })?;
     if !out.status.success() {
-        return Err(goat_errors::coded("GB-022", format!("intent-sign for {} failed: {}", intent.display(), String::from_utf8_lossy(&out.stderr).trim())).into());
+        return Err(goat_errors::coded(
+            "GB-022",
+            format!(
+                "intent-sign for {} failed: {}",
+                intent.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        )
+        .into());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect())
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(String::from)
+        .collect())
 }
 
 /// The command that signs one goatnet's intent with its CA key: what
@@ -2477,8 +3570,18 @@ pub fn sign_intent_cmd(repo: &Path, intent: &Path, key: &str) -> Cmd {
     let home = std::env::var("HOME").unwrap_or_default();
     let audit = crate::settings::ca_audit_log_abs_global();
     let mut c = Cmd::new("go");
-    c.current_dir(repo.join("ops/enrollment"))
-        .args(["run", "./cmd/intent-sign", "--intent", intent.to_str().unwrap_or(""), "--root-key", key, "--age-identity", &format!("{home}/.config/age/keys.txt"), "--audit-log", &audit]);
+    c.current_dir(repo.join("ops/enrollment")).args([
+        "run",
+        "./cmd/intent-sign",
+        "--intent",
+        intent.to_str().unwrap_or(""),
+        "--root-key",
+        key,
+        "--age-identity",
+        &format!("{home}/.config/age/keys.txt"),
+        "--audit-log",
+        &audit,
+    ]);
     c
 }
 
@@ -2512,23 +3615,44 @@ mod lite_tests {
 
     #[test]
     fn a_lite_only_checkout_loads_and_an_empty_one_is_refused() {
-        let d = tree("lite-only", Some("goatnets:\n  pasture:\n    members: [pasture_hosts]\ncomponents: {}\n"));
+        let d = tree(
+            "lite-only",
+            Some("goatnets:\n  pasture:\n    members: [pasture_hosts]\ncomponents: {}\n"),
+        );
         let empty = fleet()
-            .replace("goatnets:\n  zagros:\n    members: [zagros_a]\n", "goatnets: {}\n")
-            .replace("    deviations:\n      zagros:\n        value: \"a:tag\"\n        reason: rc\n", "");
+            .replace(
+                "goatnets:\n  zagros:\n    members: [zagros_a]\n",
+                "goatnets: {}\n",
+            )
+            .replace(
+                "    deviations:\n      zagros:\n        value: \"a:tag\"\n        reason: rc\n",
+                "",
+            );
         std::fs::write(d.join("ops/pins/fleet-pins.yaml"), &empty).unwrap();
-        let t = load_table(&d.join("ops/pins/fleet-pins.yaml")).expect("a lite-only checkout loads");
-        assert_eq!(t.goatnets.keys().cloned().collect::<Vec<_>>(), vec!["pasture".to_string()]);
+        let t =
+            load_table(&d.join("ops/pins/fleet-pins.yaml")).expect("a lite-only checkout loads");
+        assert_eq!(
+            t.goatnets.keys().cloned().collect::<Vec<_>>(),
+            vec!["pasture".to_string()]
+        );
         assert!(t.lite.contains("pasture"));
-        std::fs::write(d.join("ops/pins/lite-pins.yaml"), "goatnets: {}\ncomponents: {}\n").unwrap();
-        let err = match load_table(&d.join("ops/pins/fleet-pins.yaml")) { Ok(_) => panic!("both empty was accepted"), Err(e) => e.to_string() };
+        std::fs::write(
+            d.join("ops/pins/lite-pins.yaml"),
+            "goatnets: {}\ncomponents: {}\n",
+        )
+        .unwrap();
+        let err = match load_table(&d.join("ops/pins/fleet-pins.yaml")) {
+            Ok(_) => panic!("both empty was accepted"),
+            Err(e) => e.to_string(),
+        };
         assert!(err.contains("no goatnet is declared"), "{err}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The code an error carries, if it was raised with `goat_errors::coded`.
     fn code_of(e: &anyhow::Error) -> Option<String> {
-        e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone())
+        e.downcast_ref::<goat_errors::Coded>()
+            .map(|c| c.code.clone())
     }
 
     #[test]
@@ -2538,7 +3662,10 @@ mod lite_tests {
             Ok(_) => panic!("a sidecar whose goatnets: is a list was accepted"),
             Err(e) => e,
         };
-        assert!(e.to_string().contains("`goatnets:` must be a mapping"), "{e}");
+        assert!(
+            e.to_string().contains("`goatnets:` must be a mapping"),
+            "{e}"
+        );
         assert_eq!(code_of(&e).as_deref(), Some("GB-365"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2553,19 +3680,29 @@ mod lite_tests {
             Err(e) => e,
         };
         assert_eq!(code_of(&e).as_deref(), Some("GB-254"), "{e}");
-        assert!(e.to_string().contains("unmigrated-pins.txt"), "the refusal names the file: {e}");
+        assert!(
+            e.to_string().contains("unmigrated-pins.txt"),
+            "the refusal names the file: {e}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_malformed_unmigrated_pins_row_is_refused_with_gb_365() {
         let d = tree("allowlist-malformed", None);
-        std::fs::write(d.join("ops/pins/unmigrated-pins.txt"), "# baseline: 1\nno-colon-here\n").unwrap();
+        std::fs::write(
+            d.join("ops/pins/unmigrated-pins.txt"),
+            "# baseline: 1\nno-colon-here\n",
+        )
+        .unwrap();
         let e = match load_allowlist(&Paths::new(d.as_path())) {
             Ok(_) => panic!("a row with no colon was accepted"),
             Err(e) => e,
         };
-        assert!(e.to_string().contains("malformed row 'no-colon-here'"), "{e}");
+        assert!(
+            e.to_string().contains("malformed row 'no-colon-here'"),
+            "{e}"
+        );
         assert_eq!(code_of(&e).as_deref(), Some("GB-365"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2576,17 +3713,32 @@ mod lite_tests {
             Ok(_) => panic!("{name}: was accepted, must be refused"),
             Err(e) => e.to_string(),
         };
-        assert!(err.contains(needle), "{name}: refused, but not for the right reason: {err}");
+        assert!(
+            err.contains(needle),
+            "{name}: refused, but not for the right reason: {err}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn no_sidecar_or_an_empty_one_is_the_fleet_table_alone() {
-        for (i, lite) in [None, Some("goatnets: {}\ncomponents: {}\n"), Some("---\n# header\ngoatnets: {}\ncomponents: {}\n")].iter().enumerate() {
+        for (i, lite) in [
+            None,
+            Some("goatnets: {}\ncomponents: {}\n"),
+            Some("---\n# header\ngoatnets: {}\ncomponents: {}\n"),
+        ]
+        .iter()
+        .enumerate()
+        {
             let d = tree(&format!("empty{i}"), *lite);
             let t = load_table(&d.join("ops/pins/fleet-pins.yaml")).unwrap();
             assert_eq!(t.goatnets.keys().collect::<Vec<_>>(), vec!["zagros"]);
-            assert_eq!(deviations(&t.components["alpha"]).keys().collect::<Vec<_>>(), vec!["zagros"]);
+            assert_eq!(
+                deviations(&t.components["alpha"])
+                    .keys()
+                    .collect::<Vec<_>>(),
+                vec!["zagros"]
+            );
             assert!(t.lite.is_empty());
             let _ = std::fs::remove_dir_all(&d);
         }
@@ -2597,10 +3749,28 @@ mod lite_tests {
         let lite = "goatnets:\n  pasture:\n    members: [pasture_hosts]\n    ca_id_var: goat_ca_id\ncomponents:\n  alpha:\n    deviations:\n      pasture:\n        absent: true\n        reason: tier ceiling\n  beta:\n    deviations:\n      pasture_hosts:\n        value: \"b:tag\"\n        reason: dev rung\n";
         let d = tree("merge", Some(lite));
         let t = load_table(&d.join("ops/pins/fleet-pins.yaml")).unwrap();
-        assert_eq!(t.goatnets.keys().cloned().collect::<BTreeSet<_>>(), ["zagros", "pasture"].iter().map(|s| s.to_string()).collect());
+        assert_eq!(
+            t.goatnets.keys().cloned().collect::<BTreeSet<_>>(),
+            ["zagros", "pasture"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        );
         assert_eq!(t.lite, ["pasture"].iter().map(|s| s.to_string()).collect());
-        assert_eq!(deviations(&t.components["alpha"]).keys().cloned().collect::<BTreeSet<_>>(), ["zagros", "pasture"].iter().map(|s| s.to_string()).collect());
-        assert_eq!(deviations(&t.components["beta"])["pasture_hosts"]["value"], json!("b:tag"));
+        assert_eq!(
+            deviations(&t.components["alpha"])
+                .keys()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            ["zagros", "pasture"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        );
+        assert_eq!(
+            deviations(&t.components["beta"])["pasture_hosts"]["value"],
+            json!("b:tag")
+        );
         assert_eq!(t.components["beta"]["fleet"], json!(format!("b{D}")));
         let (v, dev) = resolve(&t.components["alpha"], "pasture_hosts", "pasture");
         assert!(v.is_none());
@@ -2610,13 +3780,25 @@ mod lite_tests {
 
     #[test]
     fn the_sidecar_refuses_what_belongs_in_fleet_pins() {
-        refuses("both", "goatnets:\n  zagros:\n    members: [x]\ncomponents: {}\n", "one table");
+        refuses(
+            "both",
+            "goatnets:\n  zagros:\n    members: [x]\ncomponents: {}\n",
+            "one table",
+        );
         refuses("unknown-comp", "goatnets:\n  p:\n    members: [p_hosts]\ncomponents:\n  gamma:\n    deviations:\n      p:\n        absent: true\n        reason: r\n", "component definitions live in fleet-pins.yaml");
         refuses("definition", "goatnets:\n  p:\n    members: [p_hosts]\ncomponents:\n  alpha:\n    var: alpha_image\n    deviations:\n      p:\n        absent: true\n        reason: r\n", "component definitions live in fleet-pins.yaml");
         refuses("foreign-scope", "goatnets:\n  p:\n    members: [p_hosts]\ncomponents:\n  alpha:\n    deviations:\n      zagros_a:\n        absent: true\n        reason: r\n", "neither a goatnet declared in this sidecar nor one of its members");
         refuses("scope-in-both", "goatnets:\n  p:\n    members: [zagros]\ncomponents:\n  alpha:\n    deviations:\n      zagros:\n        absent: true\n        reason: r\n", "is also declared in");
-        refuses("extra-key", "goatnets: {}\ncomponents: {}\nextra: 1\n", "unknown top-level key");
-        refuses("not-a-map", "goatnets: [a]\ncomponents: {}\n", "`goatnets:` must be a mapping");
+        refuses(
+            "extra-key",
+            "goatnets: {}\ncomponents: {}\nextra: 1\n",
+            "unknown top-level key",
+        );
+        refuses(
+            "not-a-map",
+            "goatnets: [a]\ncomponents: {}\n",
+            "`goatnets:` must be a mapping",
+        );
     }
 
     /// The `sources` and content hash of one goatnet's intent, rendered from a
@@ -2624,7 +3806,11 @@ mod lite_tests {
     fn intent_of(name: &str, goatnet: &str, fleet: &str, lite: Option<&str>) -> (Value, String) {
         let d = tree(name, lite);
         std::fs::write(d.join("ops/pins/fleet-pins.yaml"), fleet).unwrap();
-        std::fs::write(d.join("ops/pins/parity-capabilities.yaml"), "capabilities: []\n").unwrap();
+        std::fs::write(
+            d.join("ops/pins/parity-capabilities.yaml"),
+            "capabilities: []\n",
+        )
+        .unwrap();
         let p = Paths::new(d.as_path());
         let t = load_table(&p.table()).unwrap();
         let body = build_body(&p, goatnet, &t, &json!({}), &[], &BTreeSet::new(), &[]).unwrap();
@@ -2640,20 +3826,38 @@ mod lite_tests {
     fn a_row_without_ca_id_var_takes_its_ca_id_from_goat_ca_id() {
         let ca_id = |name: &str, row_extra: &str| -> Value {
             let d = tree(name, None);
-            let fleet = fleet().replace("    members: [zagros_a]\n", &format!("    members: [zagros_a]\n{row_extra}"));
+            let fleet = fleet().replace(
+                "    members: [zagros_a]\n",
+                &format!("    members: [zagros_a]\n{row_extra}"),
+            );
             std::fs::write(d.join("ops/pins/fleet-pins.yaml"), fleet).unwrap();
-            std::fs::write(d.join("ops/pins/parity-capabilities.yaml"), "capabilities: []\n").unwrap();
+            std::fs::write(
+                d.join("ops/pins/parity-capabilities.yaml"),
+                "capabilities: []\n",
+            )
+            .unwrap();
             let gv = d.join("ops/ansible/group_vars/zagros_a");
             std::fs::create_dir_all(&gv).unwrap();
-            std::fs::write(gv.join("vars.yml"), "goat_ca_id: dev-zagros-ca-ecdsa-2026-12-07\nhub_ca_id: dev-zagros-hub-ca\n").unwrap();
+            std::fs::write(
+                gv.join("vars.yml"),
+                "goat_ca_id: dev-zagros-ca-ecdsa-2026-12-07\nhub_ca_id: dev-zagros-hub-ca\n",
+            )
+            .unwrap();
             let p = Paths::new(d.as_path());
             let t = load_table(&p.table()).unwrap();
-            let body = build_body(&p, "zagros", &t, &json!({}), &[], &BTreeSet::new(), &[]).unwrap();
+            let body =
+                build_body(&p, "zagros", &t, &json!({}), &[], &BTreeSet::new(), &[]).unwrap();
             let _ = std::fs::remove_dir_all(&d);
             body["ca_id"].clone()
         };
-        assert_eq!(ca_id("ca-default", ""), json!("dev-zagros-ca-ecdsa-2026-12-07"));
-        assert_eq!(ca_id("ca-named", "    ca_id_var: hub_ca_id\n"), json!("dev-zagros-hub-ca"));
+        assert_eq!(
+            ca_id("ca-default", ""),
+            json!("dev-zagros-ca-ecdsa-2026-12-07")
+        );
+        assert_eq!(
+            ca_id("ca-named", "    ca_id_var: hub_ca_id\n"),
+            json!("dev-zagros-hub-ca")
+        );
     }
 
     /// The slice hash is the same bytes the Python renderer hashes: a date stays
@@ -2665,7 +3869,10 @@ mod lite_tests {
         let path = d.join("ops/pins/fleet-pins.yaml");
         std::fs::write(&path, "goatnets:\n  zagros:\n    members: [zagros_a]\n    note: yes\n  pasture:\n    members: [pasture_a]\ncomponents:\n  alpha:\n    var: alpha_image\n    fleet: \"a@sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n    weight: 1.5\n    deviations:\n      zagros_a:\n        value: \"a:tag\"\n        reason: \"rc — über\"\n        until: 2026-12-31\n      pasture:\n        absent: true\n        reason: off\n").unwrap();
         let scopes: BTreeSet<String> = ["zagros".to_string(), "zagros_a".to_string()].into();
-        assert_eq!(slice_hash(&path, "zagros", &scopes).unwrap(), "sha256:47a0db598ff2e0f40eb3648f4e125c6e3b37229f2c504ade592913e177b56959");
+        assert_eq!(
+            slice_hash(&path, "zagros", &scopes).unwrap(),
+            "sha256:47a0db598ff2e0f40eb3648f4e125c6e3b37229f2c504ade592913e177b56959"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2677,23 +3884,54 @@ mod lite_tests {
         let (sources, hash) = intent_of("scoped-base", "zagros", &base, None);
 
         let other_member = base.replace("members: [pasture_a]", "members: [pasture_a, pasture_b]");
-        assert_eq!(intent_of("scoped-member", "zagros", &other_member, None), (sources.clone(), hash.clone()), "a member added to pasture moved zagros's intent");
+        assert_eq!(
+            intent_of("scoped-member", "zagros", &other_member, None),
+            (sources.clone(), hash.clone()),
+            "a member added to pasture moved zagros's intent"
+        );
         let other_dev = base.replace("    fleet: \"b", "    deviations:\n      pasture_a:\n        absent: true\n        reason: not here\n    fleet: \"b");
-        assert_eq!(intent_of("scoped-dev", "zagros", &other_dev, None), (sources.clone(), hash.clone()), "a pasture deviation moved zagros's intent");
+        assert_eq!(
+            intent_of("scoped-dev", "zagros", &other_dev, None),
+            (sources.clone(), hash.clone()),
+            "a pasture deviation moved zagros's intent"
+        );
         let comment = format!("# a note about pasture\n{base}");
-        assert_eq!(intent_of("scoped-comment", "zagros", &comment, None), (sources.clone(), hash.clone()), "a comment moved zagros's intent");
+        assert_eq!(
+            intent_of("scoped-comment", "zagros", &comment, None),
+            (sources.clone(), hash.clone()),
+            "a comment moved zagros's intent"
+        );
 
         let own_reason = base.replace("reason: rc", "reason: rc two");
-        assert_ne!(intent_of("scoped-own", "zagros", &own_reason, None).0, sources, "zagros's own deviation reason did not move its sources");
+        assert_ne!(
+            intent_of("scoped-own", "zagros", &own_reason, None).0,
+            sources,
+            "zagros's own deviation reason did not move its sources"
+        );
         let definition = base.replace("var: beta_image\n", "var: beta_image\n    note: moved\n");
-        assert_ne!(intent_of("scoped-def", "zagros", &definition, None).0, sources, "a component definition did not move its sources");
+        assert_ne!(
+            intent_of("scoped-def", "zagros", &definition, None).0,
+            sources,
+            "a component definition did not move its sources"
+        );
 
         // Two lite goatnets share the sidecar: one's rows leave the other's intent as it was.
         let lite = "goatnets:\n  hill:\n    members: [hill_a]\n  dale:\n    members: [dale_a]\ncomponents:\n  beta:\n    deviations:\n      hill:\n        absent: true\n        reason: r\n";
         let (lite_sources, lite_hash) = intent_of("scoped-lite", "hill", &base, Some(lite));
-        let dale_dev = lite.replace("        reason: r\n", "        reason: r\n      dale_a:\n        absent: true\n        reason: d\n");
-        assert_eq!(intent_of("scoped-lite-dale", "hill", &base, Some(&dale_dev)), (lite_sources.clone(), lite_hash.clone()), "a dale deviation moved hill's intent");
-        assert_eq!(intent_of("scoped-lite-fleet", "hill", &other_member, Some(lite)), (lite_sources, lite_hash), "a pasture member moved hill's intent");
+        let dale_dev = lite.replace(
+            "        reason: r\n",
+            "        reason: r\n      dale_a:\n        absent: true\n        reason: d\n",
+        );
+        assert_eq!(
+            intent_of("scoped-lite-dale", "hill", &base, Some(&dale_dev)),
+            (lite_sources.clone(), lite_hash.clone()),
+            "a dale deviation moved hill's intent"
+        );
+        assert_eq!(
+            intent_of("scoped-lite-fleet", "hill", &other_member, Some(lite)),
+            (lite_sources, lite_hash),
+            "a pasture member moved hill's intent"
+        );
     }
 }
 
@@ -2719,14 +3957,28 @@ mod edit_tests {
     fn set_deviation_replaces_the_value_and_keeps_absent_and_comments() {
         let d = scratch("set");
         let p = table_file(&d);
-        edit_set_deviation(&p, "alpha", "g", "a@sha256:2222222222222222222222222222222222222222222222222222222222222222", "RC x\nline two").unwrap();
+        edit_set_deviation(
+            &p,
+            "alpha",
+            "g",
+            "a@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "RC x\nline two",
+        )
+        .unwrap();
         let s = std::fs::read_to_string(&p).unwrap();
         assert!(s.contains("    # kept comment\n"));
         assert!(s.contains("    deviations:\n      g:\n        value: \"a@sha256:2222222222222222222222222222222222222222222222222222222222222222\"\n        reason: >-\n          RC x\n          line two\n      h:\n        absent: true\n"), "{s}");
         assert!(!s.contains("reason: old"));
         assert!(s.contains("  beta:\n    var: beta_image\n"));
         // a component with no deviations block gets one after fleet:
-        edit_set_deviation(&p, "beta", "g", "b@sha256:3333333333333333333333333333333333333333333333333333333333333333", "r").unwrap();
+        edit_set_deviation(
+            &p,
+            "beta",
+            "g",
+            "b@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "r",
+        )
+        .unwrap();
         let s = std::fs::read_to_string(&p).unwrap();
         assert!(s.ends_with("  beta:\n    var: beta_image\n    fleet: \"b@sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n    deviations:\n      g:\n        value: \"b@sha256:3333333333333333333333333333333333333333333333333333333333333333\"\n        reason: >-\n          r\n"), "{s}");
     }
@@ -2757,20 +4009,46 @@ mod edit_tests {
         // A later rung's deviation lands above g (as preprod's lands above dev's);
         // re-declaring g exactly as it stands must then change nothing.
         let r = "a@sha256:2222222222222222222222222222222222222222222222222222222222222222";
-        edit_set_deviation(&p, "alpha", "g", "a@sha256:1111111111111111111111111111111111111111111111111111111111111111", "old").unwrap();
+        edit_set_deviation(
+            &p,
+            "alpha",
+            "g",
+            "a@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "old",
+        )
+        .unwrap();
         edit_set_deviation(&p, "alpha", "h2", r, "a later rung").unwrap();
         let before = std::fs::read_to_string(&p).unwrap();
         assert!(before.find("      h2:").unwrap() < before.find("      g:").unwrap());
-        edit_set_deviation(&p, "alpha", "g", "a@sha256:1111111111111111111111111111111111111111111111111111111111111111", "old").unwrap();
+        edit_set_deviation(
+            &p,
+            "alpha",
+            "g",
+            "a@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "old",
+        )
+        .unwrap();
         let after = std::fs::read_to_string(&p).unwrap();
-        assert_eq!(before, after, "re-declaring an unchanged deviation must not move it");
+        assert_eq!(
+            before, after,
+            "re-declaring an unchanged deviation must not move it"
+        );
     }
 
     #[test]
     fn fold_fleet_moves_the_value_and_drops_only_value_deviations() {
         let d = scratch("fold");
         let p = table_file(&d);
-        edit_fold_fleet(&p, "alpha", "a@sha256:1111111111111111111111111111111111111111111111111111111111111111", "a@sha256:0000000000000000000000000000000000000000000000000000000000000000", "alpha/v1.0.0-rc.1", "rec.yaml", &["g".into(), "h".into()]).unwrap();
+        edit_fold_fleet(
+            &p,
+            "alpha",
+            "a@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "a@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "alpha/v1.0.0-rc.1",
+            "rec.yaml",
+            &["g".into(), "h".into()],
+        )
+        .unwrap();
         let s = std::fs::read_to_string(&p).unwrap();
         assert!(s.contains("  # ROLLBACK: a@sha256:0000000000000000000000000000000000000000000000000000000000000000\n    fleet: \"a@sha256:1111111111111111111111111111111111111111111111111111111111111111\"\n    deviations:\n      h:\n        absent: true\n        reason: topology\n  beta:\n"), "{s}");
         assert!(!s.contains("reason: old"));
@@ -2780,9 +4058,21 @@ mod edit_tests {
     fn fold_fleet_removes_an_emptied_deviations_map() {
         let d = scratch("fold2");
         let p = table_file(&d);
-        let s0 = TABLE.replace("      h:\n        absent: true\n        reason: topology\n", "");
+        let s0 = TABLE.replace(
+            "      h:\n        absent: true\n        reason: topology\n",
+            "",
+        );
         std::fs::write(&p, s0).unwrap();
-        edit_fold_fleet(&p, "alpha", "a@sha256:1111111111111111111111111111111111111111111111111111111111111111", "", "t", "r.yaml", &["g".into()]).unwrap();
+        edit_fold_fleet(
+            &p,
+            "alpha",
+            "a@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "",
+            "t",
+            "r.yaml",
+            &["g".into()],
+        )
+        .unwrap();
         let s = std::fs::read_to_string(&p).unwrap();
         assert!(!s.contains("deviations:"), "{s}");
         assert!(s.contains("  # ROLLBACK: <none>\n"));
@@ -2792,7 +4082,15 @@ mod edit_tests {
     fn move_fleet_clears_values_keeps_absent_and_reports_as_the_script() {
         let d = scratch("move");
         let p = table_file(&d);
-        let printed = edit_move_fleet(&p, "alpha", "a@sha256:4444444444444444444444444444444444444444444444444444444444444444", "a@sha256:0000000000000000000000000000000000000000000000000000000000000000", "why", "Ack").unwrap();
+        let printed = edit_move_fleet(
+            &p,
+            "alpha",
+            "a@sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "a@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "why",
+            "Ack",
+        )
+        .unwrap();
         assert_eq!(printed, vec!["    deviations: cleared (absent: true markers PRESERVED — topology, not skew)".to_string(), "    fleet: -> a@sha256:4444444444444444444444444444444444444444444444444444444444444444".to_string()]);
         let s = std::fs::read_to_string(&p).unwrap();
         assert!(s.contains("    # FASTLANE "));
@@ -2803,8 +4101,13 @@ mod edit_tests {
     #[test]
     fn nothing_to_land_is_true_for_signatures_only() {
         assert!(nothing_to_land(&[]));
-        assert!(nothing_to_land(&["ops/consistency/intent/zagros/intent.json.sig".into()]));
-        assert!(!nothing_to_land(&["ops/consistency/intent/zagros/intent.json.sig".into(), "ops/pins/fleet-pins.yaml".into()]));
+        assert!(nothing_to_land(&[
+            "ops/consistency/intent/zagros/intent.json.sig".into()
+        ]));
+        assert!(!nothing_to_land(&[
+            "ops/consistency/intent/zagros/intent.json.sig".into(),
+            "ops/pins/fleet-pins.yaml".into()
+        ]));
     }
 }
 
@@ -2822,15 +4125,35 @@ mod fold_rungs_tests {
         )
         .unwrap();
         let rungs = ["dev".to_string(), "pre".to_string(), "prod".to_string()];
-        let (fold, kept) = fold_rungs(&p, "portal", "other:rc.1@sha256:bbbb", "prod", &["img:hot@sha256:dddd".to_string()], &rungs).unwrap();
+        let (fold, kept) = fold_rungs(
+            &p,
+            "portal",
+            "other:rc.1@sha256:bbbb",
+            "prod",
+            &["img:hot@sha256:dddd".to_string()],
+            &rungs,
+        )
+        .unwrap();
         // A dry run's reference carries no digest: the tag alone identifies it.
-        let (dry, _) = fold_rungs(&p, "portal", "img:rc.1@sha256:<digest of img:rc.1>", "prod", &[], &rungs).unwrap();
+        let (dry, _) = fold_rungs(
+            &p,
+            "portal",
+            "img:rc.1@sha256:<digest of img:rc.1>",
+            "prod",
+            &[],
+            &rungs,
+        )
+        .unwrap();
         assert_eq!(dry, vec!["pre".to_string()]);
         assert_eq!(fold, vec!["pre".to_string(), "prod".to_string()]);
-        assert_eq!(kept, vec![("dev".to_string(), "img:rc.2@sha256:cccc".to_string())]);
+        assert_eq!(
+            kept,
+            vec![("dev".to_string(), "img:rc.2@sha256:cccc".to_string())]
+        );
 
         // Without a hotfix record behind it, a different prod pin is kept too.
-        let (fold, _) = fold_rungs(&p, "portal", "img:rc.1@sha256:bbbb", "prod", &[], &rungs).unwrap();
+        let (fold, _) =
+            fold_rungs(&p, "portal", "img:rc.1@sha256:bbbb", "prod", &[], &rungs).unwrap();
         assert_eq!(fold, vec!["pre".to_string()]);
     }
 }
@@ -2842,7 +4165,8 @@ mod malformed_checkout_file_tests {
     use super::*;
 
     fn code_of(e: &anyhow::Error) -> Option<String> {
-        e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone())
+        e.downcast_ref::<goat_errors::Coded>()
+            .map(|c| c.code.clone())
     }
 
     fn exit_of(code: &str) -> Option<i32> {
@@ -2878,7 +4202,12 @@ mod malformed_checkout_file_tests {
     #[test]
     fn an_intent_schema_that_does_not_compile_is_gb_329() {
         let d = checkout_with_schema("{\"type\": 7}\n");
-        let e = validate_schema(&Paths::new(d.path()), &Map::new(), "rendered intent for 'zagros'").unwrap_err();
+        let e = validate_schema(
+            &Paths::new(d.path()),
+            &Map::new(),
+            "rendered intent for 'zagros'",
+        )
+        .unwrap_err();
         assert_eq!(code_of(&e).as_deref(), Some("GB-329"), "{e:#}");
         assert!(format!("{e:#}").contains("intent-v1.schema.json"), "{e:#}");
     }
@@ -2886,7 +4215,12 @@ mod malformed_checkout_file_tests {
     #[test]
     fn an_intent_schema_that_is_not_json_is_gb_329() {
         let d = checkout_with_schema("{ not json\n");
-        let e = validate_schema(&Paths::new(d.path()), &Map::new(), "rendered intent for 'zagros'").unwrap_err();
+        let e = validate_schema(
+            &Paths::new(d.path()),
+            &Map::new(),
+            "rendered intent for 'zagros'",
+        )
+        .unwrap_err();
         assert_eq!(code_of(&e).as_deref(), Some("GB-329"), "{e:#}");
         assert!(format!("{e:#}").contains("intent-v1.schema.json"), "{e:#}");
     }

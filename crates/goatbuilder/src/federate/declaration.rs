@@ -184,8 +184,14 @@ pub fn declaration_path() -> Result<PathBuf> {
 /// FED_DECLARATION and phase 3 passes to `init --declaration`), else the goat
 /// context's ([`declaration_path`]), which `init` reads without
 /// `--declaration`.
-pub fn phase3_declaration(repo: &Path, peering: Option<&crate::config::Peering>) -> Result<PathBuf> {
-    if let Some(set) = crate::federate::runenv::var("FED_DECLARATION").ok().filter(|v| !v.is_empty()) {
+pub fn phase3_declaration(
+    repo: &Path,
+    peering: Option<&crate::config::Peering>,
+) -> Result<PathBuf> {
+    if let Some(set) = crate::federate::runenv::var("FED_DECLARATION")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
         return Ok(PathBuf::from(set));
     }
     match peering.and_then(|p| super::preflight::peering_declaration(repo, p)) {
@@ -326,7 +332,12 @@ pub fn check_offer(
 /// yet), so an offer narrower than the file is refused too: running would offer
 /// the partner more than the declaration says. A peering without `offer:` is not
 /// checked and nothing is read.
-pub fn driver_check(cfg: &Config, with: &str, env: Option<&str>, repo: &Path) -> Result<Option<OfferCheck>> {
+pub fn driver_check(
+    cfg: &Config,
+    with: &str,
+    env: Option<&str>,
+    repo: &Path,
+) -> Result<Option<OfferCheck>> {
     // Only an entry with `offer:` needs checking; ambiguity matters only then.
     let declares = cfg.peerings.iter().any(|p| {
         p.with == with && env.map(|e| p.environment == e).unwrap_or(true) && p.offer.is_some()
@@ -517,12 +528,18 @@ mod tests {
         let mut prod = p("xab");
         prod["environment"] = json!("prod");
         let c = cfg(json!([p("xab"), prod.clone()]));
-        assert_eq!(driver_check(&c, "xab", None, Path::new("/nonexistent")).unwrap(), None);
+        assert_eq!(
+            driver_check(&c, "xab", None, Path::new("/nonexistent")).unwrap(),
+            None
+        );
         prod["offer"] = json!(["xab"]);
         let c = cfg(json!([p("xab"), prod]));
         let e = driver_check(&c, "xab", None, Path::new("/nonexistent")).unwrap_err();
         assert!(e.to_string().contains("pass --env"), "{e}");
-        assert_eq!(driver_check(&c, "xab", Some("dev"), Path::new("/nonexistent")).unwrap(), None);
+        assert_eq!(
+            driver_check(&c, "xab", Some("dev"), Path::new("/nonexistent")).unwrap(),
+            None
+        );
     }
 
     /// The offer is checked against the file phase 3 reads: the peering's
@@ -554,7 +571,9 @@ mod tests {
     #[test]
     fn validate_py_reserves_the_same_words() {
         let py = include_str!("../../../../ops/goatbuilder/validate.py");
-        let start = py.find("RESERVED_PEERING_NAMES = (").expect("validate.py defines it");
+        let start = py
+            .find("RESERVED_PEERING_NAMES = (")
+            .expect("validate.py defines it");
         let body = &py[start..py[start..].find(')').map(|e| start + e).unwrap()];
         let words: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
         assert_eq!(words, RESERVED_NAMES.to_vec());

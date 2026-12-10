@@ -67,7 +67,10 @@ pub fn binary(version: &str) -> Option<PathBuf> {
 
 /// `v<MAJOR>.<MINOR>.<PATCH>` as numbers.
 fn parse(tag: &str) -> Option<(u32, u32, u32)> {
-    let mut n = tag.strip_prefix('v')?.split('.').map(|x| x.parse::<u32>().ok());
+    let mut n = tag
+        .strip_prefix('v')?
+        .split('.')
+        .map(|x| x.parse::<u32>().ok());
     Some((n.next()??, n.next()??, n.next()??))
 }
 
@@ -200,7 +203,11 @@ pub fn under_test() -> &'static UnderTest {
         // the candidate reached every test (ops/goatbuilder/upgrade-candidate.sh).
         if let Some(dir) = std::env::var_os("GOATBUILDER_CANDIDATE_RECEIPTS") {
             let me = std::env::current_exe().expect("the test binary's path");
-            let name = me.file_name().expect("a file name").to_string_lossy().to_string();
+            let name = me
+                .file_name()
+                .expect("a file name")
+                .to_string_lossy()
+                .to_string();
             std::fs::write(
                 std::path::Path::new(&dir).join(format!("{name}.receipt")),
                 format!("{} {}", u.bin.display(), u.sha256),
@@ -236,7 +243,11 @@ fn version_of(bin: &std::path::Path) -> Result<String, String> {
         .output()
         .map_err(|e| format!("{} does not run: {e}", bin.display()))?;
     if !o.status.success() {
-        return Err(format!("{} --version exits {:?}", bin.display(), o.status.code()));
+        return Err(format!(
+            "{} --version exits {:?}",
+            bin.display(),
+            o.status.code()
+        ));
     }
     String::from_utf8_lossy(&o.stdout)
         .split_whitespace()
@@ -249,9 +260,8 @@ fn version_of(bin: &std::path::Path) -> Result<String, String> {
 /// `SHA256SUMS` lists, and its bundle is present.
 #[allow(dead_code)] // each test file includes this module and uses part of it
 pub fn candidate(dir: &std::path::Path, asset: &str) -> Result<UnderTest, String> {
-    let read = |f: &str| {
-        std::fs::read(dir.join(f)).map_err(|e| format!("{}: {e}", dir.join(f).display()))
-    };
+    let read =
+        |f: &str| std::fs::read(dir.join(f)).map_err(|e| format!("{}: {e}", dir.join(f).display()));
     let bin = dir.join(asset);
     let bytes = read(asset)?;
     let sums = read("SHA256SUMS")?;
@@ -276,7 +286,10 @@ pub fn candidate(dir: &std::path::Path, asset: &str) -> Result<UnderTest, String
         ));
     };
     let Some((want, _)) = line.split_once("  ").filter(|(_, n)| *n == asset) else {
-        return Err(format!("{}/SHA256SUMS: {line:?} is not `<sha256>  {asset}`", dir.display()));
+        return Err(format!(
+            "{}/SHA256SUMS: {line:?} is not `<sha256>  {asset}`",
+            dir.display()
+        ));
     };
     if want != got {
         return Err(format!(

@@ -61,8 +61,13 @@ fn tree(root: &Path) {
         std::fs::create_dir_all(root.join("ops/ansible/group_vars").join(g)).unwrap();
     }
     let mut table: serde_yaml::Value =
-        serde_yaml::from_str(&std::fs::read_to_string(r.join("ops/pins/fleet-pins.yaml")).unwrap()).unwrap();
-    assert_eq!(table["goatnets"], serde_yaml::from_str::<serde_yaml::Value>("{}").unwrap(), "the public table declares no goatnet");
+        serde_yaml::from_str(&std::fs::read_to_string(r.join("ops/pins/fleet-pins.yaml")).unwrap())
+            .unwrap();
+    assert_eq!(
+        table["goatnets"],
+        serde_yaml::from_str::<serde_yaml::Value>("{}").unwrap(),
+        "the public table declares no goatnet"
+    );
     table["goatnets"] = serde_yaml::from_str(
         "zagros:\n  members: [zagros_hosts, zagros_first_bite_hosts, zagros_network_tap_hosts]\n  opt_in: [first-bite]\nexample:\n  members: [example_hosts, example_first_bite_hosts, example_network_tap_hosts]\n",
     )
@@ -73,12 +78,19 @@ fn tree(root: &Path) {
         if c["fleet"].is_null() {
             let mut d = serde_yaml::Mapping::new();
             for g in GROUPS {
-                d.insert(g.into(), serde_yaml::from_str("{absent: true, reason: not run here}").unwrap());
+                d.insert(
+                    g.into(),
+                    serde_yaml::from_str("{absent: true, reason: not run here}").unwrap(),
+                );
             }
             c["deviations"] = d.into();
         }
     }
-    std::fs::write(root.join("ops/pins/fleet-pins.yaml"), serde_yaml::to_string(&table).unwrap()).unwrap();
+    std::fs::write(
+        root.join("ops/pins/fleet-pins.yaml"),
+        serde_yaml::to_string(&table).unwrap(),
+    )
+    .unwrap();
     std::fs::write(
         root.join("ops/pins/lite-pins.yaml"),
         "---\ngoatnets: {}\ncomponents: {}\n",
@@ -121,12 +133,19 @@ fn the_public_first_bite_row_lands_on_an_opted_in_goatnets_first_bite_and_tap_gr
         for g in ["zagros_first_bite_hosts", "zagros_network_tap_hosts"] {
             let carried = pins(root, g);
             assert!(
-                carried.lines().any(|l| l == format!("first_bite_release: \"{FIRST_BITE}\"")),
+                carried
+                    .lines()
+                    .any(|l| l == format!("first_bite_release: \"{FIRST_BITE}\"")),
                 "{}: an opted-in goatnet's {g} carries first-bite's pin: {carried}",
                 root.display()
             );
         }
-        for g in ["zagros_hosts", "example_hosts", "example_first_bite_hosts", "example_network_tap_hosts"] {
+        for g in [
+            "zagros_hosts",
+            "example_hosts",
+            "example_first_bite_hosts",
+            "example_network_tap_hosts",
+        ] {
             assert!(
                 !pins(root, g).contains("first_bite_release"),
                 "{}: {g} carries first-bite: {}",

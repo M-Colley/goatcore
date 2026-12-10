@@ -75,7 +75,12 @@ impl<'de> Visitor<'de> for LastWinsVisitor {
         if name == "unsafe" {
             return Ok(LastWins(inner));
         }
-        Ok(LastWins(Value::Tagged(Box::new(serde_yaml::value::TaggedValue { tag: serde_yaml::value::Tag::new(name), value: inner }))))
+        Ok(LastWins(Value::Tagged(Box::new(
+            serde_yaml::value::TaggedValue {
+                tag: serde_yaml::value::Tag::new(name),
+                value: inner,
+            },
+        ))))
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<LastWins, A::Error> {
         let mut out = Mapping::new();
@@ -169,14 +174,21 @@ fn merged(files: Vec<(String, Mapping)>) -> Mapping {
 }
 
 fn vars_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<(), String> {
-    let rd = std::fs::read_dir(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
+    let rd =
+        std::fs::read_dir(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
     let mut entries = Vec::new();
     for e in rd {
-        entries.push(e.map_err(|e| format!("{} cannot be read: {e}", dir.display()))?.path());
+        entries.push(
+            e.map_err(|e| format!("{} cannot be read: {e}", dir.display()))?
+                .path(),
+        );
     }
     entries.sort();
     for p in entries {
-        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         if name.starts_with('.') || name.ends_with('~') {
             continue;
         }
@@ -203,7 +215,11 @@ mod tests {
         std::fs::create_dir_all(gv.join("site_hosts/nested")).unwrap();
         std::fs::create_dir_all(gv.join("site_hosts/sub.d")).unwrap();
         std::fs::write(gv.join("site_hosts.yml"), "a: file\nb: file\n").unwrap();
-        std::fs::write(gv.join("site_hosts/vars.yml"), "b: vars\nc: one\nc: repeated\n").unwrap();
+        std::fs::write(
+            gv.join("site_hosts/vars.yml"),
+            "b: vars\nc: one\nc: repeated\n",
+        )
+        .unwrap();
         std::fs::write(gv.join("site_hosts/z.json"), "{\"d\": true}").unwrap();
         std::fs::write(gv.join("site_hosts/nested/later"), "e: deep\n").unwrap();
         std::fs::write(gv.join("site_hosts/sub.d/x.yml"), "f: dotted\n").unwrap();
@@ -211,12 +227,20 @@ mod tests {
         std::fs::write(gv.join("site_hosts/vars.yml~"), "a: backup\n").unwrap();
         std::fs::write(gv.join("site_hosts/notes.txt"), "a: text\n").unwrap();
         let m = group_vars(t.path(), "site_hosts").unwrap();
-        assert_eq!(m.get("a"), None, "site_hosts.yml is not read beside site_hosts/");
+        assert_eq!(
+            m.get("a"),
+            None,
+            "site_hosts.yml is not read beside site_hosts/"
+        );
         assert_eq!(m.get("b").and_then(Value::as_str), Some("vars"));
         assert_eq!(m.get("c").and_then(Value::as_str), Some("repeated"));
         assert_eq!(m.get("d").and_then(Value::as_bool), Some(true));
         assert_eq!(m.get("e").and_then(Value::as_str), Some("deep"));
-        assert_eq!(m.get("f"), None, "a subdirectory with an extension is not read");
+        assert_eq!(
+            m.get("f"),
+            None,
+            "a subdirectory with an extension is not read"
+        );
         assert!(group_vars(t.path(), "absent_hosts").unwrap().is_empty());
         std::fs::write(gv.join("site_hosts/broken.yml"), "a: [\n").unwrap();
         let err = group_vars(t.path(), "site_hosts").unwrap_err();
@@ -257,9 +281,16 @@ mod tests {
 
     #[test]
     fn a_tagged_value_is_read_an_unsafe_string_as_its_string() {
-        let v = parse("a: !unsafe gamma\nb: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  61626364\nc: plain\n").unwrap();
+        let v = parse(
+            "a: !unsafe gamma\nb: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  61626364\nc: plain\n",
+        )
+        .unwrap();
         assert_eq!(v["a"].as_str(), Some("gamma"));
-        assert!(matches!(&v["b"], Value::Tagged(t) if t.tag == "vault"), "{:?}", v["b"]);
+        assert!(
+            matches!(&v["b"], Value::Tagged(t) if t.tag == "vault"),
+            "{:?}",
+            v["b"]
+        );
         assert_eq!(v["c"].as_str(), Some("plain"));
     }
 
@@ -274,9 +305,16 @@ mod tests {
         let m = merged(vars_by_file(t.path(), "host_vars", "node-1").unwrap());
         assert_eq!(m.get("a").and_then(Value::as_str), Some("dir"));
         assert_eq!(m.get("b").and_then(Value::as_str), Some("deep"));
-        std::fs::write(hv.join("node-1/vault.yml"), "$ANSIBLE_VAULT;1.1;AES256\n6162\n").unwrap();
+        std::fs::write(
+            hv.join("node-1/vault.yml"),
+            "$ANSIBLE_VAULT;1.1;AES256\n6162\n",
+        )
+        .unwrap();
         let e = vars_by_file(t.path(), "host_vars", "node-1").unwrap_err();
-        assert!(e.ends_with(&format!("host_vars/node-1/vault.yml {VAULT_ENCRYPTED}")), "{e}");
+        assert!(
+            e.ends_with(&format!("host_vars/node-1/vault.yml {VAULT_ENCRYPTED}")),
+            "{e}"
+        );
     }
 
     #[test]

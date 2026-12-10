@@ -19,7 +19,10 @@ const SIGNER_REPO: &str = "example-org/site-ops";
 const ISSUER: &str = "https://accounts.example.org";
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -42,7 +45,13 @@ fn checkout() -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     let d = t.path();
     std::fs::write(d.join("goatlite.yaml"), "schema: goatbuilder/v1\npreset: lite\nlite:\n  name: pasture\n  host: 192.0.2.10\n  ssh_user: ubuntu\n  admin: admin@example.org\n").unwrap();
-    for f in ["ops/scripts/standup-images.py", "ops/scripts/goatlite-render.py", "ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml", "ops/ansible/group_vars/all.yml"] {
+    for f in [
+        "ops/scripts/standup-images.py",
+        "ops/scripts/goatlite-render.py",
+        "ops/pins/fleet-pins.yaml",
+        "ops/pins/lite-pins.yaml",
+        "ops/ansible/group_vars/all.yml",
+    ] {
         let to = d.join(f);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         if repo().join(f).is_file() {
@@ -89,14 +98,32 @@ fn signing_cosign() -> String {
 /// `STAND_IN_ROOT` says, which the run reads after cosign returns.
 #[test]
 fn stand_in_cosign() {
-    let Ok(args) = std::env::var("STAND_IN_COSIGN") else { return };
+    let Ok(args) = std::env::var("STAND_IN_COSIGN") else {
+        return;
+    };
     let a: Vec<&str> = args.split(' ').collect();
     assert_eq!(&a[..3], &["sign-blob", "--yes", "--bundle"], "{args}");
     let (sig, file) = (a[3], a[4]);
     let s = sigstore::Sigstore::new();
-    let w = sigstore::Workflow { repo: SIGNER_REPO.into(), workflow: "build-bundle.yml".into(), tag: "v1".into() };
-    let leaf = sigstore::Leaf { issuer: Some(ISSUER), ..Default::default() };
-    std::fs::write(sig, s.bundle_v03_with(&std::fs::read(file).unwrap(), &w, leaf, sigstore::Checkpoint::Good)).unwrap();
+    let w = sigstore::Workflow {
+        repo: SIGNER_REPO.into(),
+        workflow: "build-bundle.yml".into(),
+        tag: "v1".into(),
+    };
+    let leaf = sigstore::Leaf {
+        issuer: Some(ISSUER),
+        ..Default::default()
+    };
+    std::fs::write(
+        sig,
+        s.bundle_v03_with(
+            &std::fs::read(file).unwrap(),
+            &w,
+            leaf,
+            sigstore::Checkpoint::Good,
+        ),
+    )
+    .unwrap();
     std::fs::write(std::env::var("STAND_IN_ROOT").unwrap(), s.trusted_root()).unwrap();
 }
 
@@ -104,7 +131,14 @@ fn stand_in_cosign() {
 /// `bare`, no other directory of PATH that holds a cosign).
 fn bundle(t: &tempfile::TempDir, tools: &Path, extra: &[&str], bare: bool) -> (i32, String) {
     let path = std::env::var("PATH").unwrap_or_default();
-    let rest = if bare { path.split(':').filter(|d| !Path::new(d).join("cosign").exists()).collect::<Vec<_>>().join(":") } else { path };
+    let rest = if bare {
+        path.split(':')
+            .filter(|d| !Path::new(d).join("cosign").exists())
+            .collect::<Vec<_>>()
+            .join(":")
+    } else {
+        path
+    };
     let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
         .args(["bundle", "-C"])
         .arg(t.path())
@@ -114,10 +148,20 @@ fn bundle(t: &tempfile::TempDir, tools: &Path, extra: &[&str], bare: bool) -> (i
         .env("PATH", format!("{}:{rest}", tools.display()))
         .env("HOME", t.path().join("home"))
         .env("STAND_IN_ROOT", t.path().join("trusted_root.json"))
-        .env("GOATBUILDER_UPDATE_TRUSTED_ROOT", t.path().join("trusted_root.json"))
+        .env(
+            "GOATBUILDER_UPDATE_TRUSTED_ROOT",
+            t.path().join("trusted_root.json"),
+        )
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 /// `goatbuilder standup --dry-run --bundle <t>/out`, trusting the stand-in root.
@@ -128,10 +172,20 @@ fn standup(t: &tempfile::TempDir) -> (bool, String) {
         .args(["pasture", "--site", "pasture", "--dry-run", "--bundle"])
         .arg(t.path().join("out"))
         .env("HOME", t.path().join("home"))
-        .env("GOATBUILDER_UPDATE_TRUSTED_ROOT", t.path().join("trusted_root.json"))
+        .env(
+            "GOATBUILDER_UPDATE_TRUSTED_ROOT",
+            t.path().join("trusted_root.json"),
+        )
         .output()
         .unwrap();
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 const SIGNATURE: &str = "manifest.json.sigstore.json";
@@ -139,35 +193,63 @@ const SIGNATURE: &str = "manifest.json.sigstore.json";
 #[test]
 fn bundle_sign_writes_the_signature_beside_the_manifest_and_names_who_signed() {
     let t = checkout();
-    let (rc, out) = bundle(&t, &tools(t.path(), Some(&signing_cosign())), &["--sign"], false);
+    let (rc, out) = bundle(
+        &t,
+        &tools(t.path(), Some(&signing_cosign())),
+        &["--sign"],
+        false,
+    );
     assert_eq!(rc, 0, "{out}");
     assert!(t.path().join("out").join(SIGNATURE).is_file(), "{out}");
     // The stand-in's certificate names its signer by a URI in this repository.
-    assert!(out.contains(&format!("signed by https://github.com/{SIGNER_REPO}/")) && out.contains(&format!(" (issuer {ISSUER}), logged ")), "{out}");
+    assert!(
+        out.contains(&format!("signed by https://github.com/{SIGNER_REPO}/"))
+            && out.contains(&format!(" (issuer {ISSUER}), logged ")),
+        "{out}"
+    );
     assert!(out.contains("Rekor log index"), "{out}");
 }
 
 #[test]
 fn a_run_names_the_signer_of_a_signed_bundle() {
     let t = checkout();
-    let (rc, out) = bundle(&t, &tools(t.path(), Some(&signing_cosign())), &["--sign"], false);
+    let (rc, out) = bundle(
+        &t,
+        &tools(t.path(), Some(&signing_cosign())),
+        &["--sign"],
+        false,
+    );
     assert_eq!(rc, 0, "{out}");
     let (ok, out) = standup(&t);
     assert!(ok, "{out}");
-    assert!(out.contains(&format!("(issuer {ISSUER})")) && out.contains("Each item is still checked against this checkout"), "{out}");
+    assert!(
+        out.contains(&format!("(issuer {ISSUER})"))
+            && out.contains("Each item is still checked against this checkout"),
+        "{out}"
+    );
 }
 
 #[test]
 fn a_run_refuses_a_bundle_whose_manifest_changed_after_it_was_signed() {
     let t = checkout();
-    let (rc, out) = bundle(&t, &tools(t.path(), Some(&signing_cosign())), &["--sign"], false);
+    let (rc, out) = bundle(
+        &t,
+        &tools(t.path(), Some(&signing_cosign())),
+        &["--sign"],
+        false,
+    );
     assert_eq!(rc, 0, "{out}");
     let m = t.path().join("out/manifest.json");
-    let text = std::fs::read_to_string(&m).unwrap().replace("\"site\": \"pasture\"", "\"site\":  \"pasture\"");
+    let text = std::fs::read_to_string(&m)
+        .unwrap()
+        .replace("\"site\": \"pasture\"", "\"site\":  \"pasture\"");
     std::fs::write(&m, text).unwrap();
     let (ok, out) = standup(&t);
     assert!(!ok, "{out}");
-    assert!(out.contains("GB-621: ") && out.contains("Nothing was changed"), "{out}");
+    assert!(
+        out.contains("GB-621: ") && out.contains("Nothing was changed"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -178,7 +260,10 @@ fn a_run_accepts_an_unsigned_bundle_and_says_it_is_unsigned() {
     assert!(!t.path().join("out").join(SIGNATURE).exists());
     let (ok, out) = standup(&t);
     assert!(ok, "{out}");
-    assert!(out.contains("unsigned. A run does not need the bundle's signature"), "{out}");
+    assert!(
+        out.contains("unsigned. A run does not need the bundle's signature"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -186,17 +271,24 @@ fn without_cosign_bundle_sign_writes_nothing() {
     let t = checkout();
     let (rc, out) = bundle(&t, &tools(t.path(), None), &["--sign"], true);
     assert_ne!(rc, 0, "{out}");
-    assert!(out.contains("GB-620: ") && out.contains("Nothing was written"), "{out}");
+    assert!(
+        out.contains("GB-620: ") && out.contains("Nothing was written"),
+        "{out}"
+    );
     assert!(!t.path().join("out/manifest.json").exists());
 }
 
 #[test]
 fn a_cosign_that_fails_leaves_the_bundle_unsigned_with_no_signature_file() {
     let t = checkout();
-    let failing = "#!/bin/sh\necho partial > \"$4\"\necho 'error signing: sign-in cancelled' >&2\nexit 1\n";
+    let failing =
+        "#!/bin/sh\necho partial > \"$4\"\necho 'error signing: sign-in cancelled' >&2\nexit 1\n";
     let (rc, out) = bundle(&t, &tools(t.path(), Some(failing)), &["--sign"], false);
     assert_ne!(rc, 0, "{out}");
-    assert!(out.contains("GB-620: cosign sign-blob exited 1") && out.contains("written, unsigned"), "{out}");
+    assert!(
+        out.contains("GB-620: cosign sign-blob exited 1") && out.contains("written, unsigned"),
+        "{out}"
+    );
     assert!(t.path().join("out/manifest.json").is_file(), "{out}");
     assert!(!t.path().join("out").join(SIGNATURE).exists(), "{out}");
 }
@@ -205,18 +297,30 @@ fn a_cosign_that_fails_leaves_the_bundle_unsigned_with_no_signature_file() {
 fn a_signature_that_does_not_verify_is_not_left_by_bundle_sign() {
     let t = checkout();
     // Signs, then changes the manifest, as a broken signer would.
-    let body = format!("{}\nfor a; do last=\"$a\"; done\necho >> \"$last\"\n", signing_cosign().replace("exec ", ""));
+    let body = format!(
+        "{}\nfor a; do last=\"$a\"; done\necho >> \"$last\"\n",
+        signing_cosign().replace("exec ", "")
+    );
     let (rc, out) = bundle(&t, &tools(t.path(), Some(&body)), &["--sign"], false);
     assert_ne!(rc, 0, "{out}");
-    assert!(out.contains("GB-621: ") && out.contains("written, unsigned"), "{out}");
+    assert!(
+        out.contains("GB-621: ") && out.contains("written, unsigned"),
+        "{out}"
+    );
     assert!(!t.path().join("out").join(SIGNATURE).exists(), "{out}");
 }
 
 #[test]
 fn explain_names_both_codes() {
     for code in ["GB-620", "GB-621"] {
-        let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder")).args(["explain", code]).output().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
+            .args(["explain", code])
+            .output()
+            .unwrap();
         let text = String::from_utf8_lossy(&o.stdout);
-        assert!(o.status.success() && text.contains("manifest.json"), "{code}: {text}");
+        assert!(
+            o.status.success() && text.contains("manifest.json"),
+            "{code}: {text}"
+        );
     }
 }

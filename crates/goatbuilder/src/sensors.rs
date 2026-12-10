@@ -31,7 +31,16 @@ pub(crate) const DECLARES: &str = "sensors";
 
 const CODE: &str = "GB-470";
 
-const KEYS: [&str; 8] = ["kid", "listener", "transport", "port", "bind_address", "source_cidr", "interface", "address"];
+const KEYS: [&str; 8] = [
+    "kid",
+    "listener",
+    "transport",
+    "port",
+    "bind_address",
+    "source_cidr",
+    "interface",
+    "address",
+];
 
 /// One declared sensor, read and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,9 +58,20 @@ pub(crate) struct Sensor {
 impl Sensor {
     /// The line join-node and doctor --target print for the sensor.
     pub(crate) fn line(&self) -> String {
-        let listener = self.listener.as_deref().map(|l| format!("; listener {l}")).unwrap_or_default();
-        let link = self.link.as_ref().map(|(i, a)| format!("; {i} at {a}")).unwrap_or_default();
-        format!("sensor {}: {} {}:{} from {}{listener}{link}", self.kid, self.transport, self.bind_address, self.port, self.source_cidr)
+        let listener = self
+            .listener
+            .as_deref()
+            .map(|l| format!("; listener {l}"))
+            .unwrap_or_default();
+        let link = self
+            .link
+            .as_ref()
+            .map(|(i, a)| format!("; {i} at {a}"))
+            .unwrap_or_default();
+        format!(
+            "sensor {}: {} {}:{} from {}{listener}{link}",
+            self.kid, self.transport, self.bind_address, self.port, self.source_cidr
+        )
     }
 }
 
@@ -60,11 +80,19 @@ pub(crate) fn line(sensors: &[Sensor]) -> String {
     if sensors.is_empty() {
         return format!("{KEY}: none, so no kid runs on it");
     }
-    sensors.iter().map(Sensor::line).collect::<Vec<_>>().join("; ")
+    sensors
+        .iter()
+        .map(Sensor::line)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn refused(node: &str, at: &str, why: String) -> anyhow::Error {
-    goat_errors::coded(CODE, format!("{node}'s {KEY} ({at}) is not valid: {why}. Nothing on the machine was changed")).into()
+    goat_errors::coded(
+        CODE,
+        format!("{node}'s {KEY} ({at}) is not valid: {why}. Nothing on the machine was changed"),
+    )
+    .into()
 }
 
 /// The machine's sensors and the file they are in, from its host_vars file and
@@ -73,27 +101,48 @@ fn refused(node: &str, at: &str, why: String) -> anyhow::Error {
 /// declaration are both no sensor.
 pub(crate) fn declared(repo: &Path, node: &str) -> Result<(Vec<Sensor>, String)> {
     let dir = repo.join("ops/ansible/host_vars");
-    let mut paths: Vec<std::path::PathBuf> = ["yml", "yaml"].iter().map(|x| dir.join(format!("{node}.{x}"))).collect();
+    let mut paths: Vec<std::path::PathBuf> = ["yml", "yaml"]
+        .iter()
+        .map(|x| dir.join(format!("{node}.{x}")))
+        .collect();
     let mut inside: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join(node))
-        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml")).collect())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml"))
+                .collect()
+        })
         .unwrap_or_default();
     inside.sort();
     paths.extend(inside);
     let mut hits: Vec<(Value, String)> = Vec::new();
     for p in paths.iter().filter(|p| p.is_file()) {
-        let at = format!("ops/ansible/host_vars/{}", p.strip_prefix(&dir).unwrap_or(p).display());
-        let text = std::fs::read_to_string(p).map_err(|e| refused(node, &at, format!("it cannot be read: {e}")))?;
+        let at = format!(
+            "ops/ansible/host_vars/{}",
+            p.strip_prefix(&dir).unwrap_or(p).display()
+        );
+        let text = std::fs::read_to_string(p)
+            .map_err(|e| refused(node, &at, format!("it cannot be read: {e}")))?;
         if !text.contains(KEY) {
             continue;
         }
-        let doc: Value = serde_yaml::from_str(&text).map_err(|e| refused(node, &at, format!("it is not readable YAML: {e}")))?;
+        let doc: Value = serde_yaml::from_str(&text)
+            .map_err(|e| refused(node, &at, format!("it is not readable YAML: {e}")))?;
         if let Some(v) = doc.get(KEY) {
             hits.push((v.clone(), at));
         }
     }
     if hits.len() > 1 {
         let files: Vec<&str> = hits.iter().map(|(_, at)| at.as_str()).collect();
-        return Err(refused(node, files[0], format!("{KEY} is declared in {} files ({}); declare it in one", files.len(), files.join(", "))));
+        return Err(refused(
+            node,
+            files[0],
+            format!(
+                "{KEY} is declared in {} files ({}); declare it in one",
+                files.len(),
+                files.join(", ")
+            ),
+        ));
     }
     match hits.pop() {
         None => Ok((Vec::new(), format!("ops/ansible/host_vars/{node}.yml"))),
@@ -115,7 +164,11 @@ fn ipv4_prefix(s: &str) -> bool {
 
 /// A word a kid's id, a listener's name or an interface may be.
 fn word(s: &str, max: usize) -> bool {
-    !s.is_empty() && s.len() <= max && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)) && !s.starts_with(['-', '.'])
+    !s.is_empty()
+        && s.len() <= max
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+        && !s.starts_with(['-', '.'])
 }
 
 fn check(node: &str, at: &str, v: &Value) -> Result<Vec<Sensor>> {
@@ -123,7 +176,12 @@ fn check(node: &str, at: &str, v: &Value) -> Result<Vec<Sensor>> {
     let items = match v {
         Value::Null => return Ok(Vec::new()),
         Value::Sequence(s) => s,
-        _ => return Err(bad(format!("{KEY} is a list of sensors, each a mapping with {}", KEYS.join(", ")))),
+        _ => {
+            return Err(bad(format!(
+                "{KEY} is a list of sensors, each a mapping with {}",
+                KEYS.join(", ")
+            )))
+        }
     };
     let mut out: Vec<Sensor> = Vec::new();
     for (i, item) in items.iter().enumerate() {
@@ -134,7 +192,12 @@ fn check(node: &str, at: &str, v: &Value) -> Result<Vec<Sensor>> {
         for k in m.keys() {
             match k.as_str() {
                 Some(k) if KEYS.contains(&k) => {}
-                Some(k) => return Err(bad(format!("sensor {n} has an unknown key '{k}' (known: {})", KEYS.join(", ")))),
+                Some(k) => {
+                    return Err(bad(format!(
+                        "sensor {n} has an unknown key '{k}' (known: {})",
+                        KEYS.join(", ")
+                    )))
+                }
                 None => return Err(bad(format!("sensor {n}'s keys are words"))),
             }
         }
@@ -146,23 +209,31 @@ fn check(node: &str, at: &str, v: &Value) -> Result<Vec<Sensor>> {
                 Some(_) => Err(bad(format!("sensor {n}'s {k} is one word"))),
             }
         };
-        let need = |k: &str| -> Result<String> { text(k)?.ok_or_else(|| bad(format!("sensor {n} has no {k}"))) };
+        let need = |k: &str| -> Result<String> {
+            text(k)?.ok_or_else(|| bad(format!("sensor {n} has no {k}")))
+        };
         let kid = need("kid")?;
         if !word(&kid, 63) {
             return Err(bad(format!("sensor {n}'s kid '{kid}' is not a kid's id")));
         }
         if out.iter().any(|s| s.kid == kid) {
-            return Err(bad(format!("the kid {kid} is declared twice; a kid has one listener at a time")));
+            return Err(bad(format!(
+                "the kid {kid} is declared twice; a kid has one listener at a time"
+            )));
         }
         let listener = text("listener")?;
         if let Some(l) = &listener {
             if !word(l, 63) {
-                return Err(bad(format!("sensor {n}'s listener '{l}' is not a listener's name")));
+                return Err(bad(format!(
+                    "sensor {n}'s listener '{l}' is not a listener's name"
+                )));
             }
         }
         let transport = need("transport")?;
         if transport != "udp" && transport != "tcp" {
-            return Err(bad(format!("sensor {n}'s transport is '{transport}': udp or tcp")));
+            return Err(bad(format!(
+                "sensor {n}'s transport is '{transport}': udp or tcp"
+            )));
         }
         let port = match m.get("port") {
             Some(Value::Number(p)) => p.as_u64().filter(|p| (1..=65535).contains(p)).ok_or_else(|| bad(format!("sensor {n}'s port is {p}: 1 to 65535")))? as u16,
@@ -172,17 +243,23 @@ fn check(node: &str, at: &str, v: &Value) -> Result<Vec<Sensor>> {
         };
         let bind_address = need("bind_address")?;
         if !ipv4(&bind_address) {
-            return Err(bad(format!("sensor {n}'s bind_address '{bind_address}' is not an IPv4 address")));
+            return Err(bad(format!(
+                "sensor {n}'s bind_address '{bind_address}' is not an IPv4 address"
+            )));
         }
         let source_cidr = need("source_cidr")?;
         if !ipv4_prefix(&source_cidr) {
-            return Err(bad(format!("sensor {n}'s source_cidr '{source_cidr}' is not an IPv4 network (a.b.c.d/n)")));
+            return Err(bad(format!(
+                "sensor {n}'s source_cidr '{source_cidr}' is not an IPv4 network (a.b.c.d/n)"
+            )));
         }
         let link = match (text("interface")?, text("address")?) {
             (None, None) => None,
             (Some(i), Some(a)) => {
                 if !word(&i, 15) {
-                    return Err(bad(format!("sensor {n}'s interface '{i}' is not an interface name")));
+                    return Err(bad(format!(
+                        "sensor {n}'s interface '{i}' is not an interface name"
+                    )));
                 }
                 if !ipv4_prefix(&a) {
                     return Err(bad(format!("sensor {n}'s address '{a}' is not an IPv4 address with its prefix (a.b.c.d/n)")));
@@ -192,9 +269,21 @@ fn check(node: &str, at: &str, v: &Value) -> Result<Vec<Sensor>> {
                 }
                 Some((i, a))
             }
-            _ => return Err(bad(format!("sensor {n} names an interface or an address alone: give both, or neither"))),
+            _ => {
+                return Err(bad(format!(
+                    "sensor {n} names an interface or an address alone: give both, or neither"
+                )))
+            }
         };
-        out.push(Sensor { kid, listener, transport, port, bind_address, source_cidr, link });
+        out.push(Sensor {
+            kid,
+            listener,
+            transport,
+            port,
+            bind_address,
+            source_cidr,
+            link,
+        });
     }
     Ok(out)
 }

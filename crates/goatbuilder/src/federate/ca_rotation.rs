@@ -119,7 +119,9 @@ impl Record {
     }
 
     pub fn is_partner_retired(&self, fp: &str) -> bool {
-        self.partner_retired.iter().any(|r| super::prompt::same_value(&r.fingerprint, fp))
+        self.partner_retired
+            .iter()
+            .any(|r| super::prompt::same_value(&r.fingerprint, fp))
     }
 
     pub fn distrust_partner(&mut self, fp: &str, at: &str) {
@@ -322,9 +324,17 @@ pub fn write_next_cert(p: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let to = next_cert_path(p);
-    let io = |what: &str, e: std::io::Error| refuse(format!("our next CA's certificate beside {}: {what} ({e}); nothing else was changed", p.display()));
+    let io = |what: &str, e: std::io::Error| {
+        refuse(format!(
+            "our next CA's certificate beside {}: {what} ({e}); nothing else was changed",
+            p.display()
+        ))
+    };
     if std::fs::symlink_metadata(&to).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(refuse(format!("{} is a link; it is written only as a file of its own", to.display())));
+        return Err(refuse(format!(
+            "{} is a link; it is written only as a file of its own",
+            to.display()
+        )));
     }
     let tmp = to.with_extension(format!("pem.{}.tmp", std::process::id()));
     let mut f = std::fs::OpenOptions::new()
@@ -334,7 +344,10 @@ pub fn write_next_cert(p: &Path, bytes: &[u8]) -> Result<()> {
         // create_new is O_CREAT|O_EXCL: it never follows a link at `tmp`.
         .open(&tmp)
         .map_err(|e| io("cannot write its temporary file", e))?;
-    let done = f.write_all(bytes).and_then(|_| f.sync_all()).and_then(|_| std::fs::rename(&tmp, &to));
+    let done = f
+        .write_all(bytes)
+        .and_then(|_| f.sync_all())
+        .and_then(|_| std::fs::rename(&tmp, &to));
     if let Err(e) = done {
         let _ = std::fs::remove_file(&tmp);
         return Err(io("cannot write it", e));
@@ -394,7 +407,10 @@ mod tests {
     fn a_distrusted_ca_matches_whatever_its_case_or_prefix() {
         let hex = "ab".repeat(32);
         let mut r = Record::new("retired", "sha256:00");
-        r.partner_retired.push(PartnerRetired { fingerprint: format!("sha256:{}", hex.to_uppercase()), at: "2026-11-15T00:00:00Z".into() });
+        r.partner_retired.push(PartnerRetired {
+            fingerprint: format!("sha256:{}", hex.to_uppercase()),
+            at: "2026-11-15T00:00:00Z".into(),
+        });
         assert!(r.is_partner_retired(&format!("sha256:{hex}")));
         assert!(r.is_partner_retired(&hex));
         assert!(!r.is_partner_retired(&format!("sha256:{}", "cd".repeat(32))));

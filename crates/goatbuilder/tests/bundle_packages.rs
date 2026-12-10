@@ -16,7 +16,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 /// The sha256 docker-engine pins for Docker's apt key in this checkout.
@@ -59,7 +62,7 @@ fn checkout() -> tempfile::TempDir {
     for dir in ["ops/consistency", "ops/scripts/lib"] {
         copy_dir(&repo().join(dir), &d.join(dir));
     }
-      // This checkout's roles download nothing (tests/bundle_binaries.rs covers bin/).
+    // This checkout's roles download nothing (tests/bundle_binaries.rs covers bin/).
     std::fs::write(d.join("ops/scripts/bundle-binaries.py"), "print('[]')\n").unwrap();
     t
 }
@@ -114,11 +117,22 @@ fn run(root: &Path, path: &str, extra: &[&str]) -> (i32, String) {
         .env("HOME", root.join("home"))
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn path_with(bin: &Path) -> String {
-    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
 }
 
 fn manifest(root: &Path) -> serde_json::Value {
@@ -132,21 +146,42 @@ fn the_release_s_container_mirrors_the_package_set_and_the_manifest_names_each_p
     let (code, out) = run(t.path(), &path_with(&bin), &["--ubuntu", "24.04"]);
     assert_eq!(code, 0, "{out}");
     // vpn-client is used only under vpn_installed, which the site leaves false.
-    assert_eq!(std::fs::read_to_string(t.path().join("out/packages.txt")).unwrap(), "chrony\ndocker-ce\n");
+    assert_eq!(
+        std::fs::read_to_string(t.path().join("out/packages.txt")).unwrap(),
+        "chrony\ndocker-ce\n"
+    );
     let args = std::fs::read_to_string(t.path().join("docker-args.txt")).unwrap();
-    let pinned = std::fs::read_to_string(t.path().join("ops/goatbuilder/bundle-ubuntu.yaml")).unwrap();
-    let image = args.lines().find(|l| l.starts_with("ubuntu:")).expect("the image is passed to docker run");
-    assert!(image.contains("@sha256:") && pinned.contains(image), "{image} is the pinned container");
+    let pinned =
+        std::fs::read_to_string(t.path().join("ops/goatbuilder/bundle-ubuntu.yaml")).unwrap();
+    let image = args
+        .lines()
+        .find(|l| l.starts_with("ubuntu:"))
+        .expect("the image is passed to docker run");
+    assert!(
+        image.contains("@sha256:") && pinned.contains(image),
+        "{image} is the pinned container"
+    );
     assert!(args.contains("linux/amd64"), "{args}");
     let m = manifest(t.path());
-    let pkgs: Vec<&serde_json::Value> = m["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "package").collect();
+    let pkgs: Vec<&serde_json::Value> = m["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "package")
+        .collect();
     assert_eq!(pkgs.len(), 2, "{m}");
     assert_eq!(pkgs[0]["name"], "chrony");
     assert_eq!(pkgs[0]["digest"], format!("sha256:{}", "a".repeat(64)));
-    assert_eq!(pkgs[0]["source"], "apt/pool/main/c/chrony/chrony_4.5_amd64.deb");
+    assert_eq!(
+        pkgs[0]["source"],
+        "apt/pool/main/c/chrony/chrony_4.5_amd64.deb"
+    );
     assert_eq!(m["ubuntu"]["release"], "24.04");
     assert_eq!(m["ubuntu"]["in_release"][0]["suite"], "noble");
-    assert_eq!(m["ubuntu"]["in_release"][0]["date"], "Thu, 25 Apr 2024 15:10:33 UTC");
+    assert_eq!(
+        m["ubuntu"]["in_release"][0]["date"],
+        "Thu, 25 Apr 2024 15:10:33 UTC"
+    );
     let missing = m["not_in_bundle"].as_array().unwrap();
     assert!(!missing.iter().any(|x| x["kind"] == "packages"), "{m}");
     assert!(!missing.iter().any(|x| x["name"] == "docker-ce"), "{m}");
@@ -166,19 +201,34 @@ fn docker_s_packages_come_from_docker_s_source_with_the_key_the_role_pins() {
         serde_json::json!([{"name": "docker", "uri": "https://download.docker.com/linux/ubuntu", "suite": "noble", "components": ["stable"], "key_sha256": DOCKER_KEY, "key": "apt/sources/docker/key.asc"}]),
         "{m}"
     );
-    let docker = m["items"].as_array().unwrap().iter().find(|i| i["kind"] == "package" && i["name"] == "docker-ce").expect("docker-ce is a mirrored item");
-    assert_eq!(docker["source"], "apt/sources/docker/dists/noble/pool/stable/amd64/docker-ce_29.1_amd64.deb");
+    let docker = m["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "package" && i["name"] == "docker-ce")
+        .expect("docker-ce is a mirrored item");
+    assert_eq!(
+        docker["source"],
+        "apt/sources/docker/dists/noble/pool/stable/amd64/docker-ce_29.1_amd64.deb"
+    );
 }
 
 #[test]
 fn a_role_list_the_site_switches_on_is_in_the_set() {
     let t = checkout();
     std::fs::create_dir_all(t.path().join("ops/ansible/group_vars")).unwrap();
-    std::fs::write(t.path().join("ops/ansible/group_vars/pasture_hosts.yml"), "vpn_installed: true\n").unwrap();
+    std::fs::write(
+        t.path().join("ops/ansible/group_vars/pasture_hosts.yml"),
+        "vpn_installed: true\n",
+    )
+    .unwrap();
     let bin = tools(t.path(), true);
     let (code, out) = run(t.path(), &path_with(&bin), &["--ubuntu", "24.04"]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(std::fs::read_to_string(t.path().join("out/packages.txt")).unwrap(), "chrony\ndocker-ce\nvpn-client\n");
+    assert_eq!(
+        std::fs::read_to_string(t.path().join("out/packages.txt")).unwrap(),
+        "chrony\ndocker-ce\nvpn-client\n"
+    );
 }
 
 #[test]
@@ -198,8 +248,12 @@ fn without_docker_the_package_mirror_is_refused_before_anything_is_written() {
     let bin = tools(t.path(), false);
     // PATH holds the stand-in crane and the tools the bundle runs, and no docker.
     for tool in ["python3", "git"] {
-        let real = Command::new("sh").args(["-c", &format!("command -v {tool}")]).output().unwrap();
-        std::os::unix::fs::symlink(String::from_utf8_lossy(&real.stdout).trim(), bin.join(tool)).unwrap();
+        let real = Command::new("sh")
+            .args(["-c", &format!("command -v {tool}")])
+            .output()
+            .unwrap();
+        std::os::unix::fs::symlink(String::from_utf8_lossy(&real.stdout).trim(), bin.join(tool))
+            .unwrap();
     }
     let (code, out) = run(t.path(), &bin.display().to_string(), &["--ubuntu", "24.04"]);
     assert_ne!(code, 0, "{out}");
@@ -215,5 +269,12 @@ fn without_ubuntu_the_manifest_says_the_bundle_holds_no_packages() {
     assert_eq!(code, 0, "{out}");
     assert!(!t.path().join("docker-args.txt").exists());
     let m = manifest(t.path());
-    assert!(m["not_in_bundle"].as_array().unwrap().iter().any(|x| x["kind"] == "packages" && x["why"].as_str().unwrap().contains("--ubuntu")), "{m}");
+    assert!(
+        m["not_in_bundle"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["kind"] == "packages" && x["why"].as_str().unwrap().contains("--ubuntu")),
+        "{m}"
+    );
 }

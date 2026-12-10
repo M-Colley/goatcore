@@ -68,7 +68,10 @@ fn render(cmd: &clap::Command, path: &str, out: &mut String, parent: Option<&cla
         .filter(|a| !a.is_hide_set())
         .filter(|a| !matches!(a.get_id().as_str(), "help" | "version"))
         // A global flag the parent carries is the parent's: documented there.
-        .filter(|a| !a.is_global_set() || parent.is_none_or(|p| p.get_arguments().all(|pa| pa.get_id() != a.get_id())))
+        .filter(|a| {
+            !a.is_global_set()
+                || parent.is_none_or(|p| p.get_arguments().all(|pa| pa.get_id() != a.get_id()))
+        })
         .collect();
 
     let positionals: Vec<&&clap::Arg> = args.iter().filter(|a| a.is_positional()).collect();
@@ -110,7 +113,11 @@ fn render(cmd: &clap::Command, path: &str, out: &mut String, parent: Option<&cla
                 .iter()
                 .map(|v| v.to_string_lossy().to_string())
                 .collect();
-            let def = if defs.is_empty() { String::new() } else { format!("`{}`", defs.join(", ")) };
+            let def = if defs.is_empty() {
+                String::new()
+            } else {
+                format!("`{}`", defs.join(", "))
+            };
             let _ = writeln!(out, "| `{disp}` | {} | {def} |", oneline(&help));
         }
         out.push('\n');
@@ -121,8 +128,17 @@ fn render(cmd: &clap::Command, path: &str, out: &mut String, parent: Option<&cla
     if !subs.is_empty() {
         let _ = writeln!(out, "**Subcommands**\n");
         for c in &subs {
-            let about = c.get_about().map(|s| oneline(&s.to_string())).unwrap_or_default();
-            let _ = writeln!(out, "- [`{} {}`](#{}) — {about}", path, c.get_name(), anchor(path, c.get_name()));
+            let about = c
+                .get_about()
+                .map(|s| oneline(&s.to_string()))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "- [`{} {}`](#{}) — {about}",
+                path,
+                c.get_name(),
+                anchor(path, c.get_name())
+            );
         }
         out.push('\n');
     }
@@ -139,7 +155,10 @@ fn oneline(s: &str) -> String {
 
 /// mdBook-style heading anchor for an intra-page link.
 fn anchor(path: &str, name: &str) -> String {
-    format!("{path} {name}").to_lowercase().replace(' ', "-").replace('`', "")
+    format!("{path} {name}")
+        .to_lowercase()
+        .replace(' ', "-")
+        .replace('`', "")
 }
 
 #[cfg(test)]
@@ -168,17 +187,36 @@ mod tests {
     fn a_global_flag_is_documented_where_it_is_declared() {
         let out = reference();
         let section = |heading: &str| -> String {
-            let start = out.find(&format!("## `{heading}`\n")).unwrap_or_else(|| panic!("no section {heading}"));
+            let start = out
+                .find(&format!("## `{heading}`\n"))
+                .unwrap_or_else(|| panic!("no section {heading}"));
             let rest = &out[start + 1..];
             rest[..rest.find("\n## `").unwrap_or(rest.len())].to_string()
         };
         let federate = section("goatbuilder federate");
-        for flag in ["--side", "--half-out", "--edge-half", "--over-ssh", "--router-container"] {
-            assert!(federate.contains(&format!("`{flag} ")), "{flag} is not documented on goatbuilder federate");
-            assert_eq!(out.matches(&format!("| `{flag} ")).count(), 1, "{flag} is documented more than once");
+        for flag in [
+            "--side",
+            "--half-out",
+            "--edge-half",
+            "--over-ssh",
+            "--router-container",
+        ] {
+            assert!(
+                federate.contains(&format!("`{flag} ")),
+                "{flag} is not documented on goatbuilder federate"
+            );
+            assert_eq!(
+                out.matches(&format!("| `{flag} ")).count(),
+                1,
+                "{flag} is documented more than once"
+            );
         }
         for flag in ["--color", "--verbose", "--timeout"] {
-            assert_eq!(out.matches(&format!("| `{flag}")).count(), 1, "{flag} is documented more than once");
+            assert_eq!(
+                out.matches(&format!("| `{flag}")).count(),
+                1,
+                "{flag} is documented more than once"
+            );
         }
     }
 
@@ -188,15 +226,25 @@ mod tests {
         // No heading for the hidden helper or the eggs (the string `goatbuilder
         // _complete` still appears in the `completion` help, which is correct —
         // it tells an operator how to wire the hook).
-        assert!(!out.contains("## `goatbuilder _complete`"), "the dynamic-candidate helper is hidden");
-        assert!(!out.contains("## `goatbuilder make`"), "the eggs are hidden");
+        assert!(
+            !out.contains("## `goatbuilder _complete`"),
+            "the dynamic-candidate helper is hidden"
+        );
+        assert!(
+            !out.contains("## `goatbuilder make`"),
+            "the eggs are hidden"
+        );
         assert!(!out.contains("## `goatbuilder argan`"));
     }
 
     #[test]
     fn a_global_flag_is_documented_once_not_per_subcommand() {
         let out = reference();
-        assert_eq!(out.matches("`--color <COLOR>`").count(), 1, "global flag repeated");
+        assert_eq!(
+            out.matches("`--color <COLOR>`").count(),
+            1,
+            "global flag repeated"
+        );
     }
 
     // The committed reference must be byte-identical to the live render. This
@@ -207,7 +255,8 @@ mod tests {
         // CARGO_MANIFEST_DIR is crates/goatbuilder; the reference is repo-root-relative.
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = repo.join(REFERENCE_PATH);
-        let committed = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         assert_eq!(
             committed,
             reference(),

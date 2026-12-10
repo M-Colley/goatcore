@@ -32,7 +32,18 @@ fn sha256(b: &[u8]) -> String {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "init.defaultBranch=main",
+        ])
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -40,7 +51,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
-    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
@@ -75,25 +90,61 @@ impl World {
         std::fs::write(at.join("tool-linux-amd64"), b"a build\n").unwrap();
         std::fs::write(at.join("SHA256SUMS"), &sums).unwrap();
         let s = sigstore::Sigstore::new();
-        let w = sigstore::Workflow { repo: REPO.into(), workflow: "release.yml".into(), tag: TAG.into() };
-        std::fs::write(at.join("SHA256SUMS.cosign-bundle"), s.bundle(sums.as_bytes(), &w)).unwrap();
+        let w = sigstore::Workflow {
+            repo: REPO.into(),
+            workflow: "release.yml".into(),
+            tag: TAG.into(),
+        };
+        std::fs::write(
+            at.join("SHA256SUMS.cosign-bundle"),
+            s.bundle(sums.as_bytes(), &w),
+        )
+        .unwrap();
         std::fs::write(r.join("trusted_root.json"), s.trusted_root()).unwrap();
-        let w = World { pin: format!("{REPO}@{TAG}@sha256:{}", sha256(sums.as_bytes())), repo, root };
+        let w = World {
+            pin: format!("{REPO}@{TAG}@sha256:{}", sha256(sums.as_bytes())),
+            repo,
+            root,
+        };
         let real_text = |p: &str| std::fs::read_to_string(real.join(p)).unwrap();
-        w.put("ops/release/ladder_gate.py", &real_text("ops/release/ladder_gate.py"));
+        w.put(
+            "ops/release/ladder_gate.py",
+            &real_text("ops/release/ladder_gate.py"),
+        );
         // Deploy verifies the goatnet's signed intent before any host (GB-383);
         // the script avenue with the real generate-pins.py.
-        copy_tree(&real.join("ops/consistency/python"), &w.repo.join("ops/consistency/python"));
-        w.put("ops/pins/generate-pins.py", &real_text("ops/pins/generate-pins.py"));
-        w.put("ops/secrets/posture.py", "import sys\nsys.exit(0 if sys.argv[1:2] == [\"available\"] else 2)\n");
-        w.put("ops/ansible/release-file-deploy.yml", &real_text("ops/ansible/release-file-deploy.yml"));
-        w.put("ops/ansible/svc-deploy.yml", "- name: svc\n  hosts: \"{{ target }}\"\n  tasks: []\n");
+        copy_tree(
+            &real.join("ops/consistency/python"),
+            &w.repo.join("ops/consistency/python"),
+        );
+        w.put(
+            "ops/pins/generate-pins.py",
+            &real_text("ops/pins/generate-pins.py"),
+        );
+        w.put(
+            "ops/secrets/posture.py",
+            "import sys\nsys.exit(0 if sys.argv[1:2] == [\"available\"] else 2)\n",
+        );
+        w.put(
+            "ops/ansible/release-file-deploy.yml",
+            &real_text("ops/ansible/release-file-deploy.yml"),
+        );
+        w.put(
+            "ops/ansible/svc-deploy.yml",
+            "- name: svc\n  hosts: \"{{ target }}\"\n  tasks: []\n",
+        );
         w.put("ops/goatbuilder/goatbuilder.yaml", "schema: goatbuilder/v1\nrepo: {source: example-org/example-repo, image_namespace: ghcr.io/example-org}\ncomponents:\n  svc: {declared_in: ops/pins/fleet-pins.yaml}\nenvironments:\n  - name: zagros\n    converger: push-ansible\npromotion:\n  path:\n    - {name: zagros, kind: rung, environment: zagros}\ndeploy: {ssh_user: goat}\n");
-        w.put("ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\n");
+        w.put(
+            "ops/ansible/group_vars/zagros_hosts/vars.yml",
+            "goatnet_founder: true\n",
+        );
         w.put("ops/ansible/inventory/mgmt-hosts.ini", &format!("[zagros_hosts]\nmgmt-zagros-01-a\n[{GROUP}]\nhost-a ansible_host=192.0.2.11\nhost-b ansible_host=192.0.2.12\n"));
         w.put("ops/goatbuilder/overlay/targets/example-role.yaml", "schema: goatbuilder-target/v1\ntype: example-role\nfamilies: [host-class]\nservices: [svc, tool]\nphases:\n  - label: the machine itself\n    skip: nothing beside its services\n");
         w.pins("");
-        test_support::executable(&w.repo.join("ops/scripts/fresh-source.sh"), "#!/bin/sh\necho 1111111111111111111111111111111111111111\n");
+        test_support::executable(
+            &w.repo.join("ops/scripts/fresh-source.sh"),
+            "#!/bin/sh\necho 1111111111111111111111111111111111111111\n",
+        );
         test_support::executable(
             &w.repo.join("ops/scripts/with-aws"),
             r#"#!/bin/sh
@@ -137,7 +188,10 @@ esac
             "ops/pins/fleet-pins.yaml",
             &format!("goatnets:\n  zagros:\n    members: [zagros_hosts, {GROUP}]\ncomponents:\n  svc:\n    var: svc_image\n    fleet: \"{IMAGE}\"\n    owns_state: false\n    rollback: pin-revert\n{svc_extra}  tool:\n    var: tool_file\n    artifact_type: release\n    owns_state: false\n    rollback: pin-revert\n    fleet: \"{0}\"\n    release:\n      checksums: SHA256SUMS\n      files: {{amd64: tool-linux-amd64}}\n      signer: https://github.com/{REPO}/.github/workflows/_release-binary.yml\n", self.pin),
         );
-        self.put(&format!("ops/ansible/group_vars/{GROUP}/pins.yml"), &format!("svc_image: \"{IMAGE}\"\ntool_file: \"{}\"\n", self.pin));
+        self.put(
+            &format!("ops/ansible/group_vars/{GROUP}/pins.yml"),
+            &format!("svc_image: \"{IMAGE}\"\ntool_file: \"{}\"\n", self.pin),
+        );
         signed_intent::prepare(&self.repo, &["zagros_hosts", GROUP]);
         signed_intent::sign(&self.repo);
     }
@@ -155,13 +209,22 @@ esac
                 std::fs::create_dir_all(p.parent().unwrap()).unwrap();
                 std::fs::write(p, t).unwrap();
             };
-            put("deploy/sib.yml", "- name: sib\n  hosts: \"{{ target }}\"\n  tasks: []\n");
+            put(
+                "deploy/sib.yml",
+                "- name: sib\n  hosts: \"{{ target }}\"\n  tasks: []\n",
+            );
             git(&source, &["init", "-q"]);
             git(&source, &["add", "-A"]);
-            git(&source, &["commit", "-q", "-m", "a sibling repository's play"]);
+            git(
+                &source,
+                &["commit", "-q", "-m", "a sibling repository's play"],
+            );
         }
         let commit = git(&source, &["rev-parse", "HEAD"]);
-        self.put("ops/ansible/extra-deploy.yml", "- name: extra\n  hosts: \"{{ target }}\"\n  tasks: []\n");
+        self.put(
+            "ops/ansible/extra-deploy.yml",
+            "- name: extra\n  hosts: \"{{ target }}\"\n  tasks: []\n",
+        );
         self.put("ops/goatbuilder/overlay/targets/example-role.yaml", "schema: goatbuilder-target/v1\ntype: example-role\nfamilies: [host-class]\nservices: [svc, tool, sib, extra]\nphases:\n  - label: the machine itself\n    skip: nothing beside its services\n");
         let rows = format!(
             "  sib:\n    var: sib_image\n    fleet: \"{IMAGE}\"\n    owns_state: false\n    rollback: pin-revert\n    source:\n      repository: file://{}\n      commit: \"{commit}\"\n      play: deploy/sib.yml\n  extra:\n    var: extra_image\n    fleet: \"{IMAGE}\"\n    owns_state: false\n    rollback: pin-revert\n    opt_in: true\n",
@@ -172,7 +235,11 @@ esac
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push_str(&rows);
         if listed {
-            text = text.replacen(&format!("members: [zagros_hosts, {GROUP}]\n"), &format!("members: [zagros_hosts, {GROUP}]\n    opt_in: [extra]\n"), 1);
+            text = text.replacen(
+                &format!("members: [zagros_hosts, {GROUP}]\n"),
+                &format!("members: [zagros_hosts, {GROUP}]\n    opt_in: [extra]\n"),
+                1,
+            );
         }
         std::fs::write(&path, text).unwrap();
         self.put(&format!("ops/ansible/group_vars/{GROUP}/pins.yml"), &format!("svc_image: \"{IMAGE}\"\ntool_file: \"{}\"\nsib_image: \"{IMAGE}\"\nextra_image: \"{IMAGE}\"\n", self.pin));
@@ -193,7 +260,10 @@ esac
             .env("GB_STUB_DIR", r.join("stub"))
             .env("GOATBUILDER_BIN", env!("CARGO_BIN_EXE_goatbuilder"))
             .env("GOATBUILDER_RELEASE_MIRROR", r.join("mirror"))
-            .env("GOATBUILDER_UPDATE_TRUSTED_ROOT", r.join("trusted_root.json"))
+            .env(
+                "GOATBUILDER_UPDATE_TRUSTED_ROOT",
+                r.join("trusted_root.json"),
+            )
             .env("GOAT_MESH_PROBE", "0")
             .env("GOAT_DOOR_OPEN", "0")
             .env("GOAT_NO_FUN", "1")
@@ -206,12 +276,26 @@ esac
 
     fn gb(&self, args: &[&str]) -> Output {
         let mut c = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
-        c.args(["-o", "json", "--yes", "-C"]).arg(&self.repo).args(args);
+        c.args(["-o", "json", "--yes", "-C"])
+            .arg(&self.repo)
+            .args(args);
         self.run(c)
     }
 
     fn join(&self) -> Output {
-        self.gb(&["join-node", "zagros", "--site", "zagros", "--node", "host-a", "--class", "example-role", "--address", "192.0.2.11", "--dry-run"])
+        self.gb(&[
+            "join-node",
+            "zagros",
+            "--site",
+            "zagros",
+            "--node",
+            "host-a",
+            "--class",
+            "example-role",
+            "--address",
+            "192.0.2.11",
+            "--dry-run",
+        ])
     }
 
     fn calls(&self) -> String {
@@ -226,7 +310,19 @@ fn text_of(o: &Output) -> String {
 fn text(o: &Output) -> String {
     let out = String::from_utf8_lossy(&o.stdout);
     match serde_json::from_str::<serde_json::Value>(&out) {
-        Ok(v) if v["checks"].is_array() => v["checks"].as_array().unwrap().iter().map(|c| format!("{} {} {}\n", c["name"].as_str().unwrap_or(""), c["ok"], c["detail"].as_str().unwrap_or(""))).collect(),
+        Ok(v) if v["checks"].is_array() => v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {} {}\n",
+                    c["name"].as_str().unwrap_or(""),
+                    c["ok"],
+                    c["detail"].as_str().unwrap_or("")
+                )
+            })
+            .collect(),
         _ => format!("{out}{}", String::from_utf8_lossy(&o.stderr)),
     }
 }
@@ -237,12 +333,24 @@ fn join_node_deploys_each_listed_service_to_the_one_machine() {
     let o = w.join();
     let t = text(&o);
     assert_eq!(o.status.code(), Some(0), "{t}");
-    let cmds: Vec<&str> = t.lines().filter(|l| l.starts_with("cmd ") && l.contains(" deploy --env zagros")).collect();
+    let cmds: Vec<&str> = t
+        .lines()
+        .filter(|l| l.starts_with("cmd ") && l.contains(" deploy --env zagros"))
+        .collect();
     assert_eq!(cmds.len(), 2, "{t}");
     for (cmd, c) in cmds.iter().zip(["svc", "tool"]) {
-        assert!(cmd.ends_with(&format!("deploy --env zagros --component {c} --group {GROUP} --node host-a")), "{cmd}");
+        assert!(
+            cmd.ends_with(&format!(
+                "deploy --env zagros --component {c} --group {GROUP} --node host-a"
+            )),
+            "{cmd}"
+        );
     }
-    assert!(t.contains(&format!("[example-role] service svc: {IMAGE}")) && t.contains(&format!("[example-role] service tool: {}", w.pin)), "{t}");
+    assert!(
+        t.contains(&format!("[example-role] service svc: {IMAGE}"))
+            && t.contains(&format!("[example-role] service tool: {}", w.pin)),
+        "{t}"
+    );
     // The commands as printed, run: each touches and reads back host-a alone,
     // though its neighbour is down.
     for cmd in cmds {
@@ -253,11 +361,23 @@ fn join_node_deploys_each_listed_service_to_the_one_machine() {
         assert_eq!(o.status.code(), Some(0), "{line}\n{}", text(&o));
     }
     let calls = w.calls();
-    let plays: Vec<&str> = calls.lines().filter(|l| l.contains("ansible-preflight.sh")).collect();
-    assert!(plays.len() == 2 && plays.iter().all(|p| p.ends_with("-l host-a")), "{plays:?}");
-    assert!(plays[0].contains("svc-deploy.yml") && plays[1].contains("release-file-deploy.yml"), "{plays:?}");
+    let plays: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.contains("ansible-preflight.sh"))
+        .collect();
+    assert!(
+        plays.len() == 2 && plays.iter().all(|p| p.ends_with("-l host-a")),
+        "{plays:?}"
+    );
+    assert!(
+        plays[0].contains("svc-deploy.yml") && plays[1].contains("release-file-deploy.yml"),
+        "{plays:?}"
+    );
     for l in calls.lines().filter(|l| l.contains(" ansible -i")) {
-        assert!(l.contains(" host-a -m shell") && !l.contains(&format!(" {GROUP} -m")), "{l}");
+        assert!(
+            l.contains(" host-a -m shell") && !l.contains(&format!(" {GROUP} -m")),
+            "{l}"
+        );
     }
 }
 
@@ -266,40 +386,85 @@ fn one_machine_of_a_group_on_both_avenues() {
     let w = World::new();
     let script = |args: &[&str]| {
         let mut c = Command::new("bash");
-        c.arg(w.repo.join("ops/scripts/deploy-component.sh")).args(["svc", "--goatnet", "zagros"]).args(args);
+        c.arg(w.repo.join("ops/scripts/deploy-component.sh"))
+            .args(["svc", "--goatnet", "zagros"])
+            .args(args);
         w.run(c)
     };
-    let binary = |args: &[&str]| w.gb(&[&["deploy", "--env", "zagros", "--component", "svc"], args].concat());
+    let binary = |args: &[&str]| {
+        w.gb(&[&["deploy", "--env", "zagros", "--component", "svc"], args].concat())
+    };
     // The neighbour is down: the group does not converge, and the machine does.
-    for (o, rc) in [(binary(&["--group", GROUP]), 3), (script(&["--group", GROUP]), 1)] {
+    for (o, rc) in [
+        (binary(&["--group", GROUP]), 3),
+        (script(&["--group", GROUP]), 1),
+    ] {
         assert_eq!(o.status.code(), Some(rc), "{}", text(&o));
     }
-    for o in [binary(&["--group", GROUP, "--node", "host-a"]), script(&["--group", GROUP, "--node", "host-a"])] {
+    for o in [
+        binary(&["--group", GROUP, "--node", "host-a"]),
+        script(&["--group", GROUP, "--node", "host-a"]),
+    ] {
         let t = text(&o);
-        assert!(o.status.code() == Some(0) && t.contains("converged on sha256:3c3c"), "{t}");
+        assert!(
+            o.status.code() == Some(0) && t.contains("converged on sha256:3c3c"),
+            "{t}"
+        );
         assert!(!t.contains("host-b"), "{t}");
     }
     // A machine that is not in the group, or a group's name, is refused from the
     // base inventory before any door opens or play runs; nothing wider is taken.
     let before = w.calls();
-    for args in [vec!["--node", "host-z"], vec!["--node", "host-z", "--verify-only"], vec!["--node", "host-z", "--dry-run"]] {
-        for o in [binary(&[&["--group", GROUP], &args[..]].concat()), script(&[&["--group", GROUP], &args[..]].concat())] {
+    for args in [
+        vec!["--node", "host-z"],
+        vec!["--node", "host-z", "--verify-only"],
+        vec!["--node", "host-z", "--dry-run"],
+    ] {
+        for o in [
+            binary(&[&["--group", GROUP], &args[..]].concat()),
+            script(&[&["--group", GROUP], &args[..]].concat()),
+        ] {
             assert!(!o.status.success() && text(&o).contains(&format!("--node host-z is not a host of {GROUP} in ops/ansible/inventory/mgmt-hosts.ini")), "{args:?}: {}", text(&o));
         }
     }
     for group_name in [GROUP, "zagros_hosts"] {
-        for o in [binary(&["--group", GROUP, "--node", group_name]), script(&["--group", GROUP, "--node", group_name])] {
+        for o in [
+            binary(&["--group", GROUP, "--node", group_name]),
+            script(&["--group", GROUP, "--node", group_name]),
+        ] {
             assert!(!o.status.success() && text(&o).contains(&format!("--node {group_name} is a group in ops/ansible/inventory/mgmt-hosts.ini, not one machine")), "{group_name}: {}", text(&o));
         }
     }
-    assert_eq!(w.calls(), before, "a refused --node reaches no host and opens no door");
-    for bad in ["all", "host-*", "host-a:host-b", "!host-a", "host-a,host-b", "@hosts"] {
-        for o in [binary(&["--group", GROUP, "--node", bad]), script(&["--group", GROUP, "--node", bad])] {
-            assert!(!o.status.success() && text(&o).contains("is one machine's inventory name"), "{bad}: {}", text(&o));
+    assert_eq!(
+        w.calls(),
+        before,
+        "a refused --node reaches no host and opens no door"
+    );
+    for bad in [
+        "all",
+        "host-*",
+        "host-a:host-b",
+        "!host-a",
+        "host-a,host-b",
+        "@hosts",
+    ] {
+        for o in [
+            binary(&["--group", GROUP, "--node", bad]),
+            script(&["--group", GROUP, "--node", bad]),
+        ] {
+            assert!(
+                !o.status.success() && text(&o).contains("is one machine's inventory name"),
+                "{bad}: {}",
+                text(&o)
+            );
         }
     }
     let o = script(&["--node", "host-a"]);
-    assert!(!o.status.success() && text(&o).contains("with the --group it is in"), "{}", text(&o));
+    assert!(
+        !o.status.success() && text(&o).contains("with the --group it is in"),
+        "{}",
+        text(&o)
+    );
     assert_eq!(w.calls(), before, "a refused name reaches no host");
 }
 
@@ -309,22 +474,44 @@ fn a_listed_service_with_no_component_or_pin_is_refused_before_any_phase_gb384()
     let refused = |why: &str| {
         let o = w.join();
         let t = text(&o);
-        assert!(!o.status.success() && t.contains("GB-384") && t.contains(why) && !t.contains("=== Phase"), "{why}: {t}");
+        assert!(
+            !o.status.success()
+                && t.contains("GB-384")
+                && t.contains(why)
+                && !t.contains("=== Phase"),
+            "{why}: {t}"
+        );
         let t = text(&w.gb(&["doctor", "--target", "example-role", "--site", "zagros"]));
-        assert!(t.contains("service svc false example-role lists the service svc, and"), "{t}");
+        assert!(
+            t.contains("service svc false example-role lists the service svc, and"),
+            "{t}"
+        );
     };
-    w.put(&format!("ops/ansible/group_vars/{GROUP}/pins.yml"), &format!("tool_file: \"{}\"\n", w.pin));
+    w.put(
+        &format!("ops/ansible/group_vars/{GROUP}/pins.yml"),
+        &format!("tool_file: \"{}\"\n", w.pin),
+    );
     refused("has no svc_image");
     w.pins("");
     std::fs::remove_file(w.repo.join("ops/ansible/svc-deploy.yml")).unwrap();
     refused("no deploy playbook for svc");
-    w.put("ops/ansible/svc-deploy.yml", "- name: svc\n  hosts: \"{{ target }}\"\n  tasks: []\n");
+    w.put(
+        "ops/ansible/svc-deploy.yml",
+        "- name: svc\n  hosts: \"{{ target }}\"\n  tasks: []\n",
+    );
     w.put("ops/pins/fleet-pins.yaml", &format!("goatnets:\n  zagros:\n    members: [{GROUP}]\ncomponents:\n  other:\n    var: other_image\n    fleet: \"{IMAGE}\"\n"));
     refused("declares no component of that name");
     // Absent by declaration is a skip, with the pins' own word.
-    w.pins(&format!("    deviations:\n      {GROUP}:\n        absent: true\n        reason: not here\n"));
+    w.pins(&format!(
+        "    deviations:\n      {GROUP}:\n        absent: true\n        reason: not here\n"
+    ));
     let t = text(&w.join());
-    assert!(t.contains(&format!("declares svc absent on {GROUP}")) && t.contains("--component tool") && !t.contains("--component svc"), "{t}");
+    assert!(
+        t.contains(&format!("declares svc absent on {GROUP}"))
+            && t.contains("--component tool")
+            && !t.contains("--component svc"),
+        "{t}"
+    );
 }
 
 /// standup builds a phase-14 type that lists services: after its plays, phase
@@ -334,32 +521,78 @@ fn a_listed_service_with_no_component_or_pin_is_refused_before_any_phase_gb384()
 fn standup_deploys_a_types_services_to_its_machines() {
     let w = World::new();
     w.put("ops/goatbuilder/overlay/targets/example-role.yaml", "schema: goatbuilder-target/v1\ntype: example-role\nfamilies: [host-class]\nservices: [svc, tool]\nsite: {declared_by: has_example, standup: phase-14}\nphases:\n  - label: the machine itself\n    skip: nothing beside its services\n");
-    w.put("ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\nhas_example: true\n");
-    let standup = || w.gb(&["standup", "zagros", "--site", "zagros", "--profile", "lan", "--dry-run"]);
+    w.put(
+        "ops/ansible/group_vars/zagros_hosts/vars.yml",
+        "goatnet_founder: true\nhas_example: true\n",
+    );
+    let standup = || {
+        w.gb(&[
+            "standup",
+            "zagros",
+            "--site",
+            "zagros",
+            "--profile",
+            "lan",
+            "--dry-run",
+        ])
+    };
     let o = standup();
     let t = text(&o);
     assert_eq!(o.status.code(), Some(0), "{t}");
-    let cmds: Vec<&str> = t.lines().filter(|l| l.contains(" deploy --env zagros")).collect();
+    let cmds: Vec<&str> = t
+        .lines()
+        .filter(|l| l.contains(" deploy --env zagros"))
+        .collect();
     assert_eq!(cmds.len(), 2, "{t}");
     for (cmd, c) in cmds.iter().zip(["svc", "tool"]) {
-        assert!(cmd.ends_with(&format!("deploy --env zagros --component {c} --group {GROUP}")), "{cmd}");
+        assert!(
+            cmd.ends_with(&format!(
+                "deploy --env zagros --component {c} --group {GROUP}"
+            )),
+            "{cmd}"
+        );
     }
-    assert!(t.contains(&format!("[example-role] service svc: {IMAGE}, deployed to {GROUP}")) && t.contains(&format!("[example-role] service tool: {}", w.pin)), "{t}");
+    assert!(
+        t.contains(&format!(
+            "[example-role] service svc: {IMAGE}, deployed to {GROUP}"
+        )) && t.contains(&format!("[example-role] service tool: {}", w.pin)),
+        "{t}"
+    );
     // The command as printed, run: the play reaches the type's group, and the
     // neighbour that is down keeps it from converging.
-    let line = cmds[0].split_once(" \"$").map(|(_, rest)| format!("\"${rest}")).expect("the command");
+    let line = cmds[0]
+        .split_once(" \"$")
+        .map(|(_, rest)| format!("\"${rest}"))
+        .expect("the command");
     let mut c = Command::new("bash");
     c.args(["-euo", "pipefail", "-c", &line]);
     let o = w.run(c);
     assert!(!o.status.success(), "{line}\n{}", text(&o));
     let calls = w.calls();
-    let plays: Vec<&str> = calls.lines().filter(|l| l.contains("ansible-preflight.sh")).collect();
-    assert!(plays.len() == 1 && plays[0].contains(&format!("svc-deploy.yml -e target={GROUP}")) && !plays[0].contains(" -l "), "{plays:?}");
+    let plays: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.contains("ansible-preflight.sh"))
+        .collect();
+    assert!(
+        plays.len() == 1
+            && plays[0].contains(&format!("svc-deploy.yml -e target={GROUP}"))
+            && !plays[0].contains(" -l "),
+        "{plays:?}"
+    );
     // A service it cannot have stops the plan before any phase.
-    w.put(&format!("ops/ansible/group_vars/{GROUP}/pins.yml"), &format!("tool_file: \"{}\"\n", w.pin));
+    w.put(
+        &format!("ops/ansible/group_vars/{GROUP}/pins.yml"),
+        &format!("tool_file: \"{}\"\n", w.pin),
+    );
     let o = standup();
     let t = text(&o);
-    assert!(!o.status.success() && t.contains("GB-384") && t.contains("has no svc_image") && !t.contains("=== Phase"), "{t}");
+    assert!(
+        !o.status.success()
+            && t.contains("GB-384")
+            && t.contains("has no svc_image")
+            && !t.contains("=== Phase"),
+        "{t}"
+    );
 }
 
 /// A listed service whose rollout is not cleanly reversible (ADR 1211): a run
@@ -370,23 +603,88 @@ fn a_service_whose_rollout_needs_an_ack_is_refused_before_any_phase_without_one(
     let w = World::new();
     let table = w.repo.join("ops/pins/fleet-pins.yaml");
     let text = std::fs::read_to_string(&table).unwrap();
-    std::fs::write(&table, text.replacen("    rollback: pin-revert\n", "    rollback: none\n", 1)).unwrap();
+    std::fs::write(
+        &table,
+        text.replacen("    rollback: pin-revert\n", "    rollback: none\n", 1),
+    )
+    .unwrap();
     signed_intent::prepare(&w.repo, &["zagros_hosts", GROUP]);
     signed_intent::sign(&w.repo);
-    let join = |extra: &[&str]| w.gb(&[&["join-node", "zagros", "--site", "zagros", "--node", "host-a", "--class", "example-role", "--address", "192.0.2.11", "--from", "13", "--to", "13"], extra].concat());
+    let join = |extra: &[&str]| {
+        w.gb(&[
+            &[
+                "join-node",
+                "zagros",
+                "--site",
+                "zagros",
+                "--node",
+                "host-a",
+                "--class",
+                "example-role",
+                "--address",
+                "192.0.2.11",
+                "--from",
+                "13",
+                "--to",
+                "13",
+            ],
+            extra,
+        ]
+        .concat())
+    };
     let o = join(&[]);
     let t = text_of(&o);
-    assert!(!o.status.success() && t.contains("GB-421") && t.contains("the rollout of the service svc is none") && t.contains("Pass --ack") && !t.contains("=== Phase"), "{t}");
+    assert!(
+        !o.status.success()
+            && t.contains("GB-421")
+            && t.contains("the rollout of the service svc is none")
+            && t.contains("Pass --ack")
+            && !t.contains("=== Phase"),
+        "{t}"
+    );
     assert_eq!(w.calls(), "", "no phase ran");
     // A plan says so, and plans the deploy.
     let t = text_of(&w.join());
-    assert!(t.contains("its rollout needs --ack: a run refuses before phase 1 without it") && t.contains("--component svc --group"), "{t}");
-    let t = text_of(&w.gb(&["join-node", "zagros", "--site", "zagros", "--node", "host-a", "--class", "example-role", "--address", "192.0.2.11", "--dry-run", "--ack", "Ada Example"]));
-    let cmd = t.lines().find(|l| l.contains("--component svc")).expect("the svc deploy");
-    assert!(cmd.ends_with(&format!("deploy --env zagros --component svc --group {GROUP} --node host-a --ack 'Ada Example'")), "{cmd}");
-    assert!(t.lines().any(|l| l.ends_with(&format!("--component tool --group {GROUP} --node host-a"))), "a clean rollout gets no --ack: {t}");
+    assert!(
+        t.contains("its rollout needs --ack: a run refuses before phase 1 without it")
+            && t.contains("--component svc --group"),
+        "{t}"
+    );
+    let t = text_of(&w.gb(&[
+        "join-node",
+        "zagros",
+        "--site",
+        "zagros",
+        "--node",
+        "host-a",
+        "--class",
+        "example-role",
+        "--address",
+        "192.0.2.11",
+        "--dry-run",
+        "--ack",
+        "Ada Example",
+    ]));
+    let cmd = t
+        .lines()
+        .find(|l| l.contains("--component svc"))
+        .expect("the svc deploy");
+    assert!(
+        cmd.ends_with(&format!(
+            "deploy --env zagros --component svc --group {GROUP} --node host-a --ack 'Ada Example'"
+        )),
+        "{cmd}"
+    );
+    assert!(
+        t.lines()
+            .any(|l| l.ends_with(&format!("--component tool --group {GROUP} --node host-a"))),
+        "a clean rollout gets no --ack: {t}"
+    );
     // The command as printed runs, and the deploy takes the name.
-    let line = cmd.split_once(" \"$").map(|(_, rest)| format!("\"${rest}")).unwrap();
+    let line = cmd
+        .split_once(" \"$")
+        .map(|(_, rest)| format!("\"${rest}"))
+        .unwrap();
     let mut c = Command::new("bash");
     c.args(["-euo", "pipefail", "-c", &line]);
     let o = w.run(c);
@@ -394,14 +692,49 @@ fn a_service_whose_rollout_needs_an_ack_is_refused_before_any_phase_without_one(
     assert!(w.calls().contains("svc-deploy.yml"), "{}", w.calls());
     // standup, for a type it builds in phase 14.
     w.put("ops/goatbuilder/overlay/targets/example-role.yaml", "schema: goatbuilder-target/v1\ntype: example-role\nfamilies: [host-class]\nservices: [svc, tool]\nsite: {declared_by: has_example, standup: phase-14}\nphases:\n  - label: the machine itself\n    skip: nothing beside its services\n");
-    w.put("ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\nhas_example: true\n");
+    w.put(
+        "ops/ansible/group_vars/zagros_hosts/vars.yml",
+        "goatnet_founder: true\nhas_example: true\n",
+    );
     let before = w.calls();
-    let o = w.gb(&["standup", "zagros", "--site", "zagros", "--profile", "lan", "--from", "14", "--to", "14"]);
+    let o = w.gb(&[
+        "standup",
+        "zagros",
+        "--site",
+        "zagros",
+        "--profile",
+        "lan",
+        "--from",
+        "14",
+        "--to",
+        "14",
+    ]);
     let t = text_of(&o);
-    assert!(!o.status.success() && t.contains("GB-421") && t.contains("to standup") && !t.contains("=== Phase"), "{t}");
+    assert!(
+        !o.status.success()
+            && t.contains("GB-421")
+            && t.contains("to standup")
+            && !t.contains("=== Phase"),
+        "{t}"
+    );
     assert_eq!(w.calls(), before, "no phase ran");
-    let t = text_of(&w.gb(&["standup", "zagros", "--site", "zagros", "--profile", "lan", "--dry-run", "--ack", "Ada Example"]));
-    assert!(t.lines().any(|l| l.ends_with(&format!("--component svc --group {GROUP} --ack 'Ada Example'"))), "{t}");
+    let t = text_of(&w.gb(&[
+        "standup",
+        "zagros",
+        "--site",
+        "zagros",
+        "--profile",
+        "lan",
+        "--dry-run",
+        "--ack",
+        "Ada Example",
+    ]));
+    assert!(
+        t.lines().any(|l| l.ends_with(&format!(
+            "--component svc --group {GROUP} --ack 'Ada Example'"
+        ))),
+        "{t}"
+    );
 }
 
 #[test]
@@ -416,12 +749,38 @@ fn a_type_standup_builds_as_obs_legs_lists_no_services() {
 fn doctor_live_says_of_each_machine_what_verify_says() {
     let w = World::new();
     let t = text(&w.gb(&["doctor", "--target", "example-role", "--site", "zagros"]));
-    assert!(t.contains("service svc true pinned at") && w.calls().is_empty(), "no --live, no machine: {t}");
-    let t = text(&w.gb(&["doctor", "--target", "example-role", "--site", "zagros", "--node", "host-a", "--live"]));
-    assert!(t.contains("service svc host-a true converged on sha256:3c3c") && t.contains("service tool host-a true converged on"), "{t}");
-    let o = w.gb(&["doctor", "--target", "example-role", "--site", "zagros", "--live"]);
+    assert!(
+        t.contains("service svc true pinned at") && w.calls().is_empty(),
+        "no --live, no machine: {t}"
+    );
+    let t = text(&w.gb(&[
+        "doctor",
+        "--target",
+        "example-role",
+        "--site",
+        "zagros",
+        "--node",
+        "host-a",
+        "--live",
+    ]));
+    assert!(
+        t.contains("service svc host-a true converged on sha256:3c3c")
+            && t.contains("service tool host-a true converged on"),
+        "{t}"
+    );
+    let o = w.gb(&[
+        "doctor",
+        "--target",
+        "example-role",
+        "--site",
+        "zagros",
+        "--live",
+    ]);
     let t = text(&o);
-    assert!(o.status.code() == Some(1) && t.contains("service svc host-b false "), "{t}");
+    assert!(
+        o.status.code() == Some(1) && t.contains("service svc host-b false "),
+        "{t}"
+    );
 }
 
 /// One service of each kind (gate J27): the image whose play is in the tree,
@@ -437,13 +796,24 @@ fn one_service_of_each_kind_is_deployed_to_the_one_machine_and_read_back() {
     let o = w.join();
     let t = text(&o);
     assert_eq!(o.status.code(), Some(0), "{t}");
-    let cmds: Vec<&str> = t.lines().filter(|l| l.starts_with("cmd ") && l.contains(" deploy --env zagros")).collect();
+    let cmds: Vec<&str> = t
+        .lines()
+        .filter(|l| l.starts_with("cmd ") && l.contains(" deploy --env zagros"))
+        .collect();
     assert_eq!(cmds.len(), 4, "{t}");
     for (cmd, c) in cmds.iter().zip(["svc", "tool", "sib", "extra"]) {
-        assert!(cmd.ends_with(&format!("deploy --env zagros --component {c} --group {GROUP} --node host-a")), "{cmd}");
+        assert!(
+            cmd.ends_with(&format!(
+                "deploy --env zagros --component {c} --group {GROUP} --node host-a"
+            )),
+            "{cmd}"
+        );
     }
     for c in ["sib", "extra"] {
-        assert!(t.contains(&format!("[example-role] service {c}: {IMAGE}")), "{c}: {t}");
+        assert!(
+            t.contains(&format!("[example-role] service {c}: {IMAGE}")),
+            "{c}: {t}"
+        );
     }
     for cmd in cmds {
         let line = cmd.strip_prefix("cmd true ").unwrap();
@@ -453,17 +823,46 @@ fn one_service_of_each_kind_is_deployed_to_the_one_machine_and_read_back() {
         assert_eq!(o.status.code(), Some(0), "{line}\n{}", text(&o));
     }
     let calls = w.calls();
-    let plays: Vec<&str> = calls.lines().filter(|l| l.contains("ansible-preflight.sh")).collect();
-    assert!(plays.len() == 4 && plays.iter().all(|p| p.ends_with("-l host-a")), "{plays:?}");
-    let kept = w.root.path().join(format!("home/.goat/state/goat-sources/sib/{commit}/deploy/sib.yml"));
-    assert!(plays[2].contains(&format!("-i vars-here.ini {} -e target={GROUP}", kept.display())), "the sibling's play, from its kept copy: {plays:?}");
+    let plays: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.contains("ansible-preflight.sh"))
+        .collect();
+    assert!(
+        plays.len() == 4 && plays.iter().all(|p| p.ends_with("-l host-a")),
+        "{plays:?}"
+    );
+    let kept = w.root.path().join(format!(
+        "home/.goat/state/goat-sources/sib/{commit}/deploy/sib.yml"
+    ));
+    assert!(
+        plays[2].contains(&format!(
+            "-i vars-here.ini {} -e target={GROUP}",
+            kept.display()
+        )),
+        "the sibling's play, from its kept copy: {plays:?}"
+    );
     assert!(plays[3].contains("extra-deploy.yml"), "{plays:?}");
     for l in calls.lines().filter(|l| l.contains(" ansible -i")) {
-        assert!(l.contains(" host-a -m shell") && !l.contains(&format!(" {GROUP} -m")), "{l}");
+        assert!(
+            l.contains(" host-a -m shell") && !l.contains(&format!(" {GROUP} -m")),
+            "{l}"
+        );
     }
-    let t = text(&w.gb(&["doctor", "--target", "example-role", "--site", "zagros", "--node", "host-a", "--live"]));
+    let t = text(&w.gb(&[
+        "doctor",
+        "--target",
+        "example-role",
+        "--site",
+        "zagros",
+        "--node",
+        "host-a",
+        "--live",
+    ]));
     for c in ["svc", "tool", "sib", "extra"] {
-        assert!(t.contains(&format!("service {c} host-a true converged on")), "{c}: {t}");
+        assert!(
+            t.contains(&format!("service {c} host-a true converged on")),
+            "{c}: {t}"
+        );
     }
 }
 
@@ -477,11 +876,21 @@ fn an_opt_in_service_the_goatnet_does_not_opt_in_to_is_refused_before_any_phase(
     w.all_kinds(false);
     let o = w.join();
     let t = text(&o);
-    assert!(!o.status.success() && t.contains("GB-384") && !t.contains("=== Phase"), "{t}");
-    assert!(t.contains("example-role lists the service extra, and") && t.contains("it is opt-in, and the goatnet does not list it under opt_in:"), "{t}");
+    assert!(
+        !o.status.success() && t.contains("GB-384") && !t.contains("=== Phase"),
+        "{t}"
+    );
+    assert!(
+        t.contains("example-role lists the service extra, and")
+            && t.contains("it is opt-in, and the goatnet does not list it under opt_in:"),
+        "{t}"
+    );
     // Its interpretation says how to opt in.
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_default();
     let said = v["interpretation"].to_string();
-    assert!(said.contains("list it under the goatnet's opt_in:"), "{said}");
+    assert!(
+        said.contains("list it under the goatnet's opt_in:"),
+        "{said}"
+    );
     assert_eq!(w.calls(), "", "no phase ran");
 }

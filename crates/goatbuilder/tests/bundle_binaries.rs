@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 fn sha(bytes: &[u8]) -> String {
@@ -47,11 +50,18 @@ fn serve(files: Vec<(&'static str, Vec<u8>)>) -> String {
             let path = first.split_whitespace().nth(1).unwrap_or("");
             match files.iter().find(|(p, _)| *p == path) {
                 Some((_, b)) => {
-                    let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        b.len()
+                    );
                     let _ = s.write_all(b);
                 }
                 None => {
-                    let _ = write!(s, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
                 }
             }
         }
@@ -64,7 +74,13 @@ fn checkout(rows: &serde_json::Value) -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     let d = t.path();
     std::fs::write(d.join("goatlite.yaml"), "schema: goatbuilder/v1\npreset: lite\nlite:\n  name: pasture\n  host: 192.0.2.10\n  ssh_user: ubuntu\n  admin: admin@example.org\n").unwrap();
-    for f in ["ops/scripts/standup-images.py", "ops/scripts/goatlite-render.py", "ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml", "ops/ansible/group_vars/all.yml"] {
+    for f in [
+        "ops/scripts/standup-images.py",
+        "ops/scripts/goatlite-render.py",
+        "ops/pins/fleet-pins.yaml",
+        "ops/pins/lite-pins.yaml",
+        "ops/ansible/group_vars/all.yml",
+    ] {
         let to = d.join(f);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         if repo().join(f).is_file() {
@@ -106,13 +122,18 @@ fn fake_crane(dir: &Path) -> PathBuf {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
     }
     bin
 }
 
 fn bundle(t: &tempfile::TempDir, extra: &[&str]) -> (i32, String) {
-    let path = format!("{}:{}", fake_crane(t.path()).display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        fake_crane(t.path()).display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
         .args(["-o", "json", "bundle", "-C"])
         .arg(t.path())
@@ -123,7 +144,14 @@ fn bundle(t: &tempfile::TempDir, extra: &[&str]) -> (i32, String) {
         .env("HOME", t.path().join("home"))
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn row(task: &str, sha: Option<&str>, url: Option<String>, check: &str) -> serde_json::Value {
@@ -131,7 +159,8 @@ fn row(task: &str, sha: Option<&str>, url: Option<String>, check: &str) -> serde
 }
 
 fn manifest(t: &tempfile::TempDir) -> serde_json::Value {
-    serde_json::from_str(&std::fs::read_to_string(t.path().join("out/manifest.json")).unwrap()).unwrap()
+    serde_json::from_str(&std::fs::read_to_string(t.path().join("out/manifest.json")).unwrap())
+        .unwrap()
 }
 
 #[test]
@@ -141,12 +170,27 @@ fn each_declared_download_is_in_bin_by_its_digest_or_named_as_not_in_the_bundle(
     let base = serve(vec![("/key", key.clone()), ("/tool", tool.clone())]);
     let run_time = "0".repeat(64);
     let rows = serde_json::json!([
-        row("key one", Some(&ks), Some(format!("{base}/key")), "declared"),
+        row(
+            "key one",
+            Some(&ks),
+            Some(format!("{base}/key")),
+            "declared"
+        ),
         // A second task downloading the same file: one copy in bin/.
-        row("key two", Some(&ks), Some(format!("{base}/key")), "declared"),
+        row(
+            "key two",
+            Some(&ks),
+            Some(format!("{base}/key")),
+            "declared"
+        ),
         row("tool", Some(&ts), Some(format!("{base}/tool")), "declared"),
         row("release asset", Some(&run_time), None, "declared"),
-        row("verified after", None, Some(format!("{base}/tool")), "verified-after"),
+        row(
+            "verified after",
+            None,
+            Some(format!("{base}/tool")),
+            "verified-after"
+        ),
         row("not this site's", None, None, "unselected"),
     ]);
     let t = checkout(&rows);
@@ -155,31 +199,74 @@ fn each_declared_download_is_in_bin_by_its_digest_or_named_as_not_in_the_bundle(
     let bin = t.path().join("out/bin");
     assert_eq!(std::fs::read(bin.join(&ks)).unwrap(), key);
     assert_eq!(std::fs::read(bin.join(&ts)).unwrap(), tool);
-    let mut held: Vec<String> = std::fs::read_dir(&bin).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let mut held: Vec<String> = std::fs::read_dir(&bin)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
     held.sort();
     let mut want = vec![ks.clone(), ts.clone()];
     want.sort();
-    assert_eq!(held, want, "only the fetched files, each once, nothing half-written");
+    assert_eq!(
+        held, want,
+        "only the fetched files, each once, nothing half-written"
+    );
 
     let m = manifest(&t);
-    let items: Vec<&serde_json::Value> = m["items"].as_array().unwrap().iter().filter(|i| i["kind"] == "binary").collect();
+    let items: Vec<&serde_json::Value> = m["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "binary")
+        .collect();
     for (task, s) in [("key one", &ks), ("key two", &ks), ("tool", &ts)] {
-        let i = items.iter().find(|i| i["task"] == task).unwrap_or_else(|| panic!("{task} is a manifest item: {m}"));
+        let i = items
+            .iter()
+            .find(|i| i["task"] == task)
+            .unwrap_or_else(|| panic!("{task} is a manifest item: {m}"));
         assert_eq!(i["digest"], format!("sha256:{s}"));
         assert_eq!(i["source"], format!("bin/{s}"));
         assert_eq!(i["dest"], format!("/var/cache/example/{task}"));
     }
-    let left: Vec<&serde_json::Value> = m["not_in_bundle"].as_array().unwrap().iter().filter(|i| i["kind"] == "binary").collect();
+    let left: Vec<&serde_json::Value> = m["not_in_bundle"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "binary")
+        .collect();
     let named = |task: &str| left.iter().find(|i| i["task"] == task).copied();
-    assert_eq!(named("release asset").expect("a download with no build-time URL is named")["sha256"], run_time.as_str());
-    assert!(named("verified after").is_some(), "a download with no declared digest is named: {m}");
-    assert!(named("not this site's").is_none(), "an unselected download is not needed: {m}");
-    assert!(!m["not_in_bundle"].as_array().unwrap().iter().any(|i| i["kind"] == "binaries"), "the binaries are built now: {m}");
+    assert_eq!(
+        named("release asset").expect("a download with no build-time URL is named")["sha256"],
+        run_time.as_str()
+    );
+    assert!(
+        named("verified after").is_some(),
+        "a download with no declared digest is named: {m}"
+    );
+    assert!(
+        named("not this site's").is_none(),
+        "an unselected download is not needed: {m}"
+    );
+    assert!(
+        !m["not_in_bundle"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "binaries"),
+        "the binaries are built now: {m}"
+    );
 
     // Every declared download with a digest has a bundle path or a named reason.
-    for r in rows.as_array().unwrap().iter().filter(|r| r["check"] == "declared") {
+    for r in rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["check"] == "declared")
+    {
         let task = r["task"].as_str().unwrap();
-        assert!(items.iter().any(|i| i["task"] == task) || named(task).is_some(), "{task} has no bundle path and no reason");
+        assert!(
+            items.iter().any(|i| i["task"] == task) || named(task).is_some(),
+            "{task} has no bundle path and no reason"
+        );
     }
 }
 
@@ -187,11 +274,19 @@ fn each_declared_download_is_in_bin_by_its_digest_or_named_as_not_in_the_bundle(
 fn a_download_whose_bytes_do_not_have_the_declared_digest_refuses_the_bundle() {
     let base = serve(vec![("/key", b"other bytes".to_vec())]);
     let declared = sha(b"a signing key");
-    let t = checkout(&serde_json::json!([row("key one", Some(&declared), Some(format!("{base}/key")), "declared")]));
+    let t = checkout(&serde_json::json!([row(
+        "key one",
+        Some(&declared),
+        Some(format!("{base}/key")),
+        "declared"
+    )]));
     let (rc, out) = bundle(&t, &[]);
     assert_ne!(rc, 0, "{out}");
     assert!(out.contains("GB-542: "), "{out}");
-    assert!(out.contains("key one") && out.contains(&declared) && out.contains(&sha(b"other bytes")), "names the task, the declared and the fetched digest: {out}");
+    assert!(
+        out.contains("key one") && out.contains(&declared) && out.contains(&sha(b"other bytes")),
+        "names the task, the declared and the fetched digest: {out}"
+    );
     assert!(!t.path().join("out/manifest.json").exists());
     assert!(!t.path().join("out/bin").join(&declared).exists());
 }
@@ -200,11 +295,19 @@ fn a_download_whose_bytes_do_not_have_the_declared_digest_refuses_the_bundle() {
 fn a_download_that_fails_refuses_the_bundle() {
     let base = serve(vec![]);
     let declared = sha(b"a signing key");
-    let t = checkout(&serde_json::json!([row("key one", Some(&declared), Some(format!("{base}/gone")), "declared")]));
+    let t = checkout(&serde_json::json!([row(
+        "key one",
+        Some(&declared),
+        Some(format!("{base}/gone")),
+        "declared"
+    )]));
     let (rc, out) = bundle(&t, &[]);
     assert_ne!(rc, 0, "{out}");
     assert!(out.contains("GB-541: "), "{out}");
-    assert!(out.contains("key one") && out.contains("/gone") && out.contains("404"), "{out}");
+    assert!(
+        out.contains("key one") && out.contains("/gone") && out.contains("404"),
+        "{out}"
+    );
     assert!(!t.path().join("out/manifest.json").exists());
 }
 
@@ -217,27 +320,46 @@ fn a_helper_script_that_fails_is_gb_587_with_what_it_printed() {
     let (rc, out) = bundle(&t, &[]);
     assert_ne!(rc, 0, "{out}");
     assert!(out.contains("GB-587: "), "{out}");
-    assert!(!out.contains("GB-244"), "a helper script's failure is not a config file that cannot be read: {out}");
-    assert!(out.contains("bundle-binaries.py") && out.contains("No module named 'jinja2'"), "{out}");
+    assert!(
+        !out.contains("GB-244"),
+        "a helper script's failure is not a config file that cannot be read: {out}"
+    );
+    assert!(
+        out.contains("bundle-binaries.py") && out.contains("No module named 'jinja2'"),
+        "{out}"
+    );
 }
 
 #[test]
 fn a_helper_script_that_prints_no_list_is_gb_587() {
     let t = checkout(&serde_json::json!([]));
-    std::fs::write(t.path().join("ops/scripts/bundle-binaries.py"), "print('not a list')\n").unwrap();
+    std::fs::write(
+        t.path().join("ops/scripts/bundle-binaries.py"),
+        "print('not a list')\n",
+    )
+    .unwrap();
     let (rc, out) = bundle(&t, &[]);
     assert_ne!(rc, 0, "{out}");
-    assert!(out.contains("GB-587: ") && out.contains("printed no list"), "{out}");
+    assert!(
+        out.contains("GB-587: ") && out.contains("printed no list"),
+        "{out}"
+    );
     assert!(!out.contains("GB-244"), "{out}");
 }
 
 #[test]
 fn gb_587_names_the_python_packages_the_helpers_need() {
-    let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder")).args(["explain", "GB-587"]).output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
+        .args(["explain", "GB-587"])
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&o.stdout);
     assert!(o.status.success(), "{text}");
     for p in ["pyyaml", "jinja2", "ansible-core"] {
-        assert!(text.contains(p), "goatbuilder explain GB-587 names {p}: {text}");
+        assert!(
+            text.contains(p),
+            "goatbuilder explain GB-587 names {p}: {text}"
+        );
     }
 }
 
@@ -245,10 +367,18 @@ fn gb_587_names_the_python_packages_the_helpers_need() {
 fn a_dry_run_names_each_binary_and_fetches_nothing() {
     let base = serve(vec![]);
     let declared = sha(b"a signing key");
-    let t = checkout(&serde_json::json!([row("key one", Some(&declared), Some(format!("{base}/key")), "declared")]));
+    let t = checkout(&serde_json::json!([row(
+        "key one",
+        Some(&declared),
+        Some(format!("{base}/key")),
+        "declared"
+    )]));
     let (rc, out) = bundle(&t, &["--dry-run"]);
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains(&format!("bin/{declared}")) && out.contains(&format!("{base}/key")), "{out}");
+    assert!(
+        out.contains(&format!("bin/{declared}")) && out.contains(&format!("{base}/key")),
+        "{out}"
+    );
     assert!(!t.path().join("out").exists());
 }
 
@@ -260,18 +390,34 @@ fn a_run_time_url_is_fetched_from_the_first_declared_address_that_answers() {
     let s = sha(&asset);
     let base = serve(vec![("/github/goat-linux-amd64", asset.clone())]);
     let mut r = row("release asset", Some(&s), None, "declared");
-    r["bundle_urls"] = serde_json::json!([format!("{base}/mirror/goat-linux-amd64"), format!("{base}/github/goat-linux-amd64")]);
+    r["bundle_urls"] = serde_json::json!([
+        format!("{base}/mirror/goat-linux-amd64"),
+        format!("{base}/github/goat-linux-amd64")
+    ]);
     let unknown = "1".repeat(64);
     let mut u = row("no address", Some(&unknown), None, "declared");
     u["bundle_urls"] = serde_json::json!([]);
     let t = checkout(&serde_json::json!([r, u]));
     let (rc, out) = bundle(&t, &[]);
     assert_eq!(rc, 0, "{out}");
-    assert_eq!(std::fs::read(t.path().join("out/bin").join(&s)).unwrap(), asset);
+    assert_eq!(
+        std::fs::read(t.path().join("out/bin").join(&s)).unwrap(),
+        asset
+    );
     let m = manifest(&t);
-    let item = m["items"].as_array().unwrap().iter().find(|i| i["task"] == "release asset").expect("carried");
+    let item = m["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["task"] == "release asset")
+        .expect("carried");
     assert_eq!(item["source"], format!("bin/{s}"));
-    let named = m["not_in_bundle"].as_array().unwrap().iter().find(|i| i["task"] == "no address").expect("named");
+    let named = m["not_in_bundle"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["task"] == "no address")
+        .expect("named");
     assert_eq!(named["sha256"], unknown.as_str());
 }
 
@@ -281,12 +427,24 @@ fn a_run_time_url_is_fetched_from_the_first_declared_address_that_answers() {
 fn a_refused_build_removes_an_earlier_manifest() {
     let base = serve(vec![]);
     let declared = sha(b"a signing key");
-    let t = checkout(&serde_json::json!([row("key one", Some(&declared), Some(format!("{base}/gone")), "declared")]));
+    let t = checkout(&serde_json::json!([row(
+        "key one",
+        Some(&declared),
+        Some(format!("{base}/gone")),
+        "declared"
+    )]));
     std::fs::create_dir_all(t.path().join("out")).unwrap();
-    std::fs::write(t.path().join("out/manifest.json"), "{\"schema\": \"goatbuilder.site-bundle/v1\"}\n").unwrap();
+    std::fs::write(
+        t.path().join("out/manifest.json"),
+        "{\"schema\": \"goatbuilder.site-bundle/v1\"}\n",
+    )
+    .unwrap();
     let (rc, out) = bundle(&t, &[]);
     assert_ne!(rc, 0, "{out}");
-    assert!(!t.path().join("out/manifest.json").exists(), "the earlier manifest is gone: {out}");
+    assert!(
+        !t.path().join("out/manifest.json").exists(),
+        "the earlier manifest is gone: {out}"
+    );
 }
 
 /// A download whose dest is a directory is named by its URL's last segment.
@@ -295,13 +453,23 @@ fn a_download_into_a_directory_is_named_by_its_url() {
     let key = b"a signing key".to_vec();
     let ks = sha(&key);
     let base = serve(vec![("/keys/archive.gpg", key)]);
-    let mut r = row("key one", Some(&ks), Some(format!("{base}/keys/archive.gpg")), "declared");
+    let mut r = row(
+        "key one",
+        Some(&ks),
+        Some(format!("{base}/keys/archive.gpg")),
+        "declared",
+    );
     r["dest"] = serde_json::json!("/etc/apt/keyrings/");
     let t = checkout(&serde_json::json!([r]));
     let (rc, out) = bundle(&t, &[]);
     assert_eq!(rc, 0, "{out}");
     let m = manifest(&t);
-    let item = m["items"].as_array().unwrap().iter().find(|i| i["task"] == "key one").expect("carried");
+    let item = m["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["task"] == "key one")
+        .expect("carried");
     assert_eq!(item["name"], "archive.gpg");
 }
 
@@ -311,7 +479,12 @@ fn the_written_binaries_satisfy_the_offline_check() {
     let key = b"a signing key".to_vec();
     let ks = sha(&key);
     let base = serve(vec![("/key", key)]);
-    let t = checkout(&serde_json::json!([row("key one", Some(&ks), Some(format!("{base}/key")), "declared")]));
+    let t = checkout(&serde_json::json!([row(
+        "key one",
+        Some(&ks),
+        Some(format!("{base}/key")),
+        "declared"
+    )]));
     let (rc, out) = bundle(&t, &[]);
     assert_eq!(rc, 0, "{out}");
     let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
@@ -322,7 +495,11 @@ fn the_written_binaries_satisfy_the_offline_check() {
         .env("HOME", t.path().join("home"))
         .output()
         .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     // Packages are not in this bundle (no --ubuntu), so the check still refuses;
     // no binary is among what it names.
     assert!(text.contains("GB-548"), "{text}");

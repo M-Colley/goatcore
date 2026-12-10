@@ -29,7 +29,13 @@ const POSTURE: &str = "ops/goatbuilder/posture.yml";
 /// The line a refusal gives: regenerate, and change the sources, never the file.
 pub const REGENERATE: &str = "run `python3 ops/goatbuilder/gen-config.py` and commit the result; change ops/pins/fleet-pins.yaml (members:), ops/release/ladder.yaml, ops/goatbuilder/project.yml or posture.yml, never goatbuilder.yaml itself";
 
-const REPO_KEYS: [&str; 5] = ["source", "image_namespace", "release_source", "signing", "forge"];
+const REPO_KEYS: [&str; 5] = [
+    "source",
+    "image_namespace",
+    "release_source",
+    "signing",
+    "forge",
+];
 const DEPLOY_KEYS: [&str; 3] = ["aws_profile", "ssh_user", "state_dir"];
 
 /// A source of the config that cannot be read as gen-config.py reads it.
@@ -64,7 +70,8 @@ fn mapping(repo: &Path, rel: &str, what: &str) -> Result<Option<Map<String, Valu
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(bad(format!("{rel}: cannot read {what}: {e}"))),
     };
-    let parsed: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| bad(format!("{rel}: cannot read {what}: {e}")))?;
+    let parsed: serde_yaml::Value =
+        serde_yaml::from_str(&text).map_err(|e| bad(format!("{rel}: cannot read {what}: {e}")))?;
     match yaml_to_json(&parsed) {
         Value::Null => Ok(Some(Map::new())),
         Value::Object(o) => Ok(Some(o)),
@@ -82,9 +89,18 @@ fn block(declared: &Map<String, Value>, name: &str, keys: &[&str]) -> Result<Map
     let mut unknown: Vec<&String> = b.keys().filter(|k| !keys.contains(&k.as_str())).collect();
     unknown.sort();
     if !unknown.is_empty() {
-        return Err(bad(format!("{PROJECT}: `{name}:` has unknown keys {unknown:?}; known: {keys:?}")));
+        return Err(bad(format!(
+            "{PROJECT}: `{name}:` has unknown keys {unknown:?}; known: {keys:?}"
+        )));
     }
-    Ok(keys.iter().filter_map(|k| b.get(*k).filter(|v| !matches!(v, Value::Null) && v.as_str() != Some("")).map(|v| (k.to_string(), v.clone()))).collect())
+    Ok(keys
+        .iter()
+        .filter_map(|k| {
+            b.get(*k)
+                .filter(|v| !matches!(v, Value::Null) && v.as_str() != Some(""))
+                .map(|v| (k.to_string(), v.clone()))
+        })
+        .collect())
 }
 
 /// The `repo:` and `deploy:` blocks (gen-config.py `project`).
@@ -93,15 +109,25 @@ fn project(repo: &Path) -> Result<(Map<String, Value>, Map<String, Value>)> {
         let r = json!({"source": "example-org/example-repo", "image_namespace": "ghcr.io/example-org", "signing": "intent-sign"});
         return Ok((r.as_object().cloned().unwrap_or_default(), Map::new()));
     };
-    let mut unknown: Vec<&String> = declared.keys().filter(|k| k.as_str() != "repo" && k.as_str() != "deploy").collect();
+    let mut unknown: Vec<&String> = declared
+        .keys()
+        .filter(|k| k.as_str() != "repo" && k.as_str() != "deploy")
+        .collect();
     unknown.sort();
     if !unknown.is_empty() {
-        return Err(bad(format!("{PROJECT}: unknown top-level keys {unknown:?}; known: [\"repo\", \"deploy\"]")));
+        return Err(bad(format!(
+            "{PROJECT}: unknown top-level keys {unknown:?}; known: [\"repo\", \"deploy\"]"
+        )));
     }
     let mut r = block(&declared, "repo", &REPO_KEYS)?;
-    let missing: Vec<&str> = ["source", "image_namespace"].into_iter().filter(|k| !r.contains_key(*k)).collect();
+    let missing: Vec<&str> = ["source", "image_namespace"]
+        .into_iter()
+        .filter(|k| !r.contains_key(*k))
+        .collect();
     if !missing.is_empty() {
-        return Err(bad(format!("{PROJECT}: `repo:` must declare {missing:?} (the release source and image namespace)")));
+        return Err(bad(format!(
+            "{PROJECT}: `repo:` must declare {missing:?} (the release source and image namespace)"
+        )));
     }
     r.entry("signing").or_insert(json!("intent-sign"));
     Ok((r, block(&declared, "deploy", &DEPLOY_KEYS)?))
@@ -112,16 +138,24 @@ fn posture(repo: &Path) -> Result<Value> {
     let Ok(text) = std::fs::read_to_string(repo.join(POSTURE)) else {
         return Ok(json!({"store": "env-file"}));
     };
-    let parsed: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| bad(format!("{POSTURE}: {e}")))?;
+    let parsed: serde_yaml::Value =
+        serde_yaml::from_str(&text).map_err(|e| bad(format!("{POSTURE}: {e}")))?;
     let declared = match yaml_to_json(&parsed) {
         Value::Null => Map::new(),
         Value::Object(o) => o,
         _ => Map::new(),
     };
     if !truthy(declared.get("store")) {
-        return Err(bad(format!("{POSTURE} declares no secrets store: add `store: <name>` (ADR 1204)")));
+        return Err(bad(format!(
+            "{POSTURE} declares no secrets store: add `store: <name>` (ADR 1204)"
+        )));
     }
-    Ok(Value::Object(declared.into_iter().filter(|(_, v)| !v.is_null() && v.as_str() != Some("")).collect()))
+    Ok(Value::Object(
+        declared
+            .into_iter()
+            .filter(|(_, v)| !v.is_null() && v.as_str() != Some(""))
+            .collect(),
+    ))
 }
 
 /// The config the sources generate, or None when this checkout does not
@@ -131,7 +165,10 @@ pub fn generate(repo: &Path) -> Result<Option<Value>> {
         return Ok(None);
     }
     let ladder = read_yaml(&repo.join(LADDER))?;
-    let rungs: Vec<Value> = get(&ladder, "rungs").and_then(|r| r.as_array()).map(|a| a.iter().filter(|r| is_live(r)).cloned().collect()).unwrap_or_default();
+    let rungs: Vec<Value> = get(&ladder, "rungs")
+        .and_then(|r| r.as_array())
+        .map(|a| a.iter().filter(|r| is_live(r)).cloned().collect())
+        .unwrap_or_default();
     if rungs.is_empty() {
         return Ok(None);
     }
@@ -140,14 +177,23 @@ pub fn generate(repo: &Path) -> Result<Option<Value>> {
     let mut components = Map::new();
     if let Some(Value::Object(comps)) = get(&pins, "components") {
         for (name, c) in comps {
-            let wf = get(c, "image_workflow").filter(|w| truthy(Some(w))).and_then(|w| w.as_str()).map(|w| w.rsplit('/').next().unwrap_or(w).to_string());
+            let wf = get(c, "image_workflow")
+                .filter(|w| truthy(Some(w)))
+                .and_then(|w| w.as_str())
+                .map(|w| w.rsplit('/').next().unwrap_or(w).to_string());
             let mut comp = Map::new();
-            comp.insert("image_workflow".into(), wf.map(Value::String).unwrap_or(Value::Null));
+            comp.insert(
+                "image_workflow".into(),
+                wf.map(Value::String).unwrap_or(Value::Null),
+            );
             comp.insert("declared_in".into(), json!(PINS));
             if truthy(get(c, "var")) {
                 comp.insert("var".into(), get(c, "var").cloned().unwrap_or(Value::Null));
             }
-            let ledger = get(c, "ledger_component").filter(|l| truthy(Some(l))).cloned().unwrap_or_else(|| json!(name));
+            let ledger = get(c, "ledger_component")
+                .filter(|l| truthy(Some(l)))
+                .cloned()
+                .unwrap_or_else(|| json!(name));
             if ledger != json!(name) {
                 comp.insert("ledger".into(), ledger);
             }
@@ -155,9 +201,24 @@ pub fn generate(repo: &Path) -> Result<Option<Value>> {
         }
     }
 
-    let goatnets = get(&pins, "goatnets").and_then(|g| g.as_object()).cloned().unwrap_or_default();
-    let members_of = |gn: &str| -> Vec<Value> { goatnets.get(gn).and_then(|g| get(g, "members")).and_then(|m| m.as_array()).cloned().unwrap_or_default() };
-    let rung_goatnet = |r: &Value| get(r, "goatnet").and_then(|g| g.as_str()).unwrap_or_default().to_string();
+    let goatnets = get(&pins, "goatnets")
+        .and_then(|g| g.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let members_of = |gn: &str| -> Vec<Value> {
+        goatnets
+            .get(gn)
+            .and_then(|g| get(g, "members"))
+            .and_then(|m| m.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let rung_goatnet = |r: &Value| {
+        get(r, "goatnet")
+            .and_then(|g| g.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     let mut environments = Vec::new();
     for r in &rungs {
         let gn = rung_goatnet(r);
@@ -183,25 +244,53 @@ pub fn generate(repo: &Path) -> Result<Option<Value>> {
     // kept as the committed config writes it (gen-config.py `carried_sites`).
     let committed = read_yaml(&repo.join(CONFIG)).ok();
     for env in environments.iter_mut() {
-        let name = get(env, "name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
-        if let (Some(sites), Value::Object(env)) = (env_named(committed.as_ref().and_then(|c| get(c, "environments")), &name).and_then(|e| get(e, "sites")).cloned(), env) {
+        let name = get(env, "name")
+            .and_then(|n| n.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if let (Some(sites), Value::Object(env)) = (
+            env_named(
+                committed.as_ref().and_then(|c| get(c, "environments")),
+                &name,
+            )
+            .and_then(|e| get(e, "sites"))
+            .cloned(),
+            env,
+        ) {
             env.insert("sites".into(), sites);
         }
     }
 
     let mut gates_into: Map<String, Value> = Map::new();
-    for hop in get(&ladder, "hops").and_then(|h| h.as_array()).into_iter().flatten().filter(|h| is_live(h)) {
+    for hop in get(&ladder, "hops")
+        .and_then(|h| h.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|h| is_live(h))
+    {
         let mut gates = Vec::new();
-        for g in get(hop, "gates").and_then(|g| g.as_array()).into_iter().flatten() {
+        for g in get(hop, "gates")
+            .and_then(|g| g.as_array())
+            .into_iter()
+            .flatten()
+        {
             let mut gate = Map::new();
             gate.insert("id".into(), get(g, "id").cloned().unwrap_or(Value::Null));
             if let Some(d) = get(g, "min_days") {
-                let days = d.as_i64().or_else(|| d.as_str().and_then(|s| s.trim().parse().ok())).ok_or_else(|| bad(format!("{LADDER}: a gate's min_days is not a whole number")))?;
+                let days = d
+                    .as_i64()
+                    .or_else(|| d.as_str().and_then(|s| s.trim().parse().ok()))
+                    .ok_or_else(|| {
+                        bad(format!("{LADDER}: a gate's min_days is not a whole number"))
+                    })?;
                 gate.insert("min_days".into(), json!(days));
             }
             gates.push(Value::Object(gate));
         }
-        let to = get(hop, "to").and_then(|t| t.as_str()).unwrap_or_default().to_string();
+        let to = get(hop, "to")
+            .and_then(|t| t.as_str())
+            .unwrap_or_default()
+            .to_string();
         gates_into.insert(to, Value::Array(gates));
     }
     let path: Vec<Value> = rungs
@@ -235,21 +324,32 @@ pub fn generate(repo: &Path) -> Result<Option<Value>> {
 }
 
 fn env_named<'a>(envs: Option<&'a Value>, name: &str) -> Option<&'a Value> {
-    envs?.as_array()?.iter().find(|e| get(e, "name").and_then(|n| n.as_str()) == Some(name))
+    envs?
+        .as_array()?
+        .iter()
+        .find(|e| get(e, "name").and_then(|n| n.as_str()) == Some(name))
 }
 
 fn names(envs: Option<&Value>) -> Vec<String> {
-    envs.and_then(|e| e.as_array()).into_iter().flatten().filter_map(|e| get(e, "name").and_then(|n| n.as_str()).map(String::from)).collect()
+    envs.and_then(|e| e.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| get(e, "name").and_then(|n| n.as_str()).map(String::from))
+        .collect()
 }
 
 /// Each way the committed config differs from what its sources generate,
 /// one line per difference; empty when it is current. None when this
 /// checkout does not generate its config (see [`generate`]).
 pub fn drift(repo: &Path) -> Result<Option<Vec<String>>> {
-    let Some(want) = generate(repo)? else { return Ok(None) };
+    let Some(want) = generate(repo)? else {
+        return Ok(None);
+    };
     let path = repo.join(CONFIG);
     if !path.is_file() {
-        return Ok(Some(vec![format!("{CONFIG} is missing; the sources generate one")]));
+        return Ok(Some(vec![format!(
+            "{CONFIG} is missing; the sources generate one"
+        )]));
     }
     let have = read_yaml(&path)?;
     let mut out = Vec::new();
@@ -257,14 +357,24 @@ pub fn drift(repo: &Path) -> Result<Option<Vec<String>>> {
     for name in names(want_envs) {
         let w = env_named(want_envs, &name);
         match env_named(have_envs, &name) {
-            None => out.push(format!("environment '{name}' is missing; the pins and the ladder declare it")),
+            None => out.push(format!(
+                "environment '{name}' is missing; the pins and the ladder declare it"
+            )),
             Some(h) if Some(h) != w => {
                 let (wg, hg) = (w.and_then(|w| get(w, "groups")), get(h, "groups"));
                 if wg != hg {
-                    let show = |g: Option<&Value>| g.map(|g| g.to_string()).unwrap_or_else(|| "none".into());
-                    out.push(format!("environment '{name}': groups {} here, the pins members: give {}", show(hg), show(wg)));
+                    let show = |g: Option<&Value>| {
+                        g.map(|g| g.to_string()).unwrap_or_else(|| "none".into())
+                    };
+                    out.push(format!(
+                        "environment '{name}': groups {} here, the pins members: give {}",
+                        show(hg),
+                        show(wg)
+                    ));
                 } else {
-                    out.push(format!("environment '{name}' differs from what the pins and the ladder generate"));
+                    out.push(format!(
+                        "environment '{name}' differs from what the pins and the ladder generate"
+                    ));
                 }
             }
             Some(_) => {}
@@ -272,12 +382,21 @@ pub fn drift(repo: &Path) -> Result<Option<Vec<String>>> {
     }
     let wanted = names(want_envs);
     for name in names(have_envs).into_iter().filter(|n| !wanted.contains(n)) {
-        out.push(format!("environment '{name}' is in no live rung and has no members in the pins"));
+        out.push(format!(
+            "environment '{name}' is in no live rung and has no members in the pins"
+        ));
     }
     if out.is_empty() && want_envs != have_envs {
         out.push("environments: their order differs from the ladder's".into());
     }
-    let keys: std::collections::BTreeSet<&String> = want.as_object().into_iter().flatten().chain(have.as_object().into_iter().flatten()).map(|(k, _)| k).filter(|k| k.as_str() != "environments").collect();
+    let keys: std::collections::BTreeSet<&String> = want
+        .as_object()
+        .into_iter()
+        .flatten()
+        .chain(have.as_object().into_iter().flatten())
+        .map(|(k, _)| k)
+        .filter(|k| k.as_str() != "environments")
+        .collect();
     for k in keys {
         if get(&want, k) != get(&have, k) {
             out.push(format!("`{k}:` differs from what its sources generate"));
@@ -291,14 +410,32 @@ pub fn drift(repo: &Path) -> Result<Option<Vec<String>>> {
 pub fn checks(repo: &Path) -> Vec<crate::Check> {
     match drift(repo) {
         Ok(None) => Vec::new(),
-        Ok(Some(d)) if d.is_empty() => vec![crate::Check { name: "config-generated".into(), ok: true, detail: format!("{CONFIG} matches what gen-config.py generates from its sources"), fix: None }],
+        Ok(Some(d)) if d.is_empty() => vec![crate::Check {
+            name: "config-generated".into(),
+            ok: true,
+            detail: format!("{CONFIG} matches what gen-config.py generates from its sources"),
+            fix: None,
+        }],
         Ok(Some(d)) => d
             .into_iter()
-            .map(|line| crate::Check { name: "config-generated".into(), ok: false, detail: format!("{DRIFT_CODE}: {CONFIG} was edited by hand: {line}"), fix: Some(REGENERATE.into()) })
+            .map(|line| crate::Check {
+                name: "config-generated".into(),
+                ok: false,
+                detail: format!("{DRIFT_CODE}: {CONFIG} was edited by hand: {line}"),
+                fix: Some(REGENERATE.into()),
+            })
             .collect(),
         Err(e) => {
-            let code = e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone()).unwrap_or_else(|| DRIFT_CODE.into());
-            vec![crate::Check { name: "config-generated".into(), ok: false, detail: format!("{code}: the sources of {CONFIG} cannot be read: {e:#}"), fix: Some(REGENERATE.into()) }]
+            let code = e
+                .downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.clone())
+                .unwrap_or_else(|| DRIFT_CODE.into());
+            vec![crate::Check {
+                name: "config-generated".into(),
+                ok: false,
+                detail: format!("{code}: the sources of {CONFIG} cannot be read: {e:#}"),
+                fix: Some(REGENERATE.into()),
+            }]
         }
     }
 }
@@ -312,7 +449,11 @@ mod tests {
     /// What gen-config.py writes for PINS_YAML and LADDER_YAML with no project.yml or posture.yml.
     const GENERATED: &str = "schema: goatbuilder/v1\npreset: full\nrepo:\n  source: example-org/example-repo\n  image_namespace: ghcr.io/example-org\n  signing: intent-sign\ncomponents:\n  alpha:\n    image_workflow: alpha.yml\n    declared_in: ops/pins/fleet-pins.yaml\n    var: alpha_image\n    ledger: alpha-ledger\nenvironments:\n- name: zagros\n  converger: push-ansible\n  groups:\n  - zagros_hosts\npromotion:\n  path:\n  - name: prod\n    kind: rung\n    environment: zagros\nsecrets:\n  store: env-file\n";
 
-    fn tree(name: &str, config: Option<&str>, ladder: &str) -> crate::testdir::Held<std::path::PathBuf> {
+    fn tree(
+        name: &str,
+        config: Option<&str>,
+        ladder: &str,
+    ) -> crate::testdir::Held<std::path::PathBuf> {
         let d = crate::testdir::path(&format!("goatbuilder-genconfig-{name}-"));
         for dir in ["ops/pins", "ops/release", "ops/goatbuilder"] {
             std::fs::create_dir_all(d.join(dir)).unwrap();
@@ -330,30 +471,65 @@ mod tests {
         let d = tree("current", Some(GENERATED), LADDER_YAML);
         assert_eq!(drift(&d).unwrap(), Some(vec![]));
         let rows = checks(&d);
-        assert!(rows.len() == 1 && rows[0].ok, "{:?}", rows.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert!(
+            rows.len() == 1 && rows[0].ok,
+            "{:?}",
+            rows.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
     }
 
     /// The joiner-site case: groups: lists a site the pins members: do not.
     #[test]
     fn groups_edited_by_hand_are_refused_with_the_regenerate_line() {
-        let edited = GENERATED.replace("  - zagros_hosts\n", "  - zagros_hosts\n  - zagros_b_hosts\n");
+        let edited = GENERATED.replace(
+            "  - zagros_hosts\n",
+            "  - zagros_hosts\n  - zagros_b_hosts\n",
+        );
         let d = tree("groups", Some(&edited), LADDER_YAML);
-        let lines = drift(&d).unwrap().expect("this checkout generates its config");
+        let lines = drift(&d)
+            .unwrap()
+            .expect("this checkout generates its config");
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("environment 'zagros'") && lines[0].contains("zagros_b_hosts"), "{}", lines[0]);
+        assert!(
+            lines[0].contains("environment 'zagros'") && lines[0].contains("zagros_b_hosts"),
+            "{}",
+            lines[0]
+        );
         let rows = checks(&d);
-        assert!(!rows[0].ok && rows[0].detail.starts_with("GB-613: "), "{}", rows[0].detail);
-        assert!(rows[0].fix.as_deref().is_some_and(|f| f.contains("gen-config.py")));
+        assert!(
+            !rows[0].ok && rows[0].detail.starts_with("GB-613: "),
+            "{}",
+            rows[0].detail
+        );
+        assert!(rows[0]
+            .fix
+            .as_deref()
+            .is_some_and(|f| f.contains("gen-config.py")));
     }
 
     #[test]
     fn a_component_or_an_environment_edited_by_hand_is_refused() {
-        let d = tree("component", Some(&GENERATED.replace("ledger: alpha-ledger", "ledger: other")), LADDER_YAML);
-        assert_eq!(drift(&d).unwrap(), Some(vec!["`components:` differs from what its sources generate".to_string()]));
-        let extra = GENERATED.replace("promotion:", "- name: bench\n  converger: push-ansible\n  groups:\n  - bench_hosts\npromotion:");
+        let d = tree(
+            "component",
+            Some(&GENERATED.replace("ledger: alpha-ledger", "ledger: other")),
+            LADDER_YAML,
+        );
+        assert_eq!(
+            drift(&d).unwrap(),
+            Some(vec![
+                "`components:` differs from what its sources generate".to_string()
+            ])
+        );
+        let extra = GENERATED.replace(
+            "promotion:",
+            "- name: bench\n  converger: push-ansible\n  groups:\n  - bench_hosts\npromotion:",
+        );
         let d = tree("extra-env", Some(&extra), LADDER_YAML);
         let lines = drift(&d).unwrap().unwrap();
-        assert!(lines.len() == 1 && lines[0].contains("'bench'"), "{lines:?}");
+        assert!(
+            lines.len() == 1 && lines[0].contains("'bench'"),
+            "{lines:?}"
+        );
         let d = tree("missing", None, LADDER_YAML);
         assert!(drift(&d).unwrap().unwrap()[0].contains("is missing"));
     }
@@ -364,13 +540,22 @@ mod tests {
     #[test]
     fn an_environment_s_sites_are_kept_as_written_and_not_drift() {
         let sites = "  sites:\n  - name: zagros\n    role: founder\n    classes:\n      core: {}\n  - name: zagros-b\n    role: joiner\n    joins: zagros\n    classes:\n      core: {}\n";
-        let with_sites = GENERATED.replace("  - zagros_hosts\npromotion:", &format!("  - zagros_hosts\n{sites}promotion:"));
+        let with_sites = GENERATED.replace(
+            "  - zagros_hosts\npromotion:",
+            &format!("  - zagros_hosts\n{sites}promotion:"),
+        );
         let d = tree("sites", Some(&with_sites), LADDER_YAML);
         assert_eq!(drift(&d).unwrap(), Some(vec![]));
-        let edited = with_sites.replace("  - zagros_hosts\n  sites:", "  - zagros_hosts\n  - zagros_b_hosts\n  sites:");
+        let edited = with_sites.replace(
+            "  - zagros_hosts\n  sites:",
+            "  - zagros_hosts\n  - zagros_b_hosts\n  sites:",
+        );
         let d = tree("sites-and-groups", Some(&edited), LADDER_YAML);
         let lines = drift(&d).unwrap().unwrap();
-        assert!(lines.len() == 1 && lines[0].contains("zagros_b_hosts"), "{lines:?}");
+        assert!(
+            lines.len() == 1 && lines[0].contains("zagros_b_hosts"),
+            "{lines:?}"
+        );
     }
 
     /// The public tree and a goatlite generate no config: no row.

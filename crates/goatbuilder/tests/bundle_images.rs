@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 /// A goatlite checkout: the learner's file, the pin tables and the script that
@@ -17,7 +20,13 @@ fn lite_checkout() -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     let d = t.path();
     std::fs::write(d.join("goatlite.yaml"), "schema: goatbuilder/v1\npreset: lite\nlite:\n  name: pasture\n  host: 192.0.2.10\n  ssh_user: ubuntu\n  admin: admin@example.org\n").unwrap();
-    for f in ["ops/scripts/standup-images.py", "ops/scripts/goatlite-render.py", "ops/pins/fleet-pins.yaml", "ops/pins/lite-pins.yaml", "ops/ansible/group_vars/all.yml"] {
+    for f in [
+        "ops/scripts/standup-images.py",
+        "ops/scripts/goatlite-render.py",
+        "ops/pins/fleet-pins.yaml",
+        "ops/pins/lite-pins.yaml",
+        "ops/ansible/group_vars/all.yml",
+    ] {
         let to = d.join(f);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         if repo().join(f).is_file() {
@@ -26,7 +35,7 @@ fn lite_checkout() -> tempfile::TempDir {
     }
     copy_dir(&repo().join("ops/consistency"), &d.join("ops/consistency"));
     copy_dir(&repo().join("ops/scripts/lib"), &d.join("ops/scripts/lib"));
-      // This checkout's roles download nothing (tests/bundle_binaries.rs covers bin/).
+    // This checkout's roles download nothing (tests/bundle_binaries.rs covers bin/).
     std::fs::write(d.join("ops/scripts/bundle-binaries.py"), "print('[]')\n").unwrap();
     t
 }
@@ -60,7 +69,8 @@ fn fake_crane(dir: &Path, change: bool) -> PathBuf {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
     }
     bin
 }
@@ -76,12 +86,28 @@ fn run(root: &Path, path: &str, extra: &[&str]) -> (i32, String) {
         .env("HOME", root.join("home"))
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn pinned(root: &Path) -> Vec<String> {
-    let o = Command::new("python3").arg(root.join("ops/scripts/standup-images.py")).args(["--preset", "lite"]).current_dir(root).output().unwrap();
-    String::from_utf8_lossy(&o.stdout).lines().map(String::from).filter(|l| !l.is_empty()).collect()
+    let o = Command::new("python3")
+        .arg(root.join("ops/scripts/standup-images.py"))
+        .args(["--preset", "lite"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(String::from)
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 fn system_path() -> String {
@@ -94,13 +120,27 @@ fn the_bundle_holds_every_pinned_digest() {
     let refs = pinned(t.path());
     assert!(refs.len() >= 5, "the lite preset pins images: {refs:?}");
     let bin = fake_crane(t.path(), false);
-    let (rc, out) = run(t.path(), &format!("{}:{}", bin.display(), system_path()), &[]);
+    let (rc, out) = run(
+        t.path(),
+        &format!("{}:{}", bin.display(), system_path()),
+        &[],
+    );
     assert_eq!(rc, 0, "{out}");
-    let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.path().join("out/manifest.json")).unwrap()).unwrap();
+    let m: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(t.path().join("out/manifest.json")).unwrap())
+            .unwrap();
     assert_eq!(m["schema"], "goatbuilder.site-bundle/v1");
-    let digests: Vec<&str> = m["items"].as_array().unwrap().iter().map(|i| i["digest"].as_str().unwrap()).collect();
+    let digests: Vec<&str> = m["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["digest"].as_str().unwrap())
+        .collect();
     for r in &refs {
-        assert!(digests.contains(&r.rsplit_once('@').unwrap().1), "{r} is in the manifest");
+        assert!(
+            digests.contains(&r.rsplit_once('@').unwrap().1),
+            "{r} is in the manifest"
+        );
     }
     assert_eq!(m["tools"][0]["name"], "crane");
     assert_eq!(m["tools"][0]["version"], "v0.20.2");
@@ -110,7 +150,11 @@ fn the_bundle_holds_every_pinned_digest() {
 fn a_dry_run_writes_nothing() {
     let t = lite_checkout();
     let bin = fake_crane(t.path(), false);
-    let (rc, out) = run(t.path(), &format!("{}:{}", bin.display(), system_path()), &["--dry-run"]);
+    let (rc, out) = run(
+        t.path(),
+        &format!("{}:{}", bin.display(), system_path()),
+        &["--dry-run"],
+    );
     assert_eq!(rc, 0, "{out}");
     assert!(out.contains("crane pull --format oci"), "{out}");
     assert!(!t.path().join("out").exists());
@@ -123,7 +167,10 @@ fn without_crane_nothing_is_written() {
     let dir = t.path().join("nocrane");
     std::fs::create_dir_all(&dir).unwrap();
     for tool in ["python3", "git"] {
-        if let Some(p) = std::env::split_paths(&system_path()).map(|d| d.join(tool)).find(|p| p.is_file()) {
+        if let Some(p) = std::env::split_paths(&system_path())
+            .map(|d| d.join(tool))
+            .find(|p| p.is_file())
+        {
             std::os::unix::fs::symlink(p, dir.join(tool)).unwrap();
         }
     }
@@ -137,7 +184,11 @@ fn without_crane_nothing_is_written() {
 fn a_copy_that_changes_a_digest_is_refused() {
     let t = lite_checkout();
     let bin = fake_crane(t.path(), true);
-    let (rc, out) = run(t.path(), &format!("{}:{}", bin.display(), system_path()), &[]);
+    let (rc, out) = run(
+        t.path(),
+        &format!("{}:{}", bin.display(), system_path()),
+        &[],
+    );
     assert_ne!(rc, 0, "{out}");
     assert!(out.contains("does not hold the pinned digest"), "{out}");
     assert!(!t.path().join("out/manifest.json").exists());
@@ -150,14 +201,37 @@ fn the_layout_names_each_image_by_its_pin() {
     let t = lite_checkout();
     let refs = pinned(t.path());
     let bin = fake_crane(t.path(), false);
-    let (rc, out) = run(t.path(), &format!("{}:{}", bin.display(), system_path()), &[]);
+    let (rc, out) = run(
+        t.path(),
+        &format!("{}:{}", bin.display(), system_path()),
+        &[],
+    );
     assert_eq!(rc, 0, "{out}");
-    let idx: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(t.path().join("out/images/index.json")).unwrap()).unwrap();
-    let names: Vec<&str> = idx["manifests"].as_array().unwrap().iter().map(|m| m["annotations"]["io.containerd.image.name"].as_str().unwrap()).collect();
+    let idx: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(t.path().join("out/images/index.json")).unwrap(),
+    )
+    .unwrap();
+    let names: Vec<&str> = idx["manifests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            m["annotations"]["io.containerd.image.name"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
     for r in &refs {
         let (name, digest) = r.rsplit_once('@').unwrap();
-        let repo = name.rsplit_once(':').filter(|(_, t)| !t.contains('/')).map(|(n, _)| n).unwrap_or(name);
-        assert!(names.contains(&format!("{repo}@{digest}").as_str()), "{r}: {names:?}");
+        let repo = name
+            .rsplit_once(':')
+            .filter(|(_, t)| !t.contains('/'))
+            .map(|(n, _)| n)
+            .unwrap_or(name);
+        assert!(
+            names.contains(&format!("{repo}@{digest}").as_str()),
+            "{r}: {names:?}"
+        );
     }
 }
 
@@ -167,11 +241,19 @@ fn the_layout_names_each_image_by_its_pin() {
 fn a_bundle_for_another_run_is_refused_before_phase_1() {
     let t = lite_checkout();
     let bin = fake_crane(t.path(), false);
-    let (rc, out) = run(t.path(), &format!("{}:{}", bin.display(), system_path()), &[]);
+    let (rc, out) = run(
+        t.path(),
+        &format!("{}:{}", bin.display(), system_path()),
+        &[],
+    );
     assert_eq!(rc, 0, "{out}");
     let m = t.path().join("out/manifest.json");
     let text = std::fs::read_to_string(&m).unwrap();
-    std::fs::write(&m, text.replace("\"site\": \"pasture\"", "\"site\": \"meadow\"")).unwrap();
+    std::fs::write(
+        &m,
+        text.replace("\"site\": \"pasture\"", "\"site\": \"meadow\""),
+    )
+    .unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
         .args(["standup", "-C"])
         .arg(t.path())
@@ -180,8 +262,15 @@ fn a_bundle_for_another_run_is_refused_before_phase_1() {
         .env("HOME", t.path().join("home"))
         .output()
         .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    assert!(!o.status.success() && text.contains("GB-458") && text.contains("built for pasture/meadow"), "{text}");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        !o.status.success() && text.contains("GB-458") && text.contains("built for pasture/meadow"),
+        "{text}"
+    );
 }
 
 // ---- GOATBUILDER_IMAGE_CACHE: a host-wide OCI layout read before any registry ----
@@ -223,7 +312,11 @@ fn index(dir: &Path, digests: &[&str]) {
         let size = std::fs::metadata(dir.join("blobs/sha256").join(d.trim_start_matches("sha256:"))).unwrap().len();
         serde_json::json!({"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": d, "size": size})
     }).collect();
-    std::fs::write(dir.join("index.json"), serde_json::json!({"schemaVersion": 2, "manifests": ms}).to_string()).unwrap();
+    std::fs::write(
+        dir.join("index.json"),
+        serde_json::json!({"schemaVersion": 2, "manifests": ms}).to_string(),
+    )
+    .unwrap();
 }
 
 /// A crane that pulls from a stand-in registry (an OCI layout at $FAKE_REGISTRY):
@@ -267,7 +360,8 @@ json.dump(idx, open(idx_path, "w"))
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(bin.join("crane"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
     }
     bin
 }
@@ -282,11 +376,23 @@ struct CacheLab {
 fn cache_lab() -> CacheLab {
     let t = lite_checkout();
     let reg = t.path().join("registry");
-    let refs: Vec<String> = ["docker.io/library/nginx:1.30.6-alpine", "docker.io/library/traefik:v3.7.16"]
-        .iter().map(|n| format!("{n}@{}", image_blobs(&reg, n))).collect();
-    let ds: Vec<String> = refs.iter().map(|r| r.rsplit_once('@').unwrap().1.to_string()).collect();
+    let refs: Vec<String> = [
+        "docker.io/library/nginx:1.30.6-alpine",
+        "docker.io/library/traefik:v3.7.16",
+    ]
+    .iter()
+    .map(|n| format!("{n}@{}", image_blobs(&reg, n)))
+    .collect();
+    let ds: Vec<String> = refs
+        .iter()
+        .map(|r| r.rsplit_once('@').unwrap().1.to_string())
+        .collect();
     index(&reg, &ds.iter().map(String::as_str).collect::<Vec<_>>());
-    std::fs::write(t.path().join("ops/scripts/standup-images.py"), format!("print({:?})\n", refs.join("\n"))).unwrap();
+    std::fs::write(
+        t.path().join("ops/scripts/standup-images.py"),
+        format!("print({:?})\n", refs.join("\n")),
+    )
+    .unwrap();
     CacheLab { t, refs }
 }
 
@@ -299,11 +405,26 @@ impl CacheLab {
         let reg = self.t.path().join("registry");
         for &i in which {
             let d = self.digest(i);
-            let m: serde_json::Value = serde_json::from_slice(&std::fs::read(reg.join("blobs/sha256").join(d.trim_start_matches("sha256:"))).unwrap()).unwrap();
-            for c in std::iter::once(&m["config"]).chain(m["layers"].as_array().unwrap()).map(|x| x["digest"].as_str().unwrap()).chain([d.as_str()]) {
+            let m: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(
+                    reg.join("blobs/sha256")
+                        .join(d.trim_start_matches("sha256:")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            for c in std::iter::once(&m["config"])
+                .chain(m["layers"].as_array().unwrap())
+                .map(|x| x["digest"].as_str().unwrap())
+                .chain([d.as_str()])
+            {
                 let h = c.trim_start_matches("sha256:");
                 std::fs::create_dir_all(cache.join("blobs/sha256")).unwrap();
-                std::fs::copy(reg.join("blobs/sha256").join(h), cache.join("blobs/sha256").join(h)).unwrap();
+                std::fs::copy(
+                    reg.join("blobs/sha256").join(h),
+                    cache.join("blobs/sha256").join(h),
+                )
+                .unwrap();
             }
         }
         let ds: Vec<String> = which.iter().map(|&i| self.digest(i)).collect();
@@ -311,25 +432,66 @@ impl CacheLab {
     }
     fn bundle(&self, cache: &Path) -> (i32, String, String) {
         let root = self.t.path();
-        let path = format!("{}:{}", registry_crane(root).display(), std::env::var("PATH").unwrap_or_default());
+        let path = format!(
+            "{}:{}",
+            registry_crane(root).display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
         let log = root.join("crane.log");
         let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
-            .args(["-o", "json", "bundle", "-C"]).arg(root)
-            .args(["pasture", "--site", "pasture", "--out"]).arg(root.join("out"))
-            .env("PATH", path).env("HOME", root.join("home"))
-            .env("GOATBUILDER_IMAGE_CACHE", cache).env("FAKE_REGISTRY", root.join("registry")).env("CRANE_LOG", &log)
-            .output().unwrap();
-        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), std::fs::read_to_string(&log).unwrap_or_default())
+            .args(["-o", "json", "bundle", "-C"])
+            .arg(root)
+            .args(["pasture", "--site", "pasture", "--out"])
+            .arg(root.join("out"))
+            .env("PATH", path)
+            .env("HOME", root.join("home"))
+            .env("GOATBUILDER_IMAGE_CACHE", cache)
+            .env("FAKE_REGISTRY", root.join("registry"))
+            .env("CRANE_LOG", &log)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            std::fs::read_to_string(&log).unwrap_or_default(),
+        )
     }
     /// Every blob an image of the layout at `dir` needs is there, with the bytes its digest names.
     fn holds(&self, dir: &Path, i: usize) -> bool {
-        let named: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("index.json")).unwrap_or_default()).unwrap_or_default();
+        let named: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("index.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
         let d = self.digest(i);
-        let in_index = named["manifests"].as_array().is_some_and(|a| a.iter().any(|m| m["digest"] == d.as_str()));
-        let ok = |dg: &str| std::fs::read(dir.join("blobs/sha256").join(dg.trim_start_matches("sha256:"))).is_ok_and(|b| format!("sha256:{}", sha_hex(&b)) == dg);
-        let Ok(mb) = std::fs::read(dir.join("blobs/sha256").join(d.trim_start_matches("sha256:"))) else { return false };
+        let in_index = named["manifests"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|m| m["digest"] == d.as_str()));
+        let ok = |dg: &str| {
+            std::fs::read(
+                dir.join("blobs/sha256")
+                    .join(dg.trim_start_matches("sha256:")),
+            )
+            .is_ok_and(|b| format!("sha256:{}", sha_hex(&b)) == dg)
+        };
+        let Ok(mb) = std::fs::read(
+            dir.join("blobs/sha256")
+                .join(d.trim_start_matches("sha256:")),
+        ) else {
+            return false;
+        };
         let m: serde_json::Value = serde_json::from_slice(&mb).unwrap();
-        in_index && ok(&d) && ok(m["config"]["digest"].as_str().unwrap()) && m["layers"].as_array().unwrap().iter().all(|l| ok(l["digest"].as_str().unwrap()))
+        in_index
+            && ok(&d)
+            && ok(m["config"]["digest"].as_str().unwrap())
+            && m["layers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|l| ok(l["digest"].as_str().unwrap()))
     }
 }
 
@@ -340,9 +502,16 @@ fn an_image_the_cache_holds_is_copied_from_it_with_no_registry_request() {
     lab.seed(&cache, &[0, 1]);
     let (rc, out, crane) = lab.bundle(&cache);
     assert_eq!(rc, 0, "{out}");
-    assert!(!crane.lines().any(|l| l.starts_with("pull")), "crane pulled with every digest in the cache: {crane}");
+    assert!(
+        !crane.lines().any(|l| l.starts_with("pull")),
+        "crane pulled with every digest in the cache: {crane}"
+    );
     for i in 0..2 {
-        assert!(lab.holds(&lab.t.path().join("out/images"), i), "the bundle holds {}", lab.refs[i]);
+        assert!(
+            lab.holds(&lab.t.path().join("out/images"), i),
+            "the bundle holds {}",
+            lab.refs[i]
+        );
     }
 }
 
@@ -355,11 +524,22 @@ fn only_an_image_the_cache_lacks_is_pulled_and_then_it_is_cached() {
     assert_eq!(rc, 0, "{out}");
     let pulls: Vec<&str> = crane.lines().filter(|l| l.starts_with("pull")).collect();
     assert_eq!(pulls.len(), 1, "{crane}");
-    assert!(pulls[0].contains(&lab.refs[1]) && !pulls[0].contains(&lab.refs[0]), "only the image the cache lacks is pulled: {}", pulls[0]);
+    assert!(
+        pulls[0].contains(&lab.refs[1]) && !pulls[0].contains(&lab.refs[0]),
+        "only the image the cache lacks is pulled: {}",
+        pulls[0]
+    );
     for i in 0..2 {
-        assert!(lab.holds(&lab.t.path().join("out/images"), i), "the bundle holds {}", lab.refs[i]);
+        assert!(
+            lab.holds(&lab.t.path().join("out/images"), i),
+            "the bundle holds {}",
+            lab.refs[i]
+        );
     }
-    assert!(lab.holds(&cache, 1), "the pulled image is added to the cache");
+    assert!(
+        lab.holds(&cache, 1),
+        "the pulled image is added to the cache"
+    );
     assert!(lab.holds(&cache, 0), "the cache keeps what it held");
 }
 
@@ -370,13 +550,28 @@ fn a_cached_blob_with_other_bytes_is_not_used() {
     let lab = cache_lab();
     let cache = lab.t.path().join("cache");
     lab.seed(&cache, &[0, 1]);
-    let m: serde_json::Value = serde_json::from_slice(&std::fs::read(cache.join("blobs/sha256").join(lab.digest(0).trim_start_matches("sha256:"))).unwrap()).unwrap();
-    let layer = m["layers"][0]["digest"].as_str().unwrap().trim_start_matches("sha256:").to_string();
+    let m: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            cache
+                .join("blobs/sha256")
+                .join(lab.digest(0).trim_start_matches("sha256:")),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let layer = m["layers"][0]["digest"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches("sha256:")
+        .to_string();
     std::fs::write(cache.join("blobs/sha256").join(layer), b"other bytes").unwrap();
     let (rc, out, crane) = lab.bundle(&cache);
     assert_eq!(rc, 0, "{out}");
     let pulls: Vec<&str> = crane.lines().filter(|l| l.starts_with("pull")).collect();
-    assert!(pulls.len() == 1 && pulls[0].contains(&lab.refs[0]) && !pulls[0].contains(&lab.refs[1]), "{crane}");
+    assert!(
+        pulls.len() == 1 && pulls[0].contains(&lab.refs[0]) && !pulls[0].contains(&lab.refs[1]),
+        "{crane}"
+    );
     assert!(lab.holds(&lab.t.path().join("out/images"), 0));
 }
 
@@ -384,15 +579,33 @@ fn a_cached_blob_with_other_bytes_is_not_used() {
 fn with_no_cache_every_image_is_pulled_as_before() {
     let lab = cache_lab();
     let root = lab.t.path();
-    let path = format!("{}:{}", registry_crane(root).display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        registry_crane(root).display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let o = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
-        .args(["-o", "json", "bundle", "-C"]).arg(root)
-        .args(["pasture", "--site", "pasture", "--out"]).arg(root.join("out"))
-        .env("PATH", path).env("HOME", root.join("home")).env_remove("GOATBUILDER_IMAGE_CACHE")
-        .env("FAKE_REGISTRY", root.join("registry")).env("CRANE_LOG", root.join("crane.log"))
-        .output().unwrap();
-    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stdout));
+        .args(["-o", "json", "bundle", "-C"])
+        .arg(root)
+        .args(["pasture", "--site", "pasture", "--out"])
+        .arg(root.join("out"))
+        .env("PATH", path)
+        .env("HOME", root.join("home"))
+        .env_remove("GOATBUILDER_IMAGE_CACHE")
+        .env("FAKE_REGISTRY", root.join("registry"))
+        .env("CRANE_LOG", root.join("crane.log"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
     let crane = std::fs::read_to_string(root.join("crane.log")).unwrap();
     let pulls: Vec<&str> = crane.lines().filter(|l| l.starts_with("pull")).collect();
-    assert!(pulls.len() == 1 && lab.refs.iter().all(|r| pulls[0].contains(r.as_str())), "{crane}");
+    assert!(
+        pulls.len() == 1 && lab.refs.iter().all(|r| pulls[0].contains(r.as_str())),
+        "{crane}"
+    );
 }

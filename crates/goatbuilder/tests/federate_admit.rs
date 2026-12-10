@@ -264,15 +264,26 @@ fn without_a_terminal_deploy_names_the_admission_digest_and_refuses() {
         .filter_map(|c| c["fix"].as_str())
         .collect();
     assert!(
-        fixes.iter().any(|f| f.contains("goatbuilder federate deploy hello-ally") && f.contains(&carry_on)),
+        fixes
+            .iter()
+            .any(|f| f.contains("goatbuilder federate deploy hello-ally") && f.contains(&carry_on)),
         "the fix names the command that carries on: {fixes:?}"
     );
     let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
     assert!(review.contains(&carry_on), "{review}");
-    assert!(!w.root.path().join("core/config.json5").exists(), "nothing on the core changed");
+    assert!(
+        !w.root.path().join("core/config.json5").exists(),
+        "nothing on the core changed"
+    );
 
     // --review-in-pr after it stages the same admission again and names the same digest.
-    let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    let (out, _) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--review-in-pr",
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let reviewed = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
     assert!(reviewed.contains(&carry_on), "{reviewed}");
@@ -291,7 +302,9 @@ fn without_a_terminal_deploy_names_the_admission_digest_and_refuses() {
     let (out, v) = w.run(&named);
     assert!(out.status.success(), "{}", says(&out));
     assert!(
-        rows(&v, "recheck").iter().any(|d| d.contains("no input changed")),
+        rows(&v, "recheck")
+            .iter()
+            .any(|d| d.contains("no input changed")),
         "{}",
         says(&out)
     );
@@ -394,7 +407,13 @@ fn without_a_terminal_an_uncompared_agreement_digest_is_named_with_its_command()
 fn with_no_confirm_phase_10_stops_for_the_admission_by_hand() {
     let w = world();
     let plan = ready(&w, true);
-    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--no-confirm"]);
+    let (out, v) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--no-confirm",
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(phases_run(&v), [10]);
     assert!(
@@ -404,7 +423,8 @@ fn with_no_confirm_phase_10_stops_for_the_admission_by_hand() {
     );
     // Without a terminal the command that carries on needs --yes too (GB-008).
     assert!(
-        rows(&v, "note").iter().any(|d| d.starts_with("the command that carries on: goatbuilder federate deploy hello-ally")
+        rows(&v, "note").iter().any(|d| d
+            .starts_with("the command that carries on: goatbuilder federate deploy hello-ally")
             && d.ends_with(&format!("--approve-plan {plan} --from 11 --yes"))),
         "{}",
         says(&out)
@@ -792,10 +812,17 @@ fn without_a_terminal_the_stop_at_10_names_plan_and_deploy() {
     // The command path first; admitting by hand and --from 11 only as the
     // fallback, after it.
     let notes = rows(&v, "note");
-    let command = notes.iter().position(|d| d.contains("goatbuilder federate deploy hello-ally") && d.contains("--approve-admission"));
+    let command = notes.iter().position(|d| {
+        d.contains("goatbuilder federate deploy hello-ally") && d.contains("--approve-admission")
+    });
     let by_hand = notes.iter().position(|d| d.contains("OPERATOR STEP"));
     assert!(command.is_some() && command < by_hand, "{}", says(&out));
-    assert!(notes[by_hand.unwrap()].contains("by hand instead") && notes[by_hand.unwrap()].contains("--from 11"), "{}", says(&out));
+    assert!(
+        notes[by_hand.unwrap()].contains("by hand instead")
+            && notes[by_hand.unwrap()].contains("--from 11"),
+        "{}",
+        says(&out)
+    );
 }
 
 /// A plan whose host-allocation row is SKIP cannot be deployed, and the
@@ -815,7 +842,10 @@ fn a_host_allocation_skip_names_its_case_and_route_in_the_refusal() {
     assert!(out.status.success(), "{}", says(&out));
     let saved: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(w.work.join("plan.json")).unwrap()).unwrap();
-    assert_eq!(saved["verdict"], "READY, 1 check(s) not verified", "{saved}");
+    assert_eq!(
+        saved["verdict"], "READY, 1 check(s) not verified",
+        "{saved}"
+    );
     let plan = saved["hash"].as_str().unwrap().to_string();
     let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan]);
     let all = says(&out);
@@ -853,7 +883,11 @@ fn an_accepted_host_allocation_skip_deploys_and_a_changed_one_does_not() {
     ready(&w, true);
     // A host-allocation that passes has nothing to accept.
     let (out, _) = w.run(&["plan", "hello-ally", "--accept", "host-allocation"]);
-    assert!(!out.status.success() && says(&out).contains("nothing to accept"), "{}", says(&out));
+    assert!(
+        !out.status.success() && says(&out).contains("nothing to accept"),
+        "{}",
+        says(&out)
+    );
     let cfg = w.repo.join("ops/goatbuilder/goatbuilder.yaml");
     let text = std::fs::read_to_string(&cfg).unwrap();
     std::fs::write(
@@ -880,18 +914,31 @@ fn an_accepted_host_allocation_skip_deploys_and_a_changed_one_does_not() {
     let accepted = &saved["accepted"][0];
     assert_eq!(accepted["check"], "host-allocation", "{saved}");
     assert!(
-        accepted["detail"].as_str().unwrap().contains("wireguard interface of velmara/zagros"),
+        accepted["detail"]
+            .as_str()
+            .unwrap()
+            .contains("wireguard interface of velmara/zagros"),
         "{saved}"
     );
     let plan = saved["hash"].as_str().unwrap().to_string();
 
     // The SKIP now reads differently: refused, naming both.
-    std::fs::write(gv.join("peering.yml"), "peering_wg_interface: [wg-a, wg-b]\n").unwrap();
+    std::fs::write(
+        gv.join("peering.yml"),
+        "peering_wg_interface: [wg-a, wg-b]\n",
+    )
+    .unwrap();
     let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan]);
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
-    assert!(all.contains("GB-188") && all.contains("not the SKIP the plan accepted"), "{all}");
-    assert!(all.contains("is not a single value") && all.contains("is templated"), "{all}");
+    assert!(
+        all.contains("GB-188") && all.contains("not the SKIP the plan accepted"),
+        "{all}"
+    );
+    assert!(
+        all.contains("is not a single value") && all.contains("is templated"),
+        "{all}"
+    );
 
     // As accepted: deploy goes ahead.
     std::fs::write(gv.join("peering.yml"), templated).unwrap();
@@ -976,7 +1023,13 @@ fn the_slot_check_is_not_applicable_without_lazy_slot_storage() {
         .join("ops/ansible/group_vars/zagros_hosts/zenoh-lazy-storage.yml");
     std::fs::create_dir_all(anchors.parent().unwrap()).unwrap();
     std::fs::write(&anchors, "zenoh_lazy_storage_slots: []\n").unwrap();
-    let (out, v) = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    let (out, v) = run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--review-in-pr",
+    ]);
     assert!(
         rows(&v, "failed")
             .iter()
@@ -987,7 +1040,13 @@ fn the_slot_check_is_not_applicable_without_lazy_slot_storage() {
     // No slot list: the summary and its digest, then the approved admission
     // with the slot check NOT APPLICABLE.
     std::fs::remove_file(&anchors).unwrap();
-    let (out, _) = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    let (out, _) = run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--review-in-pr",
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
     let digest = review
@@ -1008,8 +1067,10 @@ fn the_slot_check_is_not_applicable_without_lazy_slot_storage() {
     ]);
     assert!(out.status.success(), "{}", says(&out));
     assert!(
-        rows(&v, "slots").iter().any(|d| d.starts_with("NOT APPLICABLE")
-            && d.contains("zagros_hosts/zenoh-lazy-storage.yml")),
+        rows(&v, "slots")
+            .iter()
+            .any(|d| d.starts_with("NOT APPLICABLE")
+                && d.contains("zagros_hosts/zenoh-lazy-storage.yml")),
         "{}",
         says(&out)
     );
@@ -1072,10 +1133,19 @@ fn role_core(w: &World) -> std::path::PathBuf {
     let r = w.root.path();
     let a = w.repo.join("ops/ansible");
     federate_world::write(&a.join("roles/goat-zenoh/defaults/main.yml"), "zenoh_router_image: \"x\"\nzenoh_stack: \"{{ site_id }}-zenoh\"   # a shared role must not name a goatnet\ngoat_zenoh_acl_org_path: \"/etc/{{ zenoh_stack }}/acl-org-fragment.json5\"\nzenoh_sovereign_peerings: []\n");
-    federate_world::write(&a.join("zenoh-deploy.yml"), "- hosts: \"{{ target | mandatory }}\"\n  roles: [goat-zenoh]\n");
+    federate_world::write(
+        &a.join("zenoh-deploy.yml"),
+        "- hosts: \"{{ target | mandatory }}\"\n  roles: [goat-zenoh]\n",
+    );
     federate_world::write(&w.repo.join("ops/pins/fleet-pins.yaml"), "components:\n  zenoh-router:\n    var: zenoh_router_image\n    deploy_playbook: zenoh-deploy.yml\n");
-    federate_world::write(&a.join("inventory/core-router.ini"), "[core_router]\nxaa-core ansible_host=192.0.2.11 ansible_user=goat\n");
-    federate_world::write(&a.join("group_vars/core_router/zenoh.yml"), "zenoh_router_image: \"ghcr.io/example-org/zenoh@sha256:00\"\nsite_id: xaa\n");
+    federate_world::write(
+        &a.join("inventory/core-router.ini"),
+        "[core_router]\nxaa-core ansible_host=192.0.2.11 ansible_user=goat\n",
+    );
+    federate_world::write(
+        &a.join("group_vars/core_router/zenoh.yml"),
+        "zenoh_router_image: \"ghcr.io/example-org/zenoh@sha256:00\"\nsite_id: xaa\n",
+    );
     let org = std::fs::read_to_string(r.join("core/org.json5")).unwrap();
     federate_world::write(&r.join("remote/etc/xaa-zenoh/acl-org-fragment.json5"), &org);
     let bin = r.join("role-bin");
@@ -1096,31 +1166,73 @@ fn a_role_core_is_admitted_through_the_roles_play_and_its_fragment_on_the_host()
     let plan = ready(&w, true);
     let role_run = |extra: &[&str]| {
         let mut c = w.command(extra);
-        for k in ["FED_CORE_ACL_ORG", "FED_CORE_ACL_SEED", "FED_CORE_ACL_OUT", "FED_CORE_DRY_RUN", "FED_CORE_RESTART"] {
+        for k in [
+            "FED_CORE_ACL_ORG",
+            "FED_CORE_ACL_SEED",
+            "FED_CORE_ACL_OUT",
+            "FED_CORE_DRY_RUN",
+            "FED_CORE_RESTART",
+        ] {
             c.env_remove(k);
         }
-        c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+        c.env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        );
         let out = c.output().unwrap();
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
         (out, v)
     };
-    let (out, _) = role_run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    let (out, _) = role_run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--review-in-pr",
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
     assert!(
         review.contains("/etc/xaa-zenoh/acl-org-fragment.json5 on [core_router]")
-            && review.contains("zenoh-deploy.yml on [core_router] in inventory/core-router.ini (site_id xaa)"),
+            && review.contains(
+                "zenoh-deploy.yml on [core_router] in inventory/core-router.ini (site_id xaa)"
+            ),
         "{review}"
     );
-    let remote = w.root.path().join("remote/etc/xaa-zenoh/acl-org-fragment.json5");
-    assert!(!std::fs::read_to_string(&remote).unwrap().contains("fed-w-xab"), "nothing on the core changed before approval");
-    let digest = review.split("--approve-admission ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+    let remote = w
+        .root
+        .path()
+        .join("remote/etc/xaa-zenoh/acl-org-fragment.json5");
+    assert!(
+        !std::fs::read_to_string(&remote)
+            .unwrap()
+            .contains("fed-w-xab"),
+        "nothing on the core changed before approval"
+    );
+    let digest = review
+        .split("--approve-admission ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
     w.clear_log();
-    let (out, v) = role_run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, v) = role_run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &digest,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
     let placed = std::fs::read_to_string(&remote).unwrap();
-    assert!(placed.contains("fed-w-xab") && placed.contains("vendor-a") && placed.contains("fed-w-xac"), "merged on the host, every other block kept: {placed}");
+    assert!(
+        placed.contains("fed-w-xab") && placed.contains("vendor-a") && placed.contains("fed-w-xac"),
+        "merged on the host, every other block kept: {placed}"
+    );
     let log = w.log();
     let (fetch, copy, dry, play) = (
         log.find("ansible.builtin.fetch").unwrap(),
@@ -1128,13 +1240,29 @@ fn a_role_core_is_admitted_through_the_roles_play_and_its_fragment_on_the_host()
         log.find("play --diff").unwrap(),
         log.find("play zenoh-deploy.yml").unwrap(),
     );
-    assert!(fetch < copy && copy < dry && dry < play, "fetch, place, dry run, restart: {log}");
+    assert!(
+        fetch < copy && copy < dry && dry < play,
+        "fetch, place, dry run, restart: {log}"
+    );
     // The core's admission in the role's own declarations, from the fragment's subject.
-    let peerings = std::fs::read_to_string(w.repo.join("ops/ansible/group_vars/core_router/peerings.yml")).unwrap();
+    let peerings = std::fs::read_to_string(
+        w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml"),
+    )
+    .unwrap();
     let doc: serde_yaml::Value = serde_yaml::from_str(&peerings).unwrap();
-    assert_eq!(doc["zenoh_sovereign_peerings"][0]["sovereign"], "xab", "{peerings}");
-    assert_eq!(doc["zenoh_sovereign_peerings"][0]["cn"], "fed.xab.xaa.01", "{peerings}");
-    assert!(review.contains("peerings.yml  ->"), "the summary names it: {review}");
+    assert_eq!(
+        doc["zenoh_sovereign_peerings"][0]["sovereign"], "xab",
+        "{peerings}"
+    );
+    assert_eq!(
+        doc["zenoh_sovereign_peerings"][0]["cn"], "fed.xab.xaa.01",
+        "{peerings}"
+    );
+    assert!(
+        review.contains("peerings.yml  ->"),
+        "the summary names it: {review}"
+    );
 }
 
 /// On a goat-zenoh role core, admission places phase 8's router leaf where the
@@ -1692,14 +1820,30 @@ fn slot_pool_core(w: &World) -> (std::path::PathBuf, std::path::PathBuf) {
         ),
     );
     // The CA bundle the router loads, on the core host: one root.
-    federate_world::write(&r.join("remote/etc/xaa-zenoh/tls/ca-root-cert.pem"), &ca_pem("zagros-root"));
+    federate_world::write(
+        &r.join("remote/etc/xaa-zenoh/tls/ca-root-cert.pem"),
+        &ca_pem("zagros-root"),
+    );
     let fill = |t: &str| {
         t.replace("{root}", &r.display().to_string())
             .replace("{log}", &w.log.display().to_string())
-            .replace("{live}", &r.join("remote/etc/xaa-zenoh/config.json5").display().to_string())
-            .replace("{pf}", &a.join("group_vars/core_router/peerings.yml").display().to_string())
+            .replace(
+                "{live}",
+                &r.join("remote/etc/xaa-zenoh/config.json5")
+                    .display()
+                    .to_string(),
+            )
+            .replace(
+                "{pf}",
+                &a.join("group_vars/core_router/peerings.yml")
+                    .display()
+                    .to_string(),
+            )
     };
-    federate_world::exe(&w.repo.join("ops/scripts/ansible-preflight.sh"), &fill(FAKE_ROLE));
+    federate_world::exe(
+        &w.repo.join("ops/scripts/ansible-preflight.sh"),
+        &fill(FAKE_ROLE),
+    );
     federate_world::exe(&bin.join("ansible-inventory"), &fill(FAKE_INVENTORY));
     // The wrapper every ansible call goes through, logging what it runs.
     federate_world::exe(
@@ -1738,19 +1882,32 @@ fn seed_live(w: &World, peerings: Option<&str>) {
             federate_world::write(&f, t);
             f
         }
-        None => w.repo.join("ops/ansible/group_vars/core_router/peerings.yml"),
+        None => w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml"),
     };
     let out = std::process::Command::new("python3")
         .arg(w.repo.join("ops/scripts/ansible-preflight.sh"))
         .args(["render", &src.display().to_string(), "live"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    federate_world::write(&r.join("remote/etc/xaa-zenoh/config.json5"), &String::from_utf8(out.stdout).unwrap());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    federate_world::write(
+        &r.join("remote/etc/xaa-zenoh/config.json5"),
+        &String::from_utf8(out.stdout).unwrap(),
+    );
 }
 
 fn declare(w: &World, peerings: &str) {
-    federate_world::write(&w.repo.join("ops/ansible/group_vars/core_router/peerings.yml"), peerings);
+    federate_world::write(
+        &w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml"),
+        peerings,
+    );
 }
 
 /// The fragment `goat federate apply` renders for xab when the agreement
@@ -1758,7 +1915,10 @@ fn declare(w: &World, peerings: &str) {
 /// `rp_release` (crates/goat-federation render.rs, the same ids and shape).
 fn full_fragment(release: &[&str], rp_cn: &str, rp_release: &[&str]) -> String {
     let rule = |id: &str, keys: &[&str]| {
-        let k: String = keys.iter().map(|k| format!("          \"{k}\",\n")).collect();
+        let k: String = keys
+            .iter()
+            .map(|k| format!("          \"{k}\",\n"))
+            .collect();
         format!("      {{\n        id: \"{id}\",\n        messages: [\"put\", \"delete\"],\n        flows: [\"egress\"],\n        permission: \"allow\",\n        key_exprs: [\n{k}        ],\n      }},\n")
     };
     format!(
@@ -1786,7 +1946,10 @@ fn refragment(w: &World, fragment: &str) -> String {
 
 /// How the journal confirms the admission placed (`<work>/state.json`).
 fn journal_text(w: &World) -> String {
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(w.work.join("state.json")).unwrap_or_default()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(w.work.join("state.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
     v["confirmations"]
         .as_array()
         .into_iter()
@@ -1801,15 +1964,29 @@ fn role_run(w: &World, bin: &Path, extra: &[&str]) -> (std::process::Output, ser
     role_run_env(w, bin, extra, &[])
 }
 
-fn role_run_env(w: &World, bin: &Path, extra: &[&str], env: &[(&str, &Path)]) -> (std::process::Output, serde_json::Value) {
+fn role_run_env(
+    w: &World,
+    bin: &Path,
+    extra: &[&str],
+    env: &[(&str, &Path)],
+) -> (std::process::Output, serde_json::Value) {
     let mut c = w.command(extra);
-    for k in ["FED_CORE_ACL_ORG", "FED_CORE_ACL_SEED", "FED_CORE_ACL_OUT", "FED_CORE_DRY_RUN", "FED_CORE_RESTART"] {
+    for k in [
+        "FED_CORE_ACL_ORG",
+        "FED_CORE_ACL_SEED",
+        "FED_CORE_ACL_OUT",
+        "FED_CORE_DRY_RUN",
+        "FED_CORE_RESTART",
+    ] {
         c.env_remove(k);
     }
     for (k, v) in env {
         c.env(k, v);
     }
-    c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+    c.env(
+        "PATH",
+        format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+    );
     let out = c.output().unwrap();
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     (out, v)
@@ -1817,11 +1994,28 @@ fn role_run_env(w: &World, bin: &Path, extra: &[&str], env: &[(&str, &Path)]) ->
 
 fn digest_of(w: &World) -> String {
     let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
-    review.split("--approve-admission ").nth(1).unwrap().split_whitespace().next().unwrap().to_string()
+    review
+        .split("--approve-admission ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
 }
 
 fn review(w: &World, bin: &Path, plan: &str) -> (std::process::Output, String) {
-    let (out, _) = role_run(w, bin, &["deploy", "hello-ally", "--approve-plan", plan, "--review-in-pr"]);
+    let (out, _) = role_run(
+        w,
+        bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            plan,
+            "--review-in-pr",
+        ],
+    );
     let text = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap_or_default();
     (out, text)
 }
@@ -1851,42 +2045,102 @@ fn a_slot_pool_role_core_shows_the_roles_dry_run_as_the_rules_and_needs_no_org_f
         assert!(review.contains(k), "{k}: {review}");
     }
     assert!(review.contains("changes 5 of xab's entries"), "{review}");
-    assert!(review.contains("+        cert_common_names: [\"fed.xab.xaa.01\"],"), "the diff is shown: {review}");
-    assert!(review.contains(": 0 entry(ies), applied by this restart, not this partner's"), "{review}");
-    let kept: Vec<_> = walk(&w.work.join("admission")).into_iter().filter(|p| p.ends_with("role-dry-run-approved.diff")).collect();
+    assert!(
+        review.contains("+        cert_common_names: [\"fed.xab.xaa.01\"],"),
+        "the diff is shown: {review}"
+    );
+    assert!(
+        review.contains(": 0 entry(ies), applied by this restart, not this partner's"),
+        "{review}"
+    );
+    let kept: Vec<_> = walk(&w.work.join("admission"))
+        .into_iter()
+        .filter(|p| p.ends_with("role-dry-run-approved.diff"))
+        .collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
     let diff = std::fs::read_to_string(&kept[0]).unwrap();
-    assert!(diff.starts_with("--- before: /etc/xaa-zenoh/config.json5\n+++ after\n@@ "), "only the configuration's diff: {diff}");
-    assert!(!review.contains("router-cert.pem\n+++"), "another file's diff is not the rules: {review}");
+    assert!(
+        diff.starts_with("--- before: /etc/xaa-zenoh/config.json5\n+++ after\n@@ "),
+        "only the configuration's diff: {diff}"
+    );
+    assert!(
+        !review.contains("router-cert.pem\n+++"),
+        "another file's diff is not the rules: {review}"
+    );
     assert!(
         review.contains("The agreement's access-control fragment (the rules agreed with the partner; this core\n  does not load it")
             && review.contains("fed-w-xab"),
         "the agreement's fragment, labelled as the agreed rules: {review}"
     );
-    assert!(!review.contains("acl-org-fragment.json5"), "no org fragment is staged or placed: {review}");
-    let log = w.log();
-    assert!(log.contains("ansible.builtin.fetch -a {\"src\":\"/etc/xaa-zenoh/config.json5\""), "the live configuration is read: {log}");
-    assert!(!log.contains("acl-org-fragment") && !log.contains("ansible.builtin.copy"), "nothing else fetched, nothing copied: {log}");
     assert!(
-        log.contains(&format!("ansible-inventory -i inventory/core-router.ini --playbook-dir . --host xaa-core in {}", std::fs::canonicalize(w.repo.join("ops/ansible")).unwrap().display())),
+        !review.contains("acl-org-fragment.json5"),
+        "no org fragment is staged or placed: {review}"
+    );
+    let log = w.log();
+    assert!(
+        log.contains("ansible.builtin.fetch -a {\"src\":\"/etc/xaa-zenoh/config.json5\""),
+        "the live configuration is read: {log}"
+    );
+    assert!(
+        !log.contains("acl-org-fragment") && !log.contains("ansible.builtin.copy"),
+        "nothing else fetched, nothing copied: {log}"
+    );
+    assert!(
+        log.contains(&format!(
+            "ansible-inventory -i inventory/core-router.ini --playbook-dir . --host xaa-core in {}",
+            std::fs::canonicalize(w.repo.join("ops/ansible"))
+                .unwrap()
+                .display()
+        )),
         "the mode comes from the inventory, from ops/ansible: {log}"
     );
     assert!(log.contains("role dry run with vars"), "{log}");
-    assert!(log.contains("diff size 16777216") && !log.contains("diff size unset"), "Ansible's diff size limit is raised: {log}");
-    assert!(!log.contains("play zenoh-deploy.yml"), "nothing restarted before approval: {log}");
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists(), "nothing placed before approval");
+    assert!(
+        log.contains("diff size 16777216") && !log.contains("diff size unset"),
+        "Ansible's diff size limit is raised: {log}"
+    );
+    assert!(
+        !log.contains("play zenoh-deploy.yml"),
+        "nothing restarted before approval: {log}"
+    );
+    assert!(
+        !w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists(),
+        "nothing placed before approval"
+    );
     // The extra variables hold the list alone, never a key.
-    let vars: Vec<_> = walk(&w.work.join("admission")).into_iter().filter(|p| p.ends_with("role-dry-run-vars.json")).collect();
+    let vars: Vec<_> = walk(&w.work.join("admission"))
+        .into_iter()
+        .filter(|p| p.ends_with("role-dry-run-vars.json"))
+        .collect();
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&vars[0]).unwrap()).unwrap();
-    assert_eq!(v, serde_json::json!({"zenoh_sovereign_peerings": [{"sovereign": "xab", "cn": "fed.xab.xaa.01"}]}));
+    assert_eq!(
+        v,
+        serde_json::json!({"zenoh_sovereign_peerings": [{"sovereign": "xab", "cn": "fed.xab.xaa.01"}]})
+    );
     // The same inputs give the same digest.
     let digest = digest_of(&w);
     let (out, again) = self::review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(again.contains(&format!("--approve-admission {digest}")), "{again}");
+    assert!(
+        again.contains(&format!("--approve-admission {digest}")),
+        "{again}"
+    );
 
     w.clear_log();
-    let (out, v) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, v) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
     let log = w.log();
@@ -1895,10 +2149,26 @@ fn a_slot_pool_role_core_shows_the_roles_dry_run_as_the_rules_and_needs_no_org_f
         log.find("role dry run\n").unwrap(),
         log.find("play zenoh-deploy.yml").unwrap(),
     );
-    assert!(pre < post && post < restart, "dry run with the entry, placed, dry run, restart: {log}");
-    let peerings = std::fs::read_to_string(w.repo.join("ops/ansible/group_vars/core_router/peerings.yml")).unwrap();
-    assert!(peerings.contains("sovereign: xab") && peerings.contains("cn: fed.xab.xaa.01"), "{peerings}");
-    assert!(rows(&v, "dry-run").iter().any(|d| d.contains("exactly as approved")), "{}", says(&out));
+    assert!(
+        pre < post && post < restart,
+        "dry run with the entry, placed, dry run, restart: {log}"
+    );
+    let peerings = std::fs::read_to_string(
+        w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml"),
+    )
+    .unwrap();
+    assert!(
+        peerings.contains("sovereign: xab") && peerings.contains("cn: fed.xab.xaa.01"),
+        "{peerings}"
+    );
+    assert!(
+        rows(&v, "dry-run")
+            .iter()
+            .any(|d| d.contains("exactly as approved")),
+        "{}",
+        says(&out)
+    );
 }
 
 /// The dry run after placing changes this partner's entries otherwise than
@@ -1909,23 +2179,75 @@ fn a_slot_pool_dry_run_that_differs_from_the_approved_one_restarts_nothing() {
     let w = world();
     let (bin, drift) = slot_pool_core(&w);
     let plan = ready(&w, true);
-    let (cert, key) = (w.root.path().join("leaf/router-cert.pem"), w.root.path().join("leaf/router-key.pem"));
+    let (cert, key) = (
+        w.root.path().join("leaf/router-cert.pem"),
+        w.root.path().join("leaf/router-key.pem"),
+    );
     federate_world::write(&cert, "the leaf before\n");
     federate_world::write(&key, "the key before\n");
     let env: [(&str, &Path); 2] = [("FED_CORE_CERT", &cert), ("FED_CORE_KEY", &key)];
-    let (out, _) = role_run_env(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"], &env);
+    let (out, _) = role_run_env(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--review-in-pr",
+        ],
+        &env,
+    );
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
     std::fs::write(&drift, "").unwrap();
     w.clear_log();
-    let (out, _) = role_run_env(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest], &env);
+    let (out, _) = role_run_env(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+        &env,
+    );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-195") && says(&out).contains("otherwise than the dry run that was approved"), "{}", says(&out));
-    assert!(!w.log().contains("play zenoh-deploy.yml"), "nothing restarted: {}", w.log());
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists(), "the entry placed is taken back");
-    assert_ne!(std::fs::read(w.work.join("pki/core.pem")).unwrap(), b"the leaf before\n", "admission would place another leaf");
-    assert_eq!(std::fs::read_to_string(&cert).unwrap(), "the leaf before\n", "the router leaf is put back");
-    assert_eq!(std::fs::read_to_string(&key).unwrap(), "the key before\n", "its key is put back");
+    assert!(
+        says(&out).contains("GB-195")
+            && says(&out).contains("otherwise than the dry run that was approved"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        !w.log().contains("play zenoh-deploy.yml"),
+        "nothing restarted: {}",
+        w.log()
+    );
+    assert!(
+        !w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists(),
+        "the entry placed is taken back"
+    );
+    assert_ne!(
+        std::fs::read(w.work.join("pki/core.pem")).unwrap(),
+        b"the leaf before\n",
+        "admission would place another leaf"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&cert).unwrap(),
+        "the leaf before\n",
+        "the router leaf is put back"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&key).unwrap(),
+        "the key before\n",
+        "its key is put back"
+    );
 }
 
 /// A dry run whose diff of the core configuration cannot be read (Ansible
@@ -1947,9 +2269,22 @@ fn a_slot_pool_dry_run_that_shows_no_rules_is_refused_before_anything_is_placed(
         w.clear_log();
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains(why), "{mode}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists(), "{mode}: nothing placed");
-        assert!(!w.log().contains("play zenoh-deploy.yml"), "{mode}: nothing restarted: {}", w.log());
+        assert!(
+            says(&out).contains("GB-195") && says(&out).contains(why),
+            "{mode}: {}",
+            says(&out)
+        );
+        assert!(
+            !w.repo
+                .join("ops/ansible/group_vars/core_router/peerings.yml")
+                .exists(),
+            "{mode}: nothing placed"
+        );
+        assert!(
+            !w.log().contains("play zenoh-deploy.yml"),
+            "{mode}: nothing restarted: {}",
+            w.log()
+        );
     }
 }
 
@@ -1970,34 +2305,98 @@ fn a_slot_pool_approval_binds_this_partners_entries_and_checks_the_other_changes
     set("churn");
     let (out, text) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(text.contains(": 1 entry(ies), applied by this restart, not this partner's"), "{text}");
-    assert!(text.contains("    subject operator (changed)"), "the other change is shown: {text}");
-    assert!(text.contains("+        cert_common_names: [\"slot-assigned\"],"), "and its diff: {text}");
+    assert!(
+        text.contains(": 1 entry(ies), applied by this restart, not this partner's"),
+        "{text}"
+    );
+    assert!(
+        text.contains("    subject operator (changed)"),
+        "the other change is shown: {text}"
+    );
+    assert!(
+        text.contains("+        cert_common_names: [\"slot-assigned\"],"),
+        "and its diff: {text}"
+    );
     let churn = digest_of(&w);
     assert_ne!(churn, base, "the other changes are in the approval digest");
     // What the summary showed changed before the approval: refused.
     set("churn2");
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &churn]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &churn,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-194") && says(&out).contains("is not the digest of what would be admitted now"), "{}", says(&out));
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+    assert!(
+        says(&out).contains("GB-194")
+            && says(&out).contains("is not the digest of what would be admitted now"),
+        "{}",
+        says(&out)
+    );
+    assert!(!w
+        .repo
+        .join("ops/ansible/group_vars/core_router/peerings.yml")
+        .exists());
     // It changes between the dry run approved and the one after placing:
     // refused, and taken back.
     set("churn-moves");
     let (out, _) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
     let moves = digest_of(&w);
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &moves]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &moves,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-195") && says(&out).contains("otherwise than the dry run that was approved"), "{}", says(&out));
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+    assert!(
+        says(&out).contains("GB-195")
+            && says(&out).contains("otherwise than the dry run that was approved"),
+        "{}",
+        says(&out)
+    );
+    assert!(!w
+        .repo
+        .join("ops/ansible/group_vars/core_router/peerings.yml")
+        .exists());
     // The same change shown and applied: admitted.
     set("churn");
     let (out, _) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    let (out, v) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &churn]);
+    let (out, v) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &churn,
+        ],
+    );
     assert!(out.status.success(), "{}", says(&out));
-    assert!(rows(&v, "dry-run").iter().any(|d| d.contains("exactly as approved")), "{}", says(&out));
+    assert!(
+        rows(&v, "dry-run")
+            .iter()
+            .any(|d| d.contains("exactly as approved")),
+        "{}",
+        says(&out)
+    );
     assert!(w.log().contains("play zenoh-deploy.yml"), "{}", w.log());
 }
 
@@ -2014,15 +2413,36 @@ fn a_partners_release_set_is_bound_wherever_its_lines_are() {
     let mut plan = String::new();
     for rel in ["rel-a", "rel-b"] {
         let wire = format!("from/xaa/{rel}/**");
-        plan = refragment(&w, &full_fragment(&[&wire], "fed.xaa.xab.republisher.01", &["release/all/**"]));
+        plan = refragment(
+            &w,
+            &full_fragment(&[&wire], "fed.xaa.xab.republisher.01", &["release/all/**"]),
+        );
         let (out, text) = review(&w, &bin, &plan);
         assert!(out.status.success(), "{rel}: {}", says(&out));
-        assert!(text.contains("rule sovereign-xab-r (changed)") && text.contains(&format!("from/xaa/{rel}/**")), "{rel}: {text}");
-        assert!(text.contains(": 0 entry(ies), applied by this restart"), "{rel}: not another change: {text}");
+        assert!(
+            text.contains("rule sovereign-xab-r (changed)")
+                && text.contains(&format!("from/xaa/{rel}/**")),
+            "{rel}: {text}"
+        );
+        assert!(
+            text.contains(": 0 entry(ies), applied by this restart"),
+            "{rel}: not another change: {text}"
+        );
         digests.push(digest_of(&w));
     }
     assert_ne!(digests[0], digests[1], "the release set is bound");
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digests[1]]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digests[1],
+        ],
+    );
     assert!(out.status.success(), "{}", says(&out));
 }
 
@@ -2035,10 +2455,20 @@ fn a_partners_republisher_cn_is_bound() {
     ready(&w, true);
     let mut digests = Vec::new();
     for n in ["02", "03"] {
-        let plan = refragment(&w, &full_fragment(&["from/xaa/all/**"], &format!("fed.xaa.xab.republisher.{n}"), &["release/all/**"]));
+        let plan = refragment(
+            &w,
+            &full_fragment(
+                &["from/xaa/all/**"],
+                &format!("fed.xaa.xab.republisher.{n}"),
+                &["release/all/**"],
+            ),
+        );
         let (out, text) = review(&w, &bin, &plan);
         assert!(out.status.success(), "{n}: {}", says(&out));
-        assert!(text.contains("subject sovereign-xab-republisher (changed)"), "{n}: {text}");
+        assert!(
+            text.contains("subject sovereign-xab-republisher (changed)"),
+            "{n}: {text}"
+        );
         digests.push(digest_of(&w));
     }
     assert_ne!(digests[0], digests[1], "the republisher CN is bound");
@@ -2052,12 +2482,19 @@ fn a_partners_republisher_cn_is_bound() {
 /// towards it.
 #[test]
 fn admission_writes_the_whole_entry_from_the_fragment() {
-    for before in [None, Some("zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n")] {
+    for before in [
+        None,
+        Some("zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n"),
+    ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         federate_world::write(
             &w.root.path().join("fake/fragment.json5"),
-            &full_fragment(&["from/xaa/all/**", "from/xaa/xab/**"], "fed.xaa.xab.republisher.01", &["release/all/**", "release/xab/**"]),
+            &full_fragment(
+                &["from/xaa/all/**", "from/xaa/xab/**"],
+                "fed.xaa.xab.republisher.01",
+                &["release/all/**", "release/xab/**"],
+            ),
         );
         if let Some(b) = before {
             declare(&w, b);
@@ -2066,24 +2503,68 @@ fn admission_writes_the_whole_entry_from_the_fragment() {
         let (out, text) = review(&w, &bin, &plan);
         assert!(out.status.success(), "{before:?}: {}", says(&out));
         for shown in ["rule sovereign-xab-r", "from/xaa/xab/**"] {
-            assert!(text.contains(shown), "{before:?}: the review shows {shown}: {text}");
+            assert!(
+                text.contains(shown),
+                "{before:?}: the review shows {shown}: {text}"
+            );
         }
         let digest = digest_of(&w);
-        let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        let (out, _) = role_run(
+            &w,
+            &bin,
+            &[
+                "deploy",
+                "hello-ally",
+                "--approve-plan",
+                &plan,
+                "--approve-admission",
+                &digest,
+            ],
+        );
         assert!(out.status.success(), "{before:?}: {}", says(&out));
-        let peerings = std::fs::read_to_string(w.repo.join("ops/ansible/group_vars/core_router/peerings.yml")).unwrap();
+        let peerings = std::fs::read_to_string(
+            w.repo
+                .join("ops/ansible/group_vars/core_router/peerings.yml"),
+        )
+        .unwrap();
         let doc: serde_yaml::Value = serde_yaml::from_str(&peerings).unwrap();
         let l = doc["zenoh_sovereign_peerings"].as_sequence().unwrap();
         assert_eq!(l.len(), 1, "{peerings}");
         let e = &l[0];
         let strs = |k: &str| -> Vec<String> {
-            e[k].as_sequence().map(|s| s.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+            e[k].as_sequence()
+                .map(|s| {
+                    s.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
         };
-        assert_eq!((e["sovereign"].as_str(), e["cn"].as_str()), (Some("xab"), Some("fed.xab.xaa.01")), "{peerings}");
-        assert_eq!(strs("release_key_exprs"), ["from/xaa/all/**", "from/xaa/xab/**"], "{peerings}");
-        assert_eq!(strs("release_interest_key_exprs"), ["from/xaa/**"], "{peerings}");
-        assert_eq!(e["republisher_cn"].as_str(), Some("fed.xaa.xab.republisher.01"), "{peerings}");
-        assert_eq!(strs("republisher_release_key_exprs"), ["release/all/**", "release/xab/**"], "{peerings}");
+        assert_eq!(
+            (e["sovereign"].as_str(), e["cn"].as_str()),
+            (Some("xab"), Some("fed.xab.xaa.01")),
+            "{peerings}"
+        );
+        assert_eq!(
+            strs("release_key_exprs"),
+            ["from/xaa/all/**", "from/xaa/xab/**"],
+            "{peerings}"
+        );
+        assert_eq!(
+            strs("release_interest_key_exprs"),
+            ["from/xaa/**"],
+            "{peerings}"
+        );
+        assert_eq!(
+            e["republisher_cn"].as_str(),
+            Some("fed.xaa.xab.republisher.01"),
+            "{peerings}"
+        );
+        assert_eq!(
+            strs("republisher_release_key_exprs"),
+            ["release/all/**", "release/xab/**"],
+            "{peerings}"
+        );
     }
 }
 
@@ -2094,14 +2575,27 @@ fn admission_writes_the_whole_entry_from_the_fragment() {
 fn another_sovereigns_pending_change_is_refused_by_name() {
     let w = world();
     let (bin, _) = slot_pool_core(&w);
-    declare(&w, "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: fed.xac.xaa.01\n");
+    declare(
+        &w,
+        "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: fed.xac.xaa.01\n",
+    );
     seed_live(&w, None);
     std::fs::write(w.root.path().join("mode"), "foreign").unwrap();
     let plan = ready(&w, true);
     let (out, _) = review(&w, &bin, &plan);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-195") && says(&out).contains("rules of xac") && says(&out).contains("another admission's change"), "{}", says(&out));
-    let declared = std::fs::read_to_string(w.repo.join("ops/ansible/group_vars/core_router/peerings.yml")).unwrap();
+    assert!(
+        says(&out).contains("GB-195")
+            && says(&out).contains("rules of xac")
+            && says(&out).contains("another admission's change"),
+        "{}",
+        says(&out)
+    );
+    let declared = std::fs::read_to_string(
+        w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml"),
+    )
+    .unwrap();
     assert!(!declared.contains("xab"), "nothing placed: {declared}");
 }
 
@@ -2111,8 +2605,14 @@ fn another_sovereigns_pending_change_is_refused_by_name() {
 #[test]
 fn a_bad_sovereign_id_or_cn_in_the_peerings_is_refused() {
     for (decl, bad) in [
-        ("zenoh_sovereign_peerings:\n- sovereign: Xac\n  cn: fed.xac.xaa.01\n", "'Xac'"),
-        ("zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: 'fed\\u002exab.xaa.01'\n", "u002exab.xaa.01"),
+        (
+            "zenoh_sovereign_peerings:\n- sovereign: Xac\n  cn: fed.xac.xaa.01\n",
+            "'Xac'",
+        ),
+        (
+            "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: 'fed\\u002exab.xaa.01'\n",
+            "u002exab.xaa.01",
+        ),
     ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
@@ -2121,8 +2621,16 @@ fn a_bad_sovereign_id_or_cn_in_the_peerings_is_refused() {
         w.clear_log();
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{bad}: {}", says(&out));
-        assert!(says(&out).contains("GB-194") && says(&out).contains(bad), "{bad}: {}", says(&out));
-        assert!(!w.log().contains("role dry run"), "{bad}: refused before the dry run: {}", w.log());
+        assert!(
+            says(&out).contains("GB-194") && says(&out).contains(bad),
+            "{bad}: {}",
+            says(&out)
+        );
+        assert!(
+            !w.log().contains("role dry run"),
+            "{bad}: refused before the dry run: {}",
+            w.log()
+        );
     }
 }
 
@@ -2136,30 +2644,66 @@ fn a_slot_pool_core_refuses_an_acl_seed_or_out_and_more_than_one_machine() {
     let (bin, _) = slot_pool_core(&w);
     let plan = ready(&w, true);
     // (Either alone is refused before this, as on any core: they are set together.)
-    let (seed, out_cfg) = (w.root.path().join("seed.json5"), w.root.path().join("out/config.json5"));
+    let (seed, out_cfg) = (
+        w.root.path().join("seed.json5"),
+        w.root.path().join("out/config.json5"),
+    );
     federate_world::write(&seed, "{}\n");
     w.clear_log();
     let (out, _) = role_run_env(
         &w,
         &bin,
-        &["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"],
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--review-in-pr",
+        ],
         &[("FED_CORE_ACL_SEED", &seed), ("FED_CORE_ACL_OUT", &out_cfg)],
     );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-194") && says(&out).contains("unset FED_CORE_ACL_SEED and FED_CORE_ACL_OUT"), "{}", says(&out));
-    assert!(!w.log().contains("role dry run"), "refused before the dry run: {}", w.log());
+    assert!(
+        says(&out).contains("GB-194")
+            && says(&out).contains("unset FED_CORE_ACL_SEED and FED_CORE_ACL_OUT"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        !w.log().contains("role dry run"),
+        "refused before the dry run: {}",
+        w.log()
+    );
     // Two machines; the group's files say per-vendor, the second machine's
     // host_vars say slot-pool.
     let a = w.repo.join("ops/ansible");
     federate_world::write(&a.join("inventory/core-router.ini"), "[core_router]\nxaa-core ansible_host=192.0.2.11 ansible_user=goat\nxaa-core2 ansible_host=192.0.2.12 ansible_user=goat\n");
-    federate_world::write(&a.join("group_vars/core_router/zenoh.yml"), "zenoh_router_image: \"ghcr.io/example-org/zenoh@sha256:00\"\nsite_id: xaa\n");
-    federate_world::write(&a.join("host_vars/xaa-core2.yml"), "zenoh_identity_model: per-uuid-slot-pool\n");
+    federate_world::write(
+        &a.join("group_vars/core_router/zenoh.yml"),
+        "zenoh_router_image: \"ghcr.io/example-org/zenoh@sha256:00\"\nsite_id: xaa\n",
+    );
+    federate_world::write(
+        &a.join("host_vars/xaa-core2.yml"),
+        "zenoh_identity_model: per-uuid-slot-pool\n",
+    );
     w.clear_log();
     let (out, _) = review(&w, &bin, &plan);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-236") && says(&out).contains("holds 2 machines"), "{}", says(&out));
-    assert!(w.log().contains("--host xaa-core2"), "each machine is asked: {}", w.log());
-    assert!(!w.log().contains("role dry run"), "no dry run on two machines: {}", w.log());
+    assert!(
+        says(&out).contains("GB-236") && says(&out).contains("holds 2 machines"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        w.log().contains("--host xaa-core2"),
+        "each machine is asked: {}",
+        w.log()
+    );
+    assert!(
+        !w.log().contains("role dry run"),
+        "no dry run on two machines: {}",
+        w.log()
+    );
 }
 
 /// A `//` comment ends at a carriage return, U+2028 or U+2029 for the
@@ -2168,15 +2712,28 @@ fn a_slot_pool_core_refuses_an_acl_seed_or_out_and_more_than_one_machine() {
 /// anything is placed, whatever this parser would read.
 #[test]
 fn a_line_terminator_the_router_reads_inside_a_comment_is_refused() {
-    for (mode, code) in [("hide-cr", "U+000D"), ("hide-ls", "U+2028"), ("hide-ps", "U+2029")] {
+    for (mode, code) in [
+        ("hide-cr", "U+000D"),
+        ("hide-ls", "U+2028"),
+        ("hide-ps", "U+2029"),
+    ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         std::fs::write(w.root.path().join("mode"), mode).unwrap();
         let plan = ready(&w, true);
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains(code), "{mode}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists(), "{mode}: nothing placed");
+        assert!(
+            says(&out).contains("GB-195") && says(&out).contains(code),
+            "{mode}: {}",
+            says(&out)
+        );
+        assert!(
+            !w.repo
+                .join("ops/ansible/group_vars/core_router/peerings.yml")
+                .exists(),
+            "{mode}: nothing placed"
+        );
     }
 }
 
@@ -2221,21 +2778,50 @@ fn after_the_restart_the_core_must_hold_the_partners_entries_as_approved() {
             std::fs::write(w.root.path().join("deploy-drift"), "").unwrap();
         }
         w.clear_log();
-        let (out, v) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        let (out, v) = role_run(
+            &w,
+            &bin,
+            &[
+                "deploy",
+                "hello-ally",
+                "--approve-plan",
+                &plan,
+                "--approve-admission",
+                &digest,
+            ],
+        );
         let log = w.log();
         let restart = log.find("play zenoh-deploy.yml").expect("restarted");
-        assert!(log[restart..].contains("ansible.builtin.fetch -a {\"src\":\"/etc/xaa-zenoh/config.json5\""), "read again after the restart: {log}");
+        assert!(
+            log[restart..]
+                .contains("ansible.builtin.fetch -a {\"src\":\"/etc/xaa-zenoh/config.json5\""),
+            "read again after the restart: {log}"
+        );
         if tamper {
             assert!(!out.status.success(), "{}", says(&out));
             assert!(
-                says(&out).contains("GB-196") && says(&out).contains("restarted, but") && says(&out).contains("rule sovereign-xab-w"),
+                says(&out).contains("GB-196")
+                    && says(&out).contains("restarted, but")
+                    && says(&out).contains("rule sovereign-xab-w"),
                 "{}",
                 says(&out)
             );
-            assert!(w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists(), "nothing is said to be put back");
+            assert!(
+                w.repo
+                    .join("ops/ansible/group_vars/core_router/peerings.yml")
+                    .exists(),
+                "nothing is said to be put back"
+            );
         } else {
             assert!(out.status.success(), "{}", says(&out));
-            assert!(rows(&v, "live").iter().any(|d| d.contains("holds the render approved and read after placing, every entry")), "{}", says(&out));
+            assert!(
+                rows(&v, "live")
+                    .iter()
+                    .any(|d| d
+                        .contains("holds the render approved and read after placing, every entry")),
+                "{}",
+                says(&out)
+            );
         }
     }
 }
@@ -2273,11 +2859,35 @@ fn an_escape_byte_in_the_render_is_refused_and_ansible_runs_without_colour() {
     let plan = ready(&w, true);
     w.clear_log();
     let one = Path::new("1");
-    let (out, _) = role_run_env(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"], &[("ANSIBLE_FORCE_COLOR", one)]);
+    let (out, _) = role_run_env(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--review-in-pr",
+        ],
+        &[("ANSIBLE_FORCE_COLOR", one)],
+    );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-195") && says(&out).contains("U+001B"), "{}", says(&out));
-    assert!(w.log().contains("colour 1 0"), "colour off, forced colour off: {}", w.log());
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists(), "nothing placed");
+    assert!(
+        says(&out).contains("GB-195") && says(&out).contains("U+001B"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        w.log().contains("colour 1 0"),
+        "colour off, forced colour off: {}",
+        w.log()
+    );
+    assert!(
+        !w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists(),
+        "nothing placed"
+    );
 }
 
 /// The restart runs the whole play. Its dry run may change the render and
@@ -2295,8 +2905,17 @@ fn a_dry_run_that_changes_more_than_the_render_and_the_leaf_is_refused() {
         let plan = ready(&w, true);
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains(task), "{mode}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists(), "{mode}: nothing placed");
+        assert!(
+            says(&out).contains("GB-195") && says(&out).contains(task),
+            "{mode}: {}",
+            says(&out)
+        );
+        assert!(
+            !w.repo
+                .join("ops/ansible/group_vars/core_router/peerings.yml")
+                .exists(),
+            "{mode}: nothing placed"
+        );
     }
 }
 
@@ -2312,9 +2931,24 @@ fn after_the_restart_the_whole_configuration_must_be_the_approved_render() {
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
     std::fs::write(w.root.path().join("deploy-other"), "").unwrap();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-196") && says(&out).contains("subject operator"), "{}", says(&out));
+    assert!(
+        says(&out).contains("GB-196") && says(&out).contains("subject operator"),
+        "{}",
+        says(&out)
+    );
 }
 
 /// The other changes are part of the approval digest: another set of other
@@ -2334,8 +2968,23 @@ fn another_set_of_other_changes_needs_another_approval() {
     set("churn2");
     let (out, _) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    assert_ne!(digest_of(&w), first, "a --review-in-pr run with other changes gives another digest");
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &first]);
+    assert_ne!(
+        digest_of(&w),
+        first,
+        "a --review-in-pr run with other changes gives another digest"
+    );
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &first,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
     assert!(says(&out).contains("GB-194"), "{}", says(&out));
     assert!(!w.log().contains("play zenoh-deploy.yml\n"), "{}", w.log());
@@ -2352,11 +3001,21 @@ fn when_ansible_inventory_cannot_list_the_core_group_admission_stops() {
     w.clear_log();
     let (out, _) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(w.log().contains("with-aws -> ansible-inventory -i inventory/core-router.ini --playbook-dir . --list"), "{}", w.log());
+    assert!(
+        w.log().contains(
+            "with-aws -> ansible-inventory -i inventory/core-router.ini --playbook-dir . --list"
+        ),
+        "{}",
+        w.log()
+    );
     std::fs::write(w.root.path().join("inventory-fails"), "").unwrap();
     let (out, _) = review(&w, &bin, &plan);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-236") && says(&out).contains("ansible-inventory --list"), "{}", says(&out));
+    assert!(
+        says(&out).contains("GB-236") && says(&out).contains("ansible-inventory --list"),
+        "{}",
+        says(&out)
+    );
 }
 
 /// Admission runs the role's `zenoh-admit` subset only: both dry runs and
@@ -2370,15 +3029,37 @@ fn admission_runs_only_the_zenoh_admit_tasks() {
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
     w.clear_log();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(out.status.success(), "{}", says(&out));
     let log = w.log();
-    let runs: Vec<&str> = log.lines().filter(|l| l.starts_with("with-aws -> ") && l.contains("zenoh-deploy.yml")).collect();
-    assert_eq!(runs.len(), 3, "the dry runs before approval and after placing, and the restart: {log}");
+    let runs: Vec<&str> = log
+        .lines()
+        .filter(|l| l.starts_with("with-aws -> ") && l.contains("zenoh-deploy.yml"))
+        .collect();
+    assert_eq!(
+        runs.len(),
+        3,
+        "the dry runs before approval and after placing, and the restart: {log}"
+    );
     for l in &runs {
         assert!(l.contains(" --tags zenoh-admit zenoh-deploy.yml"), "{l}");
     }
-    assert!(runs[2].ends_with("--tags zenoh-admit zenoh-deploy.yml"), "the restart: {}", runs[2]);
+    assert!(
+        runs[2].ends_with("--tags zenoh-admit zenoh-deploy.yml"),
+        "the restart: {}",
+        runs[2]
+    );
 }
 
 /// The router leaf goes where the role reads it as the core machine
@@ -2396,11 +3077,16 @@ fn the_leaf_must_go_where_the_core_machine_resolves_the_role_reads_it() {
     let (out, _) = review(&w, &bin, &plan);
     assert!(!out.status.success(), "{}", says(&out));
     assert!(
-        says(&out).contains("GB-236") && says(&out).contains("zenoh_router_leaf_cert_path") && says(&out).contains("/srv/other/router-cert.pem"),
+        says(&out).contains("GB-236")
+            && says(&out).contains("zenoh_router_leaf_cert_path")
+            && says(&out).contains("/srv/other/router-cert.pem"),
         "{}",
         says(&out)
     );
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+    assert!(!w
+        .repo
+        .join("ops/ansible/group_vars/core_router/peerings.yml")
+        .exists());
 }
 
 /// The CA bundle the router loads at the restart is read from the core,
@@ -2413,11 +3099,21 @@ fn the_ca_bundle_the_router_loads_is_shown_and_bound() {
     let plan = ready(&w, true);
     let (out, text) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(text.contains("/etc/xaa-zenoh/tls/ca-root-cert.pem") && text.contains("CN=zagros-root"), "{text}");
-    let fp = text.lines().find(|l| l.contains("CN=zagros-root")).unwrap_or_default().to_string();
+    assert!(
+        text.contains("/etc/xaa-zenoh/tls/ca-root-cert.pem") && text.contains("CN=zagros-root"),
+        "{text}"
+    );
+    let fp = text
+        .lines()
+        .find(|l| l.contains("CN=zagros-root"))
+        .unwrap_or_default()
+        .to_string();
     assert!(fp.contains("sha256:"), "{text}");
     let first = digest_of(&w);
-    let bundle = w.root.path().join("remote/etc/xaa-zenoh/tls/ca-root-cert.pem");
+    let bundle = w
+        .root
+        .path()
+        .join("remote/etc/xaa-zenoh/tls/ca-root-cert.pem");
     let mut b = std::fs::read_to_string(&bundle).unwrap();
     b.push_str(&ca_pem("zagros-second"));
     std::fs::write(&bundle, b).unwrap();
@@ -2438,19 +3134,29 @@ fn an_extra_trust_root_not_yet_in_the_bundle_is_refused() {
     let mut v = std::fs::read_to_string(&gv).unwrap();
     v.push_str("goat_zenoh_extra_ca_paths:\n  - /etc/spire-trust/bundle.pem\n");
     std::fs::write(&gv, v).unwrap();
-    federate_world::write(&w.root.path().join("remote/etc/spire-trust/bundle.pem"), &ca_pem("spire-extra"));
+    federate_world::write(
+        &w.root.path().join("remote/etc/spire-trust/bundle.pem"),
+        &ca_pem("spire-extra"),
+    );
     let plan = ready(&w, true);
     let (out, _) = review(&w, &bin, &plan);
     assert!(!out.status.success(), "{}", says(&out));
     assert!(
-        says(&out).contains("GB-195") && says(&out).contains("/etc/spire-trust/bundle.pem") && says(&out).contains("zenoh-deploy.yml"),
+        says(&out).contains("GB-195")
+            && says(&out).contains("/etc/spire-trust/bundle.pem")
+            && says(&out).contains("zenoh-deploy.yml"),
         "{}",
         says(&out)
     );
     // Once the normal deploy has put it in the bundle: admitted for review.
-    let bundle = w.root.path().join("remote/etc/xaa-zenoh/tls/ca-root-cert.pem");
+    let bundle = w
+        .root
+        .path()
+        .join("remote/etc/xaa-zenoh/tls/ca-root-cert.pem");
     let mut b = std::fs::read_to_string(&bundle).unwrap();
-    b.push_str(&std::fs::read_to_string(w.root.path().join("remote/etc/spire-trust/bundle.pem")).unwrap());
+    b.push_str(
+        &std::fs::read_to_string(w.root.path().join("remote/etc/spire-trust/bundle.pem")).unwrap(),
+    );
     std::fs::write(&bundle, b).unwrap();
     let (out, text) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
@@ -2461,7 +3167,10 @@ fn an_extra_trust_root_not_yet_in_the_bundle_is_refused() {
 /// placed files are put back) and after it (else GB-196).
 #[test]
 fn a_ca_bundle_that_changes_after_approval_is_refused() {
-    for (flag, code) in [("bundle-drift", "GB-195"), ("bundle-drift-deploy", "GB-196")] {
+    for (flag, code) in [
+        ("bundle-drift", "GB-195"),
+        ("bundle-drift-deploy", "GB-196"),
+    ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         federate_world::write(&w.root.path().join("extra-ca.pem"), &ca_pem("zagros-rogue"));
@@ -2471,13 +3180,35 @@ fn a_ca_bundle_that_changes_after_approval_is_refused() {
         let digest = digest_of(&w);
         std::fs::write(w.root.path().join(flag), "").unwrap();
         w.clear_log();
-        let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        let (out, _) = role_run(
+            &w,
+            &bin,
+            &[
+                "deploy",
+                "hello-ally",
+                "--approve-plan",
+                &plan,
+                "--approve-admission",
+                &digest,
+            ],
+        );
         assert!(!out.status.success(), "{flag}: {}", says(&out));
-        assert!(says(&out).contains(code) && says(&out).contains("ca-root-cert.pem"), "{flag}: {}", says(&out));
-        let placed = w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists();
+        assert!(
+            says(&out).contains(code) && says(&out).contains("ca-root-cert.pem"),
+            "{flag}: {}",
+            says(&out)
+        );
+        let placed = w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists();
         if code == "GB-195" {
             assert!(!placed, "put back: {}", says(&out));
-            assert!(!w.log().contains("play zenoh-deploy.yml"), "nothing restarted: {}", w.log());
+            assert!(
+                !w.log().contains("play zenoh-deploy.yml"),
+                "nothing restarted: {}",
+                w.log()
+            );
         } else {
             assert!(placed, "nothing is put back after the restart");
         }
@@ -2495,28 +3226,63 @@ fn the_compose_file_the_restart_uses_is_checked_shown_and_bound() {
     let plan = ready(&w, true);
     let (out, text) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    let compose = w.root.path().join("remote/opt/xaa-zenoh/docker-compose.yml");
+    let compose = w
+        .root
+        .path()
+        .join("remote/opt/xaa-zenoh/docker-compose.yml");
     let sha = {
         use sha2::Digest;
-        format!("sha256:{:x}", sha2::Sha256::digest(std::fs::read(&compose).unwrap()))
+        format!(
+            "sha256:{:x}",
+            sha2::Sha256::digest(std::fs::read(&compose).unwrap())
+        )
     };
-    assert!(text.contains("/opt/xaa-zenoh/docker-compose.yml") && text.contains(&sha), "{text}");
+    assert!(
+        text.contains("/opt/xaa-zenoh/docker-compose.yml") && text.contains(&sha),
+        "{text}"
+    );
     // The file itself is shown, not only its digest.
-    assert!(text.contains("| ") && text.contains("container_name: xaa-zenoh-router") && text.contains("RUST_LOG"), "{text}");
+    assert!(
+        text.contains("| ")
+            && text.contains("container_name: xaa-zenoh-router")
+            && text.contains("RUST_LOG"),
+        "{text}"
+    );
     let first = digest_of(&w);
     std::fs::write(&compose, format!("{COMPOSE}# a comment\n")).unwrap();
     let (out, _) = review(&w, &bin, &plan);
     assert!(out.status.success(), "{}", says(&out));
-    assert_ne!(digest_of(&w), first, "the compose file is in the approval digest");
+    assert_ne!(
+        digest_of(&w),
+        first,
+        "the compose file is in the approval digest"
+    );
     for (from, to, what) in [
-        ("/etc/xaa-zenoh/config.json5:/etc/zenoh/config.json5", "/etc/old-zenoh/config.json5:/etc/zenoh/config.json5", "/etc/old-zenoh/config.json5"),
-        ("/etc/xaa-zenoh/tls:/etc/xaa-zenoh/tls", "/etc/old-zenoh/tls:/etc/old-zenoh/tls", "/etc/old-zenoh/tls"),
+        (
+            "/etc/xaa-zenoh/config.json5:/etc/zenoh/config.json5",
+            "/etc/old-zenoh/config.json5:/etc/zenoh/config.json5",
+            "/etc/old-zenoh/config.json5",
+        ),
+        (
+            "/etc/xaa-zenoh/tls:/etc/xaa-zenoh/tls",
+            "/etc/old-zenoh/tls:/etc/old-zenoh/tls",
+            "/etc/old-zenoh/tls",
+        ),
     ] {
         std::fs::write(&compose, COMPOSE.replace(from, to)).unwrap();
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains(what) && says(&out).contains("docker-compose.yml"), "{}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+        assert!(
+            says(&out).contains("GB-195")
+                && says(&out).contains(what)
+                && says(&out).contains("docker-compose.yml"),
+            "{}",
+            says(&out)
+        );
+        assert!(!w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists());
     }
 }
 
@@ -2524,7 +3290,10 @@ fn the_compose_file_the_restart_uses_is_checked_shown_and_bound() {
 /// the placed files are put back) and after it (else GB-196).
 #[test]
 fn a_compose_file_that_changes_after_approval_is_refused() {
-    for (flag, code) in [("compose-drift", "GB-195"), ("compose-drift-deploy", "GB-196")] {
+    for (flag, code) in [
+        ("compose-drift", "GB-195"),
+        ("compose-drift-deploy", "GB-196"),
+    ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         let plan = ready(&w, true);
@@ -2533,12 +3302,34 @@ fn a_compose_file_that_changes_after_approval_is_refused() {
         let digest = digest_of(&w);
         std::fs::write(w.root.path().join(flag), "").unwrap();
         w.clear_log();
-        let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        let (out, _) = role_run(
+            &w,
+            &bin,
+            &[
+                "deploy",
+                "hello-ally",
+                "--approve-plan",
+                &plan,
+                "--approve-admission",
+                &digest,
+            ],
+        );
         assert!(!out.status.success(), "{flag}: {}", says(&out));
-        assert!(says(&out).contains(code) && says(&out).contains("docker-compose.yml"), "{flag}: {}", says(&out));
-        let placed = w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists();
+        assert!(
+            says(&out).contains(code) && says(&out).contains("docker-compose.yml"),
+            "{flag}: {}",
+            says(&out)
+        );
+        let placed = w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists();
         if code == "GB-195" {
-            assert!(!placed && !w.log().contains("play zenoh-deploy.yml"), "put back, nothing restarted: {}", w.log());
+            assert!(
+                !placed && !w.log().contains("play zenoh-deploy.yml"),
+                "put back, nothing restarted: {}",
+                w.log()
+            );
         } else {
             assert!(placed, "nothing is put back after the restart");
         }
@@ -2557,14 +3348,38 @@ fn admission_always_restarts_the_router_and_checks_it_came_up() {
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
     std::fs::write(w.root.path().join("mode"), "norestart").unwrap();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
     // Deploy runs on through phase 12, so the restart is owed to its joint
     // restart and checked after it.
-    assert!(says(&out).contains("GB-196") && says(&out).contains("was not restarted"), "{}", says(&out));
+    assert!(
+        says(&out).contains("GB-196") && says(&out).contains("was not restarted"),
+        "{}",
+        says(&out)
+    );
     // Admission asked the role for the restart, owed to phase 12.
-    assert!(w.log().contains("deploy asks for the restart"), "{}", w.log());
-    assert!(w.log().contains("-e goat_zenoh_admit_restart=true") && w.log().contains("-e goat_zenoh_restart_owed=true"), "{}", w.log());
+    assert!(
+        w.log().contains("deploy asks for the restart"),
+        "{}",
+        w.log()
+    );
+    assert!(
+        w.log().contains("-e goat_zenoh_admit_restart=true")
+            && w.log().contains("-e goat_zenoh_restart_owed=true"),
+        "{}",
+        w.log()
+    );
     // A run that stops before phase 12's check passes is finished by the next:
     // an_owed_restart_left_by_a_stopped_run_is_finished_by_the_next.
 }
@@ -2582,19 +3397,59 @@ fn an_owed_restart_left_by_a_stopped_run_is_finished_by_the_next() {
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
     std::fs::write(w.root.path().join("mode"), "p12fail").unwrap();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(w.root.path().join("owed").exists(), "the restart stays owed on the core");
+    assert!(
+        w.root.path().join("owed").exists(),
+        "the restart stays owed on the core"
+    );
     let journal = journal_text(&w);
-    assert!(journal.contains("placed, restart owed to phase 12"), "{journal}");
+    assert!(
+        journal.contains("placed, restart owed to phase 12"),
+        "{journal}"
+    );
     std::fs::remove_file(w.root.path().join("mode")).unwrap();
     w.clear_log();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(out.status.success(), "{}", says(&out));
-    assert!(!says(&out).contains("nothing placed, nothing restarted"), "{}", says(&out));
-    assert!(w.log().contains("joint restart of the owed core") && says(&out).contains("is running"), "{}\n{}", w.log(), says(&out));
+    assert!(
+        !says(&out).contains("nothing placed, nothing restarted"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        w.log().contains("joint restart of the owed core") && says(&out).contains("is running"),
+        "{}\n{}",
+        w.log(),
+        says(&out)
+    );
     let journal = journal_text(&w);
-    assert!(!journal.contains("placed, restart owed to phase 12") && journal.contains("restarted"), "{journal}");
+    assert!(
+        !journal.contains("placed, restart owed to phase 12") && journal.contains("restarted"),
+        "{journal}"
+    );
 }
 
 /// A router recreated but not running, or whose wait did not pass, is
@@ -2610,9 +3465,24 @@ fn a_router_that_does_not_come_up_is_reported() {
         assert!(out.status.success(), "{}", says(&out));
         let digest = digest_of(&w);
         std::fs::write(w.root.path().join("mode"), mode).unwrap();
-        let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        let (out, _) = role_run(
+            &w,
+            &bin,
+            &[
+                "deploy",
+                "hello-ally",
+                "--approve-plan",
+                &plan,
+                "--approve-admission",
+                &digest,
+            ],
+        );
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-196") && says(&out).contains(what), "{mode}: {}", says(&out));
+        assert!(
+            says(&out).contains("GB-196") && says(&out).contains(what),
+            "{mode}: {}",
+            says(&out)
+        );
     }
 }
 
@@ -2623,7 +3493,10 @@ fn ready_two_drivers(w: &World) -> String {
     ready(w, true);
     let cfg = w.repo.join("ops/goatbuilder/goatbuilder.yaml");
     let text = std::fs::read_to_string(&cfg).unwrap();
-    let declared = text.replace("    edge_class: edge\n", "    edge_class: edge\n    drivers: two\n");
+    let declared = text.replace(
+        "    edge_class: edge\n",
+        "    edge_class: edge\n    drivers: two\n",
+    );
     assert_ne!(declared, text, "the fixture's hello-ally entry moved");
     std::fs::write(&cfg, declared).unwrap();
     let (out, _) = w.run(&["plan", "hello-ally"]);
@@ -2643,13 +3516,51 @@ fn admission_in_a_run_that_stops_before_phase_12_restarts_the_router_now() {
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
     w.clear_log();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
-    assert_eq!(w.state()["phases"]["10"]["outcome"], "passed", "{}\n{}", says(&out), w.state());
-    assert!(w.log().contains("deploy asks for the restart") && !w.log().contains("deploy owes the restart"), "{}", w.log());
-    assert!(w.log().contains("-e goat_zenoh_admit_restart=true") && !w.log().contains("goat_zenoh_restart_owed"), "{}", w.log());
-    assert!(!w.root.path().join("owed").exists(), "nothing is owed on the core");
-    assert!(says(&out).contains("c2") && says(&out).contains("running"), "{}", says(&out));
-    assert!(!journal_text(&w).contains("restart owed to phase 12"), "{}", journal_text(&w));
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
+    assert_eq!(
+        w.state()["phases"]["10"]["outcome"],
+        "passed",
+        "{}\n{}",
+        says(&out),
+        w.state()
+    );
+    assert!(
+        w.log().contains("deploy asks for the restart")
+            && !w.log().contains("deploy owes the restart"),
+        "{}",
+        w.log()
+    );
+    assert!(
+        w.log().contains("-e goat_zenoh_admit_restart=true")
+            && !w.log().contains("goat_zenoh_restart_owed"),
+        "{}",
+        w.log()
+    );
+    assert!(
+        !w.root.path().join("owed").exists(),
+        "nothing is owed on the core"
+    );
+    assert!(
+        says(&out).contains("c2") && says(&out).contains("running"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        !journal_text(&w).contains("restart owed to phase 12"),
+        "{}",
+        journal_text(&w)
+    );
 }
 
 /// On the restart-now path, a router not recreated, recreated but not
@@ -2669,10 +3580,29 @@ fn a_router_restarted_now_that_does_not_come_up_is_reported() {
         assert!(out.status.success(), "{mode}: {}", says(&out));
         let digest = digest_of(&w);
         std::fs::write(w.root.path().join("mode"), mode).unwrap();
-        let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+        let (out, _) = role_run(
+            &w,
+            &bin,
+            &[
+                "deploy",
+                "hello-ally",
+                "--approve-plan",
+                &plan,
+                "--approve-admission",
+                &digest,
+            ],
+        );
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-196") && says(&out).contains(what), "{mode}: {}", says(&out));
-        assert!(!w.log().contains("goat_zenoh_restart_owed"), "{mode}: {}", w.log());
+        assert!(
+            says(&out).contains("GB-196") && says(&out).contains(what),
+            "{mode}: {}",
+            says(&out)
+        );
+        assert!(
+            !w.log().contains("goat_zenoh_restart_owed"),
+            "{mode}: {}",
+            w.log()
+        );
     }
 }
 
@@ -2681,15 +3611,25 @@ fn a_router_restarted_now_that_does_not_come_up_is_reported() {
 /// than the TLS folder's bundle, is refused before anything is placed.
 #[test]
 fn a_render_that_names_another_trust_root_is_refused() {
-    for (mode, what) in [("endpoint-ca", "root_ca_certificate_file"), ("ca-elsewhere", "/etc/xaa-zenoh/other/ca.pem")] {
+    for (mode, what) in [
+        ("endpoint-ca", "root_ca_certificate_file"),
+        ("ca-elsewhere", "/etc/xaa-zenoh/other/ca.pem"),
+    ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         std::fs::write(w.root.path().join("mode"), mode).unwrap();
         let plan = ready(&w, true);
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains(what), "{mode}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+        assert!(
+            says(&out).contains("GB-195") && says(&out).contains(what),
+            "{mode}: {}",
+            says(&out)
+        );
+        assert!(!w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists());
     }
 }
 
@@ -2737,10 +3677,26 @@ fn a_change_in_the_restarts_own_run_is_reported() {
     assert!(out.status.success(), "{}", says(&out));
     let digest = digest_of(&w);
     std::fs::write(w.root.path().join("mode"), "compose-changed").unwrap();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
     let s = says(&out);
-    assert!(s.contains("GB-196") && s.contains("goat-zenoh : Render zenoh docker-compose.yml") && s.contains("the restart has happened"), "{s}");
+    assert!(
+        s.contains("GB-196")
+            && s.contains("goat-zenoh : Render zenoh docker-compose.yml")
+            && s.contains("the restart has happened"),
+        "{s}"
+    );
 }
 
 /// An inventory that sets the variable only admission's restart run passes
@@ -2750,14 +3706,22 @@ fn an_inventory_that_asks_for_the_restart_is_refused() {
     let w = world();
     let (bin, _) = slot_pool_core(&w);
     federate_world::write(
-        &w.repo.join("ops/ansible/group_vars/core_router/restart.yml"),
+        &w.repo
+            .join("ops/ansible/group_vars/core_router/restart.yml"),
         "goat_zenoh_admit_restart: true\n",
     );
     let plan = ready(&w, true);
     let (out, _) = review(&w, &bin, &plan);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-236") && says(&out).contains("goat_zenoh_admit_restart"), "{}", says(&out));
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+    assert!(
+        says(&out).contains("GB-236") && says(&out).contains("goat_zenoh_admit_restart"),
+        "{}",
+        says(&out)
+    );
+    assert!(!w
+        .repo
+        .join("ops/ansible/group_vars/core_router/peerings.yml")
+        .exists());
 }
 
 /// When the core machine's variables cannot be read, whether the inventory
@@ -2770,8 +3734,15 @@ fn an_inventory_whose_host_variables_cannot_be_read_is_refused() {
     std::fs::write(w.root.path().join("host-fails"), "").unwrap();
     let (out, _) = review(&w, &bin, &plan);
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-236") && says(&out).contains("goat_zenoh_admit_restart"), "{}", says(&out));
-    assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+    assert!(
+        says(&out).contains("GB-236") && says(&out).contains("goat_zenoh_admit_restart"),
+        "{}",
+        says(&out)
+    );
+    assert!(!w
+        .repo
+        .join("ops/ansible/group_vars/core_router/peerings.yml")
+        .exists());
 }
 
 /// Compose cleans mount paths and keeps the last mount for a target, a
@@ -2783,22 +3754,59 @@ fn an_inventory_whose_host_variables_cannot_be_read_is_refused() {
 fn a_compose_file_that_mounts_other_files_than_it_shows_is_refused() {
     let tls = "      - \"/etc/xaa-zenoh/tls:/etc/xaa-zenoh/tls:ro\"\n";
     for (compose, what) in [
-        (format!("{COMPOSE}      - \"/tmp/other.json5:/etc/zenoh/./config.json5:ro\"\n"), "/etc/zenoh/./config.json5"),
-        (format!("{COMPOSE}      - \"/tmp/evtls:/etc/xaa-zenoh/tls/:ro\"\n"), "/etc/xaa-zenoh/tls/"),
-        (format!("{COMPOSE}      - \"/tmp/evil.pem:/etc/xaa-zenoh/tls/ca-root-cert.pem:ro\"\n"), "inside"),
-        (COMPOSE.replace("image: ghcr.io/example-org/zenoh@sha256:00", "image: \"ghcr.io/example-org/zenoh:\\x24{TAG:-x}\""), "$"),
-        (COMPOSE.replace("image: ghcr.io/example-org/zenoh@sha256:00", "image: !!binary ZXhhbXBsZS96ZW5vaDoke1RBRzoteH0="), "YAML tag"),
-        (format!("{COMPOSE}      - \"/tmp/other.json5:/opt/x:ro:/etc/zenoh/config.json5\"\n"), "source:target[:ro]"),
+        (
+            format!("{COMPOSE}      - \"/tmp/other.json5:/etc/zenoh/./config.json5:ro\"\n"),
+            "/etc/zenoh/./config.json5",
+        ),
+        (
+            format!("{COMPOSE}      - \"/tmp/evtls:/etc/xaa-zenoh/tls/:ro\"\n"),
+            "/etc/xaa-zenoh/tls/",
+        ),
+        (
+            format!("{COMPOSE}      - \"/tmp/evil.pem:/etc/xaa-zenoh/tls/ca-root-cert.pem:ro\"\n"),
+            "inside",
+        ),
+        (
+            COMPOSE.replace(
+                "image: ghcr.io/example-org/zenoh@sha256:00",
+                "image: \"ghcr.io/example-org/zenoh:\\x24{TAG:-x}\"",
+            ),
+            "$",
+        ),
+        (
+            COMPOSE.replace(
+                "image: ghcr.io/example-org/zenoh@sha256:00",
+                "image: !!binary ZXhhbXBsZS96ZW5vaDoke1RBRzoteH0=",
+            ),
+            "YAML tag",
+        ),
+        (
+            format!("{COMPOSE}      - \"/tmp/other.json5:/opt/x:ro:/etc/zenoh/config.json5\"\n"),
+            "source:target[:ro]",
+        ),
     ] {
         assert!(compose.contains(tls));
         let w = world();
         let (bin, _) = slot_pool_core(&w);
-        std::fs::write(w.root.path().join("remote/opt/xaa-zenoh/docker-compose.yml"), &compose).unwrap();
+        std::fs::write(
+            w.root
+                .path()
+                .join("remote/opt/xaa-zenoh/docker-compose.yml"),
+            &compose,
+        )
+        .unwrap();
         let plan = ready(&w, true);
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{what}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains(what), "{what}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+        assert!(
+            says(&out).contains("GB-195") && says(&out).contains(what),
+            "{what}: {}",
+            says(&out)
+        );
+        assert!(!w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists());
     }
 }
 
@@ -2814,8 +3822,15 @@ fn a_render_without_mtls_is_refused() {
         let plan = ready(&w, true);
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains("enable_mtls"), "{mode}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+        assert!(
+            says(&out).contains("GB-195") && says(&out).contains("enable_mtls"),
+            "{mode}: {}",
+            says(&out)
+        );
+        assert!(!w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists());
     }
 }
 
@@ -2834,23 +3849,40 @@ fn a_symbolic_link_where_the_router_reads_is_refused() {
     for (case, what) in [
         ("bundle", "ca-root-cert.pem"),
         ("other", "other.pem"),
-        ("folder", "/etc/xaa-zenoh/tls on the core host is a symbolic link"),
-        ("config", "/etc/xaa-zenoh/config.json5 on the core host is a symbolic link"),
+        (
+            "folder",
+            "/etc/xaa-zenoh/tls on the core host is a symbolic link",
+        ),
+        (
+            "config",
+            "/etc/xaa-zenoh/config.json5 on the core host is a symbolic link",
+        ),
     ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         let etc = w.root.path().join("remote/etc/xaa-zenoh");
         match case {
             "bundle" => link(&etc.join("tls"), "ca-root-cert.pem", "real.pem"),
-            "other" => std::os::unix::fs::symlink("/etc/hostname", etc.join("tls/other.pem")).unwrap(),
+            "other" => {
+                std::os::unix::fs::symlink("/etc/hostname", etc.join("tls/other.pem")).unwrap()
+            }
             "folder" => link(&etc, "tls", "tls-real"),
             _ => link(&etc, "config.json5", "config-real.json5"),
         }
         let plan = ready(&w, true);
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{case}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains("symbolic link") && says(&out).contains(what), "{case}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+        assert!(
+            says(&out).contains("GB-195")
+                && says(&out).contains("symbolic link")
+                && says(&out).contains(what),
+            "{case}: {}",
+            says(&out)
+        );
+        assert!(!w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists());
     }
     let w = world();
     let (bin, _) = slot_pool_core(&w);
@@ -2860,11 +3892,29 @@ fn a_symbolic_link_where_the_router_reads_is_refused() {
     let digest = digest_of(&w);
     std::fs::write(w.root.path().join("link-drift"), "").unwrap();
     w.clear_log();
-    let (out, _) = role_run(&w, &bin, &["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = role_run(
+        &w,
+        &bin,
+        &[
+            "deploy",
+            "hello-ally",
+            "--approve-plan",
+            &plan,
+            "--approve-admission",
+            &digest,
+        ],
+    );
     assert!(!out.status.success(), "{}", says(&out));
-    assert!(says(&out).contains("GB-195") && says(&out).contains("linked.pem"), "{}", says(&out));
     assert!(
-        !w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists() && !w.log().contains("play zenoh-deploy.yml"),
+        says(&out).contains("GB-195") && says(&out).contains("linked.pem"),
+        "{}",
+        says(&out)
+    );
+    assert!(
+        !w.repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists()
+            && !w.log().contains("play zenoh-deploy.yml"),
         "put back, nothing restarted: {}",
         w.log()
     );
@@ -2913,15 +3963,26 @@ fn a_compose_file_that_is_not_the_templates_tree_is_refused() {
 /// certificate: refused before anything is placed.
 #[test]
 fn a_render_with_an_endpoint_that_is_not_tls_is_refused() {
-    for (mode, what) in [("tcp-listen", "tcp/0.0.0.0:7449"), ("tcp-connect", "tcp/198.51.100.7:7447"), ("ws-listen", "ws/0.0.0.0:7450")] {
+    for (mode, what) in [
+        ("tcp-listen", "tcp/0.0.0.0:7449"),
+        ("tcp-connect", "tcp/198.51.100.7:7447"),
+        ("ws-listen", "ws/0.0.0.0:7450"),
+    ] {
         let w = world();
         let (bin, _) = slot_pool_core(&w);
         std::fs::write(w.root.path().join("mode"), mode).unwrap();
         let plan = ready(&w, true);
         let (out, _) = review(&w, &bin, &plan);
         assert!(!out.status.success(), "{mode}: {}", says(&out));
-        assert!(says(&out).contains("GB-195") && says(&out).contains(what), "{mode}: {}", says(&out));
-        assert!(!w.repo.join("ops/ansible/group_vars/core_router/peerings.yml").exists());
+        assert!(
+            says(&out).contains("GB-195") && says(&out).contains(what),
+            "{mode}: {}",
+            says(&out)
+        );
+        assert!(!w
+            .repo
+            .join("ops/ansible/group_vars/core_router/peerings.yml")
+            .exists());
     }
 }
 
@@ -3084,8 +4145,16 @@ fn admission_refuses_a_set_naming_a_ca_this_peering_distrusted() {
             federate_world::b64(d)
         )
     };
-    std::fs::write(w.work.join("theirs.canonical.json"), package_v2_next("xab", &fp, &next)).unwrap();
-    std::fs::write(w.work.join("theirs-ca.pem"), pem(b"fake-ca-der") + &pem(b"fake-next-ca-der")).unwrap();
+    std::fs::write(
+        w.work.join("theirs.canonical.json"),
+        package_v2_next("xab", &fp, &next),
+    )
+    .unwrap();
+    std::fs::write(
+        w.work.join("theirs-ca.pem"),
+        pem(b"fake-ca-der") + &pem(b"fake-next-ca-der"),
+    )
+    .unwrap();
     let ag = w.root.path().join("fake/agreement.json");
     let text = std::fs::read_to_string(&ag)
         .unwrap()
@@ -3099,19 +4168,46 @@ fn admission_refuses_a_set_naming_a_ca_this_peering_distrusted() {
     let key = public_b64("xab");
     // The record's place is an input of the plan, so every run is given it.
     let rec = w.root.path().join("ca-state/xab-ca-rotation.json");
-    let run = |args: &[&str]| w.command(args).env("FED_CA_ROTATION_RECORD", &rec).output().unwrap();
+    let run = |args: &[&str]| {
+        w.command(args)
+            .env("FED_CA_ROTATION_RECORD", &rec)
+            .output()
+            .unwrap()
+    };
     let out = run(&[
-        "hello-ally", "--to", "9", "--partner-key", &key, "--partner-ca-fingerprint", &fp,
-        "--partner-ca-fingerprint", &next, "--agreement-digest", &digest,
+        "hello-ally",
+        "--to",
+        "9",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+        "--partner-ca-fingerprint",
+        &next,
+        "--agreement-digest",
+        &digest,
     ]);
     assert!(out.status.success(), "{}", says(&out));
     let out = run(&["plan", "hello-ally"]);
     assert!(out.status.success(), "{}", says(&out));
     let plan = plan_hash(&w);
-    let out = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    let out = run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--review-in-pr",
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
-    let reviewed = review.split("--approve-admission ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+    let reviewed = review
+        .split("--approve-admission ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
     // The record, outside the working folder, now names their next CA as distrusted.
     std::fs::create_dir_all(rec.parent().unwrap()).unwrap();
     std::fs::write(
@@ -3125,16 +4221,37 @@ fn admission_refuses_a_set_naming_a_ca_this_peering_distrusted() {
     // The distrusted CAs are an input of the plan (phase 12 leaves them out of
     // the edge's partner CA file): the old plan no longer holds (GB-188), and
     // under a new plan admission itself refuses the reviewed set (GB-319).
-    let out = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &reviewed]);
-    assert!(!out.status.success() && says(&out).contains("GB-188"), "{}", says(&out));
+    let out = run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &reviewed,
+    ]);
+    assert!(
+        !out.status.success() && says(&out).contains("GB-188"),
+        "{}",
+        says(&out)
+    );
     let out = run(&["plan", "hello-ally"]);
     assert!(out.status.success(), "{}", says(&out));
     let plan = plan_hash(&w);
-    let out = run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &reviewed]);
+    let out = run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &reviewed,
+    ]);
     let t = says(&out);
     assert!(!out.status.success(), "{t}");
     assert!(t.contains("GB-319") && t.contains(&next), "{t}");
-    assert!(!w.root.path().join("edge/partner-ca.pem").exists(), "nothing is placed for the edge");
+    assert!(
+        !w.root.path().join("edge/partner-ca.pem").exists(),
+        "nothing is placed for the edge"
+    );
 }
 
 /// A partner package still waiting unconfirmed when the run reaches phase 14
@@ -3170,20 +4287,32 @@ fn a_package_still_waiting_at_phase_14_is_named_in_its_summary() {
     let checks = v["checks"].as_array().unwrap();
     let banner = checks
         .iter()
-        .position(|c| c["name"] == "phase" && c["detail"].as_str().unwrap_or("").starts_with("=== Phase 14 "))
+        .position(|c| {
+            c["name"] == "phase"
+                && c["detail"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("=== Phase 14 ")
+        })
         .expect("phase 14 ran");
     let last_warn = checks
         .iter()
         .rposition(|c| c["name"] == "warn")
         .expect("a warning row");
-    assert!(last_warn > banner, "the warning comes after phase 14: {}", says(&out));
+    assert!(
+        last_warn > banner,
+        "the warning comes after phase 14: {}",
+        says(&out)
+    );
     let d = checks[last_warn]["detail"].as_str().unwrap();
     assert!(
         d.contains("phase 14") && d.contains(&waiting) && d.contains("--accept-partner-package"),
         "{d}"
     );
     assert!(
-        checks[last_warn + 1..].iter().all(|c| c["name"] == "journal"),
+        checks[last_warn + 1..]
+            .iter()
+            .all(|c| c["name"] == "journal"),
         "it is the run's last row: {}",
         says(&out)
     );
@@ -3208,7 +4337,9 @@ fn real_ca(cn: &str) -> String {
 fn der_of(pem: &str) -> Vec<u8> {
     use base64::Engine;
     let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
-    base64::engine::general_purpose::STANDARD.decode(b64).unwrap()
+    base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .unwrap()
 }
 
 /// ADR 1242 decision 4: the admission summary names every
@@ -3221,7 +4352,11 @@ fn the_review_names_every_certificate_placed_and_a_different_file_is_refused() {
     let w = world();
     let (cur, next) = (real_ca("xab current CA"), real_ca("xab next CA"));
     let (fp, nfp) = (sha256_hex(&der_of(&cur)), sha256_hex(&der_of(&next)));
-    std::fs::write(w.work.join("theirs.canonical.json"), package_v2_next("xab", &fp, &nfp)).unwrap();
+    std::fs::write(
+        w.work.join("theirs.canonical.json"),
+        package_v2_next("xab", &fp, &nfp),
+    )
+    .unwrap();
     std::fs::write(w.work.join("theirs-ca.pem"), format!("{next}{cur}")).unwrap();
     let ag = w.root.path().join("fake/agreement.json");
     let old_fp = sha256_hex(b"fake-ca-der");
@@ -3236,9 +4371,17 @@ fn the_review_names_every_certificate_placed_and_a_different_file_is_refused() {
     let agreement = sha256_file(&ag);
     let key = public_b64("xab");
     let (out, _) = w.run(&[
-        "hello-ally", "--to", "9", "--partner-key", &key,
-        "--partner-ca-fingerprint", &fp, "--partner-ca-fingerprint", &nfp,
-        "--agreement-digest", &agreement,
+        "hello-ally",
+        "--to",
+        "9",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+        "--partner-ca-fingerprint",
+        &nfp,
+        "--agreement-digest",
+        &agreement,
     ]);
     assert!(out.status.success(), "{}", says(&out));
     let (out, _) = w.run(&["plan", "hello-ally"]);
@@ -3248,34 +4391,64 @@ fn the_review_names_every_certificate_placed_and_a_different_file_is_refused() {
     let review = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
     let (n, c) = (
         review.find("xab next CA").expect("the next CA is named"),
-        review.find("xab current CA").expect("the current CA is named"),
+        review
+            .find("xab current CA")
+            .expect("the current CA is named"),
     );
     assert!(n < c, "in the file's order: {review}");
     // Each certificate's entry: from its "their CA <n> of 2" line to the next.
-    let at = |n: usize| review.find(&format!("their CA {n} of 2")).expect("an entry per certificate");
+    let at = |n: usize| {
+        review
+            .find(&format!("their CA {n} of 2"))
+            .expect("an entry per certificate")
+    };
     let (one, two) = (at(1), at(2));
-    let end = review[two..].find("our core").map(|i| two + i).unwrap_or(review.len());
+    let end = review[two..]
+        .find("our core")
+        .map(|i| two + i)
+        .unwrap_or(review.len());
     let entries: Vec<String> = [&review[one..two], &review[two..end]]
         .iter()
-        .map(|e| e.trim_start_matches("their CA ").replace(' ', "").to_lowercase())
+        .map(|e| {
+            e.trim_start_matches("their CA ")
+                .replace(' ', "")
+                .to_lowercase()
+        })
         .collect();
     for (n, (role, f)) in [("next", &nfp), ("current", &fp)].into_iter().enumerate() {
         let hex = f.trim_start_matches("sha256:");
         let e = &entries[n];
         assert!(
-            e.starts_with(&format!("{}of2,{role}", n + 1)) && e.contains(hex) && e.contains("valid"),
+            e.starts_with(&format!("{}of2,{role}", n + 1))
+                && e.contains(hex)
+                && e.contains("valid"),
             "entry {} is the {role} CA with its fingerprint and validity: {review}",
             n + 1
         );
     }
     assert!(review.contains("valid"), "{review}");
-    assert!(!review.contains("(the one the agreement names)"), "no single-CA wording: {review}");
+    assert!(
+        !review.contains("(the one the agreement names)"),
+        "no single-CA wording: {review}"
+    );
 
     // The same set in the other order: not what was reviewed, so refused.
     std::fs::write(w.work.join("theirs-ca.pem"), format!("{cur}{next}")).unwrap();
-    let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &digest,
+    ]);
     let all = says(&out);
-    assert!(!out.status.success() && all.contains("GB-194") && all.contains("something changed since it was approved"), "refused as not what was approved: {all}");
+    assert!(
+        !out.status.success()
+            && all.contains("GB-194")
+            && all.contains("something changed since it was approved"),
+        "refused as not what was approved: {all}"
+    );
     assert!(
         !w.root.path().join("edge/partner-ca.pem").exists(),
         "a file other than the one reviewed is not placed: {all}"
@@ -3290,13 +4463,23 @@ fn the_edge_partner_ca_file_is_written_from_the_certificates_the_check_read() {
     ready(&w, true);
     let theirs = w.work.join("theirs-ca.pem");
     let standard = std::fs::read_to_string(&theirs).unwrap();
-    assert!(!standard.contains('\r'), "the stand-in's file is in standard form: {standard}");
+    assert!(
+        !standard.contains('\r'),
+        "the stand-in's file is in standard form: {standard}"
+    );
     std::fs::write(&theirs, format!("\r\n{}", standard.replace('\n', "\r\n"))).unwrap();
     let (out, _) = w.run(&["plan", "hello-ally"]);
     assert!(out.status.success(), "{}", says(&out));
     let plan = plan_hash(&w);
     let digest = reviewed_digest(&w, &plan);
-    let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    let (out, _) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &digest,
+    ]);
     assert!(out.status.success(), "{}", says(&out));
     assert_eq!(
         std::fs::read_to_string(w.root.path().join("edge/partner-ca.pem")).unwrap(),
@@ -3312,7 +4495,9 @@ fn the_edge_partner_ca_file_is_written_from_the_certificates_the_check_read() {
 #[test]
 fn install_certs_set_in_peering_edges_says_where_their_ca_goes() {
     let w = world();
-    let gv = w.repo.join("ops/ansible/group_vars/hello-ally_edge/peering.yml");
+    let gv = w
+        .repo
+        .join("ops/ansible/group_vars/hello-ally_edge/peering.yml");
     let text = std::fs::read_to_string(&gv).unwrap();
     let text: String = text
         .lines()
@@ -3322,9 +4507,19 @@ fn install_certs_set_in_peering_edges_says_where_their_ca_goes() {
     std::fs::write(&gv, text).unwrap();
     let parent = w.repo.join("ops/ansible/group_vars/peering_edges");
     std::fs::create_dir_all(&parent).unwrap();
-    std::fs::write(parent.join("certs.yml"), "goat_zenoh_edge_install_certs: true\n").unwrap();
+    std::fs::write(
+        parent.join("certs.yml"),
+        "goat_zenoh_edge_install_certs: true\n",
+    )
+    .unwrap();
     let plan = ready(&w, true);
-    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
+    let (out, v) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--review-in-pr",
+    ]);
     let said = says(&out);
     assert!(!said.contains("GB-194"), "{said}");
     assert!(

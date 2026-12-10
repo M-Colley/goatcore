@@ -30,7 +30,6 @@
 //! terminal's stderr at most once a day, never in `-o json|yaml`, and off with
 //! `GOATBUILDER_NO_VERSION_CHECK` (or goat's `GOAT_NO_VERSION_CHECK`).
 
-
 pub(crate) mod offline;
 pub(crate) use goatbuilder::signature;
 
@@ -101,7 +100,11 @@ pub fn resolve(repo: &Path, site: Option<&str>) -> Result<Surface> {
         return from_site(repo, site);
     }
     if let Some(c) = read_cache().filter(|c| !c.surface.is_empty()) {
-        return Ok(Surface { base: c.surface, site: c.site.clone(), from: "the surface the last update used (~/.goatbuilder/update-check.json)".into() });
+        return Ok(Surface {
+            base: c.surface,
+            site: c.site.clone(),
+            from: "the surface the last update used (~/.goatbuilder/update-check.json)".into(),
+        });
     }
     Err(goat_errors::coded(
         "GB-072",
@@ -113,13 +116,20 @@ pub fn resolve(repo: &Path, site: Option<&str>) -> Result<Surface> {
 fn url_override() -> Option<Surface> {
     let v = std::env::var(URL_ENV).ok()?;
     let v = v.trim().trim_end_matches('/');
-    (!v.is_empty()).then(|| Surface { base: v.to_string(), site: None, from: URL_ENV.into() })
+    (!v.is_empty()).then(|| Surface {
+        base: v.to_string(),
+        site: None,
+        from: URL_ENV.into(),
+    })
 }
 
 /// `get.<site_id>.<site_dns_zone>/<subdir>` from the site's group_vars: the
 /// facts the goat-get role renders `goat_get_hostname` from.
 pub fn from_site(repo: &Path, site: &str) -> Result<Surface> {
-    let group = format!("{}_hosts", site.trim_end_matches("_hosts").replace('-', "_"));
+    let group = format!(
+        "{}_hosts",
+        site.trim_end_matches("_hosts").replace('-', "_")
+    );
     let dir = repo.join("ops/ansible/group_vars").join(&group);
     if !dir.is_dir() {
         return Err(goat_errors::coded(
@@ -140,7 +150,11 @@ pub fn from_site(repo: &Path, site: &str) -> Result<Surface> {
         )
         .into());
     }
-    let literal = |k: &str| v.get(k).filter(|s| !s.is_empty() && !s.contains("{{")).cloned();
+    let literal = |k: &str| {
+        v.get(k)
+            .filter(|s| !s.is_empty() && !s.contains("{{"))
+            .cloned()
+    };
     let host = match literal("goat_get_hostname") {
         Some(h) => h,
         None => match (literal("site_id"), literal("site_dns_zone")) {
@@ -151,7 +165,11 @@ pub fn from_site(repo: &Path, site: &str) -> Result<Surface> {
         },
     };
     let sub = literal("goat_get_goatbuilder_www_subdir").unwrap_or_else(|| "goatbuilder".into());
-    Ok(Surface { base: format!("https://{host}/{}", sub.trim_matches('/')), site: Some(site.to_string()), from: format!("--site {site} (ops/ansible/group_vars/{group}/)") })
+    Ok(Surface {
+        base: format!("https://{host}/{}", sub.trim_matches('/')),
+        site: Some(site.to_string()),
+        from: format!("--site {site} (ops/ansible/group_vars/{group}/)"),
+    })
 }
 
 /// The default bound on establishing a connection; `--timeout` overrides it.
@@ -164,16 +182,31 @@ fn agent(read: Duration) -> ureq::Agent {
 /// An agent with an explicit connect bound, so `--timeout` can shorten the
 /// connect/reach phase without touching the read (stall) bound of a download.
 fn agent_c(connect: Duration, read: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(connect).timeout_read(read).build()
+    ureq::AgentBuilder::new()
+        .timeout_connect(connect)
+        .timeout_read(read)
+        .build()
 }
 
 fn stall_timeout() -> Duration {
     // A slow-link or test knob; the default suits the mesh.
-    std::env::var("GOATBUILDER_UPDATE_STALL_SECS").ok().and_then(|s| s.parse().ok()).map(Duration::from_secs).unwrap_or(STALL_TIMEOUT)
+    std::env::var("GOATBUILDER_UPDATE_STALL_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(STALL_TIMEOUT)
 }
 
-fn fetch_text(agent: &ureq::Agent, url: &str, total: Duration) -> std::result::Result<String, String> {
-    let resp = agent.get(url).timeout(total).call().map_err(|e| describe(url, e))?;
+fn fetch_text(
+    agent: &ureq::Agent,
+    url: &str,
+    total: Duration,
+) -> std::result::Result<String, String> {
+    let resp = agent
+        .get(url)
+        .timeout(total)
+        .call()
+        .map_err(|e| describe(url, e))?;
     resp.into_string().map_err(|e| format!("read {url}: {e}"))
 }
 
@@ -184,7 +217,11 @@ fn describe(url: &str, e: ureq::Error) -> String {
         // as two failures of two different things.
         ureq::Error::Transport(t) => {
             let t = t.to_string();
-            let said = if t.contains(url) { t } else { format!("{url}: {t}") };
+            let said = if t.contains(url) {
+                t
+            } else {
+                format!("{url}: {t}")
+            };
             format!("{said} (is this machine on the goatnet's mesh?)")
         }
     }
@@ -194,7 +231,8 @@ fn describe(url: &str, e: ureq::Error) -> String {
 fn latest(agent: &ureq::Agent, base: &str, total: Duration) -> std::result::Result<String, String> {
     let url = format!("{base}/version.json");
     let body = fetch_text(agent, &url, total)?;
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("{url} is not JSON: {e}"))?;
+    let v: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("{url} is not JSON: {e}"))?;
     v.get("version")
         .and_then(|s| s.as_str())
         .map(str::trim)
@@ -204,7 +242,12 @@ fn latest(agent: &ureq::Agent, base: &str, total: Duration) -> std::result::Resu
 }
 
 pub(crate) fn ok(name: &str, detail: String) -> Check {
-    Check { name: name.into(), ok: true, detail, fix: None }
+    Check {
+        name: name.into(),
+        ok: true,
+        detail,
+        fix: None,
+    }
 }
 
 fn unread(text: String) -> anyhow::Error {
@@ -221,25 +264,37 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let fetch_total = bound.unwrap_or(FETCH_TIMEOUT);
     tracing::debug!(surface = %s.base, connect = ?connect, fetch_total = ?fetch_total, "update: reaching the served version");
     let probe = agent_c(connect, fetch_total);
-    let latest = latest(&probe, &s.base, fetch_total).map_err(|e| unread(format!("cannot read the served version: {e}")))?;
+    let latest = latest(&probe, &s.base, fetch_total)
+        .map_err(|e| unread(format!("cannot read the served version: {e}")))?;
     tracing::debug!(running, served = %latest, "update: versions");
     remember(&s, &latest);
 
     let mut rows = vec![ok("surface", format!("{}/  (from {})", s.base, s.from))];
     let behind = goat_selfupdate::is_outdated(running, &latest);
-    let site_flag = s.site.as_deref().map(|x| format!(" --site {x}")).unwrap_or_default();
+    let site_flag = s
+        .site
+        .as_deref()
+        .map(|x| format!(" --site {x}"))
+        .unwrap_or_default();
     if o.check {
         rows.push(Check {
             name: "version".into(),
             ok: !behind,
-            detail: if behind { format!("running {running}, served {latest}: an update is available") } else { format!("running {running}, served {latest}: current") },
+            detail: if behind {
+                format!("running {running}, served {latest}: an update is available")
+            } else {
+                format!("running {running}, served {latest}: current")
+            },
             fix: behind.then(|| format!("goatbuilder update{site_flag}")),
         });
         return Ok(Report::new("update", rows, EXIT_NOT_CONVERGED));
     }
     let same = running == latest;
     if !behind && same && !o.force {
-        rows.push(ok("version", format!("running {running}, served {latest}: already up to date")));
+        rows.push(ok(
+            "version",
+            format!("running {running}, served {latest}: already up to date"),
+        ));
         return Ok(Report::new("update", rows, EXIT_OK));
     }
     // Served is not newer and not this version: older, or not comparable.
@@ -255,8 +310,17 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         rows.push(ok("version", format!("running {running}, served {latest}: this binary is not older than the served one; nothing to do (--allow-downgrade installs the served one)")));
         return Ok(Report::new("update", rows, EXIT_OK));
     }
-    let how = if behind { "" } else if same { " (--force)" } else { " (--allow-downgrade)" };
-    rows.push(ok("version", format!("running {running}, served {latest}{how}")));
+    let how = if behind {
+        ""
+    } else if same {
+        " (--force)"
+    } else {
+        " (--allow-downgrade)"
+    };
+    rows.push(ok(
+        "version",
+        format!("running {running}, served {latest}{how}"),
+    ));
 
     let asset = match goat_selfupdate::platform() {
         Some(p) if !p.starts_with("windows") => format!("goatbuilder-{p}"),
@@ -272,8 +336,10 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let sha_url = format!("{bin_url}.sha256");
     // The checksum and its signature first: a surface that cannot vouch for the
     // binary is refused before the long download.
-    let sha_txt = fetch_text(&probe, &sha_url, fetch_total).map_err(|e| unread(format!("cannot read the checksum: {e}")))?;
-    let want = goat_selfupdate::parse_checksum(&sha_txt).ok_or_else(|| unread(format!("{sha_url} holds no sha256 digest")))?;
+    let sha_txt = fetch_text(&probe, &sha_url, fetch_total)
+        .map_err(|e| unread(format!("cannot read the checksum: {e}")))?;
+    let want = goat_selfupdate::parse_checksum(&sha_txt)
+        .ok_or_else(|| unread(format!("{sha_url} holds no sha256 digest")))?;
     let signature = signed(repo, &probe, &s.base, &asset, &want, &latest, fetch_total)?;
     if matches!(o.output, OutputFormat::Table) {
         crate::progress::human(&format!("downloading {bin_url} …"));
@@ -287,14 +353,23 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         .into());
     }
     rows.push(ok("download", format!("{bin_url} ({} bytes)", bin.len())));
-    rows.push(ok("checksum", format!("sha256 {want} matches {asset}.sha256 and SHA256SUMS")));
+    rows.push(ok(
+        "checksum",
+        format!("sha256 {want} matches {asset}.sha256 and SHA256SUMS"),
+    ));
     rows.push(ok("signature", signature));
 
-    let exe = std::env::current_exe().map_err(|e| goat_errors::coded("GB-075", format!("cannot resolve this binary's path: {e}")))?;
-    let left = goat_selfupdate::install(&exe, &bin, &format!("goatbuilder-update-{latest}")).map_err(|e| goat_errors::coded("GB-075", e.to_string()))?;
+    let exe = std::env::current_exe().map_err(|e| {
+        goat_errors::coded("GB-075", format!("cannot resolve this binary's path: {e}"))
+    })?;
+    let left = goat_selfupdate::install(&exe, &bin, &format!("goatbuilder-update-{latest}"))
+        .map_err(|e| goat_errors::coded("GB-075", e.to_string()))?;
     let mut detail = format!("{running} → {latest} at {}", exe.display());
     if let Some(old) = left {
-        detail.push_str(&format!("; the previous binary is {} until the next update", old.display()));
+        detail.push_str(&format!(
+            "; the previous binary is {} until the next update",
+            old.display()
+        ));
     }
     rows.push(ok("install", detail));
     Ok(Report::new("update", rows, EXIT_REFUSED))
@@ -304,17 +379,29 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
 /// its `.sha256` gives, and its signature must verify for the release workflow
 /// at the served version's tag (update/signature.rs,
 /// docs/design/goatbuilder-distribution.md). Returns the signature row's text.
-fn signed(repo: &Path, agent: &ureq::Agent, base: &str, asset: &str, want: &str, version: &str, total: Duration) -> Result<String> {
+fn signed(
+    repo: &Path,
+    agent: &ureq::Agent,
+    base: &str,
+    asset: &str,
+    want: &str,
+    version: &str,
+    total: Duration,
+) -> Result<String> {
     let sums_url = format!("{base}/SHA256SUMS");
-    let sums = fetch_text(agent, &sums_url, total).map_err(|e| unread(format!("cannot read the signed checksums: {e}")))?;
+    let sums = fetch_text(agent, &sums_url, total)
+        .map_err(|e| unread(format!("cannot read the signed checksums: {e}")))?;
     match listed(&sums, asset) {
         Some(d) if d == want => {}
         Some(d) => return Err(goat_errors::coded("GB-074", format!("checksum mismatch, refusing to install: {asset}.sha256 says {want}, SHA256SUMS says {d}; the installed binary is untouched")).into()),
         None => return Err(goat_errors::coded("GB-074", format!("checksum mismatch, refusing to install: SHA256SUMS at {base}/ does not list {asset}; the installed binary is untouched")).into()),
     }
     let bundle_url = format!("{base}/SHA256SUMS.cosign-bundle");
-    let bundle = fetch_text(agent, &bundle_url, total)
-        .map_err(|e| sig_refused(format!("the surface serves no signature for SHA256SUMS ({bundle_url}: {e})")))?;
+    let bundle = fetch_text(agent, &bundle_url, total).map_err(|e| {
+        sig_refused(format!(
+            "the surface serves no signature for SHA256SUMS ({bundle_url}: {e})"
+        ))
+    })?;
     // The signers are the declared ones (RELEASE_SIGNERS), always, then the
     // checkout's repo.release_source, else its repo.source, as an addition.
     // The binary's own build provenance is never one (ADR 1252). The
@@ -322,19 +409,41 @@ fn signed(repo: &Path, agent: &ureq::Agent, base: &str, asset: &str, want: &str,
     let signers = release_signers(configured_signer(repo));
     // Checked in process (update/signature.rs): no cosign, and nothing fetched
     // beyond the bundle; the trusted root is embedded, plus the operator's.
-    let root = signature::TrustRoot::resolve().map_err(|e| sig_refused(format!("cannot read the trusted root: {e}")))?;
+    let root = signature::TrustRoot::resolve()
+        .map_err(|e| sig_refused(format!("cannot read the trusted root: {e}")))?;
     let verified = first_verified(&signers, |s| {
-        let expect = signature::Expect { signer: &s.repo, version, workflow: &s.workflow, signing_workflow: &s.signing_workflow, workflow_name: &s.workflow_name };
+        let expect = signature::Expect {
+            signer: &s.repo,
+            version,
+            workflow: &s.workflow,
+            signing_workflow: &s.signing_workflow,
+            workflow_name: &s.workflow_name,
+        };
         signature::verify(sums.as_bytes(), &bundle, &expect, &root).map_err(|r| r.to_string())
     });
     match verified {
-        Ok(v) => Ok(format!("SHA256SUMS signed by {} (Rekor entry {}, {})", v.identity, v.log_index, chrono::DateTime::from_timestamp(v.integrated_time, 0).map(|d| d.to_rfc3339()).unwrap_or_default())),
+        Ok(v) => Ok(format!(
+            "SHA256SUMS signed by {} (Rekor entry {}, {})",
+            v.identity,
+            v.log_index,
+            chrono::DateTime::from_timestamp(v.integrated_time, 0)
+                .map(|d| d.to_rfc3339())
+                .unwrap_or_default()
+        )),
         Err(refused) => {
-            let names = signers.iter().map(|s| s.repo.as_str()).collect::<Vec<_>>().join(", ");
+            let names = signers
+                .iter()
+                .map(|s| s.repo.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
             let reasons = if refused.windows(2).all(|w| w[0].1 == w[1].1) {
                 refused[0].1.clone()
             } else {
-                refused.iter().map(|(repo, why)| format!("{repo}: {why}")).collect::<Vec<_>>().join("; ")
+                refused
+                    .iter()
+                    .map(|(repo, why)| format!("{repo}: {why}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
             };
             Err(sig_refused(format!("the signature over {base}/SHA256SUMS does not verify for the release workflow of any trusted signer ({names}) at {}{version}: {reasons}", signature::TAG_PREFIX)))
         }
@@ -374,24 +483,61 @@ pub struct VerifyRelease<'a> {
 }
 
 pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
-    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-+/".contains(c));
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-+/".contains(c))
+    };
     if let Some(repo) = o.repo.filter(|r| !plain(r) || r.matches('/').count() != 1) {
-        return Err(goat_errors::coded("GB-242", format!("--signer '{repo}' is not <owner>/<repo>")).into());
+        return Err(goat_errors::coded(
+            "GB-242",
+            format!("--signer '{repo}' is not <owner>/<repo>"),
+        )
+        .into());
     }
     if !plain(o.version) || o.version.contains('/') {
         return Err(goat_errors::coded("GB-242", format!("--version '{}' is not a version (the release tag is goatbuilder/v<version>, or goat-cli-v<version> for goat)", o.version)).into());
     }
     if let Some(bundle) = o.bundle {
-        return offline::verify(&offline::Bundled { dir: o.dir, bundle, version: o.version, signer: o.repo, trusted_root: o.trusted_root });
+        return offline::verify(&offline::Bundled {
+            dir: o.dir,
+            bundle,
+            version: o.version,
+            signer: o.repo,
+            trusted_root: o.trusted_root,
+        });
     }
     let Some(repo) = o.repo else {
-        return Err(goat_errors::coded("GB-242", "verify-release takes --signer <OWNER/REPO>, or --bundle <BUNDLE>").into());
+        return Err(goat_errors::coded(
+            "GB-242",
+            "verify-release takes --signer <OWNER/REPO>, or --bundle <BUNDLE>",
+        )
+        .into());
     };
     let read = |name: &str| std::fs::read(o.dir.join(name));
-    let sums = read("SHA256SUMS").map_err(|e| goat_errors::coded(SIGNATURE_REFUSED, format!("refused: {}/SHA256SUMS cannot be read ({e}) (check: sums)", o.dir.display())))?;
+    let sums = read("SHA256SUMS").map_err(|e| {
+        goat_errors::coded(
+            SIGNATURE_REFUSED,
+            format!(
+                "refused: {}/SHA256SUMS cannot be read ({e}) (check: sums)",
+                o.dir.display()
+            ),
+        )
+    })?;
     let bundle = read("SHA256SUMS.cosign-bundle").map_err(|e| goat_errors::coded(SIGNATURE_REFUSED, format!("refused: the release has no signature over SHA256SUMS, {}/SHA256SUMS.cosign-bundle ({e}) (check: bundle)", o.dir.display())))?;
-    let root = signature::TrustRoot::resolve_with(o.trusted_root).map_err(|e| goat_errors::coded(SIGNATURE_REFUSED, format!("refused: cannot read the trusted root: {e} (check: trusted-root)")))?;
-    let expect = signature::Expect { signer: repo, version: o.version, workflow: signature::RELEASE_WORKFLOW, signing_workflow: signature::SIGNING_WORKFLOW, workflow_name: signature::RELEASE_WORKFLOW_NAME };
+    let root = signature::TrustRoot::resolve_with(o.trusted_root).map_err(|e| {
+        goat_errors::coded(
+            SIGNATURE_REFUSED,
+            format!("refused: cannot read the trusted root: {e} (check: trusted-root)"),
+        )
+    })?;
+    let expect = signature::Expect {
+        signer: repo,
+        version: o.version,
+        workflow: signature::RELEASE_WORKFLOW,
+        signing_workflow: signature::SIGNING_WORKFLOW,
+        workflow_name: signature::RELEASE_WORKFLOW_NAME,
+    };
     let v = signature::verify(&sums, &String::from_utf8_lossy(&bundle), &expect, &root).map_err(|r| {
         goat_errors::coded(
             SIGNATURE_REFUSED,
@@ -400,20 +546,49 @@ pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
     })?;
     let sums = String::from_utf8_lossy(&sums).to_string();
     let mut names: Vec<String> = std::fs::read_dir(o.dir)
-        .map_err(|e| goat_errors::coded("GB-074", format!("refused: {} cannot be listed: {e} (check: listed)", o.dir.display())))?
+        .map_err(|e| {
+            goat_errors::coded(
+                "GB-074",
+                format!(
+                    "refused: {} cannot be listed: {e} (check: listed)",
+                    o.dir.display()
+                ),
+            )
+        })?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n != "SHA256SUMS" && n != "SHA256SUMS.cosign-bundle")
         .collect();
     names.sort();
-    let mut rows = vec![ok("signature", format!("SHA256SUMS signed by {} (Rekor entry {})", v.identity, v.log_index))];
+    let mut rows = vec![ok(
+        "signature",
+        format!(
+            "SHA256SUMS signed by {} (Rekor entry {})",
+            v.identity, v.log_index
+        ),
+    )];
     for name in &names {
         let path = o.dir.join(name);
-        if !std::fs::symlink_metadata(&path).map(|m| m.is_file()).unwrap_or(false) {
-            return Err(goat_errors::coded("GB-074", format!("refused: {name} in the release is not a plain file (check: listed)")).into());
+        if !std::fs::symlink_metadata(&path)
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+        {
+            return Err(goat_errors::coded(
+                "GB-074",
+                format!("refused: {name} in the release is not a plain file (check: listed)"),
+            )
+            .into());
         }
-        let bytes = std::fs::read(&path).map_err(|e| goat_errors::coded("GB-074", format!("refused: {name} cannot be read ({e}) (check: listed)")))?;
-        let detail = match (listed(&sums, name), name.strip_suffix(".sha256").and_then(|a| listed(&sums, a))) {
+        let bytes = std::fs::read(&path).map_err(|e| {
+            goat_errors::coded(
+                "GB-074",
+                format!("refused: {name} cannot be read ({e}) (check: listed)"),
+            )
+        })?;
+        let detail = match (
+            listed(&sums, name),
+            name.strip_suffix(".sha256").and_then(|a| listed(&sums, a)),
+        ) {
             (Some(want), _) => {
                 let got = goat_selfupdate::sha256_hex(&bytes);
                 if got != want {
@@ -428,7 +603,13 @@ pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
                 }
                 format!("names {want}, as SHA256SUMS lists it")
             }
-            (None, None) => return Err(goat_errors::coded("GB-074", format!("refused: SHA256SUMS does not list {name} (check: listed)")).into()),
+            (None, None) => {
+                return Err(goat_errors::coded(
+                    "GB-074",
+                    format!("refused: SHA256SUMS does not list {name} (check: listed)"),
+                )
+                .into())
+            }
         };
         rows.push(ok(name, detail));
     }
@@ -437,7 +618,11 @@ pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
 
 /// The signature over SHA256SUMS did not verify, or could not be checked.
 fn sig_refused(why: String) -> anyhow::Error {
-    goat_errors::coded(SIGNATURE_REFUSED, format!("{why}; refusing to install, and the installed binary is untouched")).into()
+    goat_errors::coded(
+        SIGNATURE_REFUSED,
+        format!("{why}; refusing to install, and the installed binary is untouched"),
+    )
+    .into()
 }
 
 /// The catalog code for a signature that does not verify.
@@ -491,8 +676,18 @@ pub(crate) struct Release {
 }
 
 pub(crate) const RELEASES: &[Release] = &[
-    Release { tag_prefix: signature::TAG_PREFIX, component: "goatbuilder", release_workflow: signature::RELEASE_WORKFLOW, workflow_name: signature::RELEASE_WORKFLOW_NAME },
-    Release { tag_prefix: "goat-cli-v", component: "goat", release_workflow: "goat-release.yml", workflow_name: "goat-release" },
+    Release {
+        tag_prefix: signature::TAG_PREFIX,
+        component: "goatbuilder",
+        release_workflow: signature::RELEASE_WORKFLOW,
+        workflow_name: signature::RELEASE_WORKFLOW_NAME,
+    },
+    Release {
+        tag_prefix: "goat-cli-v",
+        component: "goat",
+        release_workflow: "goat-release.yml",
+        workflow_name: "goat-release",
+    },
 ];
 
 /// Who may have signed `release`: [`release_signers`] with the release's
@@ -523,7 +718,10 @@ pub(crate) struct Signer {
 /// The checkout's configured addition: repo.release_source, else
 /// repo.source, as an omitted release_source has always meant.
 fn configured_signer(repo: &Path) -> Option<String> {
-    crate::config::load(&repo.join("ops/goatbuilder/goatbuilder.yaml")).ok().and_then(|c| c.repo).map(|r| r.release_source.unwrap_or(r.source))
+    crate::config::load(&repo.join("ops/goatbuilder/goatbuilder.yaml"))
+        .ok()
+        .and_then(|c| c.repo)
+        .map(|r| r.release_source.unwrap_or(r.source))
 }
 
 /// Who may have signed SHA256SUMS: the declared signers, then the
@@ -532,11 +730,24 @@ fn configured_signer(repo: &Path) -> Option<String> {
 fn release_signers(configured: Option<String>) -> Vec<Signer> {
     let mut signers: Vec<Signer> = RELEASE_SIGNERS
         .iter()
-        .map(|d| Signer { repo: d.repo.into(), workflow: d.release_workflow.into(), signing_workflow: d.signing_workflow.into(), workflow_name: d.workflow_name.into() })
+        .map(|d| Signer {
+            repo: d.repo.into(),
+            workflow: d.release_workflow.into(),
+            signing_workflow: d.signing_workflow.into(),
+            workflow_name: d.workflow_name.into(),
+        })
         .collect();
-    if let Some(c) = configured.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+    if let Some(c) = configured
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+    {
         if !signers.iter().any(|s| s.repo.eq_ignore_ascii_case(&c)) {
-            signers.push(Signer { repo: c, workflow: signature::RELEASE_WORKFLOW.into(), signing_workflow: signature::SIGNING_WORKFLOW.into(), workflow_name: signature::RELEASE_WORKFLOW_NAME.into() });
+            signers.push(Signer {
+                repo: c,
+                workflow: signature::RELEASE_WORKFLOW.into(),
+                signing_workflow: signature::SIGNING_WORKFLOW.into(),
+                workflow_name: signature::RELEASE_WORKFLOW_NAME.into(),
+            });
         }
     }
     signers
@@ -544,7 +755,10 @@ fn release_signers(configured: Option<String>) -> Vec<Signer> {
 
 /// The first signer `verify` accepts; when none does, each signer's repository
 /// with its refusal, in order.
-pub(crate) fn first_verified<V>(signers: &[Signer], mut verify: impl FnMut(&Signer) -> std::result::Result<V, String>) -> std::result::Result<V, Vec<(String, String)>> {
+pub(crate) fn first_verified<V>(
+    signers: &[Signer],
+    mut verify: impl FnMut(&Signer) -> std::result::Result<V, String>,
+) -> std::result::Result<V, Vec<(String, String)>> {
     let mut refused = Vec::new();
     for s in signers {
         match verify(s) {
@@ -561,16 +775,31 @@ pub(crate) fn first_verified<V>(signers: &[Signer], mut verify: impl FnMut(&Sign
 fn download(url: &str, connect: Duration) -> Result<Vec<u8>> {
     let stall = stall_timeout();
     tracing::debug!(%url, stall = ?stall, "update: downloading the binary");
-    let resp = agent_c(connect, stall).get(url).call().map_err(|e| unread(format!("cannot download the binary: {}", describe(url, e))))?;
+    let resp = agent_c(connect, stall)
+        .get(url)
+        .call()
+        .map_err(|e| unread(format!("cannot download the binary: {}", describe(url, e))))?;
     let mut bin = Vec::new();
-    resp.into_reader().take(MAX_BINARY).read_to_end(&mut bin).map_err(|e| {
-        let why = if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) {
-            format!("no bytes for {} s after {} received ({e})", stall.as_secs(), bin.len())
-        } else {
-            format!("{e} after {} bytes", bin.len())
-        };
-        unread(format!("the download of {url} stalled or broke: {why}; the installed binary is untouched"))
-    })?;
+    resp.into_reader()
+        .take(MAX_BINARY)
+        .read_to_end(&mut bin)
+        .map_err(|e| {
+            let why = if matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) {
+                format!(
+                    "no bytes for {} s after {} received ({e})",
+                    stall.as_secs(),
+                    bin.len()
+                )
+            } else {
+                format!("{e} after {} bytes", bin.len())
+            };
+            unread(format!(
+                "the download of {url} stalled or broke: {why}; the installed binary is untouched"
+            ))
+        })?;
     Ok(bin)
 }
 
@@ -601,7 +830,9 @@ fn cache_path() -> Option<PathBuf> {
     if let Some(p) = TEST_CACHE.with(|c| c.borrow().clone()) {
         return Some(p);
     }
-    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".goatbuilder/update-check.json"))
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(|h| PathBuf::from(h).join(".goatbuilder/update-check.json"))
 }
 
 fn read_cache() -> Option<Cache> {
@@ -633,7 +864,10 @@ fn remember(s: &Surface, version: &str) {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn suppressed() -> bool {
@@ -646,7 +880,9 @@ pub fn notice(output: OutputFormat) {
     if suppressed() || !matches!(output, OutputFormat::Table) || !std::io::stderr().is_terminal() {
         return;
     }
-    if let Some(line) = notice_line(now(), |base| latest(&agent(NOTICE_TIMEOUT), base, NOTICE_TIMEOUT).ok()) {
+    if let Some(line) = notice_line(now(), |base| {
+        latest(&agent(NOTICE_TIMEOUT), base, NOTICE_TIMEOUT).ok()
+    }) {
         crate::progress::human(&line);
     }
 }
@@ -654,7 +890,9 @@ pub fn notice(output: OutputFormat) {
 /// The decision behind [`notice`], with the clock and the fetch passed in.
 fn notice_line(t: u64, fetch: impl Fn(&str) -> Option<String>) -> Option<String> {
     let mut c = read_cache().unwrap_or_default();
-    let base = url_override().map(|s| s.base).unwrap_or_else(|| c.surface.clone());
+    let base = url_override()
+        .map(|s| s.base)
+        .unwrap_or_else(|| c.surface.clone());
     if base.is_empty() {
         return None;
     }
@@ -673,7 +911,8 @@ fn notice_line(t: u64, fetch: impl Fn(&str) -> Option<String>) -> Option<String>
             None => return None,
         }
     }
-    let due = goat_selfupdate::is_outdated(current(), &c.version) && t.saturating_sub(c.noticed_at_unix) >= DAY;
+    let due = goat_selfupdate::is_outdated(current(), &c.version)
+        && t.saturating_sub(c.noticed_at_unix) >= DAY;
     if due {
         c.noticed_at_unix = t;
     }
@@ -702,12 +941,19 @@ pub fn doctor_row(repo: &Path, site: Option<&str>) -> Option<Check> {
     remember(&s, &latest);
     let running = current();
     let behind = goat_selfupdate::is_outdated(running, &latest);
-    let site_flag = s.site.as_deref().map(|x| format!(" --site {x}")).unwrap_or_default();
+    let site_flag = s
+        .site
+        .as_deref()
+        .map(|x| format!(" --site {x}"))
+        .unwrap_or_default();
     Some(Check {
         name: "goatbuilder version".into(),
         ok: !behind,
         detail: if behind {
-            format!("running {running}, {}/ serves {latest}: a fixed defect may be back in this binary", s.base)
+            format!(
+                "running {running}, {}/ serves {latest}: a fixed defect may be back in this binary",
+                s.base
+            )
         } else {
             format!("running {running}, {}/ serves {latest}", s.base)
         },
@@ -734,13 +980,26 @@ mod tests {
         assert_eq!(repos(&release_signers(Some(" ".into()))), declared);
         let mut with = declared.clone();
         with.push("example-org/releases");
-        assert_eq!(repos(&release_signers(Some("example-org/releases".into()))), with);
+        assert_eq!(
+            repos(&release_signers(Some("example-org/releases".into()))),
+            with
+        );
         let same = declared[0].to_ascii_lowercase();
-        assert_eq!(repos(&release_signers(Some(same))), declared, "GitHub names match without case: no second copy");
+        assert_eq!(
+            repos(&release_signers(Some(same))),
+            declared,
+            "GitHub names match without case: no second copy"
+        );
         let added = release_signers(Some("example-org/releases".into()));
         assert_eq!(added.last().unwrap().workflow, signature::RELEASE_WORKFLOW);
-        assert_eq!(added.last().unwrap().signing_workflow, signature::SIGNING_WORKFLOW);
-        assert_eq!(added.last().unwrap().workflow_name, signature::RELEASE_WORKFLOW_NAME);
+        assert_eq!(
+            added.last().unwrap().signing_workflow,
+            signature::SIGNING_WORKFLOW
+        );
+        assert_eq!(
+            added.last().unwrap().workflow_name,
+            signature::RELEASE_WORKFLOW_NAME
+        );
     }
 
     /// The configured addition is repo.release_source, else repo.source, as
@@ -752,9 +1011,14 @@ mod tests {
             write(t.path(), "ops/goatbuilder/goatbuilder.yaml", yaml);
             configured_signer(t.path())
         };
-        let yaml = |extra: &str| format!("schema: goatbuilder/v1\npreset: lite\nrepo:\n  source: example-org/declarations\n  image_namespace: ghcr.io/example-org\n{extra}components:\n  portal:\n    declared_in: declared/pins.yaml\nenvironments:\n  - name: dev\n    converger: push-ansible\npromotion:\n  path:\n    - name: dev\n      kind: rung\n      environment: dev\n");
+        let yaml = |extra: &str| {
+            format!("schema: goatbuilder/v1\npreset: lite\nrepo:\n  source: example-org/declarations\n  image_namespace: ghcr.io/example-org\n{extra}components:\n  portal:\n    declared_in: declared/pins.yaml\nenvironments:\n  - name: dev\n    converger: push-ansible\npromotion:\n  path:\n    - name: dev\n      kind: rung\n      environment: dev\n")
+        };
         assert_eq!(at(&yaml("")).as_deref(), Some("example-org/declarations"));
-        assert_eq!(at(&yaml("  release_source: example-org/releases\n")).as_deref(), Some("example-org/releases"));
+        assert_eq!(
+            at(&yaml("  release_source: example-org/releases\n")).as_deref(),
+            Some("example-org/releases")
+        );
         assert_eq!(configured_signer(Path::new("/nonexistent")), None);
     }
 
@@ -765,7 +1029,14 @@ mod tests {
         assert!(!RELEASE_SIGNERS.is_empty());
         for s in RELEASE_SIGNERS {
             let parts: Vec<&str> = s.repo.split('/').collect();
-            assert!(parts.len() == 2 && parts.iter().all(|p| !p.is_empty() && !p.contains(char::is_whitespace)), "{}", s.repo);
+            assert!(
+                parts.len() == 2
+                    && parts
+                        .iter()
+                        .all(|p| !p.is_empty() && !p.contains(char::is_whitespace)),
+                "{}",
+                s.repo
+            );
             for w in [s.release_workflow, s.signing_workflow] {
                 assert!(w.ends_with(".yml") && !w.contains('/'), "{w}");
             }
@@ -776,8 +1047,20 @@ mod tests {
             assert!(workflows.join(w).is_file(), "{w} is not in this tree");
         }
         let caller = std::fs::read_to_string(workflows.join(first.release_workflow)).unwrap();
-        assert!(caller.lines().any(|l| l == format!("name: {}", first.workflow_name)), "{} is named {}", first.release_workflow, first.workflow_name);
-        assert!(caller.contains(&format!("./.github/workflows/{}", first.signing_workflow)), "{} calls {}", first.release_workflow, first.signing_workflow);
+        assert!(
+            caller
+                .lines()
+                .any(|l| l == format!("name: {}", first.workflow_name)),
+            "{} is named {}",
+            first.release_workflow,
+            first.workflow_name
+        );
+        assert!(
+            caller.contains(&format!("./.github/workflows/{}", first.signing_workflow)),
+            "{} calls {}",
+            first.release_workflow,
+            first.signing_workflow
+        );
     }
 
     /// The overlap rule (ADR 1252): a binary accepts a release signed by any
@@ -786,17 +1069,51 @@ mod tests {
     /// by the old signer, in a release that trusts both.
     #[test]
     fn a_signer_change_reaches_installs_only_through_a_release_that_trusts_both() {
-        let s = |r: &str| Signer { repo: r.into(), workflow: signature::RELEASE_WORKFLOW.into(), signing_workflow: signature::SIGNING_WORKFLOW.into(), workflow_name: signature::RELEASE_WORKFLOW_NAME.into() };
-        let check = |trusts: &[Signer], signed_by: &str| first_verified(trusts, |t| if t.repo == signed_by { Ok(t.repo.clone()) } else { Err(format!("not {}", t.repo)) });
+        let s = |r: &str| Signer {
+            repo: r.into(),
+            workflow: signature::RELEASE_WORKFLOW.into(),
+            signing_workflow: signature::SIGNING_WORKFLOW.into(),
+            workflow_name: signature::RELEASE_WORKFLOW_NAME.into(),
+        };
+        let check = |trusts: &[Signer], signed_by: &str| {
+            first_verified(trusts, |t| {
+                if t.repo == signed_by {
+                    Ok(t.repo.clone())
+                } else {
+                    Err(format!("not {}", t.repo))
+                }
+            })
+        };
         let old_only = [s("example-org/old")];
         let both = [s("example-org/old"), s("example-org/new")];
-        assert_eq!(check(&old_only, "example-org/old"), Ok("example-org/old".into()));
-        assert_eq!(check(&old_only, "example-org/new"), Err(vec![("example-org/old".into(), "not example-org/old".into())]), "skipping the overlap strands old_only");
-        assert_eq!(check(&both, "example-org/old"), Ok("example-org/old".into()), "the overlap release, signed by the old signer");
-        assert_eq!(check(&both, "example-org/new"), Ok("example-org/new".into()), "the next, signed by the new signer alone");
+        assert_eq!(
+            check(&old_only, "example-org/old"),
+            Ok("example-org/old".into())
+        );
+        assert_eq!(
+            check(&old_only, "example-org/new"),
+            Err(vec![(
+                "example-org/old".into(),
+                "not example-org/old".into()
+            )]),
+            "skipping the overlap strands old_only"
+        );
+        assert_eq!(
+            check(&both, "example-org/old"),
+            Ok("example-org/old".into()),
+            "the overlap release, signed by the old signer"
+        );
+        assert_eq!(
+            check(&both, "example-org/new"),
+            Ok("example-org/new".into()),
+            "the next, signed by the new signer alone"
+        );
         assert_eq!(
             check(&both, "example-org/forks"),
-            Err(vec![("example-org/old".into(), "not example-org/old".into()), ("example-org/new".into(), "not example-org/new".into())]),
+            Err(vec![
+                ("example-org/old".into(), "not example-org/old".into()),
+                ("example-org/new".into(), "not example-org/new".into())
+            ]),
             "a refusal keeps every signer's reason"
         );
     }
@@ -816,28 +1133,47 @@ mod tests {
         write(t.path(), "ops/ansible/group_vars/zagros_dev_hosts/vars.yml", "site_id: zagros-dev   # was: zagros\nsite_dns_zone: netbird.zagros-dev.example\ngoat_get_goatbuilder_enabled: true\n");
         for name in ["zagros-dev", "zagros_dev", "zagros_dev_hosts"] {
             let s = from_site(t.path(), name).unwrap();
-            assert_eq!(s.base, "https://get.zagros-dev.netbird.zagros-dev.example/goatbuilder", "{name}");
+            assert_eq!(
+                s.base, "https://get.zagros-dev.netbird.zagros-dev.example/goatbuilder",
+                "{name}"
+            );
         }
     }
 
     #[test]
     fn a_site_that_does_not_serve_goatbuilder_is_refused_by_name() {
         let t = tempfile::tempdir().unwrap();
-        write(t.path(), "ops/ansible/group_vars/zagros_hosts/vars.yml", "site_id: zagros\nsite_dns_zone: z.net\ngoat_get_goatbuilder_enabled: false\n");
+        write(
+            t.path(),
+            "ops/ansible/group_vars/zagros_hosts/vars.yml",
+            "site_id: zagros\nsite_dns_zone: z.net\ngoat_get_goatbuilder_enabled: false\n",
+        );
         let e = from_site(t.path(), "zagros").unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().unwrap().code, "GB-072");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>().unwrap().code,
+            "GB-072"
+        );
         assert!(e.to_string().contains("does not serve goatbuilder"), "{e}");
         let e = from_site(t.path(), "nosuch").unwrap_err();
-        assert!(e.to_string().contains("`nosuch` is not a goatnet site"), "{e}");
+        assert!(
+            e.to_string().contains("`nosuch` is not a goatnet site"),
+            "{e}"
+        );
     }
 
     #[test]
     fn a_literal_hostname_override_and_subdir_are_honoured_and_a_template_is_not() {
         let t = tempfile::tempdir().unwrap();
         write(t.path(), "ops/ansible/group_vars/a_hosts/vars.yml", "site_id: a\nsite_dns_zone: z.net\ngoat_get_goatbuilder_enabled: true\ngoat_get_hostname: dl.example.net\ngoat_get_goatbuilder_www_subdir: gb/\n");
-        assert_eq!(from_site(t.path(), "a").unwrap().base, "https://dl.example.net/gb");
+        assert_eq!(
+            from_site(t.path(), "a").unwrap().base,
+            "https://dl.example.net/gb"
+        );
         write(t.path(), "ops/ansible/group_vars/b_hosts/vars.yml", "site_id: b\nsite_dns_zone: z.net\ngoat_get_goatbuilder_enabled: true\ngoat_get_hostname: \"get.{{ site_id }}.x\"\n");
-        assert_eq!(from_site(t.path(), "b").unwrap().base, "https://get.b.z.net/goatbuilder");
+        assert_eq!(
+            from_site(t.path(), "b").unwrap().base,
+            "https://get.b.z.net/goatbuilder"
+        );
     }
 
     #[test]
@@ -854,16 +1190,41 @@ mod tests {
         assert_eq!(notice_line(t0, |_| panic!("no surface, no fetch")), None);
 
         // A remembered surface, behind: shown once, then not again the same day.
-        remember(&Surface { base: "https://get.s.z/goatbuilder".into(), site: Some("s".into()), from: "--site s".into() }, current());
+        remember(
+            &Surface {
+                base: "https://get.s.z/goatbuilder".into(),
+                site: Some("s".into()),
+                from: "--site s".into(),
+            },
+            current(),
+        );
         let first = notice_line(t0 + DAY, behind).expect("behind after a day's refresh");
-        assert!(first.contains("999.0.0") && first.contains("goatbuilder update --site s") && first.contains(SUPPRESS_ENV), "{first}");
-        assert_eq!(notice_line(t0 + DAY + 60, |_| panic!("fresh cache, no fetch")), None);
+        assert!(
+            first.contains("999.0.0")
+                && first.contains("goatbuilder update --site s")
+                && first.contains(SUPPRESS_ENV),
+            "{first}"
+        );
+        assert_eq!(
+            notice_line(t0 + DAY + 60, |_| panic!("fresh cache, no fetch")),
+            None
+        );
 
         // The next day: shown again, from the cache even when the surface is unreachable.
         assert!(notice_line(t0 + 2 * DAY + 1, |_| None).is_some());
 
         // Current: never shown.
-        remember(&Surface { base: "https://get.s.z/goatbuilder".into(), site: Some("s".into()), from: "--site s".into() }, current());
-        assert_eq!(notice_line(t0 + 5 * DAY, |_| Some(current().to_string())), None);
+        remember(
+            &Surface {
+                base: "https://get.s.z/goatbuilder".into(),
+                site: Some("s".into()),
+                from: "--site s".into(),
+            },
+            current(),
+        );
+        assert_eq!(
+            notice_line(t0 + 5 * DAY, |_| Some(current().to_string())),
+            None
+        );
     }
 }

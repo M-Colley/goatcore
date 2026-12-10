@@ -44,7 +44,11 @@ pub struct Options<'a> {
 /// already mandatory, which is what the deploy gate asks of an undeclared one.
 pub fn not_a_pin_revert(comp: &serde_json::Value) -> Option<String> {
     // An empty artifact_type reads as the default, as the script reads it.
-    let at = comp.get("artifact_type").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).unwrap_or("image");
+    let at = comp
+        .get("artifact_type")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("image");
     if !matches!(at, "image" | "config" | "release") {
         return Some(format!("artifact_type is {at}"));
     }
@@ -63,24 +67,44 @@ pub fn not_a_pin_revert(comp: &serde_json::Value) -> Option<String> {
 }
 
 fn sh(cmd: &str, args: &[&str]) -> Result<String> {
-    let out = Cmd::new(cmd).args(args).output().map_err(|e| goat_errors::coded("GB-320", format!("could not start {cmd}: {e}")))?;
+    let out = Cmd::new(cmd)
+        .args(args)
+        .output()
+        .map_err(|e| goat_errors::coded("GB-320", format!("could not start {cmd}: {e}")))?;
     if !out.status.success() {
-        return Err(anyhow::Error::from(goat_errors::coded("GB-258", String::from_utf8_lossy(&out.stderr).trim().to_string())));
+        return Err(anyhow::Error::from(goat_errors::coded(
+            "GB-258",
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 fn step(checks: &mut Vec<Check>, s: &str) {
-    checks.push(Check { name: "step".into(), ok: true, detail: format!("==> {s}"), fix: None });
+    checks.push(Check {
+        name: "step".into(),
+        ok: true,
+        detail: format!("==> {s}"),
+        fix: None,
+    });
 }
 fn note(checks: &mut Vec<Check>, s: String) {
-    checks.push(Check { name: "note".into(), ok: true, detail: s, fix: None });
+    checks.push(Check {
+        name: "note".into(),
+        ok: true,
+        detail: s,
+        fix: None,
+    });
 }
 
 /// A registry answer is a digest only in this exact shape; anything else (an
 /// error body, an empty line, a tag) is refused rather than carried as one.
 fn is_digest(d: &str) -> bool {
-    d.len() == 71 && d.starts_with("sha256:") && d[7..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    d.len() == 71
+        && d.starts_with("sha256:")
+        && d[7..]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
 /// The owner an absolute fleet ref names (`ghcr.io/<owner>/<name>:…` or `@…`),
@@ -102,7 +126,12 @@ pub fn fastlane(repo: &Path, o: &Options) -> Result<Report> {
     match run(repo, o, &mut checks) {
         Ok(r) => Ok(r),
         Err(e) => {
-            checks.push(Check { name: "refused".into(), ok: false, detail: e.to_string(), fix: None });
+            checks.push(Check {
+                name: "refused".into(),
+                ok: false,
+                detail: e.to_string(),
+                fix: None,
+            });
             let mut r = Report::new("fastlane", checks, EXIT_REFUSED);
             r.ok = false;
             r.exit = EXIT_REFUSED;
@@ -116,10 +145,14 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
         return Err(refuse("--ref is required".into()));
     }
     if o.reason.is_empty() {
-        return Err(refuse("--reason is required — the record has to say why the ladder was skipped".into()));
+        return Err(refuse(
+            "--reason is required — the record has to say why the ladder was skipped".into(),
+        ));
     }
     if o.ack.is_empty() {
-        return Err(refuse("--ack '<name>' is required — a fastlane reaches production and is attributed".into()));
+        return Err(refuse(
+            "--ack '<name>' is required — a fastlane reaches production and is attributed".into(),
+        ));
     }
     // An unknown repo.forge is refused before anything is read or changed (GB-650).
     let forge = crate::forge::select(repo)?;
@@ -129,15 +162,44 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     // 1. component
     step(checks, &format!("component {}", o.component));
     let table = read_yaml(&pins_path)?;
-    let components = table.get("components").and_then(|c| c.as_object()).cloned().unwrap_or_default();
+    let components = table
+        .get("components")
+        .and_then(|c| c.as_object())
+        .cloned()
+        .unwrap_or_default();
     let comp = match components.get(o.component).filter(|c| c.is_object()) {
         Some(c) => {
-            let devs = c.get("deviations").and_then(|d| d.as_object()).cloned().unwrap_or_default();
+            let devs = c
+                .get("deviations")
+                .and_then(|d| d.as_object())
+                .cloned()
+                .unwrap_or_default();
             let mut names: Vec<&String> = devs.keys().collect();
             names.sort();
-            let mut absent: Vec<&String> = devs.iter().filter(|(_, v)| v.get("absent").map(|a| a.as_bool() == Some(true)).unwrap_or(false)).map(|(k, _)| k).collect();
+            let mut absent: Vec<&String> = devs
+                .iter()
+                .filter(|(_, v)| {
+                    v.get("absent")
+                        .map(|a| a.as_bool() == Some(true))
+                        .unwrap_or(false)
+                })
+                .map(|(k, _)| k)
+                .collect();
             absent.sort();
-            let goatnets: serde_json::Map<String, serde_json::Value> = table.get("goatnets").and_then(|g| g.as_object()).map(|m| m.iter().map(|(g, v)| (g.clone(), v.get("members").cloned().unwrap_or(serde_json::json!([])))).collect()).unwrap_or_default();
+            let goatnets: serde_json::Map<String, serde_json::Value> = table
+                .get("goatnets")
+                .and_then(|g| g.as_object())
+                .map(|m| {
+                    m.iter()
+                        .map(|(g, v)| {
+                            (
+                                g.clone(),
+                                v.get("members").cloned().unwrap_or(serde_json::json!([])),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             serde_json::json!({
                 "var": c.get("var"), "image_workflow": c.get("image_workflow"),
                 "ledger_component": c.get("ledger_component").and_then(|l| l.as_str()).filter(|l| !l.is_empty()).unwrap_or(o.component),
@@ -148,20 +210,49 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
         None => {
             let mut known: Vec<&String> = components.keys().collect();
             known.sort();
-            return Err(refuse(format!("unknown component; known: [{}]", known.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", "))));
+            return Err(refuse(format!(
+                "unknown component; known: [{}]",
+                known
+                    .iter()
+                    .map(|k| format!("'{k}'"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
         }
     };
-    let current_fleet = comp.get("fleet").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let ledger = comp.get("ledger_component").and_then(|x| x.as_str()).unwrap_or(o.component).to_string();
-    note(checks, format!("current fleet ref: {}", if current_fleet.is_empty() { "<none>" } else { &current_fleet }));
+    let current_fleet = comp
+        .get("fleet")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let ledger = comp
+        .get("ledger_component")
+        .and_then(|x| x.as_str())
+        .unwrap_or(o.component)
+        .to_string();
+    note(
+        checks,
+        format!(
+            "current fleet ref: {}",
+            if current_fleet.is_empty() {
+                "<none>"
+            } else {
+                &current_fleet
+            }
+        ),
+    );
     note(checks, format!("ledger component:  {ledger}"));
     // A release component (gate J23) deploys through the release-file role and its play.
     let release = crate::release_deploy::component(repo, o.component);
     // A component that declares its deploy_playbook deploys through that play (checked
     // below), so its ledger needs no role directory of the same name: ory-kratos and
     // ory-hydra keep their own ledgers and deploy through ory-deploy.yml's ory role.
-    let declares_play = comp.get("deploy_playbook").and_then(|x| x.as_str()).is_some_and(|p| !p.is_empty());
-    if release.is_none() && !declares_play && !repo.join("ops/ansible/roles").join(&ledger).is_dir() {
+    let declares_play = comp
+        .get("deploy_playbook")
+        .and_then(|x| x.as_str())
+        .is_some_and(|p| !p.is_empty());
+    if release.is_none() && !declares_play && !repo.join("ops/ansible/roles").join(&ledger).is_dir()
+    {
         return Err(refuse(format!("no ansible role at ops/ansible/roles/{ledger} — fastlane deploys through the component's role, and rollback.sh reads the same path")));
     }
     // The deploy at the end is a push: a goatnet declared to pull is refused now,
@@ -173,7 +264,10 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
             }
         }
     }
-    let declared_play = comp.get("deploy_playbook").and_then(|x| x.as_str()).unwrap_or("");
+    let declared_play = comp
+        .get("deploy_playbook")
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
     let play = match push::find_play(&repo.join("ops/ansible"), declared_play, &ledger, o.component) {
         push::Play::Found(p) => p,
         push::Play::NotNamed if release.is_some() && repo.join("ops/ansible").join(crate::release_deploy::PLAY).is_file() => repo.join("ops/ansible").join(crate::release_deploy::PLAY),
@@ -181,7 +275,9 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
         push::Play::NotNamed => return Err(refuse(format!("no deploy playbook (tried {ledger}-deploy.yml and {}-deploy.yml) — fastlane will not invent a deploy path", o.component))),
     };
     if let Some(why) = comp.get("not_a_pin_revert").and_then(|x| x.as_str()) {
-        return Err(refuse(format!("{why}, so a pin revert cannot undo this (ADR 1127). Use the ladder.")));
+        return Err(refuse(format!(
+            "{why}, so a pin revert cannot undo this (ADR 1127). Use the ladder."
+        )));
     }
 
     // 2. graduation-set membership
@@ -200,22 +296,63 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     };
     note(checks, format!("new fleet ref: {new_ref}"));
     if new_ref == current_fleet {
-        return Err(refuse("that ref is already the fleet value — nothing to do".into()));
+        return Err(refuse(
+            "that ref is already the fleet value — nothing to do".into(),
+        ));
     }
 
     // 4. dry run stops here
-    let deviations: Vec<String> = comp.get("deviations").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    let keep: Vec<String> = comp.get("deviations_absent").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let deviations: Vec<String> = comp
+        .get("deviations")
+        .and_then(|d| d.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let keep: Vec<String> = comp
+        .get("deviations_absent")
+        .and_then(|d| d.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
     if o.dry_run {
         step(checks, "dry run — stopping before any mutation");
-        note(checks, format!("would set components.{}.fleet = {new_ref}", o.component));
+        note(
+            checks,
+            format!("would set components.{}.fleet = {new_ref}", o.component),
+        );
         let clear: Vec<&String> = deviations.iter().filter(|k| !keep.contains(k)).collect();
-        let mut line = format!("would clear deviations: {}", if clear.is_empty() { "<none>".to_string() } else { clear.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") });
+        let mut line = format!(
+            "would clear deviations: {}",
+            if clear.is_empty() {
+                "<none>".to_string()
+            } else {
+                clear
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        );
         if !keep.is_empty() {
-            line.push_str(&format!("\n    would PRESERVE (absent: true — topology, not skew): {}", keep.join(", ")));
+            line.push_str(&format!(
+                "\n    would PRESERVE (absent: true — topology, not skew): {}",
+                keep.join(", ")
+            ));
         }
         note(checks, line);
-        note(checks, format!("would deploy via {} to every goatnet member group", play.file_name().unwrap_or_default().to_string_lossy()));
+        note(
+            checks,
+            format!(
+                "would deploy via {} to every goatnet member group",
+                play.file_name().unwrap_or_default().to_string_lossy()
+            ),
+        );
         let mut r = Report::new("fastlane", std::mem::take(checks), EXIT_REFUSED);
         r.exit = EXIT_OK;
         r.ok = true;
@@ -224,7 +361,14 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
 
     // 5. move fleet:, regenerate, re-sign
     step(checks, "moving the value of record");
-    for l in pins::edit_move_fleet(&pins_path, o.component, &new_ref, &current_fleet, o.reason, o.ack)? {
+    for l in pins::edit_move_fleet(
+        &pins_path,
+        o.component,
+        &new_ref,
+        &current_fleet,
+        o.reason,
+        o.ack,
+    )? {
         note(checks, l.trim_start().to_string());
     }
     step(checks, "regenerating pins + intents");
@@ -233,13 +377,21 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
         note(checks, format!("wrote {w}"));
     }
     step(checks, "re-signing every goatnet intent whose body changed");
-    let goatnets: Vec<String> = comp.get("goatnets").and_then(|g| g.as_object()).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    let goatnets: Vec<String> = comp
+        .get("goatnets")
+        .and_then(|g| g.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
     if regen.changed_intents.is_empty() {
         note(checks, "none changed — no re-sign (a fresh signature over an unchanged body would land a PR of .sig files)".into());
     }
     for g in &regen.changed_intents {
-        let intent = repo.join("ops/consistency/intent").join(g).join("intent.json");
-        let (key, override_var, ca) = pins::ca_key_for(&intent, g).map_err(|e| refuse(e.to_string()))?;
+        let intent = repo
+            .join("ops/consistency/intent")
+            .join(g)
+            .join("intent.json");
+        let (key, override_var, ca) =
+            pins::ca_key_for(&intent, g).map_err(|e| refuse(e.to_string()))?;
         if !Path::new(&key).is_file() {
             return Err(refuse(format!("CA key not found at {key} for goatnet {g} (ca_id '{ca}').\n    This goatnet's root key is not on this laptop, or its store does not follow\n    <deploy.state_dir>/<ca-name>/ca.key.age. Point {override_var} at the file.")));
         }
@@ -251,8 +403,19 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     // 6. record the debt as data; abandon what it overtook
     step(checks, "recording the debt");
     let (rec_out, _) = promote::call(repo, &promote::Sub::Hotfix { component: o.component.into(), reference: new_ref.clone(), reason: format!("FASTLANE (ADR 1127): {} — shipped to EVERY goatnet at once with no soak; backfill owed", o.reason), ack: Some(o.ack.into()), previous_ref: Some(current_fleet.clone()) });
-    note(checks, rec_out.iter().find(|l| l.contains("hotfix record written")).cloned().unwrap_or_else(|| "hotfix record written".into()));
-    note(checks, "NOTE: fastlane moved fleet: and cleared deviations — there is no deviation edit to make.".into());
+    note(
+        checks,
+        rec_out
+            .iter()
+            .find(|l| l.contains("hotfix record written"))
+            .cloned()
+            .unwrap_or_else(|| "hotfix record written".into()),
+    );
+    note(
+        checks,
+        "NOTE: fastlane moved fleet: and cleared deviations — there is no deviation edit to make."
+            .into(),
+    );
     step(checks, "abandoning records this fastlane superseded");
     let today = {
         let s = push::stamp_pub();
@@ -261,9 +424,19 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     let mut superseded = 0;
     for rec in promote::candidates_other_than(repo, o.component, &new_ref) {
         let reason = format!("Superseded {today} by a FASTLANE of {} to {tag} (ADR 1127, ack {}): {}. Every rung moved at once, so this candidate's ref is no longer running anywhere. Its evidence stands — it was overtaken, not invalidated.", o.component, o.ack, o.reason);
-        let (lines, code) = promote::call(repo, &promote::Sub::Abandon { record: rec.clone(), reason, superseded_by: Some(new_ref.clone()) });
+        let (lines, code) = promote::call(
+            repo,
+            &promote::Sub::Abandon {
+                record: rec.clone(),
+                reason,
+                superseded_by: Some(new_ref.clone()),
+            },
+        );
         if code != 0 {
-            return Err(anyhow::Error::from(goat_errors::coded("GB-033", lines.join("\n"))));
+            return Err(anyhow::Error::from(goat_errors::coded(
+                "GB-033",
+                lines.join("\n"),
+            )));
         }
         for l in lines {
             note(checks, l);
@@ -277,7 +450,14 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     // 7. gates; land the pin
     step(checks, "gates that still apply");
     let (chk, _) = promote::call(repo, &promote::Sub::Check);
-    for l in chk.iter().rev().take(3).collect::<Vec<_>>().into_iter().rev() {
+    for l in chk
+        .iter()
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
         note(checks, l.clone());
     }
     let gp = pins::run(repo, true)?;
@@ -285,18 +465,51 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
         note(checks, l.detail.clone());
     }
     step(checks, "landing the pin");
-    let mut changed: Vec<String> = sh("git", &["-C", &repo_s, "diff", "--name-only", "origin/main"]).unwrap_or_default().lines().map(String::from).collect();
-    changed.extend(sh("git", &["-C", &repo_s, "ls-files", "--others", "--exclude-standard"]).unwrap_or_default().lines().map(String::from));
+    let mut changed: Vec<String> = sh(
+        "git",
+        &["-C", &repo_s, "diff", "--name-only", "origin/main"],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(String::from)
+    .collect();
+    changed.extend(
+        sh(
+            "git",
+            &["-C", &repo_s, "ls-files", "--others", "--exclude-standard"],
+        )
+        .unwrap_or_default()
+        .lines()
+        .map(String::from),
+    );
     if pins::nothing_to_land(&changed) {
-        return Err(refuse("pins already current on main; nothing to land — the fleet value is already this ref".into()));
+        return Err(refuse(
+            "pins already current on main; nothing to land — the fleet value is already this ref"
+                .into(),
+        ));
     }
     let br = format!("chore/fastlane-{}-{}", o.component, tag.replace('/', "-"));
     let _ = sh("git", &["-C", &repo_s, "checkout", "-q", "-B", &br]);
-    let body = std::env::temp_dir().join(format!("goatbuilder-fastlane-body-{}", std::process::id()));
+    let body =
+        std::env::temp_dir().join(format!("goatbuilder-fastlane-body-{}", std::process::id()));
     std::fs::write(&body, format!("chore(pins): fastlane {} to {tag} (ADR 1127)\n\nFASTLANE, ack {}. {}\nRollback: pin revert to {current_fleet}. Backfill owed until this ref graduates normally.\n", o.component, o.ack, o.reason)).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&body)).display())))?;
     let title = format!("chore(pins): fastlane {} to {tag} (ADR 1127)", o.component);
     let landed = forge
-        .land(repo, &crate::forge::Land { worktree: &repo_s, branch: &br, title: &title, body_file: body.to_str().unwrap_or(""), paths: &["ops/pins/fleet-pins.yaml", "ops/ansible/group_vars", "ops/consistency/intent", "ops/release/records"] })
+        .land(
+            repo,
+            &crate::forge::Land {
+                worktree: &repo_s,
+                branch: &br,
+                title: &title,
+                body_file: body.to_str().unwrap_or(""),
+                paths: &[
+                    "ops/pins/fleet-pins.yaml",
+                    "ops/ansible/group_vars",
+                    "ops/consistency/intent",
+                    "ops/release/records",
+                ],
+            },
+        )
         .stdout(Stdio::null())
         .status()
         .map(|s| s.success())
@@ -323,10 +536,23 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
 
     // 8. deploy everywhere
     if o.deploy {
-        step(checks, "deploying to every goatnet the component belongs on");
+        step(
+            checks,
+            "deploying to every goatnet the component belongs on",
+        );
         let mut failed = Vec::new();
         for g in &goatnets {
-            let req = crate::converger::Converge { env: g, component: Some(o.component), group: None, node: None, actor: o.ack, dry_run: false, verify_only: false, frozen: false, ladder: Default::default() };
+            let req = crate::converger::Converge {
+                env: g,
+                component: Some(o.component),
+                group: None,
+                node: None,
+                actor: o.ack,
+                dry_run: false,
+                verify_only: false,
+                frozen: false,
+                ladder: Default::default(),
+            };
             match crate::converger::select(repo, None).and_then(|mut t| t.deploy(&req)) {
                 Ok(r) => {
                     let ok = r.ok;
@@ -362,7 +588,13 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
 
 /// Step 3 for an image: its digest under the registry owner the checkout
 /// declares. The new fleet ref, and the tag it was resolved from.
-fn resolve_image(repo: &Path, forge: &dyn crate::forge::Forge, o: &Options, current_fleet: &str, checks: &mut Vec<Check>) -> Result<(String, String)> {
+fn resolve_image(
+    repo: &Path,
+    forge: &dyn crate::forge::Forge,
+    o: &Options,
+    current_fleet: &str,
+    checks: &mut Vec<Check>,
+) -> Result<(String, String)> {
     step(checks, "resolving image digest");
     let image_name = current_fleet
         .rsplit('/')
@@ -370,15 +602,27 @@ fn resolve_image(repo: &Path, forge: &dyn crate::forge::Forge, o: &Options, curr
         .map(|last| last.split([':', '@']).next().unwrap_or("").to_string())
         .unwrap_or_default();
     if image_name.is_empty() || !current_fleet.contains('/') {
-        return Err(refuse("cannot derive the image name from the current fleet ref".into()));
+        return Err(refuse(
+            "cannot derive the image name from the current fleet ref".into(),
+        ));
     }
     let (pinned, tag) = if let Some(i) = o.reference.find("@sha256:") {
         let d = o.reference[i + 1..].to_string();
-        let t = o.reference[..i].rsplit(':').next().unwrap_or("").to_string();
+        let t = o.reference[..i]
+            .rsplit(':')
+            .next()
+            .unwrap_or("")
+            .to_string();
         (d, t)
     } else {
         let mut t = o.reference.to_string();
-        if !(t.starts_with("sha-") || t.starts_with('v') && t.chars().nth(1).map(|c| c.is_ascii_digit()).unwrap_or(false)) {
+        if !(t.starts_with("sha-")
+            || t.starts_with('v')
+                && t.chars()
+                    .nth(1)
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false))
+        {
             t = format!("sha-{t}");
         }
         (String::new(), t)
@@ -411,7 +655,9 @@ fn resolve_image(repo: &Path, forge: &dyn crate::forge::Forge, o: &Options, curr
     let tag_shaped = !tag.is_empty()
         && tag.len() <= 128
         && tag.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-        && tag.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
     if !tag_shaped {
         return Err(refuse(format!("{tag} is not a container tag: a tag is letters, digits, dot, dash or underscore. Nothing moved.")));
     }
@@ -419,7 +665,12 @@ fn resolve_image(repo: &Path, forge: &dyn crate::forge::Forge, o: &Options, curr
         Ok(d) => d,
         Err(e) => {
             let why = format!("{e:#}");
-            let first = why.lines().find(|l| !l.trim().is_empty() && l.trim() != tool.name).unwrap_or("").trim().to_string();
+            let first = why
+                .lines()
+                .find(|l| !l.trim().is_empty() && l.trim() != tool.name)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             return Err(refuse(format!("cannot read ghcr.io/{image_org}/{image_name}: {first}. Without it the digest cannot be resolved, so nothing moved.")));
         }
     };
@@ -429,7 +680,9 @@ fn resolve_image(repo: &Path, forge: &dyn crate::forge::Forge, o: &Options, curr
     }
     // A ref given with a digest must be the digest the registry holds for its tag.
     if !pinned.is_empty() && pinned != d {
-        return Err(refuse(format!("{tag} is {d} under ghcr.io/{image_org}/{image_name}, not {pinned}.")));
+        return Err(refuse(format!(
+            "{tag} is {d} under ghcr.io/{image_org}/{image_name}, not {pinned}."
+        )));
     }
     let digest = d;
     note(checks, format!("{org}: {digest}"));
@@ -442,12 +695,22 @@ fn resolve_image(repo: &Path, forge: &dyn crate::forge::Forge, o: &Options, curr
 
 /// Step 3 for a release component: its ref is its pin, whole, and the release
 /// is fetched and verified here (GB-381). Nothing is looked up by tag.
-fn resolve_release(repo: &Path, c: &crate::release_deploy::Component, o: &Options, checks: &mut Vec<Check>) -> Result<(String, String)> {
+fn resolve_release(
+    repo: &Path,
+    c: &crate::release_deploy::Component,
+    o: &Options,
+    checks: &mut Vec<Check>,
+) -> Result<(String, String)> {
     step(checks, "verifying the release");
     let Some(pin) = crate::release_file::Pin::parse(o.reference) else {
         return Err(refuse(format!("{} is a release component (artifact_type: release) and {} is not a release pin <owner>/<repository>@<tag>@sha256:<digest of its checksums file>. Nothing moved.", o.component, o.reference)));
     };
-    let r = crate::release_deploy::fetch(repo, c, o.reference).map_err(|e| refuse(format!("{}. Nothing moved.", crate::release_deploy::refusal(&e))))?;
+    let r = crate::release_deploy::fetch(repo, c, o.reference).map_err(|e| {
+        refuse(format!(
+            "{}. Nothing moved.",
+            crate::release_deploy::refusal(&e)
+        ))
+    })?;
     note(checks, r.line());
     Ok((o.reference.to_string(), pin.tag))
 }
@@ -462,13 +725,26 @@ mod tests {
     #[test]
     fn an_absolute_fleet_ref_names_the_owner_resolve_image_reads_under() {
         let d = "a".repeat(64);
-        assert_eq!(absolute_owner(&format!("ghcr.io/Example-Org/tool:v1@sha256:{d}")).as_deref(), Some("Example-Org"));
-        assert_eq!(absolute_owner(&format!("ghcr.io/example-org/tool@sha256:{d}")).as_deref(), Some("example-org"));
-        assert_eq!(absolute_owner(&format!("ghcr.io/{{{{ ghcr_org }}}}/tool:v1@sha256:{d}")), None);
+        assert_eq!(
+            absolute_owner(&format!("ghcr.io/Example-Org/tool:v1@sha256:{d}")).as_deref(),
+            Some("Example-Org")
+        );
+        assert_eq!(
+            absolute_owner(&format!("ghcr.io/example-org/tool@sha256:{d}")).as_deref(),
+            Some("example-org")
+        );
+        assert_eq!(
+            absolute_owner(&format!("ghcr.io/{{{{ ghcr_org }}}}/tool:v1@sha256:{d}")),
+            None
+        );
         let src = include_str!("fastlane.rs");
         let body = &src[src.find("fn resolve_image(").unwrap()..];
         let body = &body[..body.find("\nfn ").unwrap_or(body.len())];
-        assert!(body.contains("absolute_owner(current_fleet)") && body.contains("Some(_) => format!(\"ghcr.io/{image_org}/"), "resolve_image must read and pin an absolute ref under its own owner");
+        assert!(
+            body.contains("absolute_owner(current_fleet)")
+                && body.contains("Some(_) => format!(\"ghcr.io/{image_org}/"),
+            "resolve_image must read and pin an absolute ref under its own owner"
+        );
     }
 
     fn repo() -> std::path::PathBuf {
@@ -476,7 +752,14 @@ mod tests {
     }
 
     fn opts<'a>(reference: &'a str, reason: &'a str, ack: &'a str) -> Options<'a> {
-        Options { component: "microscope", reference, reason, ack, dry_run: true, deploy: true }
+        Options {
+            component: "microscope",
+            reference,
+            reason,
+            ack,
+            dry_run: true,
+            deploy: true,
+        }
     }
 
     fn refusal(o: &Options) -> String {
@@ -490,14 +773,27 @@ mod tests {
     #[test]
     fn the_three_required_flags_refuse_in_the_scripts_words() {
         assert_eq!(refusal(&opts("", "r", "a")), "REFUSE — --ref is required");
-        assert_eq!(refusal(&opts("sha-1", "", "a")), "REFUSE — --reason is required — the record has to say why the ladder was skipped");
-        assert_eq!(refusal(&opts("sha-1", "r", "")), "REFUSE — --ack '<name>' is required — a fastlane reaches production and is attributed");
+        assert_eq!(
+            refusal(&opts("sha-1", "", "a")),
+            "REFUSE — --reason is required — the record has to say why the ladder was skipped"
+        );
+        assert_eq!(
+            refusal(&opts("sha-1", "r", "")),
+            "REFUSE — --ack '<name>' is required — a fastlane reaches production and is attributed"
+        );
     }
 
     /// The steps taken before a refusal stay in the report, as the script's stdout precedes its REFUSE.
     #[test]
     fn an_unknown_component_is_refused_with_the_known_list() {
-        let o = Options { component: "no-such", reference: "sha-1", reason: "r", ack: "a", dry_run: true, deploy: true };
+        let o = Options {
+            component: "no-such",
+            reference: "sha-1",
+            reason: "r",
+            ack: "a",
+            dry_run: true,
+            deploy: true,
+        };
         let r = fastlane(&repo(), &o).unwrap();
         assert_eq!(r.checks[0].detail, "==> component no-such");
         let e = r.checks.last().unwrap().detail.clone();
@@ -536,20 +832,46 @@ mod catalog_tests {
     #[test]
     fn the_phase_catalog_describes_fastlanes_steps() {
         let source = include_str!("fastlane.rs");
-        let printed = regex::Regex::new(r#"step\(checks,\s*&?(?:format!\()?"([^"]+)""#).unwrap();
-        let found: std::collections::BTreeSet<String> = printed.captures_iter(source).map(|c| c[1].to_string()).collect();
-        let listed: std::collections::BTreeSet<String> = STEP_LINES.iter().map(|(l, _)| l.to_string()).collect();
-        assert_eq!(found, listed, "the step lines fastlane.rs prints are the ones STEP_LINES numbers");
-        let numbers: std::collections::BTreeSet<String> = STEP_LINES.iter().map(|(_, n)| n.to_string()).collect();
+        let printed =
+            regex::Regex::new(r#"step\(\s*checks,\s*&?(?:format!\(\s*)?"([^"]+)""#).unwrap();
+        let found: std::collections::BTreeSet<String> = printed
+            .captures_iter(source)
+            .map(|c| c[1].to_string())
+            .collect();
+        let listed: std::collections::BTreeSet<String> =
+            STEP_LINES.iter().map(|(l, _)| l.to_string()).collect();
+        assert_eq!(
+            found, listed,
+            "the step lines fastlane.rs prints are the ones STEP_LINES numbers"
+        );
+        let numbers: std::collections::BTreeSet<String> =
+            STEP_LINES.iter().map(|(_, n)| n.to_string()).collect();
         let entries = goat_errors::phases::phases().of("fastlane");
-        let keys: std::collections::BTreeSet<String> = entries.iter().map(|e| e.phase.to_string()).collect();
-        assert_eq!(keys, numbers, "the catalog's fastlane entries are fastlane's numbered steps");
-        let code = [source, include_str!("push.rs"), include_str!("pins.rs"), include_str!("promote.rs"), include_str!("forge.rs")].concat();
+        let keys: std::collections::BTreeSet<String> =
+            entries.iter().map(|e| e.phase.to_string()).collect();
+        assert_eq!(
+            keys, numbers,
+            "the catalog's fastlane entries are fastlane's numbered steps"
+        );
+        let code = [
+            source,
+            include_str!("push.rs"),
+            include_str!("pins.rs"),
+            include_str!("promote.rs"),
+            include_str!("forge.rs"),
+        ]
+        .concat();
         for e in &entries {
             for w in e.runs.split([',', ';', ' ']).filter(|w| w.contains('/')) {
-                let name = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '/');
+                let name = w.trim_matches(|c: char| {
+                    !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '/'
+                });
                 let name = name.rsplit('/').next().unwrap_or(name);
-                assert!(code.contains(name), "fastlane step {}: `runs` names {w}, which fastlane does not start", e.phase);
+                assert!(
+                    code.contains(name),
+                    "fastlane step {}: `runs` names {w}, which fastlane does not start",
+                    e.phase
+                );
             }
         }
     }
@@ -568,29 +890,62 @@ mod more_tests {
         std::fs::create_dir_all(d.join("ops/goatbuilder")).unwrap();
         std::fs::write(d.join("ops/goatbuilder/goatbuilder.yaml"), "schema: goatbuilder/v1\nrepo:\n  source: Example-Org/zagros\n  image_namespace: ghcr.io/example-org\n").unwrap();
         let digest = format!("sha256:{}", "ab".repeat(32));
-        let fleet = format!("ghcr.io/{{{{ ghcr_org }}}}/portal:v1.0.0@sha256:{}", "cd".repeat(32));
+        let fleet = format!(
+            "ghcr.io/{{{{ ghcr_org }}}}/portal:v1.0.0@sha256:{}",
+            "cd".repeat(32)
+        );
         let mut f = crate::forge::Recording::new("alice");
-        f.digests.insert("Example-Org/portal:v1.2.3".into(), digest.clone());
-        let o = Options { component: "portal", reference: "v1.2.3", reason: "r", ack: "a", dry_run: true, deploy: false };
+        f.digests
+            .insert("Example-Org/portal:v1.2.3".into(), digest.clone());
+        let o = Options {
+            component: "portal",
+            reference: "v1.2.3",
+            reason: "r",
+            ack: "a",
+            dry_run: true,
+            deploy: false,
+        };
         let mut checks = Vec::new();
         let (r, tag) = resolve_image(&d, &f, &o, &fleet, &mut checks).unwrap();
-        assert_eq!((r.as_str(), tag.as_str()), (format!("ghcr.io/{{{{ ghcr_org }}}}/portal:v1.2.3@{digest}").as_str(), "v1.2.3"));
-        assert_eq!(*f.calls.borrow(), vec!["package_digest Example-Org portal v1.2.3"]);
+        assert_eq!(
+            (r.as_str(), tag.as_str()),
+            (
+                format!("ghcr.io/{{{{ ghcr_org }}}}/portal:v1.2.3@{digest}").as_str(),
+                "v1.2.3"
+            )
+        );
+        assert_eq!(
+            *f.calls.borrow(),
+            vec!["package_digest Example-Org portal v1.2.3"]
+        );
         // A tag the registry does not hold is refused as not built.
-        let o = Options { reference: "v9.9.9", ..o };
+        let o = Options {
+            reference: "v9.9.9",
+            ..o
+        };
         let e = resolve_image(&d, &f, &o, &fleet, &mut checks).unwrap_err();
-        assert!(e.to_string().contains("tag v9.9.9 not found under ghcr.io/example-org/portal"), "{e}");
+        assert!(
+            e.to_string()
+                .contains("tag v9.9.9 not found under ghcr.io/example-org/portal"),
+            "{e}"
+        );
     }
 
     #[test]
     fn only_a_lowercase_sha256_of_64_hex_is_a_digest() {
         let good = format!("sha256:{}", "a1".repeat(32));
         assert!(is_digest(&good));
-        assert!(!is_digest(&good.to_uppercase().replace("SHA256", "sha256")), "uppercase hex is not the registry's form");
+        assert!(
+            !is_digest(&good.to_uppercase().replace("SHA256", "sha256")),
+            "uppercase hex is not the registry's form"
+        );
         assert!(!is_digest(&format!("sha256:{}", "a".repeat(63))));
         assert!(!is_digest(&format!("sha512:{}", "a".repeat(64))));
         assert!(!is_digest(""));
-        assert!(!is_digest(r#"{"message":"Not Found","status":"404"}"#), "an error body is never carried as a digest");
+        assert!(
+            !is_digest(r#"{"message":"Not Found","status":"404"}"#),
+            "an error body is never carried as a digest"
+        );
         assert!(!is_digest(&format!("sha256:{}g", "a".repeat(63))));
     }
 
@@ -608,4 +963,3 @@ mod more_tests {
         assert!(c.iter().all(|x| x.ok && x.fix.is_none()));
     }
 }
-

@@ -34,7 +34,8 @@ const READ_SECONDS: u64 = 120;
 /// The play's rule for a bridge's name, as Jinja reads it: `\Z`, not `$`, which in
 /// Python also matches before a trailing newline. Then any character outside the rule
 /// is refused once more, so a newline can never reach the shell's list.
-const NAME_FILTER: &str = r"select('match', '^[a-z0-9]+(-[a-z0-9]+)*\Z') | reject('search', '[^a-z0-9-]')";
+const NAME_FILTER: &str =
+    r"select('match', '^[a-z0-9]+(-[a-z0-9]+)*\Z') | reject('search', '[^a-z0-9-]')";
 
 /// What is read: one `GBVG <what> <value...>` line per fact, each printed with
 /// printf, which reads no backslash in a value. Ansible fills the bridge names from
@@ -70,14 +71,36 @@ fn read(repo: &Path, inv: &[String], node: &str) -> Result<String, String> {
     let mut args = inv.to_vec();
     // BatchMode: an unknown host key or a password prompt fails at once; -T bounds
     // the connection.
-    args.extend(["-T".into(), CONNECT_SECONDS.to_string(), "--ssh-extra-args=-o BatchMode=yes".into()]);
-    args.extend([node.to_string(), "-b".into(), "-m".into(), "shell".into(), "-a".into(), read_cmd()]);
+    args.extend([
+        "-T".into(),
+        CONNECT_SECONDS.to_string(),
+        "--ssh-extra-args=-o BatchMode=yes".into(),
+    ]);
+    args.extend([
+        node.to_string(),
+        "-b".into(),
+        "-m".into(),
+        "shell".into(),
+        "-a".into(),
+        read_cmd(),
+    ]);
     let mut c = push::ansible_cmd(repo, "ansible", &args);
-    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
-    let child = c.spawn().map_err(|e| format!("could not start ansible: {e}"))?;
-    let out = crate::small_computer::with_deadline(child, std::time::Duration::from_secs(READ_SECONDS)).map_err(|e| format!("{e} (ansible did not answer within {READ_SECONDS} s)"))?;
+    c.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let child = c
+        .spawn()
+        .map_err(|e| format!("could not start ansible: {e}"))?;
+    let out =
+        crate::small_computer::with_deadline(child, std::time::Duration::from_secs(READ_SECONDS))
+            .map_err(|e| format!("{e} (ansible did not answer within {READ_SECONDS} s)"))?;
     let text = String::from_utf8_lossy(&out).to_string();
-    let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("ansible answered nothing").trim().to_string();
+    let first = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("ansible answered nothing")
+        .trim()
+        .to_string();
     if !first.contains("| CHANGED") && !first.contains("| SUCCESS") {
         return Err(first.chars().take(160).collect());
     }
@@ -88,12 +111,20 @@ fn read(repo: &Path, inv: &[String], node: &str) -> Result<String, String> {
 /// `vendor-bridge-<bridge>`): words of lower-case letters and digits joined by single
 /// hyphens, the rule `NAME_RULE` gives Jinja.
 fn is_bridge_name(b: &str) -> bool {
-    b.split('-').all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+    b.split('-').all(|w| {
+        !w.is_empty()
+            && w.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    })
 }
 
 /// A version as the play's release file names it (`vendor-bridge-deploy.yml`, step 1).
 fn is_version(v: &str) -> bool {
-    !v.is_empty() && v != "current" && v != "previous" && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '~' | '-'))
+    !v.is_empty()
+        && v != "current"
+        && v != "previous"
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '~' | '-'))
 }
 
 /// The directory's SHA-256 and the version of a release in place, when its resolved
@@ -102,11 +133,17 @@ fn is_version(v: &str) -> bool {
 fn release_version(home: &str, bridge: &str, release: &str) -> Option<(String, String)> {
     let rest = release.strip_prefix(home)?.strip_prefix('/')?;
     let (sha, file) = rest.split_once('/')?;
-    if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+    if sha.len() != 64
+        || !sha
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
         return None;
     }
     let mid = file.strip_prefix(&format!("vendor-bridges-{bridge}_"))?;
-    let v = mid.strip_suffix("_linux_amd64.tar.gz").or_else(|| mid.strip_suffix("_linux_arm64.tar.gz"))?;
+    let v = mid
+        .strip_suffix("_linux_amd64.tar.gz")
+        .or_else(|| mid.strip_suffix("_linux_arm64.tar.gz"))?;
     is_version(v).then(|| (sha.to_string(), v.to_string()))
 }
 
@@ -134,11 +171,16 @@ pub(crate) fn judge(facts: &str) -> Result<Judged, String> {
             if rest == what {
                 return Some(String::new());
             }
-            rest.strip_prefix(&format!("{what} ")).map(|v| v.trim().to_string())
+            rest.strip_prefix(&format!("{what} "))
+                .map(|v| v.trim().to_string())
         })
     };
     let need = |what: &str| line(what).ok_or_else(|| format!("{what} was not read"));
-    let count = |what: &str| -> Result<usize, String> { need(what)?.parse().map_err(|_| format!("the count {what} was not read")) };
+    let count = |what: &str| -> Result<usize, String> {
+        need(what)?
+            .parse()
+            .map_err(|_| format!("the count {what} was not read"))
+    };
     let names = count("names")?;
     let declared = need("declared")?;
     let accepted = count("accepted")?;
@@ -158,11 +200,16 @@ pub(crate) fn judge(facts: &str) -> Result<Judged, String> {
         off.push(format!("the filter accepted {accepted} bridge names and the declared line has {words}: a name split the line, so not every bridge was read"));
     }
     if names == 0 {
-        off.push("the machine's vendor_bridges names no bridge, so none is configured (GB-469)".to_string());
+        off.push(
+            "the machine's vendor_bridges names no bridge, so none is configured (GB-469)"
+                .to_string(),
+        );
     }
     for b in declared.split_whitespace() {
         if !is_bridge_name(b) {
-            off.push(format!("vendor_bridges names {b:?}, which is not a bridge's name"));
+            off.push(format!(
+                "vendor_bridges names {b:?}, which is not a bridge's name"
+            ));
             continue;
         }
         let link = need(&format!("{b} link"))?;
@@ -173,9 +220,16 @@ pub(crate) fn judge(facts: &str) -> Result<Judged, String> {
         let release_file = need(&format!("{b} release-file"))?;
         let release_sha = need(&format!("{b} release-sha"))?;
         let unit = need(&format!("{b} unit"))?;
-        let prop = |k: &str| unit.split_whitespace().find_map(|p| p.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
+        let prop = |k: &str| {
+            unit.split_whitespace()
+                .find_map(|p| p.strip_prefix(&format!("{k}=")))
+                .unwrap_or("")
+                .to_string()
+        };
         if prop("LoadState").is_empty() || prop("ActiveState").is_empty() {
-            return Err(format!("the state of vendor-bridges-{b}.service was not read"));
+            return Err(format!(
+                "the state of vendor-bridges-{b}.service was not read"
+            ));
         }
         let before = off.len();
         // The installed version: `current` a link to <OPT>/<bridge>/<version>.
@@ -183,15 +237,22 @@ pub(crate) fn judge(facts: &str) -> Result<Judged, String> {
             off.push(format!("no version of {b} is installed ({OPT}/{b}/current is absent): phase 13 installed none, or its last install failed"));
             None
         } else if link != "yes" {
-            off.push(format!("{OPT}/{b}/current is not a link to an installed version"));
+            off.push(format!(
+                "{OPT}/{b}/current is not a link to an installed version"
+            ));
             None
         } else {
             // Resolved on both sides, as the play compares them: /opt/vendor-bridges may
             // itself be a link.
-            match current.strip_prefix(&format!("{ohome}/")).filter(|v| !ohome.is_empty() && is_version(v)) {
+            match current
+                .strip_prefix(&format!("{ohome}/"))
+                .filter(|v| !ohome.is_empty() && is_version(v))
+            {
                 Some(v) => Some(v.to_string()),
                 None => {
-                    off.push(format!("{OPT}/{b}/current names {current}, which is not {OPT}/{b}/<version>"));
+                    off.push(format!(
+                        "{OPT}/{b}/current names {current}, which is not {OPT}/{b}/<version>"
+                    ));
                     None
                 }
             }
@@ -218,10 +279,17 @@ pub(crate) fn judge(facts: &str) -> Result<Judged, String> {
                 off.push(format!("the installed version {i} is not the release in place, {r}: phase 13's last install of {b} did not finish"));
             }
         }
-        for f in [format!("{b}.yml"), "fabric.json5".to_string(), format!("{b}.env")] {
+        for f in [
+            format!("{b}.yml"),
+            "fabric.json5".to_string(),
+            format!("{b}.env"),
+        ] {
             let got = need(&format!("{b} file {f}"))?;
             if got != FILE_RULE {
-                off.push(format!("{ETC}/{f} is {}, not {FILE_RULE}", if got.is_empty() { "unread" } else { &got }));
+                off.push(format!(
+                    "{ETC}/{f} is {}, not {FILE_RULE}",
+                    if got.is_empty() { "unread" } else { &got }
+                ));
             }
         }
         let service = format!("vendor-bridges-{b}.service");
@@ -229,18 +297,32 @@ pub(crate) fn judge(facts: &str) -> Result<Judged, String> {
             off.push(format!("{service} is {}", prop("LoadState")));
         } else {
             if prop("ActiveState") != "active" || prop("SubState") != "running" {
-                off.push(format!("{service} is {}/{}, not active/running", prop("ActiveState"), prop("SubState")));
+                off.push(format!(
+                    "{service} is {}/{}, not active/running",
+                    prop("ActiveState"),
+                    prop("SubState")
+                ));
             } else if prop("User") != USER {
                 let user = prop("User");
-                off.push(format!("{service} runs as {}, not {USER}", if user.is_empty() { "root" } else { &user }));
+                off.push(format!(
+                    "{service} runs as {}, not {USER}",
+                    if user.is_empty() { "root" } else { &user }
+                ));
             }
             if prop("UnitFileState") != "enabled" {
                 let state = prop("UnitFileState");
-                off.push(format!("{service} is {}, not enabled: it does not start again after a reboot", if state.is_empty() { "unread" } else { &state }));
+                off.push(format!(
+                    "{service} is {}, not enabled: it does not start again after a reboot",
+                    if state.is_empty() { "unread" } else { &state }
+                ));
             }
         }
         if off.len() == before {
-            bridges.push(Bridge { name: b.to_string(), version: installed.unwrap_or_default(), restarts: prop("NRestarts") });
+            bridges.push(Bridge {
+                name: b.to_string(),
+                version: installed.unwrap_or_default(),
+                restarts: prop("NRestarts"),
+            });
         }
     }
     Ok(Judged { bridges, off })
@@ -252,7 +334,16 @@ pub(crate) fn row(repo: &Path, inv: &[String], node: &str) -> Check {
     let fix = Some("run join-node phase 13 for this machine again (it installs each pinned bridge and writes its configuration), or correct what the row names, then run this again".to_string());
     match read(repo, inv, node).and_then(|f| judge(&f)) {
         Ok(j) if j.off.is_empty() => {
-            let each: Vec<String> = j.bridges.iter().map(|b| format!("{} {} (restarts since start: {})", b.name, b.version, b.restarts)).collect();
+            let each: Vec<String> = j
+                .bridges
+                .iter()
+                .map(|b| {
+                    format!(
+                        "{} {} (restarts since start: {})",
+                        b.name, b.version, b.restarts
+                    )
+                })
+                .collect();
             Check {
                 name,
                 ok: true,
@@ -260,8 +351,18 @@ pub(crate) fn row(repo: &Path, inv: &[String], node: &str) -> Check {
                 fix: None,
             }
         }
-        Ok(j) => Check { name, ok: false, detail: format!("not as configured: {}", j.off.join("; ")), fix },
-        Err(why) => Check { name, ok: false, detail: format!("UNKNOWN — not read: {why}"), fix: None },
+        Ok(j) => Check {
+            name,
+            ok: false,
+            detail: format!("not as configured: {}", j.off.join("; ")),
+            fix,
+        },
+        Err(why) => Check {
+            name,
+            ok: false,
+            detail: format!("UNKNOWN — not read: {why}"),
+            fix: None,
+        },
     }
 }
 
@@ -299,18 +400,33 @@ GBVG picogrid-ecn unit LoadState=loaded ActiveState=active SubState=running Unit
     fn a_bridge_installed_from_its_release_and_running_as_configured_passes() {
         let j = judge(&good()).unwrap();
         assert_eq!(j.off, Vec::<String>::new());
-        assert_eq!(j.bridges, vec![Bridge { name: "picogrid-ecn".into(), version: "0.1.0".into(), restarts: "0".into() }]);
+        assert_eq!(
+            j.bridges,
+            vec![Bridge {
+                name: "picogrid-ecn".into(),
+                version: "0.1.0".into(),
+                restarts: "0".into()
+            }]
+        );
     }
 
     #[test]
     fn an_arm64_release_passes_as_amd64_does() {
-        assert_eq!(off(&good().replace("_linux_amd64.tar.gz", "_linux_arm64.tar.gz")), Vec::<String>::new());
+        assert_eq!(
+            off(&good().replace("_linux_amd64.tar.gz", "_linux_arm64.tar.gz")),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn under_linked_roots_the_resolved_paths_are_compared_and_pass() {
         // /opt/goat and /opt/vendor-bridges each a link to a data volume, as the play allows.
-        let g = good().replace("/opt/goat/releases/", "/srv/data/goat/releases/").replace("/opt/vendor-bridges/picogrid-ecn", "/srv/data/vendor-bridges/picogrid-ecn");
+        let g = good()
+            .replace("/opt/goat/releases/", "/srv/data/goat/releases/")
+            .replace(
+                "/opt/vendor-bridges/picogrid-ecn",
+                "/srv/data/vendor-bridges/picogrid-ecn",
+            );
         assert_eq!(off(&g), Vec::<String>::new());
     }
 
@@ -319,7 +435,11 @@ GBVG picogrid-ecn unit LoadState=loaded ActiveState=active SubState=running Unit
         // The release-file role moved the release; install.sh then failed, and the
         // version before still runs.
         let o = off(&good().replace("picogrid-ecn_0.1.0_linux", "picogrid-ecn_0.2.0_linux"));
-        assert!(o.len() == 1 && o[0].contains("the installed version 0.1.0 is not the release in place, 0.2.0"), "{o:?}");
+        assert!(
+            o.len() == 1
+                && o[0].contains("the installed version 0.1.0 is not the release in place, 0.2.0"),
+            "{o:?}"
+        );
     }
 
     #[test]
@@ -355,8 +475,12 @@ GBVG picogrid-ecn unit LoadState=loaded ActiveState=active SubState=running Unit
 
     #[test]
     fn no_bridge_configured_fails_with_the_code_that_names_it() {
-        let o = off("gateway-1 | CHANGED | rc=0 >>\nGBVG names 0\nGBVG declared\nGBVG accepted 0\n");
-        assert!(o.len() == 1 && o[0].contains("names no bridge") && o[0].contains("GB-469"), "{o:?}");
+        let o =
+            off("gateway-1 | CHANGED | rc=0 >>\nGBVG names 0\nGBVG declared\nGBVG accepted 0\n");
+        assert!(
+            o.len() == 1 && o[0].contains("names no bridge") && o[0].contains("GB-469"),
+            "{o:?}"
+        );
     }
 
     #[test]
@@ -365,24 +489,49 @@ GBVG picogrid-ecn unit LoadState=loaded ActiveState=active SubState=running Unit
         let second = g
             .lines()
             .filter(|l| l.starts_with("GBVG picogrid-ecn "))
-            .map(|l| l.replace("picogrid-ecn", "other-bridge").replace("ActiveState=active SubState=running", "ActiveState=failed SubState=failed"))
+            .map(|l| {
+                l.replace("picogrid-ecn", "other-bridge").replace(
+                    "ActiveState=active SubState=running",
+                    "ActiveState=failed SubState=failed",
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
-        let facts = g.replace("declared picogrid-ecn", "declared picogrid-ecn other-bridge").replace("names 1", "names 2").replace("accepted 1", "accepted 2");
+        let facts = g
+            .replace(
+                "declared picogrid-ecn",
+                "declared picogrid-ecn other-bridge",
+            )
+            .replace("names 1", "names 2")
+            .replace("accepted 1", "accepted 2");
         let j = judge(&format!("{facts}\n{second}\n")).unwrap();
         assert_eq!(j.bridges.len(), 1);
-        assert!(j.off.len() == 1 && j.off[0].contains("vendor-bridges-other-bridge.service is failed/failed"), "{:?}", j.off);
+        assert!(
+            j.off.len() == 1
+                && j.off[0].contains("vendor-bridges-other-bridge.service is failed/failed"),
+            "{:?}",
+            j.off
+        );
     }
 
     #[test]
     fn names_the_play_refuses_are_left_out_before_the_shell_and_counted() {
         let o = off("x | CHANGED | rc=0 >>\nGBVG names 2\nGBVG declared\nGBVG accepted 0\n");
-        assert!(o.iter().any(|m| m.contains("vendor_bridges names 2 keys that are not a bridge's name")), "{o:?}");
+        assert!(
+            o.iter()
+                .any(|m| m.contains("vendor_bridges names 2 keys that are not a bridge's name")),
+            "{o:?}"
+        );
         // A name the shell printed that the filter should have left out is refused too.
         for bad in ["Pico", "-x", "a/b", "a.b", "a-", "a--b"] {
             assert!(!is_bridge_name(bad), "{bad}");
-            let o = off(&format!("x | CHANGED | rc=0 >>\nGBVG names 1\nGBVG declared {bad}\nGBVG accepted 1\n"));
-            assert!(o.len() == 1 && o[0].contains("not a bridge's name"), "{bad}: {o:?}");
+            let o = off(&format!(
+                "x | CHANGED | rc=0 >>\nGBVG names 1\nGBVG declared {bad}\nGBVG accepted 1\n"
+            ));
+            assert!(
+                o.len() == 1 && o[0].contains("not a bridge's name"),
+                "{bad}: {o:?}"
+            );
         }
         for good_name in ["picogrid-ecn", "a", "a1-b2-c3"] {
             assert!(is_bridge_name(good_name), "{good_name}");
@@ -394,10 +543,25 @@ GBVG picogrid-ecn unit LoadState=loaded ActiveState=active SubState=running Unit
         // A key ending in a newline splits the declared line: the shell printed fewer
         // names on it than the filter accepted.
         let o = off(&good().replace("accepted 1", "accepted 2"));
-        assert!(o.iter().any(|m| m.contains("the filter accepted 2 bridge names and the declared line has 1")), "{o:?}");
-        let o = off(&good().replace("names 1", "names 3").replace("accepted 1", "accepted 2"));
-        assert!(o.iter().any(|m| m.contains("vendor_bridges names 1 key that is not a bridge's name")), "{o:?}");
-        assert!(o.iter().any(|m| m.contains("accepted 2 bridge names and the declared line has 1")), "{o:?}");
+        assert!(
+            o.iter()
+                .any(|m| m
+                    .contains("the filter accepted 2 bridge names and the declared line has 1")),
+            "{o:?}"
+        );
+        let o = off(&good()
+            .replace("names 1", "names 3")
+            .replace("accepted 1", "accepted 2"));
+        assert!(
+            o.iter()
+                .any(|m| m.contains("vendor_bridges names 1 key that is not a bridge's name")),
+            "{o:?}"
+        );
+        assert!(
+            o.iter()
+                .any(|m| m.contains("accepted 2 bridge names and the declared line has 1")),
+            "{o:?}"
+        );
     }
 
     #[test]
@@ -419,7 +583,11 @@ GBVG picogrid-ecn unit LoadState=loaded ActiveState=active SubState=running Unit
             "GBVG picogrid-ecn file picogrid-ecn.env",
             "GBVG picogrid-ecn unit",
         ] {
-            let facts: String = g.lines().filter(|l| !l.starts_with(gone)).map(|l| format!("{l}\n")).collect();
+            let facts: String = g
+                .lines()
+                .filter(|l| !l.starts_with(gone))
+                .map(|l| format!("{l}\n"))
+                .collect();
             assert!(judge(&facts).is_err(), "{gone}");
         }
         assert!(judge(&g.replace("LoadState=loaded ActiveState=active SubState=running UnitFileState=enabled NRestarts=0 User=vendor-bridges ", "")).is_err());
@@ -431,17 +599,44 @@ GBVG picogrid-ecn unit LoadState=loaded ActiveState=active SubState=running Unit
         let filter = r"(vendor_bridges | default({})) | list | map('string') | select('match', '^[a-z0-9]+(-[a-z0-9]+)*\Z') | reject('search', '[^a-z0-9-]')";
         // The names reach the shell filtered by the play's rule, with nothing but those
         // characters (a trailing newline included), and quoted.
-        assert!(cmd.starts_with(&format!("set -f; B={{{{ {filter} | join(' ') | quote }}}}; ")), "{cmd}");
-        assert!(cmd.contains(&format!("{{{{ {filter} | list | length }}}}")), "{cmd}");
-        assert!(cmd.contains("{{ (vendor_bridges | default({})) | list | length }}"), "{cmd}");
+        assert!(
+            cmd.starts_with(&format!(
+                "set -f; B={{{{ {filter} | join(' ') | quote }}}}; "
+            )),
+            "{cmd}"
+        );
+        assert!(
+            cmd.contains(&format!("{{{{ {filter} | list | length }}}}")),
+            "{cmd}"
+        );
+        assert!(
+            cmd.contains("{{ (vendor_bridges | default({})) | list | length }}"),
+            "{cmd}"
+        );
         assert_eq!(cmd.matches("{{").count(), 3, "nothing else is templated");
         // Every line is printed with printf, never echo, which reads backslashes.
         assert!(!cmd.contains("echo"), "{cmd}");
         // Both sides of each comparison are resolved paths, and the archive is hashed.
-        for part in ["readlink -e \"$h/current\"", "realpath -e \"$h\"", "realpath -e \"/opt/vendor-bridges/$b\"", "sha256sum", "UnitFileState"] {
+        for part in [
+            "readlink -e \"$h/current\"",
+            "realpath -e \"$h\"",
+            "realpath -e \"/opt/vendor-bridges/$b\"",
+            "sha256sum",
+            "UnitFileState",
+        ] {
             assert!(cmd.contains(part), "{part}: {cmd}");
         }
-        for verb in ["rm ", "sed -i", "systemctl restart", "systemctl start", "systemctl stop", "tee ", " > /", "chmod", "chown"] {
+        for verb in [
+            "rm ",
+            "sed -i",
+            "systemctl restart",
+            "systemctl start",
+            "systemctl stop",
+            "tee ",
+            " > /",
+            "chmod",
+            "chown",
+        ] {
             assert!(!cmd.contains(verb), "{verb}");
         }
     }

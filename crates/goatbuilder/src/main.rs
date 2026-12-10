@@ -12,17 +12,15 @@
 //! the parity gate (docs/design/goatbuilder-conformance.md).
 
 mod admit_site;
-mod extract;
 mod ansible_yaml;
 #[cfg(test)]
 mod argv_secrets;
-mod authorized_keys;
 mod assay;
+mod authorized_keys;
 mod awake;
 mod billie_machine;
 mod bundle;
 mod bundle_coverage;
-mod image_cache;
 mod complete;
 mod config;
 mod controller;
@@ -33,24 +31,26 @@ mod doctor;
 mod endstate;
 mod envrefs;
 mod explain_phase;
+mod extract;
 mod fastlane;
-mod forge;
 mod federate;
-mod genconfig;
 mod first_bite_machine;
+mod forge;
 mod fresh;
 mod fun;
+mod genconfig;
 mod goatrope_roles;
 mod grow;
-mod image;
 mod i18n;
+mod image;
+mod image_cache;
 mod inputs;
 mod inspect;
 mod joinmany;
 mod joinnode;
 mod labels;
-mod lock;
 mod ladder;
+mod lock;
 mod output;
 mod pins;
 mod play_rollback;
@@ -62,27 +62,28 @@ mod promote;
 #[cfg_attr(not(test), allow(dead_code))]
 mod pull;
 mod push;
+mod redact;
 mod release;
 mod release_deploy;
 mod release_file;
 mod release_play;
-mod redact;
 mod reseed;
 mod rollback;
-mod runner;
 mod rungraph;
+mod runner;
 mod runs;
 mod scapegoat_machine;
 mod secrets;
+mod sensors;
 mod services;
 mod settings;
+mod simple_bn_machine;
 mod small_computer;
 mod source;
 mod standup;
 mod survey;
 mod tap;
 mod tap_machine;
-mod sensors;
 mod targets;
 #[cfg(test)]
 mod test_support;
@@ -93,7 +94,6 @@ mod tutor;
 mod update;
 mod updates_machine;
 mod vendor_bridges_machine;
-mod simple_bn_machine;
 mod verbs;
 mod zenoh_stack;
 
@@ -1072,7 +1072,11 @@ pub enum Cmd {
         #[arg(required_unless_present = "component_flag")]
         component: Option<String>,
         /// The component, as a flag (the same as the argument).
-        #[arg(long = "component", value_name = "COMPONENT", conflicts_with = "component")]
+        #[arg(
+            long = "component",
+            value_name = "COMPONENT",
+            conflicts_with = "component"
+        )]
         component_flag: Option<String>,
         /// The environment (the pins' goatnet key).
         #[arg(long)]
@@ -1283,7 +1287,10 @@ impl Serialize for Check {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let skipped = self.skipped();
-        let mut st = s.serialize_struct("Check", 3 + usize::from(self.fix.is_some()) + usize::from(skipped))?;
+        let mut st = s.serialize_struct(
+            "Check",
+            3 + usize::from(self.fix.is_some()) + usize::from(skipped),
+        )?;
         st.serialize_field("name", &self.name)?;
         st.serialize_field("ok", &self.ok)?;
         st.serialize_field("detail", &self.detail)?;
@@ -1313,7 +1320,14 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn new(environment: &str, host: &str, component: &str, state: &'static str, reason: &'static str, check: &str) -> Self {
+    pub fn new(
+        environment: &str,
+        host: &str,
+        component: &str,
+        state: &'static str,
+        reason: &'static str,
+        check: &str,
+    ) -> Self {
         Machine {
             environment: environment.to_string(),
             host: host.to_string(),
@@ -1426,7 +1440,10 @@ fn explain(input: &[String], report: bool, list: bool, format: OutputFormat) -> 
     if list {
         match format {
             OutputFormat::Table if std::io::IsTerminal::is_terminal(&std::io::stdout()) => {
-                let (wc, wt) = (cat.entries.iter().map(|e| e.code.len()).max().unwrap_or(4), cat.entries.iter().map(|e| e.tool.len()).max().unwrap_or(4));
+                let (wc, wt) = (
+                    cat.entries.iter().map(|e| e.code.len()).max().unwrap_or(4),
+                    cat.entries.iter().map(|e| e.tool.len()).max().unwrap_or(4),
+                );
                 println!("{:<wc$}  {:<wt$}  MEANING", "CODE", "TOOL");
                 let hang = " ".repeat(wc + wt + 4);
                 for e in &cat.entries {
@@ -1443,11 +1460,21 @@ fn explain(input: &[String], report: bool, list: bool, format: OutputFormat) -> 
                 let rows: Vec<ListRow> = cat
                     .entries
                     .iter()
-                    .map(|e| ListRow { code: &e.code, tool: &e.tool, title: &e.title, exit: e.exit })
+                    .map(|e| ListRow {
+                        code: &e.code,
+                        tool: &e.tool,
+                        title: &e.title,
+                        exit: e.exit,
+                    })
                     .collect();
                 match format {
-                    OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&rows).unwrap_or_default()),
-                    OutputFormat::Yaml => println!("{}", serde_yaml::to_string(&rows).unwrap_or_default()),
+                    OutputFormat::Json => println!(
+                        "{}",
+                        serde_json::to_string_pretty(&rows).unwrap_or_default()
+                    ),
+                    OutputFormat::Yaml => {
+                        println!("{}", serde_yaml::to_string(&rows).unwrap_or_default())
+                    }
                     _ => unreachable!("matched above"),
                 }
             }
@@ -1470,8 +1497,13 @@ fn explain(input: &[String], report: bool, list: bool, format: OutputFormat) -> 
     if !text.contains(char::is_whitespace) {
         if let Some(e) = goat_errors::explain(&text) {
             match format {
-                OutputFormat::Table => print!("{}", explanation_for_stdout(&goat_errors::render_entry(e, ""))),
-                OutputFormat::Json => println!("{}", serde_json::to_string_pretty(e).unwrap_or_default()),
+                OutputFormat::Table => print!(
+                    "{}",
+                    explanation_for_stdout(&goat_errors::render_entry(e, ""))
+                ),
+                OutputFormat::Json => {
+                    println!("{}", serde_json::to_string_pretty(e).unwrap_or_default())
+                }
                 OutputFormat::Yaml => println!("{}", serde_yaml::to_string(e).unwrap_or_default()),
             }
             return EXIT_OK;
@@ -1481,9 +1513,15 @@ fn explain(input: &[String], report: bool, list: bool, format: OutputFormat) -> 
     match format {
         OutputFormat::Table => {
             println!("{}", interp.summary);
-            print!("{}", explanation_for_stdout(&goat_errors::render_human(&interp, "goatbuilder")));
+            print!(
+                "{}",
+                explanation_for_stdout(&goat_errors::render_human(&interp, "goatbuilder"))
+            );
         }
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&interp).unwrap_or_default()),
+        OutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&interp).unwrap_or_default()
+        ),
         OutputFormat::Yaml => println!("{}", serde_yaml::to_string(&interp).unwrap_or_default()),
     }
     if report {
@@ -1492,7 +1530,11 @@ fn explain(input: &[String], report: bool, list: bool, format: OutputFormat) -> 
             Err(e) => progress::human(&format!("report not written: {e}")),
         }
     }
-    if interp.unrecognised { EXIT_REFUSED } else { EXIT_OK }
+    if interp.unrecognised {
+        EXIT_REFUSED
+    } else {
+        EXIT_OK
+    }
 }
 
 fn repo_root() -> std::io::Result<PathBuf> {
@@ -1515,7 +1557,20 @@ fn repo_root() -> std::io::Result<PathBuf> {
 /// promises. Every one of them is a `match &cli.mock` arm in the dispatch, and
 /// the list is named in the refusal, so adding a verb means adding it to both.
 const FIXTURE_VERBS: &[&str] = &[
-    "status", "diff", "history", "deploy", "verify", "rollback", "preflight", "plan", "apply", "adopt", "standup", "teardown", "federate", "survey",
+    "status",
+    "diff",
+    "history",
+    "deploy",
+    "verify",
+    "rollback",
+    "preflight",
+    "plan",
+    "apply",
+    "adopt",
+    "standup",
+    "teardown",
+    "federate",
+    "survey",
 ];
 
 fn takes_fixture(cmd: &Cmd) -> bool {
@@ -1757,10 +1812,18 @@ fn shows_progress(cmd: &Cmd) -> bool {
 /// never gets it.
 fn show_setup_keys_once() {
     let keys = redact::setup_keys();
-    if !redact::showing_setup_keys() || keys.is_empty() || progress::json() || !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+    if !redact::showing_setup_keys()
+        || keys.is_empty()
+        || progress::json()
+        || !std::io::IsTerminal::is_terminal(&std::io::stderr())
+    {
         return;
     }
-    let (what, it) = if keys.len() == 1 { ("key", "it") } else { ("keys", "them") };
+    let (what, it) = if keys.len() == 1 {
+        ("key", "it")
+    } else {
+        ("keys", "them")
+    };
     eprintln!("\nThe single-use setup {what} this run made, shown once and kept in no log. Copy {it} now:");
     for k in &keys {
         eprintln!("  {k}");
@@ -1803,7 +1866,16 @@ fn long_running(cmd: &Cmd) -> bool {
 /// applies"): a real `grow`'s hand-over, and a real `image --step`. `image`
 /// without a step, with `--check` or `--dry-run`, only reads.
 fn has_steps_of_its_own(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::Grow { dry_run: false } | Cmd::Image { step: Some(_), check: false, dry_run: false, .. })
+    matches!(
+        cmd,
+        Cmd::Grow { dry_run: false }
+            | Cmd::Image {
+                step: Some(_),
+                check: false,
+                dry_run: false,
+                ..
+            }
+    )
 }
 
 /// A command line clap cannot parse: its own message, then the catalog code
@@ -1818,7 +1890,10 @@ fn usage_exit(e: clap::Error) -> ! {
     if progress::preparse_json(std::env::args()) {
         progress::set_json(true);
         let text = e.render().to_string();
-        let text = text.trim_end().strip_prefix("error: ").unwrap_or(text.trim_end());
+        let text = text
+            .trim_end()
+            .strip_prefix("error: ")
+            .unwrap_or(text.trim_end());
         progress::run_finish_error(e.exit_code(), text, Some("GB-242"));
         std::process::exit(e.exit_code())
     }
@@ -1832,10 +1907,18 @@ fn usage_exit(e: clap::Error) -> ! {
 /// The same items, with those lines, are the `deprecations` field of the run's
 /// document (`deprecation::record`, read by `Report::new` and the error document).
 fn warn_deprecated(matches: &clap::ArgMatches) {
-    let argv: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    let argv: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     match deprecation::shipped() {
         Ok(deps) => {
-            let used = deprecation::in_use(&deps, &Cli::command(), matches, &argv, env!("CARGO_PKG_VERSION"));
+            let used = deprecation::in_use(
+                &deps,
+                &Cli::command(),
+                matches,
+                &argv,
+                env!("CARGO_PKG_VERSION"),
+            );
             for u in &used {
                 progress::human(&u.warning);
             }
@@ -1879,13 +1962,23 @@ fn main() {
     // The output level every verb shares (goatbuilder-output-levels.md). At
     // debug (-vv) goatbuilder's own events go to stderr; RUST_LOG otherwise.
     // A harness that keeps a run's output sets GOATBUILDER_LEVEL once; a flag wins.
-    let level = match progress::Level::resolve(cli.quiet, cli.verbose, std::env::var("GOATBUILDER_LEVEL").ok().as_deref()) {
+    let level = match progress::Level::resolve(
+        cli.quiet,
+        cli.verbose,
+        std::env::var("GOATBUILDER_LEVEL").ok().as_deref(),
+    ) {
         Ok(l) => l,
         Err(text) => {
             progress::refuse_if_json(EXIT_USAGE, &text, Some("GB-433"));
             eprintln!("goatbuilder: {text}");
             if goat_errors::explain_on_stderr() {
-                eprint!("{}", goat_errors::render_human(&goat_errors::interpret_coded("GB-433", &text), "goatbuilder"));
+                eprint!(
+                    "{}",
+                    goat_errors::render_human(
+                        &goat_errors::interpret_coded("GB-433", &text),
+                        "goatbuilder"
+                    )
+                );
             } else {
                 eprintln!("  (GB-433 \u{2014} goatbuilder explain GB-433)");
             }
@@ -1894,7 +1987,11 @@ fn main() {
     };
     progress::set_level(level);
     // standup --show-setup-key: shown once at the end, to a terminal only (#1586).
-    if let Cmd::Standup { show_setup_key: true, .. } = &cli.cmd {
+    if let Cmd::Standup {
+        show_setup_key: true,
+        ..
+    } = &cli.cmd
+    {
         // Under --progress json stderr is a program's events, never a person's
         // terminal, and the key goes in no log: refused as for a pipe.
         progress::refuse_if_json(
@@ -1906,7 +2003,13 @@ fn main() {
             let text = "--show-setup-key shows the key to a terminal only, and stderr is not one: run it at a terminal, or leave the flag out and make another key in the NetBird dashboard under Setup Keys";
             eprintln!("goatbuilder: GB-434: {text}");
             if goat_errors::explain_on_stderr() {
-                eprint!("{}", goat_errors::render_human(&goat_errors::interpret_coded("GB-434", text), "goatbuilder"));
+                eprint!(
+                    "{}",
+                    goat_errors::render_human(
+                        &goat_errors::interpret_coded("GB-434", text),
+                        "goatbuilder"
+                    )
+                );
             } else {
                 eprintln!("  (GB-434 \u{2014} goatbuilder explain GB-434)");
             }
@@ -1917,7 +2020,10 @@ fn main() {
     trace::init(level == progress::Level::Debug);
     // completion scripts, the reference and the candidate lists are machine-
     // consumed stdout: no human notice, no translation warning.
-    let machine_surface = matches!(cli.cmd, Cmd::Completion { .. } | Cmd::Docs { .. } | Cmd::Complete { .. });
+    let machine_surface = matches!(
+        cli.cmd,
+        Cmd::Completion { .. } | Cmd::Docs { .. } | Cmd::Complete { .. }
+    );
     if !machine_surface {
         i18n::warn_if_machine_translated();
         // A deprecated command, flag or value still works and says so here,
@@ -1930,14 +2036,21 @@ fn main() {
     // candidate lists read the checkout leniently and never fail loudly.
     // The six federation verbs read only the files they are named, and the
     // site (federate/verbs.rs): no repository, no config.
-    if let Cmd::Federate { verb: Some(federate::plan::Stage::Verb(_)), .. } = &cli.cmd {
+    if let Cmd::Federate {
+        verb: Some(federate::plan::Stage::Verb(_)),
+        ..
+    } = &cli.cmd
+    {
         // The verbs read no repository, fixture or table output, so a flag that
         // would choose one is refused rather than silently ignored: under
         // --mock, `apply --confirm` would still write the files it names.
         // -C/--repo is the one exception: `init --over-ssh` reads the plays'
         // inventory in the checkout it names (federate/measure.rs).
         let over_ssh = matches!(&cli.cmd, Cmd::Federate { measure, .. } if !measure.is_empty());
-        if cli.mock.is_some() || (cli.repo.is_some() && !over_ssh) || !matches!(cli.output, OutputFormat::Table) {
+        if cli.mock.is_some()
+            || (cli.repo.is_some() && !over_ssh)
+            || !matches!(cli.output, OutputFormat::Table)
+        {
             progress::refuse_if_json(2, "--mock, -C/--repo and -o/--output do not apply to goatbuilder federate init|lint|compose|diff|verify|apply: drop the flag (the verbs take --json for a JSON report; -C/--repo is taken only by init --over-ssh)", Some("GB-239"));
             eprintln!(
                 "goatbuilder: --mock, -C/--repo and -o/--output do not apply to goatbuilder federate init|lint|compose|diff|verify|apply: \
@@ -1947,19 +2060,34 @@ fn main() {
             eprintln!("  (GB-239 — goatbuilder explain GB-239)");
             std::process::exit(2);
         }
-        if let Cmd::Federate { verb: Some(federate::plan::Stage::Verb(verb)), site, measure, .. } = cli.cmd {
+        if let Cmd::Federate {
+            verb: Some(federate::plan::Stage::Verb(verb)),
+            site,
+            measure,
+            ..
+        } = cli.cmd
+        {
             // Only init --over-ssh reads the checkout (its ansible inventory).
-            let repo = (!measure.is_empty()).then(|| cli.repo.clone().or_else(|| repo_root().ok())).flatten();
-            std::process::exit(federate::verbs::exit_of(verb, &site, &measure, repo.as_deref()));
+            let repo = (!measure.is_empty())
+                .then(|| cli.repo.clone().or_else(|| repo_root().ok()))
+                .flatten();
+            std::process::exit(federate::verbs::exit_of(
+                verb,
+                &site,
+                &measure,
+                repo.as_deref(),
+            ));
         }
     }
     match &cli.cmd {
         Cmd::Make { words } => std::process::exit(fun::make(words, cli.yes)),
         Cmd::Argan => std::process::exit(fun::argan()),
-        Cmd::AcceptanceResult { cmd } => std::process::exit(federate::acceptance::print(match cmd {
-            AcceptanceResultCmd::Sign(a) => federate::acceptance::sign(a),
-            AcceptanceResultCmd::Verify(a) => federate::acceptance::verify(a),
-        })),
+        Cmd::AcceptanceResult { cmd } => {
+            std::process::exit(federate::acceptance::print(match cmd {
+                AcceptanceResultCmd::Sign(a) => federate::acceptance::sign(a),
+                AcceptanceResultCmd::Verify(a) => federate::acceptance::verify(a),
+            }))
+        }
         Cmd::Bound => std::process::exit(goat_fun::bound("goatbuilder")),
         Cmd::Completion { shell } => {
             let mut c = Cli::command();
@@ -1984,7 +2112,11 @@ fn main() {
             std::process::exit(exit);
         }
         Cmd::Complete { op } => {
-            let repo = cli.repo.clone().or_else(|| repo_root().ok()).unwrap_or_else(|| PathBuf::from("."));
+            let repo = cli
+                .repo
+                .clone()
+                .or_else(|| repo_root().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
             complete::run(&repo, op);
             std::process::exit(EXIT_OK);
         }
@@ -2002,7 +2134,13 @@ fn main() {
         progress::refuse_if_json(EXIT_USAGE, &text, Some("GB-276"));
         eprintln!("goatbuilder: {text}");
         if goat_errors::explain_on_stderr() {
-            eprint!("{}", goat_errors::render_human(&goat_errors::interpret_coded("GB-276", &text), "goatbuilder"));
+            eprint!(
+                "{}",
+                goat_errors::render_human(
+                    &goat_errors::interpret_coded("GB-276", &text),
+                    "goatbuilder"
+                )
+            );
         } else {
             eprintln!("  (GB-276 — goatbuilder explain GB-276)");
         }
@@ -2017,7 +2155,13 @@ fn main() {
             progress::refuse_if_json(EXIT_USAGE, &text, Some("GB-027"));
             eprintln!("goatbuilder: {text}");
             if goat_errors::explain_on_stderr() {
-                eprint!("{}", goat_errors::render_human(&goat_errors::interpret_coded("GB-027", &text), "goatbuilder"));
+                eprint!(
+                    "{}",
+                    goat_errors::render_human(
+                        &goat_errors::interpret_coded("GB-027", &text),
+                        "goatbuilder"
+                    )
+                );
             }
             std::process::exit(EXIT_USAGE);
         }
@@ -2041,14 +2185,31 @@ fn main() {
         // With -o json or -o yaml their probes go to the log alone: stdout is
         // the caller's document, and callers read stdout and stderr together.
         runner::show_probes_outside_a_run(
-            matches!(cli.cmd, Cmd::Doctor { .. } | Cmd::Status { .. } | Cmd::Preflight { .. } | Cmd::Validate { .. }),
+            matches!(
+                cli.cmd,
+                Cmd::Doctor { .. }
+                    | Cmd::Status { .. }
+                    | Cmd::Preflight { .. }
+                    | Cmd::Validate { .. }
+            ),
             matches!(cli.output, OutputFormat::Table),
         );
-        progress::log(&format!("goatbuilder {}", std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
+        progress::log(&format!(
+            "goatbuilder {}",
+            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
+        ));
         progress::run_start(progress_verb(&cli.cmd));
     }
-    if cli.mock.is_none() && (long_running(&cli.cmd) || has_steps_of_its_own(&cli.cmd)) && !writes_no_record(&cli.cmd) {
-        runner::begin(std::path::Path::new(&settings::state_dir_abs(&repo)), run_verb(&cli.cmd), std::env::args().skip(1).collect(), runs::tree_commit(&repo));
+    if cli.mock.is_none()
+        && (long_running(&cli.cmd) || has_steps_of_its_own(&cli.cmd))
+        && !writes_no_record(&cli.cmd)
+    {
+        runner::begin(
+            std::path::Path::new(&settings::state_dir_abs(&repo)),
+            run_verb(&cli.cmd),
+            std::env::args().skip(1).collect(),
+            runs::tree_commit(&repo),
+        );
     }
     if let Some(owner) = config::owner(&repo) {
         output::set_owner(owner);
@@ -2061,7 +2222,12 @@ fn main() {
         update::notice(cli.output);
     }
 
-    if let Cmd::Explain { input, report, list } = &cli.cmd {
+    if let Cmd::Explain {
+        input,
+        report,
+        list,
+    } = &cli.cmd
+    {
         let exit = explain(input, *report, *list, cli.output);
         // The tutor sees an explain run by the codes it named.
         let text = input.join(" ");
@@ -2071,10 +2237,22 @@ fn main() {
         } else {
             match goat_errors::explain(text.trim()) {
                 Some(e) => vec![e.code.clone()],
-                None => goat_errors::interpret(&text).hits.iter().map(|h| h.code.clone()).collect(),
+                None => goat_errors::interpret(&text)
+                    .hits
+                    .iter()
+                    .map(|h| h.code.clone())
+                    .collect(),
             }
         };
-        let rows = codes.into_iter().map(|c| Check { name: "explain".into(), ok: true, detail: c, fix: None }).collect();
+        let rows = codes
+            .into_iter()
+            .map(|c| Check {
+                name: "explain".into(),
+                ok: true,
+                detail: c,
+                fix: None,
+            })
+            .collect();
         let mut r = Report::new("explain", rows, exit);
         r.exit = exit;
         if let Some(done) = tutor::log_run(&cli, &Ok(r)) {
@@ -2494,8 +2672,17 @@ fn main() {
         let (exit, error, stop) = match &report {
             Ok(r) => (r.exit, None, runs::stop_rows(r)),
             Err(e) => {
-                let code = e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone());
-                (code.as_deref().and_then(goat_errors::explain).and_then(|x| x.exit).unwrap_or(EXIT_USAGE), Some(format!("{e:#}")), Vec::new())
+                let code = e
+                    .downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.clone());
+                (
+                    code.as_deref()
+                        .and_then(goat_errors::explain)
+                        .and_then(|x| x.exit)
+                        .unwrap_or(EXIT_USAGE),
+                    Some(format!("{e:#}")),
+                    Vec::new(),
+                )
             }
         };
         // What the steps left owed prints where the run ends, so a run that
@@ -2505,7 +2692,9 @@ fn main() {
         }
         match runs::write(&run, exit, error.as_deref(), &stop) {
             Ok(path) => progress::human(&format!("run record: {}", path.display())),
-            Err(e) => progress::human(&format!("goatbuilder: the run record was not written: {e:#}")),
+            Err(e) => progress::human(&format!(
+                "goatbuilder: the run record was not written: {e:#}"
+            )),
         }
     }
 
@@ -2513,7 +2702,11 @@ fn main() {
     // logged there, so `goatbuilder tutor` can check what the learner did.
     // `secrets exec -- <command>` carries someone else's command line, which
     // can hold anything; the tutor has no lesson that needs it recorded.
-    let tutor_done = if matches!(cli.cmd, Cmd::Tutor { .. } | Cmd::Secrets { .. }) { None } else { tutor::log_run(&cli, &report) };
+    let tutor_done = if matches!(cli.cmd, Cmd::Tutor { .. } | Cmd::Secrets { .. }) {
+        None
+    } else {
+        tutor::log_run(&cli, &report)
+    };
 
     match report {
         Ok(report) => {
@@ -2543,20 +2736,38 @@ fn main() {
             // with GOAT_EXPLAIN=1 — what it means and what to do, for our own
             // coded refusal and for any tool's words carried inside it.
             let text = format!("{e:#}");
-            let code = e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.clone());
+            let code = e
+                .downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.clone());
             let interp = match &code {
                 Some(c) => goat_errors::interpret_coded(c, &text),
                 None => goat_errors::interpret(&text),
             };
-            let exit = code.as_deref().and_then(goat_errors::explain).and_then(|e| e.exit).unwrap_or(EXIT_USAGE);
+            let exit = code
+                .as_deref()
+                .and_then(goat_errors::explain)
+                .and_then(|e| e.exit)
+                .unwrap_or(EXIT_USAGE);
             // --progress json: stderr is the events, so the error is the run-finish
             // event's; a document on stdout is still written below.
             if progress::json() {
                 progress::run_finish_error(exit, &text, code.as_deref());
                 match cli.output {
                     OutputFormat::Table => {}
-                    OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&ErrorOut::new(&text, code.as_deref(), &interp)).unwrap_or_default()),
-                    OutputFormat::Yaml => println!("{}", serde_yaml::to_string(&ErrorOut::new(&text, code.as_deref(), &interp)).unwrap_or_default()),
+                    OutputFormat::Json => println!(
+                        "{}",
+                        serde_json::to_string_pretty(&ErrorOut::new(
+                            &text,
+                            code.as_deref(),
+                            &interp
+                        ))
+                        .unwrap_or_default()
+                    ),
+                    OutputFormat::Yaml => println!(
+                        "{}",
+                        serde_yaml::to_string(&ErrorOut::new(&text, code.as_deref(), &interp))
+                            .unwrap_or_default()
+                    ),
                 }
                 std::process::exit(exit);
             }
@@ -2592,14 +2803,26 @@ fn main() {
                     if let Some(c) = &code {
                         eprintln!("  ({c} — goatbuilder explain {c})");
                     }
-                    println!("{}", serde_json::to_string_pretty(&ErrorOut::new(&text, code.as_deref(), &interp)).unwrap_or_default());
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&ErrorOut::new(
+                            &text,
+                            code.as_deref(),
+                            &interp
+                        ))
+                        .unwrap_or_default()
+                    );
                 }
                 OutputFormat::Yaml => {
                     eprintln!("goatbuilder: {text}");
                     if let Some(c) = &code {
                         eprintln!("  ({c} — goatbuilder explain {c})");
                     }
-                    println!("{}", serde_yaml::to_string(&ErrorOut::new(&text, code.as_deref(), &interp)).unwrap_or_default());
+                    println!(
+                        "{}",
+                        serde_yaml::to_string(&ErrorOut::new(&text, code.as_deref(), &interp))
+                            .unwrap_or_default()
+                    );
                 }
             }
             show_setup_keys_once();
@@ -2624,8 +2847,18 @@ struct ErrorOut<'a> {
 impl<'a> ErrorOut<'a> {
     /// A refused run's document, with the deprecated items the run recorded
     /// (`deprecation::record`), as `Report::new` carries them.
-    fn new(error: &'a str, code: Option<&'a str>, interpretation: &'a goat_errors::Interpretation) -> Self {
-        ErrorOut { schema: "goatbuilder.error/v1", error, code, interpretation, deprecations: deprecation::recorded() }
+    fn new(
+        error: &'a str,
+        code: Option<&'a str>,
+        interpretation: &'a goat_errors::Interpretation,
+    ) -> Self {
+        ErrorOut {
+            schema: "goatbuilder.error/v1",
+            error,
+            code,
+            interpretation,
+            deprecations: deprecation::recorded(),
+        }
     }
 }
 
@@ -2652,11 +2885,19 @@ mod deprecation_tests {
     /// The whole command tree parsed on a thread with the main thread's stack
     /// (8 MiB): a test thread's 2 MiB default is too small for it in a debug build.
     fn on_main_sized_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-        std::thread::Builder::new().stack_size(8 << 20).spawn(f).unwrap().join().unwrap()
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap()
     }
 
     fn warnings_for(list: &str, argv: &[&str]) -> Vec<String> {
-        let (list, argv): (String, Vec<String>) = (list.to_string(), argv.iter().map(|s| s.to_string()).collect());
+        let (list, argv): (String, Vec<String>) = (
+            list.to_string(),
+            argv.iter().map(|s| s.to_string()).collect(),
+        );
         on_main_sized_stack(move || {
             let deps = crate::deprecation::parse(&list).unwrap();
             let m = Cli::command().try_get_matches_from(&argv).unwrap();
@@ -2674,11 +2915,16 @@ mod deprecation_tests {
             warnings_for(STATUS_COMPONENT, &["goatbuilder", "status", "--env", "dev", "--component", "netbird"]),
             vec!["warning: `goatbuilder status --component` is deprecated since goatbuilder/v0.7.0 and will be removed in a later release; use --only instead".to_string()]
         );
-        assert!(warnings_for(STATUS_COMPONENT, &["goatbuilder", "status", "--env", "dev"]).is_empty());
+        assert!(
+            warnings_for(STATUS_COMPONENT, &["goatbuilder", "status", "--env", "dev"]).is_empty()
+        );
     }
 
     fn used_for(list: &str, argv: &[&str]) -> Vec<crate::deprecation::Used> {
-        let (list, argv): (String, Vec<String>) = (list.to_string(), argv.iter().map(|s| s.to_string()).collect());
+        let (list, argv): (String, Vec<String>) = (
+            list.to_string(),
+            argv.iter().map(|s| s.to_string()).collect(),
+        );
         on_main_sized_stack(move || {
             let deps = crate::deprecation::parse(&list).unwrap();
             let m = Cli::command().try_get_matches_from(&argv).unwrap();
@@ -2691,26 +2937,72 @@ mod deprecation_tests {
     /// no such field, so the documents of the last release are unchanged.
     #[test]
     fn a_report_lists_the_deprecated_items_the_run_used() {
-        let used = used_for(STATUS_COMPONENT, &["goatbuilder", "status", "--env", "dev", "--component", "netbird"]);
+        let used = used_for(
+            STATUS_COMPONENT,
+            &[
+                "goatbuilder",
+                "status",
+                "--env",
+                "dev",
+                "--component",
+                "netbird",
+            ],
+        );
         let mut r = crate::Report::new("status", vec![], crate::EXIT_REFUSED);
-        let plain = crate::output::render(&r, crate::OutputFormat::Json, crate::output::ColorChoice::Never);
+        let plain = crate::output::render(
+            &r,
+            crate::OutputFormat::Json,
+            crate::output::ColorChoice::Never,
+        );
         let v: serde_json::Value = serde_json::from_str(&plain).unwrap();
         assert!(v.get("deprecations").is_none(), "{plain}");
         r.deprecations = used;
-        let v: serde_json::Value = serde_json::from_str(&crate::output::render(&r, crate::OutputFormat::Json, crate::output::ColorChoice::Never)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&crate::output::render(
+            &r,
+            crate::OutputFormat::Json,
+            crate::output::ColorChoice::Never,
+        ))
+        .unwrap();
         assert_eq!(v["deprecations"][0]["flag"], "--component");
         assert_eq!(v["deprecations"][0]["replacement"], "--only");
-        assert!(v["deprecations"][0]["warning"].as_str().unwrap().starts_with("warning: `goatbuilder status --component`"));
-        let y: serde_yaml::Value = serde_yaml::from_str(&crate::output::render(&r, crate::OutputFormat::Yaml, crate::output::ColorChoice::Never)).unwrap();
+        assert!(v["deprecations"][0]["warning"]
+            .as_str()
+            .unwrap()
+            .starts_with("warning: `goatbuilder status --component`"));
+        let y: serde_yaml::Value = serde_yaml::from_str(&crate::output::render(
+            &r,
+            crate::OutputFormat::Yaml,
+            crate::output::ColorChoice::Never,
+        ))
+        .unwrap();
         assert_eq!(y["deprecations"][0]["flag"].as_str(), Some("--component"));
     }
 
     /// A refused run's error document carries them too.
     #[test]
     fn an_error_document_lists_the_deprecated_items_the_run_used() {
-        let used = used_for(STATUS_COMPONENT, &["goatbuilder", "status", "--env", "dev", "--component", "netbird"]);
+        let used = used_for(
+            STATUS_COMPONENT,
+            &[
+                "goatbuilder",
+                "status",
+                "--env",
+                "dev",
+                "--component",
+                "netbird",
+            ],
+        );
         let interp = goat_errors::interpret("nothing known");
-        let doc = |d: &[crate::deprecation::Used]| serde_json::to_value(crate::ErrorOut { schema: "goatbuilder.error/v1", error: "x", code: None, interpretation: &interp, deprecations: d.to_vec() }).unwrap();
+        let doc = |d: &[crate::deprecation::Used]| {
+            serde_json::to_value(crate::ErrorOut {
+                schema: "goatbuilder.error/v1",
+                error: "x",
+                code: None,
+                interpretation: &interp,
+                deprecations: d.to_vec(),
+            })
+            .unwrap()
+        };
         assert!(doc(&[]).get("deprecations").is_none());
         assert_eq!(doc(&used)["deprecations"][0]["flag"], "--component");
     }
@@ -2724,12 +3016,25 @@ mod deprecation_tests {
     fn a_recorded_list_reaches_the_reports_and_error_documents_of_the_run() {
         let exe = std::env::current_exe().unwrap();
         let out = std::process::Command::new(exe)
-            .args(["deprecation_tests::recorded_in_its_own_process", "--exact", "--ignored", "--test-threads=1", "--nocapture"])
+            .args([
+                "deprecation_tests::recorded_in_its_own_process",
+                "--exact",
+                "--ignored",
+                "--test-threads=1",
+                "--nocapture",
+            ])
             .output()
             .unwrap();
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         assert!(out.status.success(), "{said}");
-        assert!(said.contains("test result: ok. 1 passed"), "the child ran no test: {said}");
+        assert!(
+            said.contains("test result: ok. 1 passed"),
+            "the child ran no test: {said}"
+        );
     }
 
     /// Run only by the test above, in its own process.
@@ -2741,10 +3046,30 @@ mod deprecation_tests {
         if !std::env::args().any(|a| a == "deprecation_tests::recorded_in_its_own_process") {
             return;
         }
-        assert!(crate::Report::new("status", vec![], crate::EXIT_REFUSED).deprecations.is_empty(), "nothing recorded yet");
-        crate::deprecation::record(used_for(STATUS_COMPONENT, &["goatbuilder", "status", "--env", "dev", "--component", "netbird"]));
+        assert!(
+            crate::Report::new("status", vec![], crate::EXIT_REFUSED)
+                .deprecations
+                .is_empty(),
+            "nothing recorded yet"
+        );
+        crate::deprecation::record(used_for(
+            STATUS_COMPONENT,
+            &[
+                "goatbuilder",
+                "status",
+                "--env",
+                "dev",
+                "--component",
+                "netbird",
+            ],
+        ));
         let r = crate::Report::new("status", vec![], crate::EXIT_REFUSED);
-        let v: serde_json::Value = serde_json::from_str(&crate::output::render(&r, crate::OutputFormat::Json, crate::output::ColorChoice::Never)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&crate::output::render(
+            &r,
+            crate::OutputFormat::Json,
+            crate::output::ColorChoice::Never,
+        ))
+        .unwrap();
         assert_eq!(v["deprecations"][0]["flag"], "--component", "{v}");
         let interp = goat_errors::interpret("nothing known");
         let e = serde_json::to_value(crate::ErrorOut::new("x", None, &interp)).unwrap();
@@ -2767,8 +3092,18 @@ mod join_node_help_tests {
     /// are in ops/goatbuilder/targets/: the classes join-node accepts.
     #[test]
     fn join_node_help_lists_every_type_file() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/targets");
-        let mut files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().filter_map(|e| e.file_name().to_str()?.strip_suffix(".yaml").map(String::from)).collect();
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/targets");
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                e.file_name()
+                    .to_str()?
+                    .strip_suffix(".yaml")
+                    .map(String::from)
+            })
+            .collect();
         files.sort();
         // The whole command tree needs the main thread's stack in a debug build.
         let help = std::thread::Builder::new()
@@ -2776,16 +3111,35 @@ mod join_node_help_tests {
             .spawn(|| {
                 let cmd = Cli::command();
                 let join = cmd.find_subcommand("join-node").unwrap();
-                let help = join.get_arguments().find(|a| a.get_id() == "class").and_then(|a| a.get_help()).map(|h| h.to_string()).unwrap_or_default();
+                let help = join
+                    .get_arguments()
+                    .find(|a| a.get_id() == "class")
+                    .and_then(|a| a.get_help())
+                    .map(|h| h.to_string())
+                    .unwrap_or_default();
                 help
             })
             .unwrap()
             .join()
             .unwrap();
         // The names are listed after the help's first colon, up to its first full stop.
-        let list = help.split_once(": ").map(|(_, r)| r.split('.').next().unwrap_or(r)).unwrap_or("");
-        let mut listed: Vec<String> = list.split([',', '|']).map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect();
+        let list = help
+            .split_once(": ")
+            .map(|(_, r)| r.split('.').next().unwrap_or(r))
+            .unwrap_or("");
+        let mut listed: Vec<String> = list
+            .split([',', '|'])
+            .map(|w| w.trim().to_string())
+            .filter(|w| !w.is_empty())
+            .collect();
         listed.sort();
-        assert_eq!(listed, files, "join-node --help lists {} classes; {} has {} type files. The help: {help}", listed.len(), dir.display(), files.len());
+        assert_eq!(
+            listed,
+            files,
+            "join-node --help lists {} classes; {} has {} type files. The help: {help}",
+            listed.len(),
+            dir.display(),
+            files.len()
+        );
     }
 }

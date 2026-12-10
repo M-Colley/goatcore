@@ -1477,12 +1477,27 @@ pub fn run_scoped(repo: &Path, o: &Options, only: Option<&str>) -> Result<Report
             "would write"
         } else {
             if let Some(parent) = t.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(parent)).display())))?;
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    goat_errors::coded(
+                        "GB-254",
+                        format!("{}: {e}", std::path::Path::new(&(parent)).display()),
+                    )
+                })?;
             }
             // Whole or not at all: a reader never sees half a record.
             let tmp = t.with_extension("goatbuilder-tmp");
-            std::fs::write(&tmp, &r.body).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&tmp)).display())))?;
-            std::fs::rename(&tmp, &t).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&tmp)).display())))?;
+            std::fs::write(&tmp, &r.body).map_err(|e| {
+                goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", std::path::Path::new(&(&tmp)).display()),
+                )
+            })?;
+            std::fs::rename(&tmp, &t).map_err(|e| {
+                goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", std::path::Path::new(&(&tmp)).display()),
+                )
+            })?;
             "written"
         };
         let detail = if writes || same {
@@ -1874,7 +1889,9 @@ mod tests {
         std::fs::create_dir_all(&edges).unwrap();
         std::fs::write(edges.join("vars.yml"), "ansible_user: ops\n").unwrap();
         run(d.path(), &opts(false)).unwrap();
-        let f = d.path().join("ops/ansible/group_vars/peering_forwarders/forwarder-host.yml");
+        let f = d
+            .path()
+            .join("ops/ansible/group_vars/peering_forwarders/forwarder-host.yml");
         std::fs::write(&f, "ansible_user: goat\n").unwrap();
         let e = run(d.path(), &opts(false)).unwrap_err();
         assert_eq!(

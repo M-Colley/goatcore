@@ -10,7 +10,8 @@
 
 /// `goatbuilder make` — make(1)'s famous shrug, with a fact about goats:
 /// a goat is not made. A goat is kidded (the word for a goat giving birth).
-pub const MAKE: &str = "goatbuilder: Nothing to be done for 'goat'. Goats are not made; they are kidded.";
+pub const MAKE: &str =
+    "goatbuilder: Nothing to be done for 'goat'. Goats are not made; they are kidded.";
 
 /// `goatbuilder make me a sandwich` — the old terminal exchange. Asked
 /// plainly, it declines; asked insistently (`--yes`, standing in for `sudo`),
@@ -61,7 +62,10 @@ mod tests {
 
     #[test]
     fn sandwich_declines_then_agrees_when_insisted() {
-        let w: Vec<String> = ["Me", "a", "SANDWICH"].iter().map(|s| s.to_string()).collect();
+        let w: Vec<String> = ["Me", "a", "SANDWICH"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(make(&w, false), 0);
         assert_eq!(make(&w, true), 0);
         assert_eq!(SANDWICH, "What? Make it yourself.");
@@ -79,7 +83,9 @@ mod tests {
         use clap::CommandFactory;
         let cmd = crate::Cli::command();
         for name in ["make", "argan"] {
-            let sub = cmd.find_subcommand(name).unwrap_or_else(|| panic!("`{name}` is wired"));
+            let sub = cmd
+                .find_subcommand(name)
+                .unwrap_or_else(|| panic!("`{name}` is wired"));
             assert!(sub.is_hide_set(), "`{name}` must be hidden");
         }
     }
@@ -88,7 +94,10 @@ mod tests {
     fn no_egg_touches_a_core_concept_or_reads_like_a_real_row() {
         for s in [MAKE, SANDWICH, SANDWICH_INSIST, ARGAN] {
             let l = s.to_lowercase();
-            for core in ["ledger", "phoenix", "rebuild", "declar", "converg", "verif", "digest", "release", "soak", "rollback", "deploy", "idempot", "one-hour", "refused", "fail", "gb-"] {
+            for core in [
+                "ledger", "phoenix", "rebuild", "declar", "converg", "verif", "digest", "release",
+                "soak", "rollback", "deploy", "idempot", "one-hour", "refused", "fail", "gb-",
+            ] {
                 assert!(!l.contains(core), "egg mentions `{core}`: {s}");
             }
             assert!(!s.starts_with("ok "), "{s}");

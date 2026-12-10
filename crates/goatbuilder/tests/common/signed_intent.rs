@@ -20,8 +20,14 @@ fn write(p: &Path, t: &str) {
 pub fn prepare(repo: &Path, members: &[&str]) {
     let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let schema = "ops/consistency/schema/intent-v1.schema.json";
-    write(&repo.join(schema), &std::fs::read_to_string(real.join(schema)).unwrap());
-    write(&repo.join("ops/pins/parity-capabilities.yaml"), "capabilities: []\nnode_shape: []\nretired: []\ndeviations: {}\n");
+    write(
+        &repo.join(schema),
+        &std::fs::read_to_string(real.join(schema)).unwrap(),
+    );
+    write(
+        &repo.join("ops/pins/parity-capabilities.yaml"),
+        "capabilities: []\nnode_shape: []\nretired: []\ndeviations: {}\n",
+    );
     for m in members {
         let d = repo.join("ops/ansible/group_vars").join(m);
         write(&d.join("ca.yml"), &format!("fixture_ca_id: \"{CA}\"\n"));
@@ -29,7 +35,16 @@ pub fn prepare(repo: &Path, members: &[&str]) {
     let table = repo.join("ops/pins/fleet-pins.yaml");
     let t = std::fs::read_to_string(&table).unwrap();
     if !t.contains("ca_id_var") {
-        let t: String = t.lines().map(|l| if l.trim_start().starts_with("members:") { format!("{l}\n    ca_id_var: fixture_ca_id\n") } else { format!("{l}\n") }).collect();
+        let t: String = t
+            .lines()
+            .map(|l| {
+                if l.trim_start().starts_with("members:") {
+                    format!("{l}\n    ca_id_var: fixture_ca_id\n")
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect();
         std::fs::write(&table, t).unwrap();
     }
 }
@@ -44,20 +59,57 @@ pub fn sign(repo: &Path) {
         .env("GOAT_NO_FUN", "1")
         .output()
         .unwrap();
-    assert!(o.status.success(), "pins: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "pins: {}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     let key = key_dir.path().join("ca.key");
     let openssl = |args: &[&std::ffi::OsStr]| {
         let o = Command::new("openssl").args(args).output().unwrap();
-        assert!(o.status.success(), "openssl {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.status.success(),
+            "openssl {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
     };
     let s = |x: &str| std::ffi::OsString::from(x);
-    let pem = repo.join("ops/enrollment/public-keys").join(format!("{CA}.pem"));
+    let pem = repo
+        .join("ops/enrollment/public-keys")
+        .join(format!("{CA}.pem"));
     std::fs::create_dir_all(pem.parent().unwrap()).unwrap();
-    openssl(&[&s("ecparam"), &s("-name"), &s("prime256v1"), &s("-genkey"), &s("-noout"), &s("-out"), key.as_os_str()]);
-    openssl(&[&s("ec"), &s("-in"), key.as_os_str(), &s("-pubout"), &s("-out"), pem.as_os_str()]);
-    for e in std::fs::read_dir(repo.join("ops/consistency/intent")).unwrap().flatten() {
+    openssl(&[
+        &s("ecparam"),
+        &s("-name"),
+        &s("prime256v1"),
+        &s("-genkey"),
+        &s("-noout"),
+        &s("-out"),
+        key.as_os_str(),
+    ]);
+    openssl(&[
+        &s("ec"),
+        &s("-in"),
+        key.as_os_str(),
+        &s("-pubout"),
+        &s("-out"),
+        pem.as_os_str(),
+    ]);
+    for e in std::fs::read_dir(repo.join("ops/consistency/intent"))
+        .unwrap()
+        .flatten()
+    {
         let (intent, der) = (e.path().join("intent.json"), key_dir.path().join("sig.der"));
-        openssl(&[&s("dgst"), &s("-sha256"), &s("-sign"), key.as_os_str(), &s("-out"), der.as_os_str(), intent.as_os_str()]);
+        openssl(&[
+            &s("dgst"),
+            &s("-sha256"),
+            &s("-sign"),
+            key.as_os_str(),
+            &s("-out"),
+            der.as_os_str(),
+            intent.as_os_str(),
+        ]);
         use base64::Engine;
         let sig = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&der).unwrap());
         std::fs::write(e.path().join("intent.json.sig"), sig + "\n").unwrap();

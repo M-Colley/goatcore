@@ -165,7 +165,9 @@ pub fn event_line(event: &str, fields: serde_json::Value) -> String {
     m.insert("event".into(), event.into());
     m.insert(
         "at".into(),
-        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true).into(),
+        chrono::Utc::now()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            .into(),
     );
     if let serde_json::Value::Object(f) = fields {
         for (k, v) in f {
@@ -410,7 +412,9 @@ pub fn running_after() -> u64 {
 }
 
 pub fn running_every() -> u64 {
-    RUNNING_EVERY_SECS.load(std::sync::atomic::Ordering::Relaxed).max(1)
+    RUNNING_EVERY_SECS
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .max(1)
 }
 
 #[cfg(test)]
@@ -442,7 +446,10 @@ pub fn task_marker(line: &str) -> Option<String> {
     for head in ["TASK [", "PLAY ["] {
         if let Some(rest) = l.strip_prefix(head) {
             let inner = rest.split_once(']')?.0;
-            return Some(format!("{head}{}]", inner.chars().take(110).collect::<String>()));
+            return Some(format!(
+                "{head}{}]",
+                inner.chars().take(110).collect::<String>()
+            ));
         }
     }
     None
@@ -485,7 +492,14 @@ pub fn running_line(elapsed: u64, usual: Option<u64>, task: Option<&str>) -> Str
     match task {
         Some(t) => {
             let room = 80usize.saturating_sub(head.chars().count() + 3);
-            let t: String = if t.chars().count() > room { t.chars().take(room.saturating_sub(1)).chain(std::iter::once('\u{2026}')).collect() } else { t.to_string() };
+            let t: String = if t.chars().count() > room {
+                t.chars()
+                    .take(room.saturating_sub(1))
+                    .chain(std::iter::once('\u{2026}'))
+                    .collect()
+            } else {
+                t.to_string()
+            };
             if room < 8 {
                 head
             } else {
@@ -500,20 +514,33 @@ pub fn running_line(elapsed: u64, usual: Option<u64>, task: Option<&str>) -> Str
 /// same step (id and name) in the newest five run records under `runs` whose step
 /// passed. `None` with no such record.
 pub fn usual_secs(runs: &Path, verb: &str, id: &str, name: &str) -> Option<u64> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(runs).ok()?.flatten().map(|e| e.path()).filter(|p| p.join("run.json").is_file()).collect();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(runs)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("run.json").is_file())
+        .collect();
     dirs.sort();
     let mut took: Vec<u64> = Vec::new();
     for d in dirs.iter().rev() {
         if took.len() == 5 {
             break;
         }
-        let Ok(text) = std::fs::read_to_string(d.join("run.json")) else { continue };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let Ok(text) = std::fs::read_to_string(d.join("run.json")) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
         if v["verb"].as_str() != Some(verb) {
             continue;
         }
         let phases = v["phases"].as_array().cloned().unwrap_or_default();
-        let hit = phases.iter().rev().find(|p| p["id"].as_str() == Some(id) && p["name"].as_str() == Some(name) && p["exit"].as_i64() == Some(0));
+        let hit = phases.iter().rev().find(|p| {
+            p["id"].as_str() == Some(id)
+                && p["name"].as_str() == Some(name)
+                && p["exit"].as_i64() == Some(0)
+        });
         let secs = hit.and_then(|p| {
             let a = chrono::DateTime::parse_from_rfc3339(p["started"].as_str()?).ok()?;
             let b = chrono::DateTime::parse_from_rfc3339(p["ended"].as_str()?).ok()?;
@@ -641,12 +668,19 @@ pub fn failure_block(
 
 /// A failed step's facts for its `step-finish` event: why (as the failure block
 /// shows it), the matched catalog codes, and the first entry's first fix.
-pub fn failure_parts(step_log: Option<&Path>, captured: bool) -> (Vec<String>, Vec<String>, Option<String>) {
+pub fn failure_parts(
+    step_log: Option<&Path>,
+    captured: bool,
+) -> (Vec<String>, Vec<String>, Option<String>) {
     let text = step_log
         .and_then(|p| std::fs::read(p).ok())
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    let why = if captured { catalogued_lines(&text) } else { why_lines(&text) };
+    let why = if captured {
+        catalogued_lines(&text)
+    } else {
+        why_lines(&text)
+    };
     let i = goat_errors::interpret(&text);
     let (codes, fix) = if i.unrecognised {
         (Vec::new(), None)
@@ -708,9 +742,18 @@ mod tests {
 
     #[test]
     fn an_owed_marker_is_read_bare_or_inside_an_ansible_msg() {
-        assert_eq!(owed_marker("goatbuilder-owed: peer b not read").as_deref(), Some("peer b not read"));
-        assert_eq!(owed_marker(r#"    "msg": "goatbuilder-owed: peer b not read","#).as_deref(), Some("peer b not read"));
-        assert_eq!(owed_marker(r#"    "msg": "goatbuilder-owed: peer b not read""#).as_deref(), Some("peer b not read"));
+        assert_eq!(
+            owed_marker("goatbuilder-owed: peer b not read").as_deref(),
+            Some("peer b not read")
+        );
+        assert_eq!(
+            owed_marker(r#"    "msg": "goatbuilder-owed: peer b not read","#).as_deref(),
+            Some("peer b not read")
+        );
+        assert_eq!(
+            owed_marker(r#"    "msg": "goatbuilder-owed: peer b not read""#).as_deref(),
+            Some("peer b not read")
+        );
         assert_eq!(owed_marker("TASK [goatbuilder-owed]"), None);
         assert_eq!(owed_marker("goatbuilder-owed: "), None);
         assert_eq!(warning_marker(r#"    "msg": "goatbuilder-warning: spock peer site-c did not answer over SSH (timed out).","#).as_deref(), Some("spock peer site-c did not answer over SSH (timed out)."));
@@ -726,7 +769,15 @@ mod tests {
         assert!(v(&["goatbuilder", "--progress", "json", "standup"]));
         assert!(v(&["goatbuilder", "standup", "--progress=json"]));
         assert!(!v(&["goatbuilder", "--progress", "text", "standup"]));
-        assert!(!v(&["goatbuilder", "secrets", "exec", "--", "x", "--progress", "json"]));
+        assert!(!v(&[
+            "goatbuilder",
+            "secrets",
+            "exec",
+            "--",
+            "x",
+            "--progress",
+            "json"
+        ]));
         assert!(!v(&["goatbuilder", "--progress"]));
     }
 
@@ -757,21 +808,40 @@ mod tests {
 
     #[test]
     fn only_trusted_markers_name_the_current_task() {
-        assert_eq!(task_marker("TASK [goat-baseline : install base packages] ****"), Some("TASK [goat-baseline : install base packages]".into()));
-        assert_eq!(task_marker("PLAY [site-bootstrap] ***"), Some("PLAY [site-bootstrap]".into()));
-        assert_eq!(task_marker("goatbuilder-task: waiting for the schema"), Some("waiting for the schema".into()));
+        assert_eq!(
+            task_marker("TASK [goat-baseline : install base packages] ****"),
+            Some("TASK [goat-baseline : install base packages]".into())
+        );
+        assert_eq!(
+            task_marker("PLAY [site-bootstrap] ***"),
+            Some("PLAY [site-bootstrap]".into())
+        );
+        assert_eq!(
+            task_marker("goatbuilder-task: waiting for the schema"),
+            Some("waiting for the schema".into())
+        );
         assert_eq!(task_marker("setup key: ABCD-1234"), None);
         assert_eq!(task_marker("ok: [alpha-core-a]"), None);
     }
 
     #[test]
     fn the_running_line_names_the_time_the_usual_time_and_the_task() {
-        assert_eq!(running_line(270, Some(470), Some("TASK [x]")), "  running 4m30s of usually 7m50s \u{b7} TASK [x]");
+        assert_eq!(
+            running_line(270, Some(470), Some("TASK [x]")),
+            "  running 4m30s of usually 7m50s \u{b7} TASK [x]"
+        );
         assert_eq!(running_line(45, None, None), "  running 45s");
-        assert_eq!(running_line(800, Some(470), None), "  running 13m20s of usually 7m50s, longer than usual");
+        assert_eq!(
+            running_line(800, Some(470), None),
+            "  running 13m20s of usually 7m50s, longer than usual"
+        );
         let long = "TASK [".to_string() + &"y".repeat(200) + "]";
         let l = running_line(270, Some(470), Some(&long));
-        assert!(l.chars().count() <= 80 && l.starts_with("  running 4m30s of usually 7m50s \u{b7} TASK [y"), "{l}");
+        assert!(
+            l.chars().count() <= 80
+                && l.starts_with("  running 4m30s of usually 7m50s \u{b7} TASK [y"),
+            "{l}"
+        );
     }
 
     #[test]

@@ -7,7 +7,12 @@
 use std::path::Path;
 use std::process::Command;
 
-const RELEASE_ROWS: [&str; 4] = ["tool:gh", "tool:image-digest", "tool:crane", "tool:goat-contexts"];
+const RELEASE_ROWS: [&str; 4] = [
+    "tool:gh",
+    "tool:image-digest",
+    "tool:crane",
+    "tool:goat-contexts",
+];
 
 /// The doctor's rows, on a PATH that holds none of gh, crane, skopeo or docker.
 fn rows(root: &Path, args: &[&str]) -> Vec<serde_json::Value> {
@@ -29,7 +34,9 @@ fn rows(root: &Path, args: &[&str]) -> Vec<serde_json::Value> {
 }
 
 fn row<'a>(rows: &'a [serde_json::Value], name: &str) -> &'a serde_json::Value {
-    rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no {name} row: {rows:?}"))
+    rows.iter()
+        .find(|r| r["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} row: {rows:?}"))
 }
 
 #[test]
@@ -40,7 +47,10 @@ fn doctor_env_skips_the_rows_only_a_release_reads() {
         let r = row(&rows, name);
         assert_eq!(r["ok"], true, "{r}");
         let detail = r["detail"].as_str().unwrap();
-        assert!(detail.starts_with("not checked: declared:") && detail.contains("--env"), "{r}");
+        assert!(
+            detail.starts_with("not checked: declared:") && detail.contains("--env"),
+            "{r}"
+        );
         assert_eq!(r["skipped"], true, "a declared skip did not run: {r}");
     }
     // What a stand-up needs is still checked under --env.

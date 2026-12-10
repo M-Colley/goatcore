@@ -26,7 +26,10 @@ fn public_files() -> Vec<(String, String)> {
         for e in std::fs::read_dir(repo().join(dir)).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.ends_with(".yaml") {
-                out.push((format!("{dir}/{name}"), std::fs::read_to_string(e.path()).unwrap()));
+                out.push((
+                    format!("{dir}/{name}"),
+                    std::fs::read_to_string(e.path()).unwrap(),
+                ));
             }
         }
     }
@@ -38,7 +41,14 @@ fn public_files() -> Vec<(String, String)> {
 /// Sorted by type name, as goatbuilder lists them: by path, `phone-peer.yaml`
 /// would come before `phone.yaml`.
 fn public_types() -> Vec<String> {
-    let mut v: Vec<String> = public_files().iter().filter_map(|(p, _)| p.strip_prefix("ops/goatbuilder/targets/")?.strip_suffix(".yaml").map(String::from)).collect();
+    let mut v: Vec<String> = public_files()
+        .iter()
+        .filter_map(|(p, _)| {
+            p.strip_prefix("ops/goatbuilder/targets/")?
+                .strip_suffix(".yaml")
+                .map(String::from)
+        })
+        .collect();
     v.sort();
     v
 }
@@ -54,9 +64,21 @@ fn clone() -> tempfile::TempDir {
         "ops/goatbuilder/goatbuilder.yaml",
         "schema: goatbuilder/v1\nrepo: {source: example-org/example-repo, image_namespace: ghcr.io/example-org}\ncomponents:\n  netbird-mgmt: {declared_in: ops/pins/fleet-pins.yaml}\nenvironments:\n  - name: zagros\n    converger: push-ansible\npromotion:\n  path:\n    - {name: zagros, kind: rung, environment: zagros}\ndeploy: {ssh_user: operator}\n",
     );
-    put(t.path(), "ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\n");
-    put(t.path(), "ops/ansible/inventory/mgmt-hosts.ini", "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_example_role_hosts]\nex-1\n");
-    put(t.path(), "ops/scripts/inventory-hosts.py", &std::fs::read_to_string(repo().join("ops/scripts/inventory-hosts.py")).unwrap());
+    put(
+        t.path(),
+        "ops/ansible/group_vars/zagros_hosts/vars.yml",
+        "goatnet_founder: true\n",
+    );
+    put(
+        t.path(),
+        "ops/ansible/inventory/mgmt-hosts.ini",
+        "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_example_role_hosts]\nex-1\n",
+    );
+    put(
+        t.path(),
+        "ops/scripts/inventory-hosts.py",
+        &std::fs::read_to_string(repo().join("ops/scripts/inventory-hosts.py")).unwrap(),
+    );
     t
 }
 
@@ -82,15 +104,44 @@ fn run(root: &Path, args: &[&str]) -> (i32, String) {
         .env("GOAT_MESH_PROBE", "0")
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 /// The types a run says it knows, from the GB-247 refusal of a type that is none.
 fn listed(root: &Path) -> Vec<String> {
-    let (rc, out) = run(root, &["join-node", "zagros", "--site", "zagros", "--node", "ex-1", "--class", "no-such-type", "--dry-run"]);
+    let (rc, out) = run(
+        root,
+        &[
+            "join-node",
+            "zagros",
+            "--site",
+            "zagros",
+            "--node",
+            "ex-1",
+            "--class",
+            "no-such-type",
+            "--dry-run",
+        ],
+    );
     assert!(rc != 0 && out.contains("GB-247"), "{out}");
-    let known = out.split("known: ").nth(1).unwrap_or_else(|| panic!("{out}"));
-    known.split(['"', '\n']).next().unwrap().split(", ").map(String::from).collect()
+    let known = out
+        .split("known: ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{out}"));
+    known
+        .split(['"', '\n'])
+        .next()
+        .unwrap()
+        .split(", ")
+        .map(String::from)
+        .collect()
 }
 
 #[test]
@@ -119,15 +170,56 @@ fn a_public_clone_loads_and_lists_every_public_type() {
 fn an_overlay_file_that_replaces_a_public_type_is_refused() {
     for t in public_types() {
         let c = clone();
-        let text = std::fs::read_to_string(repo().join(format!("ops/goatbuilder/targets/{t}.yaml"))).unwrap();
-        put(c.path(), &format!("ops/goatbuilder/overlay/targets/{t}.yaml"), &text);
-        let (rc, out) = run(c.path(), &["join-node", "zagros", "--site", "zagros", "--node", "ex-1", "--class", "core", "--dry-run"]);
+        let text =
+            std::fs::read_to_string(repo().join(format!("ops/goatbuilder/targets/{t}.yaml")))
+                .unwrap();
+        put(
+            c.path(),
+            &format!("ops/goatbuilder/overlay/targets/{t}.yaml"),
+            &text,
+        );
+        let (rc, out) = run(
+            c.path(),
+            &[
+                "join-node",
+                "zagros",
+                "--site",
+                "zagros",
+                "--node",
+                "ex-1",
+                "--class",
+                "core",
+                "--dry-run",
+            ],
+        );
         assert!(rc != 0 && out.contains("GB-374") && out.contains(&format!("ops/goatbuilder/targets/{t}.yaml already has that name; an overlay adds names and replaces none")), "{t}: {out}");
     }
     let c = clone();
-    put(c.path(), "ops/goatbuilder/overlay/families/host-class.yaml", "schema: goatbuilder-family/v1\nfamily: host-class\ntitle: Another\nmodels: [x]\n");
-    let (rc, out) = run(c.path(), &["join-node", "zagros", "--site", "zagros", "--node", "ex-1", "--class", "core", "--dry-run"]);
-    assert!(rc != 0 && out.contains("GB-374") && out.contains("ops/goatbuilder/families/host-class.yaml already has that name"), "{out}");
+    put(
+        c.path(),
+        "ops/goatbuilder/overlay/families/host-class.yaml",
+        "schema: goatbuilder-family/v1\nfamily: host-class\ntitle: Another\nmodels: [x]\n",
+    );
+    let (rc, out) = run(
+        c.path(),
+        &[
+            "join-node",
+            "zagros",
+            "--site",
+            "zagros",
+            "--node",
+            "ex-1",
+            "--class",
+            "core",
+            "--dry-run",
+        ],
+    );
+    assert!(
+        rc != 0
+            && out.contains("GB-374")
+            && out.contains("ops/goatbuilder/families/host-class.yaml already has that name"),
+        "{out}"
+    );
 }
 
 /// In a tree assembled from goatcore (its marker names the commit), a public
@@ -137,7 +229,22 @@ fn an_overlay_file_that_replaces_a_public_type_is_refused() {
 fn an_assembled_tree_holds_the_public_types_to_goatcores_bytes() {
     let c = clone();
     let git = |args: &[&str]| {
-        let o = Command::new("git").arg("-C").arg(c.path()).args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(c.path())
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
@@ -145,15 +252,57 @@ fn an_assembled_tree_holds_the_public_types_to_goatcores_bytes() {
     git(&["add", "-A"]);
     git(&["commit", "-qm", "goatcore"]);
     let head = git(&["rev-parse", "HEAD"]);
-    put(c.path(), ".goat-assembled", &format!("goatcore_ref={head}\noverlay_commit={}\n", "b".repeat(40)));
+    put(
+        c.path(),
+        ".goat-assembled",
+        &format!("goatcore_ref={head}\noverlay_commit={}\n", "b".repeat(40)),
+    );
     with_overlay(c.path());
-    assert!(listed(c.path()).contains(&"example-role".to_string()), "an overlay's type in an assembled tree");
+    assert!(
+        listed(c.path()).contains(&"example-role".to_string()),
+        "an overlay's type in an assembled tree"
+    );
     let bg = "ops/goatbuilder/targets/breakglass.yaml";
     let text = std::fs::read_to_string(c.path().join(bg)).unwrap();
-    put(c.path(), bg, &text.replace("families:", "# changed by an overlay\nfamilies:"));
-    let (rc, out) = run(c.path(), &["join-node", "zagros", "--site", "zagros", "--node", "ex-1", "--class", "core", "--dry-run"]);
-    assert!(rc != 0 && out.contains("GB-378") && out.contains(&format!("{bg} differs from goatcore {head}")), "{out}");
+    put(
+        c.path(),
+        bg,
+        &text.replace("families:", "# changed by an overlay\nfamilies:"),
+    );
+    let (rc, out) = run(
+        c.path(),
+        &[
+            "join-node",
+            "zagros",
+            "--site",
+            "zagros",
+            "--node",
+            "ex-1",
+            "--class",
+            "core",
+            "--dry-run",
+        ],
+    );
+    assert!(
+        rc != 0
+            && out.contains("GB-378")
+            && out.contains(&format!("{bg} differs from goatcore {head}")),
+        "{out}"
+    );
     std::fs::remove_file(c.path().join(".goat-assembled")).unwrap();
-    let (rc, out) = run(c.path(), &["join-node", "zagros", "--site", "zagros", "--node", "ex-1", "--class", "example-role", "--dry-run"]);
+    let (rc, out) = run(
+        c.path(),
+        &[
+            "join-node",
+            "zagros",
+            "--site",
+            "zagros",
+            "--node",
+            "ex-1",
+            "--class",
+            "example-role",
+            "--dry-run",
+        ],
+    );
     assert_eq!(rc, 0, "{out}");
 }

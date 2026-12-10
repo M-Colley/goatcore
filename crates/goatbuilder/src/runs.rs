@@ -87,10 +87,13 @@ pub fn write(run: &Finished, exit: i32, error: Option<&str>, stop: &[Check]) -> 
         wrote: &run.wrote,
         owed: &run.owed,
     };
-    std::fs::create_dir_all(&run.dir).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", run.dir.display())))?;
+    std::fs::create_dir_all(&run.dir)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", run.dir.display())))?;
     let path = run.dir.join("run.json");
     let tmp = run.dir.join(".run.json.tmp");
-    let text = serde_json::to_string_pretty(&rec).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))? + "\n";
+    let text = serde_json::to_string_pretty(&rec)
+        .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        + "\n";
     let mut o = std::fs::OpenOptions::new();
     o.create(true).write(true).truncate(true);
     #[cfg(unix)]
@@ -100,10 +103,14 @@ pub fn write(run: &Finished, exit: i32, error: Option<&str>, stop: &[Check]) -> 
     }
     {
         use std::io::Write;
-        let mut f = o.open(&tmp).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", tmp.display())))?;
-        f.write_all(text.as_bytes()).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", tmp.display())))?;
+        let mut f = o
+            .open(&tmp)
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", tmp.display())))?;
+        f.write_all(text.as_bytes())
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", tmp.display())))?;
     }
-    std::fs::rename(&tmp, &path).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
+    std::fs::rename(&tmp, &path)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
     Ok(path)
 }
 
@@ -306,7 +313,11 @@ pub fn list(state: &Path, verb: Option<&str>, last: usize) -> Report {
 pub fn show(state: &Path, which: &str, json: bool) -> Result<Report> {
     let (id, v) = find(state, which)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&v).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&v)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        );
         let mut r = Report::new("show", Vec::new(), EXIT_REFUSED);
         r.printed = true;
         return Ok(r);
@@ -350,7 +361,10 @@ pub fn show(state: &Path, which: &str, json: bool) -> Result<Report> {
         });
     }
     for o in v["owed"].as_array().into_iter().flatten() {
-        rows.push(row("owed", format!("phase {}: {}", s(o, "phase"), s(o, "line"))));
+        rows.push(row(
+            "owed",
+            format!("phase {}: {}", s(o, "phase"), s(o, "line")),
+        ));
     }
     let commands = v["commands"].as_array().cloned().unwrap_or_default();
     let mut printed_phase: Option<String> = None;
@@ -549,7 +563,12 @@ mod tests {
     #[test]
     fn a_phase_with_no_exit_reads_as_its_verdict() {
         assert_eq!(exit_of(&serde_json::json!({ "exit": 3 })), "3");
-        assert_eq!(exit_of(&serde_json::json!({ "exit": null, "verdict": "not checked: the deploy failed" })), "- (not checked: the deploy failed)");
+        assert_eq!(
+            exit_of(
+                &serde_json::json!({ "exit": null, "verdict": "not checked: the deploy failed" })
+            ),
+            "- (not checked: the deploy failed)"
+        );
         assert_eq!(exit_of(&serde_json::json!({ "exit": null })), "-");
     }
     use crate::runner::{CommandEntry, PhaseEntry};
@@ -631,12 +650,27 @@ mod tests {
     fn a_record_names_the_checkout_files_the_run_wrote() {
         let t = tempfile::tempdir().unwrap();
         let mut a = finished(&t.path().join("runs/a"), &[("true", 0)], "zagros_hosts");
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(write(&a, 0, None, &[]).unwrap()).unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(write(&a, 0, None, &[]).unwrap()).unwrap(),
+        )
+        .unwrap();
         assert!(v.get("wrote").is_none(), "{v}");
         a.dir = t.path().join("runs/b");
-        a.wrote = vec!["ops/ansible/group_vars/gamma_hosts/vars.yml".into(), "ops/ansible/inventory/mgmt-hosts-mesh.ini".into()];
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(write(&a, 0, None, &[]).unwrap()).unwrap()).unwrap();
-        assert_eq!(v["wrote"], serde_json::json!(["ops/ansible/group_vars/gamma_hosts/vars.yml", "ops/ansible/inventory/mgmt-hosts-mesh.ini"]));
+        a.wrote = vec![
+            "ops/ansible/group_vars/gamma_hosts/vars.yml".into(),
+            "ops/ansible/inventory/mgmt-hosts-mesh.ini".into(),
+        ];
+        let v: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(write(&a, 0, None, &[]).unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            v["wrote"],
+            serde_json::json!([
+                "ops/ansible/group_vars/gamma_hosts/vars.yml",
+                "ops/ansible/inventory/mgmt-hosts-mesh.ini"
+            ])
+        );
     }
 
     /// What a run's steps left owed is written to its record, and `runs show`
@@ -645,17 +679,30 @@ mod tests {
     fn a_runs_owed_lines_are_recorded_and_shown() {
         let t = tempfile::tempdir().unwrap();
         let state = t.path();
-        let mut a = finished(&state.join("runs/20261112T000000Z-standup-1"), &[("one", 0)], "zagros_hosts");
+        let mut a = finished(
+            &state.join("runs/20261112T000000Z-standup-1"),
+            &[("one", 0)],
+            "zagros_hosts",
+        );
         let pa = write(&a, 0, None, &[]).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pa).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&pa).unwrap()).unwrap();
         assert!(v.get("owed").is_none(), "{v}");
-        a.owed = vec![crate::runner::OwedEntry { phase: "6".into(), line: "spock-forward-origins site-c not read".into() }];
+        a.owed = vec![crate::runner::OwedEntry {
+            phase: "6".into(),
+            line: "spock-forward-origins site-c not read".into(),
+        }];
         let pa = write(&a, 0, None, &[]).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&pa).unwrap()).unwrap();
-        assert_eq!(v["owed"][0]["line"], "spock-forward-origins site-c not read");
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&pa).unwrap()).unwrap();
+        assert_eq!(
+            v["owed"][0]["line"],
+            "spock-forward-origins site-c not read"
+        );
         let sh = show(state, "last", false).unwrap();
         assert!(
-            sh.checks.iter().any(|c| c.name == "owed" && c.detail == "phase 6: spock-forward-origins site-c not read"),
+            sh.checks.iter().any(|c| c.name == "owed"
+                && c.detail == "phase 6: spock-forward-origins site-c not read"),
             "{:?}",
             sh.checks
         );

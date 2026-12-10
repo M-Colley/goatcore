@@ -62,8 +62,13 @@ impl Key {
     /// `SHA256:<base64>`, as ssh-keygen -l prints it.
     pub(crate) fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};
-        let blob = base64::engine::general_purpose::STANDARD.decode(&self.body).unwrap_or_default();
-        format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(&blob)))
+        let blob = base64::engine::general_purpose::STANDARD
+            .decode(&self.body)
+            .unwrap_or_default();
+        format!(
+            "SHA256:{}",
+            base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(&blob))
+        )
     }
 
     /// The key as a person finds it, never the whole key: its type and its
@@ -109,7 +114,10 @@ pub(crate) fn sources(flags: &[PathBuf]) -> Option<Vec<PathBuf>> {
 
 /// Why a line is not exactly one key, or the key. Never the line's text.
 fn parse(line: &str) -> std::result::Result<Key, &'static str> {
-    if !line.chars().all(|c| c.is_ascii() && (c == ' ' || c == '\t' || !c.is_ascii_control())) {
+    if !line
+        .chars()
+        .all(|c| c.is_ascii() && (c == ' ' || c == '\t' || !c.is_ascii_control()))
+    {
         return Err("it holds a character that is not printable ASCII");
     }
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -121,13 +129,20 @@ fn parse(line: &str) -> std::result::Result<Key, &'static str> {
             "it does not start with a key type this list takes (ssh-ed25519, ecdsa-sha2-nistp256/384/521, sk-ssh-ed25519@openssh.com, sk-ecdsa-sha2-nistp256@openssh.com, ssh-rsa)"
         });
     }
-    let Some(body) = words.get(1) else { return Err("it has a key type and no key") };
+    let Some(body) = words.get(1) else {
+        return Err("it has a key type and no key");
+    };
     if body.len() < 16 || body.len() > MAX_BODY {
         return Err("its key is not the length of a public key");
     }
-    let Ok(blob) = base64::engine::general_purpose::STANDARD.decode(body) else { return Err("its key is not base64 that decodes") };
+    let Ok(blob) = base64::engine::general_purpose::STANDARD.decode(body) else {
+        return Err("its key is not base64 that decodes");
+    };
     // The key names its own type first: a length, then the name.
-    let named = blob.get(..4).map(|n| u32::from_be_bytes([n[0], n[1], n[2], n[3]]) as usize).and_then(|n| blob.get(4..4 + n));
+    let named = blob
+        .get(..4)
+        .map(|n| u32::from_be_bytes([n[0], n[1], n[2], n[3]]) as usize)
+        .and_then(|n| blob.get(4..4 + n));
     if named != Some(kind.as_bytes()) {
         return Err("its key is not a key of the type the line names");
     }
@@ -135,10 +150,18 @@ fn parse(line: &str) -> std::result::Result<Key, &'static str> {
     if words[2..].iter().any(|w| TYPES.contains(w)) {
         return Err("it holds more than one key");
     }
-    if comment.len() > MAX_COMMENT || !comment.chars().all(|c| c.is_ascii_alphanumeric() || COMMENT_CHARS.contains(c)) {
+    if comment.len() > MAX_COMMENT
+        || !comment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || COMMENT_CHARS.contains(c))
+    {
         return Err("its comment holds a character other than letters, digits, spaces and . _ - @ + = : , / ( ), or is longer than 256");
     }
-    Ok(Key { kind: kind.into(), body: (*body).into(), comment })
+    Ok(Key {
+        kind: kind.into(),
+        body: (*body).into(),
+        comment,
+    })
 }
 
 /// Every key of the lists, in order, each once by its type and key (the first
@@ -157,7 +180,12 @@ pub(crate) fn load(files: &[PathBuf]) -> Result<Vec<Key>> {
         });
         match opened {
             Err(e) => return Err(bad(f, format!("cannot be read: {e}"))),
-            Ok(n) if n as u64 > MAX_BYTES => return Err(bad(f, format!("is larger than {MAX_BYTES} bytes, so it is not a key list"))),
+            Ok(n) if n as u64 > MAX_BYTES => {
+                return Err(bad(
+                    f,
+                    format!("is larger than {MAX_BYTES} bytes, so it is not a key list"),
+                ))
+            }
             Ok(_) => {}
         }
         let mut found = 0;
@@ -166,14 +194,26 @@ pub(crate) fn load(files: &[PathBuf]) -> Result<Vec<Key>> {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let k = parse(line).map_err(|why| goat_errors::coded("GB-516", format!("{}:{}: the line is not exactly one OpenSSH public key: {why}", f.display(), i + 1)))?;
+            let k = parse(line).map_err(|why| {
+                goat_errors::coded(
+                    "GB-516",
+                    format!(
+                        "{}:{}: the line is not exactly one OpenSSH public key: {why}",
+                        f.display(),
+                        i + 1
+                    ),
+                )
+            })?;
             found += 1;
             if !out.iter().any(|o| o.kind == k.kind && o.body == k.body) {
                 out.push(k);
             }
         }
         if found == 0 {
-            return Err(bad(f, "holds no public key (only blank lines and # comments)".into()));
+            return Err(bad(
+                f,
+                "holds no public key (only blank lines and # comments)".into(),
+            ));
         }
     }
     Ok(out)
@@ -191,10 +231,16 @@ impl ListFile {
     pub(crate) fn write(keys: &[Key]) -> std::io::Result<ListFile> {
         use std::io::Write as _;
         let base = std::env::temp_dir();
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
         let mut made = None;
         for i in 0..64u32 {
-            let dir = base.join(format!("goatbuilder-keys-{}-{nanos:x}-{i}", std::process::id()));
+            let dir = base.join(format!(
+                "goatbuilder-keys-{}-{nanos:x}-{i}",
+                std::process::id()
+            ));
             let mut b = std::fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -211,8 +257,12 @@ impl ListFile {
                 Err(e) => return Err(e),
             }
         }
-        let dir = made.ok_or_else(|| std::io::Error::other("no fresh private directory could be made"))?;
-        let list = ListFile { path: dir.join("authorized_keys"), dir };
+        let dir =
+            made.ok_or_else(|| std::io::Error::other("no fresh private directory could be made"))?;
+        let list = ListFile {
+            path: dir.join("authorized_keys"),
+            dir,
+        };
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create_new(true);
         #[cfg(unix)]
@@ -241,9 +291,17 @@ mod tests {
 
     /// A throwaway public key line, made by ssh-keygen here (never a real key).
     fn keygen(dir: &Path, name: &str, comment: &str) -> String {
-        let o = std::process::Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"]).arg(dir.join(name)).stdin(std::process::Stdio::null()).output().expect("ssh-keygen");
+        let o = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"])
+            .arg(dir.join(name))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("ssh-keygen");
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        std::fs::read_to_string(dir.join(format!("{name}.pub"))).unwrap().trim().to_string()
+        std::fs::read_to_string(dir.join(format!("{name}.pub")))
+            .unwrap()
+            .trim()
+            .to_string()
     }
 
     #[test]
@@ -253,10 +311,21 @@ mod tests {
         let k = parse(&line.replace(' ', "\t")).unwrap();
         assert_eq!(k.line(), line);
         assert_eq!(k.label(), "ssh-ed25519 zagros-operator");
-        let o = std::process::Command::new("ssh-keygen").args(["-l", "-f"]).arg(t.path().join("k.pub")).output().unwrap();
-        let want = String::from_utf8_lossy(&o.stdout).split_whitespace().nth(1).unwrap().to_string();
+        let o = std::process::Command::new("ssh-keygen")
+            .args(["-l", "-f"])
+            .arg(t.path().join("k.pub"))
+            .output()
+            .unwrap();
+        let want = String::from_utf8_lossy(&o.stdout)
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .to_string();
         assert_eq!(k.fingerprint(), want);
-        let bare = Key { comment: String::new(), ..k };
+        let bare = Key {
+            comment: String::new(),
+            ..k
+        };
         assert_eq!(bare.label(), format!("ssh-ed25519 {want}"));
     }
 
@@ -265,12 +334,25 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let k = parse(&keygen(t.path(), "k", "zagros-operator")).unwrap();
         let f = ListFile::write(std::slice::from_ref(&k)).unwrap();
-        assert_eq!(std::fs::read_to_string(&f.path).unwrap(), format!("{}\n", k.line()));
+        assert_eq!(
+            std::fs::read_to_string(&f.path).unwrap(),
+            format!("{}\n", k.line())
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            assert_eq!(std::fs::metadata(&f.path).unwrap().permissions().mode() & 0o077, 0);
-            assert_eq!(std::fs::metadata(f.path.parent().unwrap()).unwrap().permissions().mode() & 0o077, 0);
+            assert_eq!(
+                std::fs::metadata(&f.path).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            assert_eq!(
+                std::fs::metadata(f.path.parent().unwrap())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0
+            );
         }
         let dir = f.path.parent().unwrap().to_path_buf();
         drop(f);

@@ -51,20 +51,35 @@ fn checkout(machines: &[(&str, String)]) -> tempfile::TempDir {
          promotion:\n  path:\n    - {name: zagros, kind: rung, environment: zagros}\n\
          deploy: {ssh_user: operator}\n",
     );
-    write(t.path(), "ops/ansible/group_vars/zagros_hosts/vars.yml", "goatnet_founder: true\n");
+    write(
+        t.path(),
+        "ops/ansible/group_vars/zagros_hosts/vars.yml",
+        "goatnet_founder: true\n",
+    );
     let names: Vec<&str> = machines.iter().map(|(n, _)| *n).collect();
     write(
         t.path(),
         "ops/ansible/inventory/mgmt-hosts.ini",
-        &format!("[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_goatrope_hosts]\n{}\n", names.join("\n")),
+        &format!(
+            "[zagros_hosts]\nmgmt-zagros-01-a\n[zagros_goatrope_hosts]\n{}\n",
+            names.join("\n")
+        ),
     );
     for (n, vars) in machines {
         write(t.path(), &format!("ops/ansible/host_vars/{n}.yml"), vars);
     }
     let scripts = t.path().join("ops/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
-    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/inventory-hosts.py"), scripts.join("inventory-hosts.py")).unwrap();
-    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible/network-tap-machine.yml"), t.path().join("ops/ansible/network-tap-machine.yml")).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/inventory-hosts.py"),
+        scripts.join("inventory-hosts.py"),
+    )
+    .unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible/network-tap-machine.yml"),
+        t.path().join("ops/ansible/network-tap-machine.yml"),
+    )
+    .unwrap();
     t
 }
 
@@ -79,19 +94,48 @@ fn run(root: &Path, args: &[&str]) -> (i32, String) {
         .env("GOAT_MESH_PROBE", "0")
         .output()
         .expect("run goatbuilder");
-    (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn join(root: &Path, node: &str) -> (i32, String) {
-    run(root, &["join-node", "zagros", "--site", "zagros", "--node", node, "--class", "goatrope", "--address", "192.0.2.9", "--dry-run"])
+    run(
+        root,
+        &[
+            "join-node",
+            "zagros",
+            "--site",
+            "zagros",
+            "--node",
+            node,
+            "--class",
+            "goatrope",
+            "--address",
+            "192.0.2.9",
+            "--dry-run",
+        ],
+    )
 }
 
 #[test]
 fn join_node_shows_what_the_machine_sends_and_decodes() {
-    let t = checkout(&[("rope-1", host_vars(Some(SEND))), ("rope-2", host_vars(Some(DECODE))), ("rope-3", host_vars(Some(&format!("{SEND}\n{DECODE}"))))]);
+    let t = checkout(&[
+        ("rope-1", host_vars(Some(SEND))),
+        ("rope-2", host_vars(Some(DECODE))),
+        ("rope-3", host_vars(Some(&format!("{SEND}\n{DECODE}")))),
+    ]);
     let (rc, out) = join(t.path(), "rope-1");
     assert_eq!(rc, 0, "{out}");
-    assert!(out.contains("rope-1: listen from a mirror-port, fail-open"), "the tap line stays: {out}");
+    assert!(
+        out.contains("rope-1: listen from a mirror-port, fail-open"),
+        "the tap line stays: {out}"
+    );
     assert!(out.contains("rope-1: decode-and-send: send feed-a on eth1 to 2 destinations (ops/ansible/host_vars/rope-1.yml)"), "{out}");
     let (rc, out) = join(t.path(), "rope-2");
     assert!(rc == 0 && out.contains("rope-2: decode-and-send: decode decoder-a with first-bite 1.2.3 (ops/ansible/host_vars/rope-2.yml)"), "{out}");
@@ -112,26 +156,66 @@ fn a_declaration_that_is_not_a_goatrope_role_is_refused_before_any_phase() {
         ("rope-unknown", Some(&format!("{SEND}\n[[sniff]]\nname = \"x\"\n")), "[sniff] is not a table of goatrope's declaration (known: send, decode)"),
         ("rope-template", Some(&format!("{SEND}# {{{{ feeds }}}}\n")), "it is templated"),
     ];
-    let machines: Vec<(&str, String)> = cases.iter().map(|(n, toml, _)| (*n, host_vars(*toml))).collect();
+    let machines: Vec<(&str, String)> = cases
+        .iter()
+        .map(|(n, toml, _)| (*n, host_vars(*toml)))
+        .collect();
     let t = checkout(&machines);
     for (n, _, why) in cases {
         let (rc, out) = join(t.path(), n);
-        assert!(rc != 0 && out.contains("GB-605") && out.contains(why), "{n}: {out}");
-        assert!(!out.contains("network-tap-machine.yml"), "{n}: refused before any phase: {out}");
+        assert!(
+            rc != 0 && out.contains("GB-605") && out.contains(why),
+            "{n}: {out}"
+        );
+        assert!(
+            !out.contains("network-tap-machine.yml"),
+            "{n}: refused before any phase: {out}"
+        );
     }
 }
 
 #[test]
 fn doctor_target_shows_each_machines_roles_and_refuses_a_bad_one() {
-    let t = checkout(&[("rope-1", host_vars(Some(SEND))), ("rope-2", host_vars(Some(&format!("{SEND}\n[relay]\nover = \"mesh\"\n"))))]);
-    let (_, out) = run(t.path(), &["doctor", "--target", "goatrope", "--site", "zagros"]);
+    let t = checkout(&[
+        ("rope-1", host_vars(Some(SEND))),
+        (
+            "rope-2",
+            host_vars(Some(&format!("{SEND}\n[relay]\nover = \"mesh\"\n"))),
+        ),
+    ]);
+    let (_, out) = run(
+        t.path(),
+        &["doctor", "--target", "goatrope", "--site", "zagros"],
+    );
     let v: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
     let rows = v["checks"].as_array().unwrap();
-    let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no row {name}: {rows:?}")).clone();
+    let row = |name: &str| {
+        rows.iter()
+            .find(|r| r["name"] == name)
+            .unwrap_or_else(|| panic!("no row {name}: {rows:?}"))
+            .clone()
+    };
     let ok = row("decode-and-send rope-1");
-    assert!(ok["ok"] == true && ok["detail"].as_str().unwrap().contains("send feed-a on eth1 to 2 destinations"), "{ok}");
+    assert!(
+        ok["ok"] == true
+            && ok["detail"]
+                .as_str()
+                .unwrap()
+                .contains("send feed-a on eth1 to 2 destinations"),
+        "{ok}"
+    );
     let bad = row("decode-and-send rope-2");
-    assert!(bad["ok"] == false && bad["detail"].as_str().unwrap().contains("[relay] is not built in goatbuilder"), "{bad}");
+    assert!(
+        bad["ok"] == false
+            && bad["detail"]
+                .as_str()
+                .unwrap()
+                .contains("[relay] is not built in goatbuilder"),
+        "{bad}"
+    );
     let tap = row("tap rope-2");
-    assert_eq!(tap["ok"], true, "the tap's own row reads only the tap: {tap}");
+    assert_eq!(
+        tap["ok"], true,
+        "the tap's own row reads only the tap: {tap}"
+    );
 }

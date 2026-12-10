@@ -87,8 +87,10 @@ fn command_naming_tag(repo: &Path) -> (Cmd, TagState) {
 /// run is about to start, not from a version, so a script from before the
 /// option is never handed it.
 pub fn script_takes_release_tag(repo: &Path) -> bool {
-    std::fs::read_to_string(repo.join("ops/scripts/fresh-source.sh"))
-        .is_ok_and(|s| s.lines().any(|l| l.trim_start().starts_with("--release-tag)")))
+    std::fs::read_to_string(repo.join("ops/scripts/fresh-source.sh")).is_ok_and(|s| {
+        s.lines()
+            .any(|l| l.trim_start().starts_with("--release-tag)"))
+    })
 }
 
 /// Whether HEAD is exactly the commit of the local tag of this build's
@@ -111,21 +113,38 @@ pub fn on_top_of_release_tag(repo: &Path) -> Option<usize> {
     }
     let git = |args: &[&str]| -> Option<String> {
         let mut cmd = Cmd::new("git");
-        cmd.args(args.iter().map(|a| a.to_string())).current_dir(repo);
+        cmd.args(args.iter().map(|a| a.to_string()))
+            .current_dir(repo);
         let o = cmd.output().ok()?;
-        o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        o.status
+            .success()
+            .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
     let range = format!("refs/tags/{}..HEAD", release_tag());
     let all: usize = git(&["rev-list", "--count", &range])?.parse().ok()?;
-    let has_trunk = git(&["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).is_some();
-    let own: usize = if has_trunk { git(&["rev-list", "--count", &range, "^refs/remotes/origin/main"])?.parse().ok()? } else { all };
+    let has_trunk = git(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "refs/remotes/origin/main",
+    ])
+    .is_some();
+    let own: usize = if has_trunk {
+        git(&["rev-list", "--count", &range, "^refs/remotes/origin/main"])?
+            .parse()
+            .ok()?
+    } else {
+        all
+    };
     (all > 0 && own == all).then_some(all)
 }
 
 fn tag_listed(mut cmd: Cmd) -> bool {
     let want = format!("refs/tags/{}", release_tag());
     match cmd.output() {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).lines().any(|l| l.split_whitespace().last() == Some(want.as_str())),
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .any(|l| l.split_whitespace().last() == Some(want.as_str())),
         _ => false,
     }
 }
@@ -139,7 +158,13 @@ fn tag_read(repo: &Path, how: &str) -> Option<Cmd> {
         return None;
     }
     let mut cmd = Cmd::new("git");
-    cmd.args(["for-each-ref".to_string(), how.to_string(), "HEAD".to_string(), format!("refs/tags/{}", release_tag())]).current_dir(repo);
+    cmd.args([
+        "for-each-ref".to_string(),
+        how.to_string(),
+        "HEAD".to_string(),
+        format!("refs/tags/{}", release_tag()),
+    ])
+    .current_dir(repo);
     Some(cmd)
 }
 
@@ -172,7 +197,10 @@ fn rule_line(detail: &str, at_tag: bool) -> Option<String> {
         .or_else(|| {
             // "fetched <remote>, but it has no <branch> branch to judge against."
             let r = detail.split_once("fetched ")?.1.split([',', ' ']).next()?;
-            let b = detail.split_once("has no ").and_then(|(_, t)| t.split_whitespace().next()).unwrap_or("main");
+            let b = detail
+                .split_once("has no ")
+                .and_then(|(_, t)| t.split_whitespace().next())
+                .unwrap_or("main");
             Some(format!("{r}/{b}"))
         })?;
     let tag = release_tag();
@@ -218,16 +246,29 @@ fn check_with(repo: &Path, set: &[(&str, &str)], unset: &[&str]) -> Result<Fresh
     for k in unset {
         cmd.env_remove(k);
     }
-    let out = cmd.output().map_err(|e| goat_errors::coded("GB-320", format!("could not start ops/scripts/fresh-source.sh: {e}")))?;
+    let out = cmd.output().map_err(|e| {
+        goat_errors::coded(
+            "GB-320",
+            format!("could not start ops/scripts/fresh-source.sh: {e}"),
+        )
+    })?;
     let said = String::from_utf8_lossy(&out.stderr).trim_end().to_string();
     let trunk = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let check = if out.status.success() {
         let detail = if said.is_empty() {
             format!("checkout current with the trunk at {}", short(&trunk))
         } else {
-            said.lines().map(|l| l.trim_start_matches("fresh-source: ")).collect::<Vec<_>>().join("\n")
+            said.lines()
+                .map(|l| l.trim_start_matches("fresh-source: "))
+                .collect::<Vec<_>>()
+                .join("\n")
         };
-        Check { name: "fresh-source".into(), ok: true, detail, fix: None }
+        Check {
+            name: "fresh-source".into(),
+            ok: true,
+            detail,
+            fix: None,
+        }
     } else {
         let fix = said
             .lines()
@@ -244,14 +285,21 @@ fn check_with(repo: &Path, set: &[(&str, &str)], unset: &[&str]) -> Result<Fresh
         // itself; for any other plain checkout (its script may predate the
         // option) the binary adds the line. An assembled tree's refusal is
         // about its marker's commits, where the tag does not apply: no line.
-        let code = detail.lines().any(|l| l.starts_with("GB-064 REFUSE") || l.starts_with("GB-065 REFUSE"));
+        let code = detail
+            .lines()
+            .any(|l| l.starts_with("GB-064 REFUSE") || l.starts_with("GB-065 REFUSE"));
         if code && plain && !tag.named {
             if let Some(line) = rule_line(&detail, tag.at_tag) {
                 detail.push('\n');
                 detail.push_str(&line);
             }
         }
-        Check { name: "fresh-source".into(), ok: false, detail, fix: Some(fix) }
+        Check {
+            name: "fresh-source".into(),
+            ok: false,
+            detail,
+            fix: Some(fix),
+        }
     };
     Ok(Fresh { trunk, check })
 }
@@ -330,7 +378,10 @@ impl Marker {
             s.push_str(&format!(" + {} {}", l.name, short(&l.commit)));
         }
         if !self.embargo.is_empty() {
-            s.push_str(&format!(" + pre-disclosure patches {}", self.embargo.join(", ")));
+            s.push_str(&format!(
+                " + pre-disclosure patches {}",
+                self.embargo.join(", ")
+            ));
         }
         s.push_str(&format!(" + overlay {}", short(&self.overlay_commit)));
         s
@@ -343,8 +394,11 @@ pub fn marker(repo: &Path) -> Result<Option<Marker>> {
     if !p.is_file() {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(&p).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
-    parse_marker(&text).map(Some).map_err(|e| goat_errors::coded("GB-259", format!("{MARKER} in {}: {e}", repo.display())).into())
+    let text = std::fs::read_to_string(&p)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
+    parse_marker(&text).map(Some).map_err(|e| {
+        goat_errors::coded("GB-259", format!("{MARKER} in {}: {e}", repo.display())).into()
+    })
 }
 
 fn parse_marker(text: &str) -> Result<Marker> {
@@ -355,8 +409,18 @@ fn parse_marker(text: &str) -> Result<Marker> {
             .map(|(_, v)| v.trim().to_string())
             .filter(|v| !v.is_empty())
     };
-    let goatcore_ref = get("goatcore_ref").ok_or_else(|| anyhow::Error::from(goat_errors::coded("GB-259", "no goatcore_ref= line".to_string())))?;
-    let overlay_commit = get("overlay_commit").ok_or_else(|| anyhow::Error::from(goat_errors::coded("GB-259", "no overlay_commit= line".to_string())))?;
+    let goatcore_ref = get("goatcore_ref").ok_or_else(|| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-259",
+            "no goatcore_ref= line".to_string(),
+        ))
+    })?;
+    let overlay_commit = get("overlay_commit").ok_or_else(|| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-259",
+            "no overlay_commit= line".to_string(),
+        ))
+    })?;
     let mut embargo: Vec<String> = get("embargo")
         .unwrap_or_default()
         .split(',')
@@ -372,7 +436,11 @@ fn parse_marker(text: &str) -> Result<Marker> {
         public: PUBLIC_LAYERS
             .iter()
             .filter_map(|n| {
-                get(&format!("{n}_ref")).map(|commit| Layer { name: n.to_string(), commit, path: get(&format!("{n}_path")) })
+                get(&format!("{n}_ref")).map(|commit| Layer {
+                    name: n.to_string(),
+                    commit,
+                    path: get(&format!("{n}_path")),
+                })
             })
             .collect(),
         embargo,
@@ -390,9 +458,9 @@ fn short(sha: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
     use std::fs;
     use std::path::PathBuf;
+    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
         let st = Command::new("git")
@@ -419,7 +487,8 @@ mod tests {
         fs::create_dir_all(a.join("ops/scripts")).unwrap();
         fs::create_dir_all(a.join("docs")).unwrap();
         fs::write(a.join("ops/ansible/x"), "1").unwrap();
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/fresh-source.sh");
+        let script =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/fresh-source.sh");
         crate::test_support::copied_executable(&script, &a.join("ops/scripts/fresh-source.sh"));
         git(&a, &["add", "-A"]);
         git(&a, &["commit", "-qm", "base"]);
@@ -431,7 +500,12 @@ mod tests {
 
     // The trunk remote is named on the child, as the hermetic harness names it.
     fn run(b: &Path) -> Fresh {
-        check_with(b, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin")], &[TRUNK_ENV, "GOAT_DEPLOY_OFFLINE"]).unwrap()
+        check_with(
+            b,
+            &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin")],
+            &[TRUNK_ENV, "GOAT_DEPLOY_OFFLINE"],
+        )
+        .unwrap()
     }
 
     /// A list of commits longer than one pipe buffer: the script prints its
@@ -449,20 +523,43 @@ mod tests {
         git(&a, &["push", "-q", "origin", "main"]);
         let f = run(&b);
         assert!(f.refused());
-        assert!(f.check.detail.contains("100 commit(s)") && f.check.detail.contains("… and 90 more"), "{}", f.check.detail);
-        assert!(f.check.detail.contains("would remove on the host"), "{}", f.check.detail);
-        assert!(f.check.fix.as_deref().unwrap().contains("pull --ff-only origin main"), "{:?}", f.check.fix);
+        assert!(
+            f.check.detail.contains("100 commit(s)") && f.check.detail.contains("… and 90 more"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains("would remove on the host"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check
+                .fix
+                .as_deref()
+                .unwrap()
+                .contains("pull --ff-only origin main"),
+            "{:?}",
+            f.check.fix
+        );
 
         git(&b, &["pull", "-q", "--ff-only", "origin", "main"]);
         git(&b, &["checkout", "-qb", "feat"]);
         for i in 0..100 {
             fs::write(b.join("docs-f"), format!("{i}")).unwrap();
             git(&b, &["add", "-A"]);
-            git(&b, &["commit", "-qm", &format!("feature commit {i} {long}")]);
+            git(
+                &b,
+                &["commit", "-qm", &format!("feature commit {i} {long}")],
+            );
         }
         let f = run(&b);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert!(f.check.detail.contains("100 commit(s)") && f.check.detail.contains("… and 95 more"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("100 commit(s)") && f.check.detail.contains("… and 95 more"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
@@ -483,30 +580,72 @@ mod tests {
         let full = root.join("full");
         git(&root, &["clone", "-q", bare.to_str().unwrap(), "full"]);
         git(&full, &["checkout", "-q", "--detach", &tag]);
-        let head = String::from_utf8(Command::new("git").current_dir(&full).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
+        let head = String::from_utf8(
+            Command::new("git")
+                .current_dir(&full)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
         let f = run(&full);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert_eq!(f.trunk, head, "the tag's commit is the commit the plays are judged against");
+        assert_eq!(
+            f.trunk, head,
+            "the tag's commit is the commit the plays are judged against"
+        );
         assert!(f.check.detail.contains(&tag), "{}", f.check.detail);
         // federate hands that commit to its plays, whose own script would
         // otherwise judge the tag against main and refuse (GB-064).
         assert_eq!(trunk_of(Ok(run(&full))).as_deref(), Some(head.as_str()));
 
-        let f = check_with(&full, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"), ("GOAT_DEPLOY_OFFLINE", "1")], &[TRUNK_ENV]).unwrap();
-        assert!(!f.refused(), "the release tag is an ancestor of the cached main: {}", f.check.detail);
+        let f = check_with(
+            &full,
+            &[
+                ("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"),
+                ("GOAT_DEPLOY_OFFLINE", "1"),
+            ],
+            &[TRUNK_ENV],
+        )
+        .unwrap();
+        assert!(
+            !f.refused(),
+            "the release tag is an ancestor of the cached main: {}",
+            f.check.detail
+        );
         assert_eq!(f.trunk, head);
 
         let url = format!("file://{}", bare.display());
-        git(&root, &["clone", "-q", "--depth", "1", "--branch", &tag, &url, "shallow"]);
+        git(
+            &root,
+            &[
+                "clone", "-q", "--depth", "1", "--branch", &tag, &url, "shallow",
+            ],
+        );
         let shallow = root.join("shallow");
         let f = run(&shallow);
         assert!(!f.refused(), "{}", f.check.detail);
         assert_eq!(f.trunk, head);
 
-        let f = check_with(&shallow, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"), ("GOAT_DEPLOY_OFFLINE", "1")], &[TRUNK_ENV]).unwrap();
+        let f = check_with(
+            &shallow,
+            &[
+                ("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"),
+                ("GOAT_DEPLOY_OFFLINE", "1"),
+            ],
+            &[TRUNK_ENV],
+        )
+        .unwrap();
         assert!(!f.refused(), "{}", f.check.detail);
         assert_eq!(f.trunk, head);
-        assert!(f.check.detail.contains(&tag) && f.check.detail.contains("OFFLINE"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains(&tag) && f.check.detail.contains("OFFLINE"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
@@ -522,7 +661,10 @@ mod tests {
     fn a_checkout_on_top_of_this_builds_release_tag_runs_against_the_tag() {
         let (root, a, _b) = pair("reltag-ontop");
         let tag = release_commit(&a);
-        git(&a, &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")]);
+        git(
+            &a,
+            &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")],
+        );
         fs::write(a.join("ops/ansible/x"), "2").unwrap();
         git(&a, &["commit", "-qam", "role change after the release"]);
         git(&a, &["push", "-q", "origin", "main"]);
@@ -532,13 +674,38 @@ mod tests {
         git(&root, &["clone", "-q", bare.to_str().unwrap(), "full"]);
         git(&full, &["checkout", "-q", "--detach", &tag]);
         let tag_sha = head(&full);
-        commit_file(&full, "ops/ansible/group_vars/alder_hosts/spire.yml", "spire_federation_enabled: true\n", "alder: publish the SPIRE bundle endpoint");
-        assert!(command(&full).line().contains("--release-tag"), "{}", command(&full).line());
+        commit_file(
+            &full,
+            "ops/ansible/group_vars/alder_hosts/spire.yml",
+            "spire_federation_enabled: true\n",
+            "alder: publish the SPIRE bundle endpoint",
+        );
+        assert!(
+            command(&full).line().contains("--release-tag"),
+            "{}",
+            command(&full).line()
+        );
         let f = run(&full);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert_eq!(f.trunk, tag_sha, "the tag's commit is the commit the plays are judged against");
-        assert!(f.check.detail.contains(&format!("on top of the release tag {tag}")), "{}", f.check.detail);
-        assert!(f.check.detail.contains("WARN") && f.check.detail.contains("alder: publish the SPIRE bundle endpoint"), "{}", f.check.detail);
+        assert_eq!(
+            f.trunk, tag_sha,
+            "the tag's commit is the commit the plays are judged against"
+        );
+        assert!(
+            f.check
+                .detail
+                .contains(&format!("on top of the release tag {tag}")),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains("WARN")
+                && f.check
+                    .detail
+                    .contains("alder: publish the SPIRE bundle endpoint"),
+            "{}",
+            f.check.detail
+        );
         assert_eq!(trunk_of(Ok(run(&full))).as_deref(), Some(tag_sha.as_str()));
         // A play's own check, under the pinned trunk: nothing missing.
         let o = Command::new(full.join("ops/scripts/fresh-source.sh"))
@@ -550,15 +717,33 @@ mod tests {
             .unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 
-        let f = check_with(&full, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"), ("GOAT_DEPLOY_OFFLINE", "1")], &[TRUNK_ENV]).unwrap();
+        let f = check_with(
+            &full,
+            &[
+                ("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"),
+                ("GOAT_DEPLOY_OFFLINE", "1"),
+            ],
+            &[TRUNK_ENV],
+        )
+        .unwrap();
         assert!(!f.refused(), "offline: {}", f.check.detail);
         assert_eq!(f.trunk, tag_sha);
 
         // From a shallow clone of the tag, the same.
         let url = format!("file://{}", bare.display());
-        git(&root, &["clone", "-q", "--depth", "1", "--branch", &tag, &url, "shallow"]);
+        git(
+            &root,
+            &[
+                "clone", "-q", "--depth", "1", "--branch", &tag, &url, "shallow",
+            ],
+        );
         let shallow = root.join("shallow");
-        commit_file(&shallow, "ops/ansible/group_vars/alder_hosts/spire.yml", "spire_federation_enabled: true\n", "alder: publish the SPIRE bundle endpoint");
+        commit_file(
+            &shallow,
+            "ops/ansible/group_vars/alder_hosts/spire.yml",
+            "spire_federation_enabled: true\n",
+            "alder: publish the SPIRE bundle endpoint",
+        );
         let f = run(&shallow);
         assert!(!f.refused(), "shallow: {}", f.check.detail);
         assert_eq!(f.trunk, tag_sha);
@@ -576,35 +761,77 @@ mod tests {
         git(&along, &["fetch", "-q", "origin"]);
         git(&along, &["checkout", "-q", "--detach", "origin/main~1"]);
         let f = run(&along);
-        assert!(f.refused() && f.check.detail.contains("GB-064") && f.check.detail.contains("second role change"), "{}", f.check.detail);
+        assert!(
+            f.refused()
+                && f.check.detail.contains("GB-064")
+                && f.check.detail.contains("second role change"),
+            "{}",
+            f.check.detail
+        );
 
         // A checkout whose history does not hold the tag, behind: refused.
         let beside = root.join("beside");
         git(&root, &["clone", "-q", bare.to_str().unwrap(), "beside"]);
-        git(&beside, &["checkout", "-q", "--detach", &format!("{tag}~1")]);
-        commit_file(&beside, "ops/ansible/group_vars/alder_hosts/spire.yml", "x\n", "beside the release");
-        assert!(!command(&beside).line().contains("--release-tag"), "{}", command(&beside).line());
+        git(
+            &beside,
+            &["checkout", "-q", "--detach", &format!("{tag}~1")],
+        );
+        commit_file(
+            &beside,
+            "ops/ansible/group_vars/alder_hosts/spire.yml",
+            "x\n",
+            "beside the release",
+        );
+        assert!(
+            !command(&beside).line().contains("--release-tag"),
+            "{}",
+            command(&beside).line()
+        );
         let f = run(&beside);
-        assert!(f.refused() && f.check.detail.contains("GB-064"), "{}", f.check.detail);
-        assert!(f.check.detail.contains("at or on top of"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains("at or on top of"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
     /// A release checkout of this build's tag carrying one role, with main one
     /// role change past the tag: (root, the checkout, the tag, the tag's commit).
-    fn release_checkout_with_a_role(name: &str) -> (crate::testdir::Held<PathBuf>, PathBuf, String, String) {
+    fn release_checkout_with_a_role(
+        name: &str,
+    ) -> (crate::testdir::Held<PathBuf>, PathBuf, String, String) {
         let (root, a, _b) = pair(name);
         fs::create_dir_all(a.join("ops/ansible/roles/spire/tasks")).unwrap();
-        fs::write(a.join("ops/ansible/roles/spire/tasks/main.yml"), "- name: as released\n").unwrap();
+        fs::write(
+            a.join("ops/ansible/roles/spire/tasks/main.yml"),
+            "- name: as released\n",
+        )
+        .unwrap();
         fs::create_dir_all(a.join("ops/ansible/group_vars")).unwrap();
-        fs::write(a.join("ops/ansible/group_vars/all.yml"), "island_write_classes: []\n").unwrap();
+        fs::write(
+            a.join("ops/ansible/group_vars/all.yml"),
+            "island_write_classes: []\n",
+        )
+        .unwrap();
         let tag = release_commit(&a);
-        git(&a, &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")]);
+        git(
+            &a,
+            &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")],
+        );
         fs::write(a.join("ops/ansible/x"), "2").unwrap();
         git(&a, &["commit", "-qam", "role change after the release"]);
         git(&a, &["push", "-q", "origin", "main"]);
         let full = root.join("full");
-        git(&root, &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"]);
+        git(
+            &root,
+            &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"],
+        );
         git(&full, &["checkout", "-q", "--detach", &tag]);
         let tag_sha = head(&full);
         (root, full, tag, tag_sha)
@@ -635,8 +862,19 @@ mod tests {
             fs::write(full.join(f), "site\n").unwrap();
         }
         git(&full, &["add", "-A"]);
-        git(&full, &["commit", "-qm", "alder: the goatlite render and the bundle endpoint"]);
-        fs::write(full.join("ops/ansible/group_vars/all.yml"), "island_write_classes: []\npeering_wg_fips_waived_reason: \"rehearsal\"\n").unwrap();
+        git(
+            &full,
+            &[
+                "commit",
+                "-qm",
+                "alder: the goatlite render and the bundle endpoint",
+            ],
+        );
+        fs::write(
+            full.join("ops/ansible/group_vars/all.yml"),
+            "island_write_classes: []\npeering_wg_fips_waived_reason: \"rehearsal\"\n",
+        )
+        .unwrap();
         for f in [
             "ops/ansible/group_vars/alder_hosts/peerings.yml",
             "ops/ansible/group_vars/birch_core/peering-values.yml",
@@ -659,20 +897,50 @@ mod tests {
     #[test]
     fn on_the_release_tag_an_upstream_file_that_differs_is_refused() {
         let (root, full, tag, _tag_sha) = release_checkout_with_a_role("reltag-upstream");
-        commit_file(&full, "ops/ansible/group_vars/alder_hosts/spire.yml", "spire_federation_enabled: true\n", "alder: publish the SPIRE bundle endpoint");
+        commit_file(
+            &full,
+            "ops/ansible/group_vars/alder_hosts/spire.yml",
+            "spire_federation_enabled: true\n",
+            "alder: publish the SPIRE bundle endpoint",
+        );
         let role = "ops/ansible/roles/spire/tasks/main.yml";
         fs::write(full.join(role), "- name: changed by hand\n").unwrap();
         let f = run(&full);
-        assert!(f.refused() && f.check.detail.contains("GB-064") && f.check.detail.contains(role), "uncommitted: {}", f.check.detail);
-        assert!(f.check.detail.contains("differ from the release tag"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064") && f.check.detail.contains(role),
+            "uncommitted: {}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains("differ from the release tag"),
+            "{}",
+            f.check.detail
+        );
         let fix = f.check.fix.clone().unwrap();
-        assert!(fix.contains(&format!("checkout {tag} -- {role}")) && !fix.contains("rebase"), "{fix}");
+        assert!(
+            fix.contains(&format!("checkout {tag} -- {role}")) && !fix.contains("rebase"),
+            "{fix}"
+        );
 
-        git(&full, &["commit", "-qam", "alder: a role changed on the release checkout"]);
+        git(
+            &full,
+            &[
+                "commit",
+                "-qam",
+                "alder: a role changed on the release checkout",
+            ],
+        );
         let f = run(&full);
-        assert!(f.refused() && f.check.detail.contains("GB-064") && f.check.detail.contains(role), "committed: {}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064") && f.check.detail.contains(role),
+            "committed: {}",
+            f.check.detail
+        );
         let fix = f.check.fix.clone().unwrap();
-        assert!(fix.contains(&format!("checkout {tag} -- {role}")) && !fix.contains("rebase"), "{fix}");
+        assert!(
+            fix.contains(&format!("checkout {tag} -- {role}")) && !fix.contains("rebase"),
+            "{fix}"
+        );
 
         git(&full, &["checkout", &tag, "--", role]);
         let f = run(&full);
@@ -681,8 +949,20 @@ mod tests {
         let extra = "ops/ansible/roles/spire/tasks/extra.yml";
         fs::write(full.join(extra), "- name: new\n").unwrap();
         let f = run(&full);
-        assert!(f.refused() && f.check.detail.contains(extra), "untracked: {}", f.check.detail);
-        assert!(f.check.fix.as_deref().unwrap().contains(&format!("remove what {tag} does not have: {extra}")), "{:?}", f.check.fix);
+        assert!(
+            f.refused() && f.check.detail.contains(extra),
+            "untracked: {}",
+            f.check.detail
+        );
+        assert!(
+            f.check
+                .fix
+                .as_deref()
+                .unwrap()
+                .contains(&format!("remove what {tag} does not have: {extra}")),
+            "{:?}",
+            f.check.fix
+        );
         drop(root);
     }
 
@@ -698,28 +978,54 @@ mod tests {
         fs::create_dir_all(a.join("ops/pins")).unwrap();
         fs::write(a.join(pins), "goatnets: {}\ncomponents:\n  spire:\n    var: spire_image\n    image: spire@sha256:aa\n").unwrap();
         let tag = release_commit(&a);
-        git(&a, &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")]);
+        git(
+            &a,
+            &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")],
+        );
         fs::write(a.join("ops/ansible/x"), "2").unwrap();
         git(&a, &["commit", "-qam", "role change after the release"]);
         git(&a, &["push", "-q", "origin", "main"]);
         let full = root.join("full");
-        git(&root, &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"]);
+        git(
+            &root,
+            &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"],
+        );
         git(&full, &["checkout", "-q", "--detach", &tag]);
 
         fs::write(full.join(pins), "goatnets:\n  alder:\n    members: [alder_hosts]\ncomponents:\n  spire:\n    var: spire_image\n    image: spire@sha256:aa\n    deviations:\n      alder: {absent: true, reason: not run here}\n").unwrap();
-        let yaml = Command::new("python3").args(["-c", "import yaml"]).status().is_ok_and(|s| s.success());
+        let yaml = Command::new("python3")
+            .args(["-c", "import yaml"])
+            .status()
+            .is_ok_and(|s| s.success());
         let f = run(&full);
         if yaml {
-            assert!(!f.refused(), "the goatnet's row and deviations: {}", f.check.detail);
+            assert!(
+                !f.refused(),
+                "the goatnet's row and deviations: {}",
+                f.check.detail
+            );
         } else {
-            assert!(f.refused() && f.check.detail.contains(pins), "without PyYAML, byte for byte: {}", f.check.detail);
+            assert!(
+                f.refused() && f.check.detail.contains(pins),
+                "without PyYAML, byte for byte: {}",
+                f.check.detail
+            );
         }
 
         fs::write(full.join(pins), "goatnets:\n  alder:\n    members: [alder_hosts]\ncomponents:\n  spire:\n    var: spire_image\n    image: spire@sha256:bb\n").unwrap();
         let f = run(&full);
-        assert!(f.refused() && f.check.detail.contains("GB-064") && f.check.detail.contains(pins), "an image changed: {}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064") && f.check.detail.contains(pins),
+            "an image changed: {}",
+            f.check.detail
+        );
         let fix = f.check.fix.clone().unwrap();
-        assert!(fix.contains("keep only the goatnets: rows") && !fix.contains(&format!("checkout {tag} --")) && !fix.contains("rebase"), "{fix}");
+        assert!(
+            fix.contains("keep only the goatnets: rows")
+                && !fix.contains(&format!("checkout {tag} --"))
+                && !fix.contains("rebase"),
+            "{fix}"
+        );
         drop(root);
     }
 
@@ -742,7 +1048,14 @@ mod tests {
     /// release tag. Returns the tag.
     fn release_commit(a: &Path) -> String {
         fs::create_dir_all(a.join("crates/goatbuilder")).unwrap();
-        fs::write(a.join("crates/goatbuilder/Cargo.toml"), format!("[package]\nname = \"goatbuilder\"\nversion = \"{}\"\n", env!("CARGO_PKG_VERSION"))).unwrap();
+        fs::write(
+            a.join("crates/goatbuilder/Cargo.toml"),
+            format!(
+                "[package]\nname = \"goatbuilder\"\nversion = \"{}\"\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .unwrap();
         git(a, &["add", "-A"]);
         git(a, &["commit", "-qm", "release"]);
         let tag = release_tag();
@@ -768,11 +1081,31 @@ mod tests {
         crate::test_support::executable(&b.join("ops/scripts/fresh-source.sh"), OLDER_SCRIPT);
         let f = run(&b);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert!(!command(&b).line().contains("--release-tag"), "{}", command(&b).line());
+        assert!(
+            !command(&b).line().contains("--release-tag"),
+            "{}",
+            command(&b).line()
+        );
 
         // An assembled tree: the marker, and the source-of-record check it names.
-        let head = String::from_utf8(Command::new("git").current_dir(&b).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
-        fs::write(b.join(MARKER), format!("goatcore_ref={head}\noverlay_commit=0123456789abcdef0123456789abcdef01234567\n")).unwrap();
+        let head = String::from_utf8(
+            Command::new("git")
+                .current_dir(&b)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        fs::write(
+            b.join(MARKER),
+            format!(
+                "goatcore_ref={head}\noverlay_commit=0123456789abcdef0123456789abcdef01234567\n"
+            ),
+        )
+        .unwrap();
         fs::create_dir_all(b.join("ops/scripts/lib")).unwrap();
         fs::write(b.join(SOURCE_OF_RECORD), "").unwrap();
         let f = run(&b);
@@ -789,20 +1122,50 @@ mod tests {
         let (root, a, _b) = pair("reltag-oldtag");
         crate::test_support::executable(&a.join("ops/scripts/fresh-source.sh"), OLDER_SCRIPT);
         let tag = release_commit(&a);
-        git(&a, &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")]);
-        git(&root, &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"]);
+        git(
+            &a,
+            &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")],
+        );
+        git(
+            &root,
+            &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"],
+        );
         let full = root.join("full");
         git(&full, &["checkout", "-q", "--detach", &tag]);
         assert!(at_release_tag(&full));
-        assert!(!command(&full).line().contains("--release-tag"), "{}", command(&full).line());
+        assert!(
+            !command(&full).line().contains("--release-tag"),
+            "{}",
+            command(&full).line()
+        );
         let f = run(&full);
         assert!(!f.refused(), "{}", f.check.detail);
 
-        let head = String::from_utf8(Command::new("git").current_dir(&full).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
-        fs::write(full.join(MARKER), format!("goatcore_ref={head}\noverlay_commit=0123456789abcdef0123456789abcdef01234567\n")).unwrap();
+        let head = String::from_utf8(
+            Command::new("git")
+                .current_dir(&full)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        fs::write(
+            full.join(MARKER),
+            format!(
+                "goatcore_ref={head}\noverlay_commit=0123456789abcdef0123456789abcdef01234567\n"
+            ),
+        )
+        .unwrap();
         fs::create_dir_all(full.join("ops/scripts/lib")).unwrap();
         fs::write(full.join(SOURCE_OF_RECORD), "").unwrap();
-        assert!(!command(&full).line().contains("--release-tag"), "{}", command(&full).line());
+        assert!(
+            !command(&full).line().contains("--release-tag"),
+            "{}",
+            command(&full).line()
+        );
         let f = run(&full);
         assert!(!f.refused(), "assembled: {}", f.check.detail);
         drop(root);
@@ -817,9 +1180,26 @@ mod tests {
         crate::test_support::executable(&a.join("ops/scripts/fresh-source.sh"), OLDER_REFUSING);
         let tag = release_commit(&a);
         let f = run(&a);
-        assert!(f.refused() && f.check.detail.contains("GB-064"), "{}", f.check.detail);
-        assert!(f.check.detail.contains(&format!("HEAD is at or on top of {tag}")) && f.check.detail.contains("predates the release-tag option"), "{}", f.check.detail);
-        assert!(!f.check.detail.contains("A run goes from a checkout at or on top of"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check
+                .detail
+                .contains(&format!("HEAD is at or on top of {tag}"))
+                && f.check.detail.contains("predates the release-tag option"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            !f.check
+                .detail
+                .contains("A run goes from a checkout at or on top of"),
+            "{}",
+            f.check.detail
+        );
 
         // A checkout whose history does not hold the tag: the rule.
         git(&a, &["checkout", "-q", "--detach", "HEAD~1"]);
@@ -827,8 +1207,19 @@ mod tests {
         fs::write(a.join("ops/ansible/x"), "3").unwrap();
         git(&a, &["commit", "-qam", "beside the release"]);
         let f = run(&a);
-        assert!(f.refused() && f.check.detail.contains("A run goes from a checkout at or on top of"), "{}", f.check.detail);
-        assert!(!f.check.detail.contains("predates the release-tag option"), "{}", f.check.detail);
+        assert!(
+            f.refused()
+                && f.check
+                    .detail
+                    .contains("A run goes from a checkout at or on top of"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            !f.check.detail.contains("predates the release-tag option"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
@@ -839,19 +1230,53 @@ mod tests {
     fn an_assembled_tree_at_the_tag_gets_no_release_tag_and_no_rule_line() {
         let (root, a, _b) = pair("reltag-assembled");
         let tag = release_commit(&a);
-        git(&a, &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")]);
-        git(&root, &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"]);
+        git(
+            &a,
+            &["push", "-q", "origin", "main", &format!("refs/tags/{tag}")],
+        );
+        git(
+            &root,
+            &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"],
+        );
         let full = root.join("full");
         git(&full, &["checkout", "-q", "--detach", &tag]);
-        let head = String::from_utf8(Command::new("git").current_dir(&full).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_string();
-        fs::write(full.join(MARKER), format!("goatcore_ref={head}\noverlay_commit=0123456789abcdef0123456789abcdef01234567\n")).unwrap();
+        let head = String::from_utf8(
+            Command::new("git")
+                .current_dir(&full)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        fs::write(
+            full.join(MARKER),
+            format!(
+                "goatcore_ref={head}\noverlay_commit=0123456789abcdef0123456789abcdef01234567\n"
+            ),
+        )
+        .unwrap();
         fs::create_dir_all(full.join("ops/scripts/lib")).unwrap();
         // The source-of-record check refuses as it does for an overlay behind its trunk.
         fs::write(full.join(SOURCE_OF_RECORD), "import sys\nsys.stderr.write(\"fresh-source: GB-064 REFUSE \\u2014 this tree's overlay commit 0123456 is behind the overlay's origin/main in what a deploy reads\\n\")\nsys.exit(1)\n").unwrap();
-        assert!(!command(&full).line().contains("--release-tag"), "{}", command(&full).line());
+        assert!(
+            !command(&full).line().contains("--release-tag"),
+            "{}",
+            command(&full).line()
+        );
         let f = run(&full);
-        assert!(f.refused() && f.check.detail.contains("GB-064"), "{}", f.check.detail);
-        assert!(!f.check.detail.contains("(the release of this goatbuilder)"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            !f.check.detail.contains("(the release of this goatbuilder)"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
@@ -862,11 +1287,26 @@ mod tests {
     fn a_listed_commit_naming_the_tag_does_not_hide_the_rule_line() {
         let (root, a, b) = pair("reltag-subject");
         fs::write(a.join("ops/ansible/x"), "2").unwrap();
-        git(&a, &["commit", "-qam", &format!("docs(gate): row measured against {}", release_tag())]);
+        git(
+            &a,
+            &[
+                "commit",
+                "-qam",
+                &format!("docs(gate): row measured against {}", release_tag()),
+            ],
+        );
         git(&a, &["push", "-q", "origin", "main"]);
         let f = run(&b);
-        assert!(f.refused() && f.check.detail.contains("GB-064"), "{}", f.check.detail);
-        assert!(f.check.detail.contains("(the release of this goatbuilder)"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains("(the release of this goatbuilder)"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
@@ -882,8 +1322,20 @@ mod tests {
         git(&b, &["fetch", "-q", "origin"]);
         git(&b, &["checkout", "-q", "--detach"]);
         git(&b, &["tag", "-a", "-m", "made by hand", &release_tag()]);
-        let f = check_with(&b, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"), ("GOAT_DEPLOY_OFFLINE", "1")], &[TRUNK_ENV]).unwrap();
-        assert!(f.refused() && f.check.detail.contains("GB-064"), "{}", f.check.detail);
+        let f = check_with(
+            &b,
+            &[
+                ("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"),
+                ("GOAT_DEPLOY_OFFLINE", "1"),
+            ],
+            &[TRUNK_ENV],
+        )
+        .unwrap();
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
@@ -891,10 +1343,16 @@ mod tests {
     #[test]
     fn the_release_tag_option_with_no_value_says_so() {
         let (root, _a, b) = pair("reltag-novalue");
-        let o = Command::new(b.join("ops/scripts/fresh-source.sh")).args(["--repo", b.to_str().unwrap(), "--release-tag"]).output().unwrap();
+        let o = Command::new(b.join("ops/scripts/fresh-source.sh"))
+            .args(["--repo", b.to_str().unwrap(), "--release-tag"])
+            .output()
+            .unwrap();
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(2), "{err}");
-        assert!(err.contains("--release-tag needs a value") && !err.contains("unbound variable"), "{err}");
+        assert!(
+            err.contains("--release-tag needs a value") && !err.contains("unbound variable"),
+            "{err}"
+        );
         drop(root);
     }
 
@@ -902,7 +1360,10 @@ mod tests {
     /// binary's child plays start.
     fn script_alone(b: &Path, env: &[(&str, &str)]) -> std::process::Output {
         let mut c = Command::new(b.join("ops/scripts/fresh-source.sh"));
-        c.args(["--repo", b.to_str().unwrap()]).env("GOAT_ANSIBLE_TRUNK_REMOTE", "origin").env_remove(TRUNK_ENV).env_remove("GOAT_DEPLOY_OFFLINE");
+        c.args(["--repo", b.to_str().unwrap()])
+            .env("GOAT_ANSIBLE_TRUNK_REMOTE", "origin")
+            .env_remove(TRUNK_ENV)
+            .env_remove("GOAT_DEPLOY_OFFLINE");
         for (k, v) in env {
             c.env(k, v);
         }
@@ -921,13 +1382,25 @@ mod tests {
         fs::write(a.join("ops/ansible/x"), "2").unwrap();
         git(&a, &["commit", "-qam", "role change after the release"]);
         git(&a, &["push", "-q", "origin", "main"]);
-        git(&root, &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"]);
+        git(
+            &root,
+            &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"],
+        );
         let full = root.join("full");
         git(&full, &["checkout", "-q", "--detach", &tag]);
         for var in ["GOAT_FRESH_SOURCE_RELEASE_TAG", "GOAT_RELEASE_TAG"] {
             let o = script_alone(&full, &[(var, tag.as_str())]);
-            assert_eq!(o.status.code(), Some(1), "{var} exported: {}", String::from_utf8_lossy(&o.stderr));
-            assert!(String::from_utf8_lossy(&o.stderr).contains("GB-064"), "{}", String::from_utf8_lossy(&o.stderr));
+            assert_eq!(
+                o.status.code(),
+                Some(1),
+                "{var} exported: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&o.stderr).contains("GB-064"),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
         }
         drop(root);
     }
@@ -949,7 +1422,17 @@ mod tests {
         git(&b, &["commit", "-qm", "local change"]);
         git(&b, &["fetch", "-q", "origin"]);
         git(&b, &["checkout", "-q", "--detach"]);
-        let offline = |b: &Path| check_with(b, &[("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"), ("GOAT_DEPLOY_OFFLINE", "1")], &[TRUNK_ENV]).unwrap();
+        let offline = |b: &Path| {
+            check_with(
+                b,
+                &[
+                    ("GOAT_ANSIBLE_TRUNK_REMOTE", "origin"),
+                    ("GOAT_DEPLOY_OFFLINE", "1"),
+                ],
+                &[TRUNK_ENV],
+            )
+            .unwrap()
+        };
         for annotated in [false, true] {
             if annotated {
                 git(&b, &["tag", "-f", "-a", "-m", "not the release", &tag]);
@@ -957,7 +1440,11 @@ mod tests {
                 git(&b, &["tag", "-f", &tag]);
             }
             let f = offline(&b);
-            assert!(f.refused() && f.check.detail.contains("GB-064"), "annotated={annotated}: {}", f.check.detail);
+            assert!(
+                f.refused() && f.check.detail.contains("GB-064"),
+                "annotated={annotated}: {}",
+                f.check.detail
+            );
         }
         drop(root);
     }
@@ -970,13 +1457,32 @@ mod tests {
         let tag = release_tag();
         git(&a, &["tag", "-a", "-m", "release", &tag]);
         git(&a, &["push", "-q", "origin", &format!("refs/tags/{tag}")]);
-        git(&root, &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"]);
+        git(
+            &root,
+            &["clone", "-q", root.join("o.git").to_str().unwrap(), "full"],
+        );
         let full = root.join("full");
         git(&full, &["checkout", "-q", "--detach", &tag]);
-        git(&full, &["remote", "set-url", "origin", root.join("gone.git").to_str().unwrap()]);
+        git(
+            &full,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                root.join("gone.git").to_str().unwrap(),
+            ],
+        );
         let f = run(&full);
-        assert!(f.refused() && f.check.detail.contains("GB-065"), "{}", f.check.detail);
-        assert!(f.check.detail.contains(&tag) && f.check.detail.contains("could not be checked"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-065"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains(&tag) && f.check.detail.contains("could not be checked"),
+            "{}",
+            f.check.detail
+        );
         assert!(!f.check.detail.contains("is neither"), "{}", f.check.detail);
         drop(root);
     }
@@ -993,7 +1499,10 @@ mod tests {
         ];
         for (detail, trunk) in cases {
             let line = rule_line(detail, false).unwrap();
-            assert!(line.contains(&format!("current with {trunk};")), "{detail} -> {line}");
+            assert!(
+                line.contains(&format!("current with {trunk};")),
+                "{detail} -> {line}"
+            );
         }
     }
 
@@ -1014,14 +1523,37 @@ mod tests {
         let full = root.join("full");
         git(&full, &["checkout", "-q", "--detach", other]);
         let f = run(&full);
-        assert!(f.refused() && f.check.detail.contains("GB-064"), "{}", f.check.detail);
-        assert!(f.check.detail.contains(&release_tag()) && f.check.detail.contains("current with origin/main"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-064"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains(&release_tag())
+                && f.check.detail.contains("current with origin/main"),
+            "{}",
+            f.check.detail
+        );
 
         let url = format!("file://{}", bare.display());
-        git(&root, &["clone", "-q", "--depth", "1", "--branch", other, &url, "shallow"]);
+        git(
+            &root,
+            &[
+                "clone", "-q", "--depth", "1", "--branch", other, &url, "shallow",
+            ],
+        );
         let f = run(&root.join("shallow"));
-        assert!(f.refused() && f.check.detail.contains("GB-065"), "{}", f.check.detail);
-        assert!(f.check.detail.contains(&release_tag()) && f.check.detail.contains("current with origin/main"), "{}", f.check.detail);
+        assert!(
+            f.refused() && f.check.detail.contains("GB-065"),
+            "{}",
+            f.check.detail
+        );
+        assert!(
+            f.check.detail.contains(&release_tag())
+                && f.check.detail.contains("current with origin/main"),
+            "{}",
+            f.check.detail
+        );
         drop(root);
     }
 
@@ -1038,8 +1570,17 @@ mod tests {
         git(&a, &["push", "-q", "origin", "main"]);
         let f = run(&b);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-064") && f.check.detail.contains("role change"), "{}", f.check.detail);
-        assert!(f.check.fix.as_deref().unwrap().contains("pull --ff-only origin main"));
+        assert!(
+            f.check.detail.contains("GB-064") && f.check.detail.contains("role change"),
+            "{}",
+            f.check.detail
+        );
+        assert!(f
+            .check
+            .fix
+            .as_deref()
+            .unwrap()
+            .contains("pull --ff-only origin main"));
 
         // Brought current, then a branch with its own commit: runs, and names it.
         git(&b, &["pull", "-q", "--ff-only", "origin", "main"]);
@@ -1050,7 +1591,11 @@ mod tests {
         git(&b, &["commit", "-qm", "feature commit"]);
         let f = run(&b);
         assert!(!f.refused());
-        assert!(f.check.detail.contains("WARN") && f.check.detail.contains("feature commit"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("WARN") && f.check.detail.contains("feature commit"),
+            "{}",
+            f.check.detail
+        );
 
         // A trunk change outside what a deploy reads does not block a branch.
         fs::create_dir_all(a.join("docs")).unwrap();
@@ -1064,12 +1609,21 @@ mod tests {
         git(&b, &["remote", "set-url", "origin", "/nonexistent/o.git"]);
         let f = run(&b);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-065") && f.check.detail.contains("--offline"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-065") && f.check.detail.contains("--offline"),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 
     fn head(dir: &Path) -> String {
-        let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().unwrap();
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
@@ -1090,14 +1644,25 @@ mod tests {
     fn assembled_fixture(tag: &str) -> (crate::testdir::Held<PathBuf>, PathBuf, PathBuf, PathBuf) {
         let root = crate::testdir::path(&format!("gb-assembled-{tag}-"));
         fs::create_dir_all(&root).unwrap();
-        let (bare, ov, other, tree) = (root.join("ov.git"), root.join("ov"), root.join("other"), root.join("tree"));
+        let (bare, ov, other, tree) = (
+            root.join("ov.git"),
+            root.join("ov"),
+            root.join("other"),
+            root.join("tree"),
+        );
         git(&root, &["init", "-q", "--bare", "ov.git"]);
         git(&bare, &["symbolic-ref", "HEAD", "refs/heads/main"]);
         git(&root, &["init", "-q", "-b", "main", "tree"]);
         let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts");
         fs::create_dir_all(tree.join("ops/scripts/lib")).unwrap();
-        crate::test_support::copied_executable(&scripts.join("fresh-source.sh"), &tree.join("ops/scripts/fresh-source.sh"));
-        crate::test_support::copied_executable(&scripts.join("lib/source_of_record.py"), &tree.join(SOURCE_OF_RECORD));
+        crate::test_support::copied_executable(
+            &scripts.join("fresh-source.sh"),
+            &tree.join("ops/scripts/fresh-source.sh"),
+        );
+        crate::test_support::copied_executable(
+            &scripts.join("lib/source_of_record.py"),
+            &tree.join(SOURCE_OF_RECORD),
+        );
         commit_file(&tree, "ops/ansible/x", "1", "goatcore base");
         let gref = head(&tree);
         git(&root, &["init", "-q", "-b", "main", "ov"]);
@@ -1106,14 +1671,25 @@ mod tests {
         git(&ov, &["push", "-q", "origin", "main"]);
         git(&root, &["clone", "-q", bare.to_str().unwrap(), "other"]);
         fs::write(tree.join("goatcore.ref"), format!("{gref}\n")).unwrap();
-        fs::write(tree.join(MARKER), format!("goatcore_ref={gref}\noverlay_commit={}\n", head(&ov))).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("goatcore_ref={gref}\noverlay_commit={}\n", head(&ov)),
+        )
+        .unwrap();
         (root, ov, other, tree)
     }
 
     fn run_assembled(tree: &Path, overlay: Option<&Path>, offline: bool) -> Fresh {
         let mut set: Vec<(&str, &str)> = vec![(OVERLAY_REMOTE_ENV, "origin")];
-        let mut unset = vec![TRUNK_ENV, "GOAT_OVERLAY_REMOTE", "GOAT_GOATSTUFF_DIR", "GOAT_GOATRODEO_DIR"];
-        let o = overlay.map(|p| p.to_str().unwrap().to_string()).unwrap_or_default();
+        let mut unset = vec![
+            TRUNK_ENV,
+            "GOAT_OVERLAY_REMOTE",
+            "GOAT_GOATSTUFF_DIR",
+            "GOAT_GOATRODEO_DIR",
+        ];
+        let o = overlay
+            .map(|p| p.to_str().unwrap().to_string())
+            .unwrap_or_default();
         if overlay.is_some() {
             set.push((OVERLAY_DIR_ENV, o.as_str()));
         } else {
@@ -1130,27 +1706,61 @@ mod tests {
     #[test]
     fn marker_parses_every_line_the_check_reads() {
         let m = parse_marker("goatcore_ref=abc\noverlay_commit=def-dirty\n").unwrap();
-        assert_eq!(m, Marker { goatcore_ref: "abc".into(), overlay_commit: "def-dirty".into(), ..Default::default() });
+        assert_eq!(
+            m,
+            Marker {
+                goatcore_ref: "abc".into(),
+                overlay_commit: "def-dirty".into(),
+                ..Default::default()
+            }
+        );
         let m = parse_marker("goatcore_ref=abc\noverlay_commit=def\noverlay_path=/o\n").unwrap();
         assert_eq!(m.overlay_path.as_deref(), Some("/o"));
-        assert_eq!(parse_marker("goatcore_ref=abc\noverlay_commit=def\noverlay_dir=/d\n").unwrap().overlay_path.as_deref(), Some("/d"));
+        assert_eq!(
+            parse_marker("goatcore_ref=abc\noverlay_commit=def\noverlay_dir=/d\n")
+                .unwrap()
+                .overlay_path
+                .as_deref(),
+            Some("/d")
+        );
         let m = parse_marker(
             "goatcore_ref=abc\ngoatstuff_ref=fed\noverlay_commit=def\ngoatstuff_path=/s\nembargo=B/core.patch:11,A/core.patch:22,A/stuff.patch:33\n",
         )
         .unwrap();
-        assert_eq!(m.public, vec![Layer { name: "goatstuff".into(), commit: "fed".into(), path: Some("/s".into()) }]);
+        assert_eq!(
+            m.public,
+            vec![Layer {
+                name: "goatstuff".into(),
+                commit: "fed".into(),
+                path: Some("/s".into())
+            }]
+        );
         assert_eq!(m.embargo, vec!["A".to_string(), "B".to_string()]);
-        assert_eq!(m.describe(), "goatcore abc + goatstuff fed + pre-disclosure patches A, B + overlay def");
+        assert_eq!(
+            m.describe(),
+            "goatcore abc + goatstuff fed + pre-disclosure patches A, B + overlay def"
+        );
         // goatrodeo, the second public layer: recorded after goatstuff whatever the line order.
         let m = parse_marker("goatcore_ref=abc\ngoatrodeo_ref=bee\ngoatrodeo_path=/r\ngoatstuff_ref=fed\noverlay_commit=def\n").unwrap();
         assert_eq!(
             m.public,
             vec![
-                Layer { name: "goatstuff".into(), commit: "fed".into(), path: None },
-                Layer { name: "goatrodeo".into(), commit: "bee".into(), path: Some("/r".into()) },
+                Layer {
+                    name: "goatstuff".into(),
+                    commit: "fed".into(),
+                    path: None
+                },
+                Layer {
+                    name: "goatrodeo".into(),
+                    commit: "bee".into(),
+                    path: Some("/r".into())
+                },
             ]
         );
-        assert_eq!(m.describe(), "goatcore abc + goatstuff fed + goatrodeo bee + overlay def");
+        assert_eq!(
+            m.describe(),
+            "goatcore abc + goatstuff fed + goatrodeo bee + overlay def"
+        );
         assert!(parse_marker("goatcore_ref=abc\n").is_err());
         assert!(parse_marker("overlay_commit=def\n").is_err());
         assert!(parse_marker("goatcore_ref=\noverlay_commit=def\n").is_err());
@@ -1167,10 +1777,18 @@ mod tests {
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(!f.refused(), "{}", f.check.detail);
         assert_eq!(f.trunk, head(&tree));
-        assert!(f.check.detail.contains("assembled tree: goatcore"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("assembled tree: goatcore"),
+            "{}",
+            f.check.detail
+        );
         // The overlay checkout named in the marker instead of the environment.
         let m = fs::read_to_string(tree.join(MARKER)).unwrap();
-        fs::write(tree.join(MARKER), format!("{m}overlay_path={}\n", ov.display())).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("{m}overlay_path={}\n", ov.display()),
+        )
+        .unwrap();
         assert!(!run_assembled(&tree, None, false).refused());
         let _ = fs::remove_dir_all(root);
     }
@@ -1179,10 +1797,21 @@ mod tests {
     fn assembled_goatcore_not_as_declared_refuses() {
         let (root, ov, _, tree) = assembled_fixture("gref");
         // goatcore.ref declares another commit than the tree was built from.
-        fs::write(tree.join("goatcore.ref"), "0123456789012345678901234567890123456789\n").unwrap();
+        fs::write(
+            tree.join("goatcore.ref"),
+            "0123456789012345678901234567890123456789\n",
+        )
+        .unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-064") && f.check.detail.contains("goatcore.ref in this tree names 012345678"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-064")
+                && f.check
+                    .detail
+                    .contains("goatcore.ref in this tree names 012345678"),
+            "{}",
+            f.check.detail
+        );
         assert!(f.check.fix.as_deref().unwrap().contains("assemble.sh"));
         // The declaration matches, but the goatcore checkout moved off it.
         let gref = head(&tree);
@@ -1190,7 +1819,11 @@ mod tests {
         commit_file(&tree, "ops/ansible/y", "1", "moved");
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-064") && f.check.detail.contains("checkout is at"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-064") && f.check.detail.contains("checkout is at"),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1207,27 +1840,56 @@ mod tests {
         git(&other, &["push", "-q", "origin", "main"]);
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-064") && f.check.detail.contains("pin bump"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-064") && f.check.detail.contains("pin bump"),
+            "{}",
+            f.check.detail
+        );
         assert!(!f.check.detail.contains("docs only"), "{}", f.check.detail);
 
         // Assembled from an overlay commit on top of the trunk: runs, names it.
         git(&ov, &["pull", "-q", "--ff-only", "origin", "main"]);
-        commit_file(&ov, "ops/ansible/group_vars/g/vars.yml", "v", "overlay change");
-        for rel in ["ops/pins/fleet-pins.yaml", "ops/ansible/group_vars/g/vars.yml", "docs/findings/f.md"] {
+        commit_file(
+            &ov,
+            "ops/ansible/group_vars/g/vars.yml",
+            "v",
+            "overlay change",
+        );
+        for rel in [
+            "ops/pins/fleet-pins.yaml",
+            "ops/ansible/group_vars/g/vars.yml",
+            "docs/findings/f.md",
+        ] {
             fs::create_dir_all(tree.join(rel).parent().unwrap()).unwrap();
             fs::copy(ov.join(rel), tree.join(rel)).unwrap();
         }
         let gref = head(&tree);
-        fs::write(tree.join(MARKER), format!("goatcore_ref={gref}\noverlay_commit={}\n", head(&ov))).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("goatcore_ref={gref}\noverlay_commit={}\n", head(&ov)),
+        )
+        .unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert!(f.check.detail.contains("WARN") && f.check.detail.contains("overlay change"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("WARN") && f.check.detail.contains("overlay change"),
+            "{}",
+            f.check.detail
+        );
 
         // Assembled from uncommitted overlay changes: refused, as the script avenue refuses it.
-        fs::write(tree.join(MARKER), format!("goatcore_ref={gref}\noverlay_commit={}-dirty\n", head(&ov))).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("goatcore_ref={gref}\noverlay_commit={}-dirty\n", head(&ov)),
+        )
+        .unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-064") && f.check.detail.contains("uncommitted"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-064") && f.check.detail.contains("uncommitted"),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1237,24 +1899,49 @@ mod tests {
         // No overlay checkout named: refused, naming the variable; offline runs.
         let f = run_assembled(&tree, None, false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-065") && f.check.fix.as_deref().unwrap().contains(OVERLAY_DIR_ENV), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-065")
+                && f.check.fix.as_deref().unwrap().contains(OVERLAY_DIR_ENV),
+            "{}",
+            f.check.detail
+        );
         let f = run_assembled(&tree, None, true);
-        assert!(!f.refused() && f.check.detail.contains("OFFLINE"), "{}", f.check.detail);
+        assert!(
+            !f.refused() && f.check.detail.contains("OFFLINE"),
+            "{}",
+            f.check.detail
+        );
 
         // The overlay trunk cannot be fetched: GB-065; offline judges the cached trunk.
         git(&ov, &["remote", "set-url", "origin", "/nonexistent/ov.git"]);
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-065") && f.check.detail.contains("--offline"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-065") && f.check.detail.contains("--offline"),
+            "{}",
+            f.check.detail
+        );
         let f = run_assembled(&tree, Some(&ov), true);
-        assert!(!f.refused() && f.check.detail.contains("OFFLINE"), "{}", f.check.detail);
+        assert!(
+            !f.refused() && f.check.detail.contains("OFFLINE"),
+            "{}",
+            f.check.detail
+        );
 
         // An overlay commit the checkout does not have: refused.
         let gref = head(&tree);
-        fs::write(tree.join(MARKER), format!("goatcore_ref={gref}\noverlay_commit=unknown\n")).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("goatcore_ref={gref}\noverlay_commit=unknown\n"),
+        )
+        .unwrap();
         let f = run_assembled(&tree, Some(&ov), true);
         assert!(f.refused());
-        assert!(f.check.detail.contains("not in the overlay checkout"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("not in the overlay checkout"),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1264,24 +1951,51 @@ mod tests {
         let (root, ov, _, tree) = assembled_fixture("gs");
         git(&root, &["init", "-q", "-b", "main", "stuff"]);
         let stuff = root.join("stuff");
-        commit_file(&stuff, "ops/ansible/roles/y/tasks/main.yml", "- debug: msg=stuff\n", "goatstuff");
+        commit_file(
+            &stuff,
+            "ops/ansible/roles/y/tasks/main.yml",
+            "- debug: msg=stuff\n",
+            "goatstuff",
+        );
         let sref = head(&stuff);
         fs::create_dir_all(tree.join("ops/ansible/roles/y/tasks")).unwrap();
-        fs::copy(stuff.join("ops/ansible/roles/y/tasks/main.yml"), tree.join("ops/ansible/roles/y/tasks/main.yml")).unwrap();
+        fs::copy(
+            stuff.join("ops/ansible/roles/y/tasks/main.yml"),
+            tree.join("ops/ansible/roles/y/tasks/main.yml"),
+        )
+        .unwrap();
         let gref = head(&tree);
         fs::write(
             tree.join(MARKER),
-            format!("goatcore_ref={gref}\noverlay_commit={}\ngoatstuff_ref={sref}\ngoatstuff_path={}\n", head(&ov), stuff.display()),
+            format!(
+                "goatcore_ref={gref}\noverlay_commit={}\ngoatstuff_ref={sref}\ngoatstuff_path={}\n",
+                head(&ov),
+                stuff.display()
+            ),
         )
         .unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert!(f.check.detail.contains(&format!("goatstuff {}", &sref[..12])), "{}", f.check.detail);
+        assert!(
+            f.check
+                .detail
+                .contains(&format!("goatstuff {}", &sref[..12])),
+            "{}",
+            f.check.detail
+        );
         // A goatstuff file edited after assembly: refused.
-        fs::write(tree.join("ops/ansible/roles/y/tasks/main.yml"), "- debug: msg=hand\n").unwrap();
+        fs::write(
+            tree.join("ops/ansible/roles/y/tasks/main.yml"),
+            "- debug: msg=hand\n",
+        )
+        .unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("differ from goatstuff"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("differ from goatstuff"),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1299,22 +2013,44 @@ mod tests {
         fs::create_dir_all(tree.join("ops/ansible/roles/airdefenders/tasks")).unwrap();
         fs::copy(rodeo.join(rel), tree.join(rel)).unwrap();
         let gref = head(&tree);
-        let with = format!("goatcore_ref={gref}\noverlay_commit={}\ngoatrodeo_ref={rref}\ngoatrodeo_path={}\n", head(&ov), rodeo.display());
+        let with = format!(
+            "goatcore_ref={gref}\noverlay_commit={}\ngoatrodeo_ref={rref}\ngoatrodeo_path={}\n",
+            head(&ov),
+            rodeo.display()
+        );
         fs::write(tree.join(MARKER), &with).unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert!(f.check.detail.contains(&format!("goatrodeo {}", &rref[..12])), "{}", f.check.detail);
+        assert!(
+            f.check
+                .detail
+                .contains(&format!("goatrodeo {}", &rref[..12])),
+            "{}",
+            f.check.detail
+        );
         // Edited after assembly: refused.
         fs::write(tree.join(rel), "- debug: msg=hand\n").unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("differ from goatrodeo"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("differ from goatrodeo"),
+            "{}",
+            f.check.detail
+        );
         // No goatrodeo in the marker: unchanged behaviour, the file comes from no layer.
         fs::copy(rodeo.join(rel), tree.join(rel)).unwrap();
-        fs::write(tree.join(MARKER), format!("goatcore_ref={gref}\noverlay_commit={}\n", head(&ov))).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("goatcore_ref={gref}\noverlay_commit={}\n", head(&ov)),
+        )
+        .unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(f.refused());
-        assert!(f.check.detail.contains("nor the overlay") && !f.check.detail.contains("goatrodeo"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("nor the overlay") && !f.check.detail.contains("goatrodeo"),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1341,19 +2077,45 @@ mod tests {
         };
         let gref = head(&tree);
         let body = format!("goatcore_ref={gref}\noverlay_commit={}\n", head(&ov));
-        fs::write(tree.join(MARKER), format!("{body}embargo=A/core.patch:{digest}\n")).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("{body}embargo=A/core.patch:{digest}\n"),
+        )
+        .unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
         assert!(!f.refused(), "{}", f.check.detail);
-        assert!(f.check.detail.contains("pre-disclosure patches A"), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("pre-disclosure patches A"),
+            "{}",
+            f.check.detail
+        );
         // The marker does not record the patch the overlay carries: refused.
         fs::write(tree.join(MARKER), &body).unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
-        assert!(f.refused() && f.check.detail.contains("not the ones the overlay commit declares"), "{}", f.check.detail);
+        assert!(
+            f.refused()
+                && f.check
+                    .detail
+                    .contains("not the ones the overlay commit declares"),
+            "{}",
+            f.check.detail
+        );
         // Recorded, but the file is not as the patch makes it: refused.
-        fs::write(tree.join(MARKER), format!("{body}embargo=A/core.patch:{digest}\n")).unwrap();
+        fs::write(
+            tree.join(MARKER),
+            format!("{body}embargo=A/core.patch:{digest}\n"),
+        )
+        .unwrap();
         fs::write(tree.join("ops/ansible/x"), "3").unwrap();
         let f = run_assembled(&tree, Some(&ov), false);
-        assert!(f.refused() && f.check.detail.contains("pre-disclosure patches change are not"), "{}", f.check.detail);
+        assert!(
+            f.refused()
+                && f.check
+                    .detail
+                    .contains("pre-disclosure patches change are not"),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1364,7 +2126,11 @@ mod tests {
         fs::remove_file(tree.join(SOURCE_OF_RECORD)).unwrap();
         let f = check_with(&tree, &[], &[TRUNK_ENV]).unwrap();
         assert!(f.refused());
-        assert!(f.check.detail.contains("GB-065") && f.check.detail.contains(SOURCE_OF_RECORD), "{}", f.check.detail);
+        assert!(
+            f.check.detail.contains("GB-065") && f.check.detail.contains(SOURCE_OF_RECORD),
+            "{}",
+            f.check.detail
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

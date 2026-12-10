@@ -128,13 +128,20 @@ pub struct Facts {
 /// Grade the three facts from a declaration alone — pure, no I/O. The caller
 /// adds the measured readiness and validation rows around these.
 pub fn grade_facts(d: &Declaration) -> Facts {
-    let at = if d.artifact_type.is_empty() { "image" } else { d.artifact_type.as_str() };
+    let at = if d.artifact_type.is_empty() {
+        "image"
+    } else {
+        d.artifact_type.as_str()
+    };
 
     // State. Declared wins; an undeclared component fails closed to stateful.
     // A `data` artifact is stateful whatever a hopeful flag says.
     let (state, state_clean) = match d.owns_state {
         Some(true) => ("stateful".to_string(), true),
-        Some(false) if at == "data" => ("stateful (declared stateless, but artifact_type=data)".to_string(), false),
+        Some(false) if at == "data" => (
+            "stateful (declared stateless, but artifact_type=data)".to_string(),
+            false,
+        ),
         Some(false) => ("stateless".to_string(), true),
         None if at == "data" => ("stateful".to_string(), true),
         None => ("stateful (undeclared — fail closed)".to_string(), false),
@@ -143,19 +150,35 @@ pub fn grade_facts(d: &Declaration) -> Facts {
     // Rollback. Declared wins, then checked against the artifact type and the
     // ledger's reversible flag (ADR 1127: pin-revert is the safe class; a
     // schema/identity/ACL/data migration is not).
-    let safe_pin_class = matches!(at, "image" | "config" | "release") && d.reversible != Some(false);
+    let safe_pin_class =
+        matches!(at, "image" | "config" | "release") && d.reversible != Some(false);
     let (rollback, rollback_clean) = match d.rollback.as_deref() {
         Some("pin-revert") if !safe_pin_class => (
-            format!("pin-revert (declared, but artifact_type={at}{} — a ref swap cannot undo this)", if d.reversible == Some(false) { ", reversible=false" } else { "" }),
+            format!(
+                "pin-revert (declared, but artifact_type={at}{} — a ref swap cannot undo this)",
+                if d.reversible == Some(false) {
+                    ", reversible=false"
+                } else {
+                    ""
+                }
+            ),
             false,
         ),
         Some("pin-revert") => ("pin-revert".to_string(), true),
         Some("restore-required") => match &d.restore_from {
-            Some(r) if !r.pointer.trim().is_empty() => (format!("restore-required: {}", restore_summary(r)), true),
-            _ => ("restore-required (no restore_from pointer declared)".to_string(), false),
+            Some(r) if !r.pointer.trim().is_empty() => {
+                (format!("restore-required: {}", restore_summary(r)), true)
+            }
+            _ => (
+                "restore-required (no restore_from pointer declared)".to_string(),
+                false,
+            ),
         },
         Some("none") => ("none".to_string(), true),
-        Some(other) => (format!("{other} (not one of {})", ROLLBACK_KINDS.join(", ")), false),
+        Some(other) => (
+            format!("{other} (not one of {})", ROLLBACK_KINDS.join(", ")),
+            false,
+        ),
         None => ("none (undeclared — fail closed)".to_string(), false),
     };
 
@@ -163,13 +186,29 @@ pub fn grade_facts(d: &Declaration) -> Facts {
     let (scope, scope_clean) = match (&d.graduation_set, d.coupled_with.is_empty()) {
         (Some((name, members)), _) => {
             let others: Vec<&String> = members.iter().filter(|m| **m != d.component).collect();
-            (format!("coupled — graduation set '{name}' with {}", join_or_none(&others)), true)
+            (
+                format!(
+                    "coupled — graduation set '{name}' with {}",
+                    join_or_none(&others)
+                ),
+                true,
+            )
         }
-        (None, false) => (format!("coupled — declared with {}", d.coupled_with.join(", ")), true),
+        (None, false) => (
+            format!("coupled — declared with {}", d.coupled_with.join(", ")),
+            true,
+        ),
         (None, true) => ("single".to_string(), true),
     };
 
-    Facts { state, state_clean, rollback, rollback_clean, scope, scope_clean }
+    Facts {
+        state,
+        state_clean,
+        rollback,
+        rollback_clean,
+        scope,
+        scope_clean,
+    }
 }
 
 fn join_or_none<S: AsRef<str>>(xs: &[S]) -> String {
@@ -194,14 +233,31 @@ fn restore_summary(r: &RestoreFrom) -> String {
 /// carry the facts themselves and whether each is clean.
 pub fn fact_rows(f: &Facts) -> Vec<Check> {
     vec![
-        row("preflight/state", f.state_clean, format!("State: {}", f.state), fix_for_state(f)),
-        row("preflight/rollback", f.rollback_clean, format!("Rollback: {}", f.rollback), fix_for_rollback(f)),
-        row("preflight/scope", f.scope_clean, format!("Scope: {}", f.scope), None),
+        row(
+            "preflight/state",
+            f.state_clean,
+            format!("State: {}", f.state),
+            fix_for_state(f),
+        ),
+        row(
+            "preflight/rollback",
+            f.rollback_clean,
+            format!("Rollback: {}", f.rollback),
+            fix_for_rollback(f),
+        ),
+        row(
+            "preflight/scope",
+            f.scope_clean,
+            format!("Scope: {}", f.scope),
+            None,
+        ),
     ]
 }
 
 fn fix_for_state(f: &Facts) -> Option<String> {
-    (!f.state_clean).then(|| "declare owns_state: true|false for this component in ops/pins/fleet-pins.yaml".to_string())
+    (!f.state_clean).then(|| {
+        "declare owns_state: true|false for this component in ops/pins/fleet-pins.yaml".to_string()
+    })
 }
 
 fn fix_for_rollback(f: &Facts) -> Option<String> {
@@ -209,13 +265,23 @@ fn fix_for_rollback(f: &Facts) -> Option<String> {
 }
 
 fn row(name: &str, ok: bool, detail: String, fix: Option<String>) -> Check {
-    Check { name: name.to_string(), ok, detail, fix }
+    Check {
+        name: name.to_string(),
+        ok,
+        detail,
+        fix,
+    }
 }
 
 /// The one-line readout `deploy` prints and `preflight`'s summary carries:
 /// `<state> · <rollback> · <scope>`, the three facts and nothing editorial.
 pub fn readout_line(f: &Facts) -> String {
-    format!("{} · rollback: {} · {}", short_state(&f.state), f.rollback, f.scope)
+    format!(
+        "{} · rollback: {} · {}",
+        short_state(&f.state),
+        f.rollback,
+        f.scope
+    )
 }
 
 fn short_state(state: &str) -> String {
@@ -264,7 +330,13 @@ pub fn accepted_risk_json(f: &Facts, acked_by: &str) -> String {
 /// Assemble the full report from the facts, the readiness rows and the
 /// validation rows. The verdict: not-clean (exit 3) when any row is not ok;
 /// clean (exit 0) otherwise. The summary row is always last and always printed.
-pub fn assemble(component: &str, env: &str, facts: &Facts, readiness: Vec<Check>, validation: Vec<Check>) -> Report {
+pub fn assemble(
+    component: &str,
+    env: &str,
+    facts: &Facts,
+    readiness: Vec<Check>,
+    validation: Vec<Check>,
+) -> Report {
     let mut checks = fact_rows(facts);
     checks.extend(readiness);
     checks.extend(validation);
@@ -272,12 +344,19 @@ pub fn assemble(component: &str, env: &str, facts: &Facts, readiness: Vec<Check>
     let verdict = if clean {
         format!("{component} on {env}: ready — {}", readout_line(facts))
     } else {
-        format!("{component} on {env}: NOT clean — {} (see rows above) (GB-076)", readout_line(facts))
+        format!(
+            "{component} on {env}: NOT clean — {} (see rows above) (GB-076)",
+            readout_line(facts)
+        )
     };
     checks.push(row("preflight", clean, verdict, (!clean).then(|| "resolve each not-ok row above; an undeclared fact is a fail-closed gap, not a green".to_string())));
     let mut r = Report::new("preflight", checks, EXIT_NOT_CONVERGED);
     r.ok = clean;
-    r.exit = if clean { crate::EXIT_OK } else { EXIT_NOT_CONVERGED };
+    r.exit = if clean {
+        crate::EXIT_OK
+    } else {
+        EXIT_NOT_CONVERGED
+    };
     r
 }
 
@@ -296,36 +375,70 @@ pub struct Options<'a> {
 /// OPEN graduation sets. The artifact type and reversible flag come from the
 /// same deploy contract (ADR 1060); coupling from ADR 1125.
 pub fn declaration(repo: &Path, component: &str) -> Result<Declaration> {
-    let text = std::fs::read_to_string(repo.join("ops/pins/fleet-pins.yaml"))
-        .map_err(|e| goat_errors::coded("GB-069", format!("cannot read ops/pins/fleet-pins.yaml: {e}")))?;
-    let doc: serde_yaml::Value = serde_yaml::from_str(&text)
-        .map_err(|e| goat_errors::coded("GB-069", format!("ops/pins/fleet-pins.yaml did not parse: {e}")))?;
+    let text = std::fs::read_to_string(repo.join("ops/pins/fleet-pins.yaml")).map_err(|e| {
+        goat_errors::coded(
+            "GB-069",
+            format!("cannot read ops/pins/fleet-pins.yaml: {e}"),
+        )
+    })?;
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| {
+        goat_errors::coded(
+            "GB-069",
+            format!("ops/pins/fleet-pins.yaml did not parse: {e}"),
+        )
+    })?;
     let comp = doc
         .get("components")
         .and_then(|c| c.get(component))
-        .ok_or_else(|| goat_errors::coded("GB-069", format!("unknown component {component:?} in ops/pins/fleet-pins.yaml")))?;
+        .ok_or_else(|| {
+            goat_errors::coded(
+                "GB-069",
+                format!("unknown component {component:?} in ops/pins/fleet-pins.yaml"),
+            )
+        })?;
 
     let s = |k: &str| comp.get(k).and_then(|v| v.as_str()).map(str::to_string);
     let b = |k: &str| comp.get(k).and_then(|v| v.as_bool());
     let restore_from = comp.get("restore_from").map(|r| RestoreFrom {
-        pointer: r.get("pointer").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        pointer: r
+            .get("pointer")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         retention_days: r.get("retention_days").and_then(|v| v.as_i64()),
         as_of: r.get("as_of").and_then(|v| v.as_str()).map(str::to_string),
     });
     let coupled_with = comp
         .get("coupled_with")
         .and_then(|v| v.as_sequence())
-        .map(|seq| seq.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
 
     let sets = crate::promote::Tree::new(repo).load_sets();
     let graduation_set = crate::promote::open_set_for(&sets, component).map(|rec| {
-        let name = rec.doc.get("name").and_then(|v| v.as_str()).unwrap_or("?").to_string();
+        let name = rec
+            .doc
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?")
+            .to_string();
         let members = rec
             .doc
             .get("members")
             .and_then(|m| m.as_array())
-            .map(|a| a.iter().filter_map(|m| m.get("component").and_then(|c| c.as_str()).map(String::from)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|m| {
+                        m.get("component")
+                            .and_then(|c| c.as_str())
+                            .map(String::from)
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         (name, members)
     });
@@ -349,7 +462,10 @@ fn today() -> String {
             return t;
         }
     }
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let (y, m, d) = civil_from_days((secs / 86_400) as i64);
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -373,11 +489,29 @@ fn readiness(repo: &Path, o: &Options) -> Vec<Check> {
 
     // Candidate ref: digest-pinned (always checkable) and, when a registry
     // probe can run, pullable. The declared ref per member comes from the plan.
-    match crate::push::plan(repo, &crate::push::Options { component: o.component, goatnet: o.goatnet, only_group: None, node: None, dry_run: true, verify_only: false, ack: "", ladder: Default::default() }) {
+    match crate::push::plan(
+        repo,
+        &crate::push::Options {
+            component: o.component,
+            goatnet: o.goatnet,
+            only_group: None,
+            node: None,
+            dry_run: true,
+            verify_only: false,
+            ack: "",
+            ladder: Default::default(),
+        },
+    ) {
         Ok(p) => {
             let refs: Vec<String> = p.wants.values().cloned().collect();
             if refs.is_empty() {
-                checks.push(unknown("preflight/candidate-ref", format!("no declared ref for {} on {} in group_vars — nothing to roll out", o.component, p.name)));
+                checks.push(unknown(
+                    "preflight/candidate-ref",
+                    format!(
+                        "no declared ref for {} on {} in group_vars — nothing to roll out",
+                        o.component, p.name
+                    ),
+                ));
             } else {
                 for w in &refs {
                     checks.push(ref_check("preflight/candidate-ref", w));
@@ -385,12 +519,28 @@ fn readiness(repo: &Path, o: &Options) -> Vec<Check> {
             }
             // Deploy-time secrets gate (#2011), reused from the plan.
             if p.secrets_missing.is_empty() {
-                checks.push(ok("preflight/secrets", format!("the deploy-time secrets gate is satisfied ({} variable(s))", p.secrets.len())));
+                checks.push(ok(
+                    "preflight/secrets",
+                    format!(
+                        "the deploy-time secrets gate is satisfied ({} variable(s))",
+                        p.secrets.len()
+                    ),
+                ));
             } else {
-                checks.push(fail("preflight/secrets", format!("NOT SET: {} — the play would refuse on the host", p.secrets_missing.join(" ")), Some(crate::secrets::hint(repo, &p.secrets_missing))));
+                checks.push(fail(
+                    "preflight/secrets",
+                    format!(
+                        "NOT SET: {} — the play would refuse on the host",
+                        p.secrets_missing.join(" ")
+                    ),
+                    Some(crate::secrets::hint(repo, &p.secrets_missing)),
+                ));
             }
         }
-        Err(e) => checks.push(unknown("preflight/candidate-ref", format!("could not resolve the rollout from the pins: {e}"))),
+        Err(e) => checks.push(unknown(
+            "preflight/candidate-ref",
+            format!("could not resolve the rollout from the pins: {e}"),
+        )),
     }
 
     // The goatnet's mutation lock (ADR 1294): free, or held by this holder.
@@ -398,15 +548,28 @@ fn readiness(repo: &Path, o: &Options) -> Vec<Check> {
 
     // pins --check clean.
     match crate::pins::run(repo, true) {
-        Ok(r) if r.ok => checks.push(ok("preflight/pins", "pins --check is clean (no drift, every intent signed)".into())),
-        Ok(_) => checks.push(fail("preflight/pins", "pins --check reports drift or an unsigned/foreign pin".into(), Some("goatbuilder pins --check".into()))),
-        Err(e) => checks.push(unknown("preflight/pins", format!("pins --check could not run: {e}"))),
+        Ok(r) if r.ok => checks.push(ok(
+            "preflight/pins",
+            "pins --check is clean (no drift, every intent signed)".into(),
+        )),
+        Ok(_) => checks.push(fail(
+            "preflight/pins",
+            "pins --check reports drift or an unsigned/foreign pin".into(),
+            Some("goatbuilder pins --check".into()),
+        )),
+        Err(e) => checks.push(unknown(
+            "preflight/pins",
+            format!("pins --check could not run: {e}"),
+        )),
     }
 
     // Fresh source (C3).
     match crate::fresh::check(repo) {
         Ok(f) => checks.push(f.check),
-        Err(e) => checks.push(unknown("preflight/fresh-source", format!("the fresh-source check could not run: {e}"))),
+        Err(e) => checks.push(unknown(
+            "preflight/fresh-source",
+            format!("the fresh-source check could not run: {e}"),
+        )),
     }
 
     // End state declared (ADR 1206): the component's end state is in the catalog.
@@ -419,18 +582,34 @@ fn readiness(repo: &Path, o: &Options) -> Vec<Check> {
 /// holder has locked is refused, and so is one whose lock cannot be read.
 fn lock_check(repo: &Path, goatnet: &str) -> Check {
     if !repo.join(crate::lock::SCRIPT).is_file() {
-        return unknown("preflight/goatnet-lock", format!("this tree has no {}; the lock was not read", crate::lock::SCRIPT));
+        return unknown(
+            "preflight/goatnet-lock",
+            format!(
+                "this tree has no {}; the lock was not read",
+                crate::lock::SCRIPT
+            ),
+        );
     }
     match crate::lock::command(repo, &["check".into(), goatnet.into()]).output() {
         Ok(out) => {
-            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+            .trim()
+            .to_string();
             match out.status.code() {
                 Some(0) => ok("preflight/goatnet-lock", text),
                 Some(c) if c == crate::lock::HELD => fail("preflight/goatnet-lock", text, Some(format!("goatbuilder lock status {goatnet}"))),
                 _ => fail("preflight/goatnet-lock", text, Some(format!("git ls-remote origin refs/heads/goatnet-locks; goatbuilder lock status {goatnet}"))),
             }
         }
-        Err(e) => fail("preflight/goatnet-lock", format!("GB-517: could not run {}: {e}", crate::lock::SCRIPT), None),
+        Err(e) => fail(
+            "preflight/goatnet-lock",
+            format!("GB-517: could not run {}: {e}", crate::lock::SCRIPT),
+            None,
+        ),
     }
 }
 
@@ -440,21 +619,31 @@ fn lock_check(repo: &Path, goatnet: &str) -> Check {
 fn endstate_presence(repo: &Path, component: &str) -> Check {
     let path = repo.join("ops/goatbuilder/endstate/catalog.yaml");
     let Ok(text) = std::fs::read_to_string(&path) else {
-        return unknown("preflight/endstate", format!("cannot read {}", path.display()));
+        return unknown(
+            "preflight/endstate",
+            format!("cannot read {}", path.display()),
+        );
     };
     let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return unknown("preflight/endstate", "ops/goatbuilder/endstate/catalog.yaml did not parse".into());
+        return unknown(
+            "preflight/endstate",
+            "ops/goatbuilder/endstate/catalog.yaml did not parse".into(),
+        );
     };
     let services = doc.get("services").and_then(|s| s.as_mapping());
     let declared = services
         .map(|m| {
             m.iter().any(|(name, svc)| {
-                name.as_str() == Some(component) || svc.get("ledger").and_then(|l| l.as_str()) == Some(component)
+                name.as_str() == Some(component)
+                    || svc.get("ledger").and_then(|l| l.as_str()) == Some(component)
             })
         })
         .unwrap_or(false);
     if declared {
-        ok("preflight/endstate", format!("end state declared for {component} (ADR 1206)"))
+        ok(
+            "preflight/endstate",
+            format!("end state declared for {component} (ADR 1206)"),
+        )
     } else {
         fail(
             "preflight/endstate",
@@ -494,7 +683,11 @@ fn validation(repo: &Path, o: &Options, d: &Declaration, f: &Facts) -> Vec<Check
 /// existence of the archive reads UNKNOWN (it is off-box and not probed here).
 fn restore_window_check(d: &Declaration, today: &str) -> Check {
     let Some(r) = &d.restore_from else {
-        return fail("preflight/restore-window", "restore-required but no restore_from declared".into(), None);
+        return fail(
+            "preflight/restore-window",
+            "restore-required but no restore_from declared".into(),
+            None,
+        );
     };
     match r.remaining_days(today) {
         Some(days) if days > 0 => ok("preflight/restore-window", format!("restore from {} — {days} day(s) left in the window (existence off-box: verify before deploy)", r.pointer)),
@@ -511,12 +704,38 @@ fn restore_window_check(d: &Declaration, today: &str) -> Check {
 fn ref_check(name: &str, reference: &str) -> Check {
     let rendered = crate::push::render_ref(reference);
     if !rendered.contains("@sha256:") {
-        return fail(name, format!("{} is not digest-pinned (C1)", crate::verbs::short(&rendered)), Some("pin it to <image>@sha256:<digest> in the pins".into()));
+        return fail(
+            name,
+            format!(
+                "{} is not digest-pinned (C1)",
+                crate::verbs::short(&rendered)
+            ),
+            Some("pin it to <image>@sha256:<digest> in the pins".into()),
+        );
     }
     match pull_probe(&rendered) {
-        Some(true) => ok(name, format!("{} is digest-pinned and pullable", crate::verbs::short(&rendered))),
-        Some(false) => fail(name, format!("{} is digest-pinned but NOT pullable from here", crate::verbs::short(&rendered)), Some("check the ref was built and pushed, and the registry is reachable".into())),
-        None => unknown(name, format!("{} is digest-pinned; pullability UNKNOWN (no registry probe here)", crate::verbs::short(&rendered))),
+        Some(true) => ok(
+            name,
+            format!(
+                "{} is digest-pinned and pullable",
+                crate::verbs::short(&rendered)
+            ),
+        ),
+        Some(false) => fail(
+            name,
+            format!(
+                "{} is digest-pinned but NOT pullable from here",
+                crate::verbs::short(&rendered)
+            ),
+            Some("check the ref was built and pushed, and the registry is reachable".into()),
+        ),
+        None => unknown(
+            name,
+            format!(
+                "{} is digest-pinned; pullability UNKNOWN (no registry probe here)",
+                crate::verbs::short(&rendered)
+            ),
+        ),
     }
 }
 
@@ -524,7 +743,10 @@ fn ref_check(name: &str, reference: &str) -> Check {
 /// is present and `GOAT_PREFLIGHT_PULL` is not `0`. Returns None (UNKNOWN) when
 /// no probe can run — CI and the fixtures take that path.
 fn pull_probe(reference: &str) -> Option<bool> {
-    if std::env::var("GOAT_PREFLIGHT_PULL").map(|v| v == "0").unwrap_or(false) {
+    if std::env::var("GOAT_PREFLIGHT_PULL")
+        .map(|v| v == "0")
+        .unwrap_or(false)
+    {
         return None;
     }
     let docker = crate::runner::Cmd::new("docker")
@@ -539,15 +761,30 @@ fn pull_probe(reference: &str) -> Option<bool> {
 }
 
 fn ok(name: &str, detail: String) -> Check {
-    Check { name: name.to_string(), ok: true, detail, fix: None }
+    Check {
+        name: name.to_string(),
+        ok: true,
+        detail,
+        fix: None,
+    }
 }
 fn fail(name: &str, detail: String, fix: Option<String>) -> Check {
-    Check { name: name.to_string(), ok: false, detail, fix }
+    Check {
+        name: name.to_string(),
+        ok: false,
+        detail,
+        fix,
+    }
 }
 /// An UNKNOWN is not a green (assay's rule): it is not ok, and its detail leads
 /// with the word so a reader never mistakes it for a pass.
 fn unknown(name: &str, detail: String) -> Check {
-    Check { name: name.to_string(), ok: false, detail: format!("UNKNOWN — {detail}"), fix: None }
+    Check {
+        name: name.to_string(),
+        ok: false,
+        detail: format!("UNKNOWN — {detail}"),
+        fix: None,
+    }
 }
 
 /// `goatbuilder preflight <component> --env <env>` on real hosts.
@@ -556,7 +793,13 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let facts = grade_facts(&d);
     let readiness = readiness(repo, o);
     let validation = validation(repo, o, &d, &facts);
-    Ok(assemble(o.component, o.goatnet, &facts, readiness, validation))
+    Ok(assemble(
+        o.component,
+        o.goatnet,
+        &facts,
+        readiness,
+        validation,
+    ))
 }
 
 // --------------------------------------------------------------------------
@@ -599,7 +842,12 @@ struct MockRestoreFrom {
 pub fn run_mock(mut fixture: crate::verbs::Fixture, env: &str, component: &str) -> Result<Report> {
     let artifacts: std::collections::BTreeMap<String, MockArtifact> =
         match std::fs::read_to_string(fixture.root.join("declared/artifacts.yaml")) {
-            Ok(t) => serde_yaml::from_str(&t).map_err(|e| goat_errors::coded("GB-069", format!("declared/artifacts.yaml did not parse: {e}")))?,
+            Ok(t) => serde_yaml::from_str(&t).map_err(|e| {
+                goat_errors::coded(
+                    "GB-069",
+                    format!("declared/artifacts.yaml did not parse: {e}"),
+                )
+            })?,
             Err(_) => std::collections::BTreeMap::new(),
         };
     let a = artifacts.get(component).cloned().unwrap_or_default();
@@ -609,7 +857,11 @@ pub fn run_mock(mut fixture: crate::verbs::Fixture, env: &str, component: &str) 
         reversible: a.reversible,
         owns_state: a.owns_state,
         rollback: a.rollback,
-        restore_from: a.restore_from.map(|r| RestoreFrom { pointer: r.pointer, retention_days: r.retention_days, as_of: r.as_of }),
+        restore_from: a.restore_from.map(|r| RestoreFrom {
+            pointer: r.pointer,
+            retention_days: r.retention_days,
+            as_of: r.as_of,
+        }),
         coupled_with: a.coupled_with,
         graduation_set: None,
     };
@@ -619,21 +871,46 @@ pub fn run_mock(mut fixture: crate::verbs::Fixture, env: &str, component: &str) 
     // In a fixture there is no registry to probe, so the candidate ref is graded
     // on being digest-pinned (C1) alone; pullability is a real-host concern.
     match fixture.declared_ref(env, component) {
-        Ok(reference) if reference.contains("@sha256:") => readiness.push(ok("preflight/candidate-ref", format!("{} is digest-pinned", crate::verbs::short(&reference)))),
-        Ok(reference) => readiness.push(fail("preflight/candidate-ref", format!("{} is not digest-pinned (C1)", crate::verbs::short(&reference)), Some("pin it to <image>@sha256:<digest>".into()))),
-        Err(e) => readiness.push(unknown("preflight/candidate-ref", format!("no declared ref for {component} on {env}: {e}"))),
+        Ok(reference) if reference.contains("@sha256:") => readiness.push(ok(
+            "preflight/candidate-ref",
+            format!("{} is digest-pinned", crate::verbs::short(&reference)),
+        )),
+        Ok(reference) => readiness.push(fail(
+            "preflight/candidate-ref",
+            format!(
+                "{} is not digest-pinned (C1)",
+                crate::verbs::short(&reference)
+            ),
+            Some("pin it to <image>@sha256:<digest>".into()),
+        )),
+        Err(e) => readiness.push(unknown(
+            "preflight/candidate-ref",
+            format!("no declared ref for {component} on {env}: {e}"),
+        )),
     }
 
     let mut validation = Vec::new();
     if facts.rollback == "pin-revert" {
         match crate::verbs::rollback(&mut fixture, env, component, 1, "", true) {
-            Ok(rep) if rep.exit == crate::EXIT_OK => validation.push(ok("preflight/rollback-validated", "rollback --dry-run confirms the earlier ref would be declared and converged".into())),
+            Ok(rep) if rep.exit == crate::EXIT_OK => validation.push(ok(
+                "preflight/rollback-validated",
+                "rollback --dry-run confirms the earlier ref would be declared and converged"
+                    .into(),
+            )),
             Ok(rep) => validation.push(fail(
                 "preflight/rollback-validated",
-                format!("rollback --dry-run did not confirm a clean flip (exit {})", rep.exit),
-                Some(format!("goatbuilder --mock <fixture> rollback {component} 1 --env {env} --dry-run")),
+                format!(
+                    "rollback --dry-run did not confirm a clean flip (exit {})",
+                    rep.exit
+                ),
+                Some(format!(
+                    "goatbuilder --mock <fixture> rollback {component} 1 --env {env} --dry-run"
+                )),
             )),
-            Err(e) => validation.push(unknown("preflight/rollback-validated", format!("rollback --dry-run could not run: {e}"))),
+            Err(e) => validation.push(unknown(
+                "preflight/rollback-validated",
+                format!("rollback --dry-run could not run: {e}"),
+            )),
         }
     } else if facts.rollback.starts_with("restore-required") {
         validation.push(restore_window_check(&d, &today()));
@@ -647,7 +924,11 @@ mod tests {
     use super::*;
 
     fn decl(component: &str) -> Declaration {
-        Declaration { component: component.into(), artifact_type: "image".into(), ..Default::default() }
+        Declaration {
+            component: component.into(),
+            artifact_type: "image".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -660,7 +941,10 @@ mod tests {
         assert_eq!(f.rollback, "pin-revert");
         assert_eq!(f.scope, "single");
         assert!(f.state_clean && f.rollback_clean && f.scope_clean);
-        assert_eq!(readout_line(&f), "stateless · rollback: pin-revert · single");
+        assert_eq!(
+            readout_line(&f),
+            "stateless · rollback: pin-revert · single"
+        );
         assert!(needs_ack(&f).is_none());
     }
 
@@ -669,7 +953,11 @@ mod tests {
         // The whole point: an undeclared component never reads a hopeful green.
         let f = grade_facts(&decl("mystery"));
         assert!(f.state.starts_with("stateful") && !f.state_clean);
-        assert!(f.rollback.starts_with("none") && f.rollback.contains("undeclared") && !f.rollback_clean);
+        assert!(
+            f.rollback.starts_with("none")
+                && f.rollback.contains("undeclared")
+                && !f.rollback_clean
+        );
         assert_eq!(f.scope, "single");
         // Undeclared is surfaced by the preflight verb (not-clean), but it does
         // not gate every not-yet-declared deploy on an ack.
@@ -681,17 +969,31 @@ mod tests {
         let mut d = decl("x");
         d.owns_state = Some(false);
         d.rollback = Some("pin-revert".into());
-        assert!(needs_ack(&grade_facts(&d)).is_none(), "a clean pin-revert needs no ack");
+        assert!(
+            needs_ack(&grade_facts(&d)).is_none(),
+            "a clean pin-revert needs no ack"
+        );
         d.rollback = Some("none".into());
-        assert_eq!(needs_ack(&grade_facts(&d)), Some("none"), "a declared none is acknowledged");
+        assert_eq!(
+            needs_ack(&grade_facts(&d)),
+            Some("none"),
+            "a declared none is acknowledged"
+        );
         d.rollback = Some("restore-required".into());
-        d.restore_from = Some(RestoreFrom { pointer: "p".into(), retention_days: Some(28), as_of: Some("2026-10-01".into()) });
+        d.restore_from = Some(RestoreFrom {
+            pointer: "p".into(),
+            retention_days: Some(28),
+            as_of: Some("2026-10-01".into()),
+        });
         assert_eq!(needs_ack(&grade_facts(&d)), Some("restore-required"));
         // A declared pin-revert that contradicts the artifact type is acknowledged.
         let mut bad = decl("db");
         bad.artifact_type = "data".into();
         bad.rollback = Some("pin-revert".into());
-        assert_eq!(needs_ack(&grade_facts(&bad)), Some("not cleanly reversible"));
+        assert_eq!(
+            needs_ack(&grade_facts(&bad)),
+            Some("not cleanly reversible")
+        );
     }
 
     #[test]
@@ -706,7 +1008,10 @@ mod tests {
         });
         let f = grade_facts(&d);
         assert_eq!(f.state, "stateful");
-        assert!(f.rollback.starts_with("restore-required: SQLite archive") && f.rollback.contains("28-day window"));
+        assert!(
+            f.rollback.starts_with("restore-required: SQLite archive")
+                && f.rollback.contains("28-day window")
+        );
         assert!(f.rollback_clean);
         assert_eq!(needs_ack(&f), Some("restore-required"));
     }
@@ -748,26 +1053,53 @@ mod tests {
         d.owns_state = Some(false);
         d.coupled_with = vec!["consistency-health".into()];
         let f = grade_facts(&d);
-        assert!(f.scope.starts_with("coupled — declared with consistency-health"));
+        assert!(f
+            .scope
+            .starts_with("coupled — declared with consistency-health"));
 
         d.coupled_with.clear();
-        d.graduation_set = Some(("consistency-rj1".into(), vec!["consistency-console".into(), "consistency-health".into()]));
+        d.graduation_set = Some((
+            "consistency-rj1".into(),
+            vec!["consistency-console".into(), "consistency-health".into()],
+        ));
         let f = grade_facts(&d);
-        assert!(f.scope.contains("graduation set 'consistency-rj1'") && f.scope.contains("consistency-health"));
-        assert!(!f.scope.contains("consistency-console"), "the component itself is not listed as its own coupling");
+        assert!(
+            f.scope.contains("graduation set 'consistency-rj1'")
+                && f.scope.contains("consistency-health")
+        );
+        assert!(
+            !f.scope.contains("consistency-console"),
+            "the component itself is not listed as its own coupling"
+        );
     }
 
     #[test]
     fn the_retention_window_arithmetic_counts_days() {
-        let r = RestoreFrom { pointer: "p".into(), retention_days: Some(28), as_of: Some("2026-10-01".into()) };
+        let r = RestoreFrom {
+            pointer: "p".into(),
+            retention_days: Some(28),
+            as_of: Some("2026-10-01".into()),
+        };
         assert_eq!(r.remaining_days("2026-10-01"), Some(28));
         assert_eq!(r.remaining_days("2026-10-29"), Some(0));
         assert_eq!(r.remaining_days("2026-10-30"), Some(-1));
         assert_eq!(r.remaining_days("2026-11-01"), Some(-3));
         // Across a month and a leap-ish boundary.
-        let r = RestoreFrom { pointer: "p".into(), retention_days: Some(90), as_of: Some("2024-02-01".into()) };
+        let r = RestoreFrom {
+            pointer: "p".into(),
+            retention_days: Some(90),
+            as_of: Some("2024-02-01".into()),
+        };
         assert_eq!(r.remaining_days("2024-03-01"), Some(61)); // Feb 2024 has 29 days
-        assert_eq!(RestoreFrom { pointer: "p".into(), retention_days: None, as_of: Some("2026-01-01".into()) }.remaining_days("2026-01-02"), None);
+        assert_eq!(
+            RestoreFrom {
+                pointer: "p".into(),
+                retention_days: None,
+                as_of: Some("2026-01-01".into())
+            }
+            .remaining_days("2026-01-02"),
+            None
+        );
     }
 
     #[test]
@@ -776,13 +1108,28 @@ mod tests {
         d.owns_state = Some(false);
         d.rollback = Some("pin-revert".into());
         let f = grade_facts(&d);
-        let clean = assemble("netvis", "zagros-dev", &f, vec![ok("preflight/pins", "clean".into())], vec![]);
+        let clean = assemble(
+            "netvis",
+            "zagros-dev",
+            &f,
+            vec![ok("preflight/pins", "clean".into())],
+            vec![],
+        );
         assert_eq!(clean.exit, crate::EXIT_OK);
         assert!(clean.checks.last().unwrap().detail.contains("ready"));
 
-        let dirty = assemble("netvis", "zagros-dev", &f, vec![fail("preflight/pins", "drift".into(), None)], vec![]);
+        let dirty = assemble(
+            "netvis",
+            "zagros-dev",
+            &f,
+            vec![fail("preflight/pins", "drift".into(), None)],
+            vec![],
+        );
         assert_eq!(dirty.exit, EXIT_NOT_CONVERGED);
-        assert!(dirty.checks.last().unwrap().detail.contains("NOT clean") && dirty.checks.last().unwrap().detail.contains("GB-076"));
+        assert!(
+            dirty.checks.last().unwrap().detail.contains("NOT clean")
+                && dirty.checks.last().unwrap().detail.contains("GB-076")
+        );
     }
 
     #[test]
@@ -796,12 +1143,20 @@ mod tests {
         let mut d = decl("id-admin-console");
         d.owns_state = Some(true);
         d.rollback = Some("restore-required".into());
-        d.restore_from = Some(RestoreFrom { pointer: "SQLite archive".into(), retention_days: Some(28), as_of: Some("2026-10-29".into()) });
+        d.restore_from = Some(RestoreFrom {
+            pointer: "SQLite archive".into(),
+            retention_days: Some(28),
+            as_of: Some("2026-10-29".into()),
+        });
         let f = grade_facts(&d);
-        let v: serde_json::Value = serde_json::from_str(&accepted_risk_json(&f, "A Operator")).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&accepted_risk_json(&f, "A Operator")).unwrap();
         assert_eq!(v["state"], "stateful");
         assert_eq!(v["accepted_by"], "A Operator");
-        assert!(v["rollback"].as_str().unwrap().starts_with("restore-required"));
+        assert!(v["rollback"]
+            .as_str()
+            .unwrap()
+            .starts_with("restore-required"));
     }
 
     /// The declaration reader finds a real component's facts and derives the
@@ -822,13 +1177,20 @@ mod tests {
             assert!(members.iter().any(|m| m == "consistency-health"));
         }
         let f = grade_facts(&c);
-        assert!(f.scope.starts_with("coupled"), "consistency-console is coupled: {}", f.scope);
+        assert!(
+            f.scope.starts_with("coupled"),
+            "consistency-console is coupled: {}",
+            f.scope
+        );
     }
 
     #[test]
     fn an_unknown_component_is_refused_to_run() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let e = declaration(&repo, "no-such-component-anywhere").unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().unwrap().code, "GB-069");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>().unwrap().code,
+            "GB-069"
+        );
     }
 }

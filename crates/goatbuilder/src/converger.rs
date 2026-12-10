@@ -35,12 +35,20 @@ pub fn pull_agent_places(env: &crate::config::Environment) -> Vec<String> {
             .filter(|(_, c)| c.converger.as_deref().unwrap_or(at_site) == PULL)
             .map(|(k, _)| k.as_str())
             .collect();
-        let whole = if site.classes.is_empty() { at_site == PULL } else { pulled.len() == site.classes.len() };
+        let whole = if site.classes.is_empty() {
+            at_site == PULL
+        } else {
+            pulled.len() == site.classes.len()
+        };
         if whole {
             whole_sites += 1;
             places.push(format!("site {}", site.name));
         } else {
-            places.extend(pulled.into_iter().map(|c| format!("site {} class {c}", site.name)));
+            places.extend(
+                pulled
+                    .into_iter()
+                    .map(|c| format!("site {} class {c}", site.name)),
+            );
         }
     }
     // The environment's own value, reaching every machine: name it once.
@@ -55,9 +63,17 @@ pub fn pull_agent_places(env: &crate::config::Environment) -> Vec<String> {
 /// readable config, or no such environment, is not refused here.
 pub fn refuse_pull_agent(repo: &Path, env: &str) -> Result<()> {
     let path = repo.join("ops/goatbuilder/goatbuilder.yaml");
-    let Ok(cfg) = crate::config::load(&path) else { return Ok(()) };
+    let Ok(cfg) = crate::config::load(&path) else {
+        return Ok(());
+    };
     let wanted = env.replace('_', "-");
-    let Some(e) = cfg.environments.iter().find(|e| e.name == env || e.name.replace('_', "-") == wanted) else { return Ok(()) };
+    let Some(e) = cfg
+        .environments
+        .iter()
+        .find(|e| e.name == env || e.name.replace('_', "-") == wanted)
+    else {
+        return Ok(());
+    };
     let places = pull_agent_places(e);
     if places.is_empty() {
         return Ok(());
@@ -124,8 +140,14 @@ impl Publication {
 
     pub fn expected_seal(&self) -> String {
         use sha2::{Digest, Sha256};
-        let body = format!("{}\t{}\t{}\t{}\t{}\t{}", self.serial, self.env, self.component, self.reference, self.actor, self.ts);
-        Sha256::digest(body.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+        let body = format!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            self.serial, self.env, self.component, self.reference, self.actor, self.ts
+        );
+        Sha256::digest(body.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 }
 
@@ -181,12 +203,23 @@ pub trait Converger {
     /// last accepted one is refused (C2).
     fn publish(&mut self, env: &str, component: &str, reference: &str, actor: &str) -> Result<u64>;
     /// One observation of every machine for this declaration.
-    fn observe(&mut self, env: &str, component: &str, reference: &str) -> Result<BTreeMap<String, Outcome>> {
+    fn observe(
+        &mut self,
+        env: &str,
+        component: &str,
+        reference: &str,
+    ) -> Result<BTreeMap<String, Outcome>> {
         self.observe_on(env, component, reference, None)
     }
     /// One observation of the named machines only — one class of a site, as
     /// `standup` converges class by class — or of every machine when `None`.
-    fn observe_on(&mut self, env: &str, component: &str, reference: &str, only: Option<&[String]>) -> Result<BTreeMap<String, Outcome>>;
+    fn observe_on(
+        &mut self,
+        env: &str,
+        component: &str,
+        reference: &str,
+        only: Option<&[String]>,
+    ) -> Result<BTreeMap<String, Outcome>>;
     /// The machine's last record for the component; `Ok(None)` when it has
     /// none, `Err` when it cannot be read (C7: unknown).
     fn read_record(&self, env: &str, machine: &str, component: &str) -> Result<Option<Record>>;
@@ -224,7 +257,14 @@ pub trait Converger {
 }
 
 fn nothing_declared(env: &str, only: Option<&str>) -> anyhow::Error {
-    anyhow::Error::from(goat_errors::coded("GB-255", format!("nothing declared for {env}{}", only.map(|o| format!(" and component {o}")).unwrap_or_default())))
+    anyhow::Error::from(goat_errors::coded(
+        "GB-255",
+        format!(
+            "nothing declared for {env}{}",
+            only.map(|o| format!(" and component {o}"))
+                .unwrap_or_default()
+        ),
+    ))
 }
 
 fn mutable_tag(env: &str, component: &str, declared: &str) -> crate::Check {
@@ -237,13 +277,22 @@ fn mutable_tag(env: &str, component: &str, declared: &str) -> crate::Check {
 }
 
 fn row(name: &str, ok: bool, detail: String) -> crate::Check {
-    crate::Check { name: name.to_string(), ok, detail, fix: None }
+    crate::Check {
+        name: name.to_string(),
+        ok,
+        detail,
+        fix: None,
+    }
 }
 
 /// The default `deploy`, in the four calls alone. Done is what each machine's
 /// RECORD says, never what the observation claimed (C7); a second run over a
 /// converged environment changes nothing (C5).
-pub fn deploy_with<C: Converger + ?Sized>(c: &mut C, d: &mut dyn Declarations, req: &Converge) -> Result<crate::Report> {
+pub fn deploy_with<C: Converger + ?Sized>(
+    c: &mut C,
+    d: &mut dyn Declarations,
+    req: &Converge,
+) -> Result<crate::Report> {
     let (env, only, actor) = (req.env, req.component, req.actor);
     d.environment(env)?;
     crate::verbs::attributed(actor)?;
@@ -261,24 +310,55 @@ pub fn deploy_with<C: Converger + ?Sized>(c: &mut C, d: &mut dyn Declarations, r
             continue;
         }
         let serial = c.publish(env, &component, &declared, actor)?;
-        checks.push(row(&format!("{env}/{component}/publish"), true, format!("serial {serial}: {} by {actor}", crate::verbs::short(&declared))));
+        checks.push(row(
+            &format!("{env}/{component}/publish"),
+            true,
+            format!(
+                "serial {serial}: {} by {actor}",
+                crate::verbs::short(&declared)
+            ),
+        ));
         let observed = c.observe(env, &component, &declared)?;
         for (machine, outcome) in observed {
             let name = format!("{env}/{machine}/{component}");
             match c.read_record(env, &machine, &component) {
-                Ok(Some(r)) if r.reference == declared => checks.push(row(&name, true, format!("converged on {}", crate::verbs::short(&declared)))),
-                Ok(_) => checks.push(row(&name, false, format!("pending ({})", match outcome { Outcome::Pending => "not yet converged", Outcome::Converged => "observation says converged but the record does not", Outcome::Unknown => "unknown" }))),
+                Ok(Some(r)) if r.reference == declared => checks.push(row(
+                    &name,
+                    true,
+                    format!("converged on {}", crate::verbs::short(&declared)),
+                )),
+                Ok(_) => checks.push(row(
+                    &name,
+                    false,
+                    format!(
+                        "pending ({})",
+                        match outcome {
+                            Outcome::Pending => "not yet converged",
+                            Outcome::Converged =>
+                                "observation says converged but the record does not",
+                            Outcome::Unknown => "unknown",
+                        }
+                    ),
+                )),
                 Err(e) => checks.push(row(&name, false, format!("unknown: {e}"))),
             }
         }
     }
-    let exit = if checks.iter().any(|c| c.fix.is_some()) { crate::EXIT_REFUSED } else { crate::EXIT_NOT_CONVERGED };
+    let exit = if checks.iter().any(|c| c.fix.is_some()) {
+        crate::EXIT_REFUSED
+    } else {
+        crate::EXIT_NOT_CONVERGED
+    };
     Ok(crate::Report::new("deploy", checks, exit))
 }
 
 /// The default `deploy --dry-run`: what would be published, and to which
 /// machines, with nothing published and no record written.
-pub fn plan_with<C: Converger + ?Sized>(c: &C, d: &dyn Declarations, req: &Converge) -> Result<crate::Report> {
+pub fn plan_with<C: Converger + ?Sized>(
+    c: &C,
+    d: &dyn Declarations,
+    req: &Converge,
+) -> Result<crate::Report> {
     let (env, only) = (req.env, req.component);
     d.environment(env)?;
     let components = d.components_on(env, only);
@@ -300,10 +380,19 @@ pub fn plan_with<C: Converger + ?Sized>(c: &C, d: &dyn Declarations, req: &Conve
         checks.push(row(
             &format!("{env}/{component}/plan"),
             true,
-            format!("DRY: would publish {} {serial} and observe {} machine(s): {}", crate::verbs::short(&declared), machines.len(), machines.join(" ")),
+            format!(
+                "DRY: would publish {} {serial} and observe {} machine(s): {}",
+                crate::verbs::short(&declared),
+                machines.len(),
+                machines.join(" ")
+            ),
         ));
     }
-    let exit = if checks.iter().any(|c| c.fix.is_some()) { crate::EXIT_REFUSED } else { crate::EXIT_OK };
+    let exit = if checks.iter().any(|c| c.fix.is_some()) {
+        crate::EXIT_REFUSED
+    } else {
+        crate::EXIT_OK
+    };
     let mut r = crate::Report::new("deploy", checks, exit);
     r.exit = exit;
     r.ok = exit == crate::EXIT_OK;
@@ -312,25 +401,62 @@ pub fn plan_with<C: Converger + ?Sized>(c: &C, d: &dyn Declarations, req: &Conve
 
 /// The default `status`: each machine's record against the declared ref, and
 /// the machines list (gate D).
-pub fn status_with<C: Converger + ?Sized>(c: &C, d: &dyn Declarations, env: &str, only: Option<&str>) -> Result<crate::Report> {
+pub fn status_with<C: Converger + ?Sized>(
+    c: &C,
+    d: &dyn Declarations,
+    env: &str,
+    only: Option<&str>,
+) -> Result<crate::Report> {
     d.environment(env)?;
     let mut checks = Vec::new();
     let mut graded = Vec::new();
     for component in d.components_on(env, only) {
         let declared = d.declared_ref(env, &component)?;
         // A sited fixture scopes each component to the class that carries it.
-        let machines = d.scope(&component).unwrap_or_else(|| c.machines_for(env, &component));
+        let machines = d
+            .scope(&component)
+            .unwrap_or_else(|| c.machines_for(env, &component));
         for machine in machines {
             let name = format!("{env}/{machine}/{component}");
             let short = crate::verbs::short;
             let (check, state, reason) = match c.read_record(env, &machine, &component) {
-                Ok(Some(r)) if r.reference == declared => (row(&name, true, format!("converged on {}", short(&declared))), "converged", "declared"),
-                Ok(Some(r)) => (row(&name, false, format!("pending: record names {}, declared {}", short(&r.reference), short(&declared))), "pending", "other-ref"),
-                Ok(None) => (row(&name, false, format!("pending: no record yet; declared {}", short(&declared))), "pending", "no-record"),
-                Err(e) => (row(&name, false, format!("unknown: {e}")), "unknown", "unreadable"),
+                Ok(Some(r)) if r.reference == declared => (
+                    row(&name, true, format!("converged on {}", short(&declared))),
+                    "converged",
+                    "declared",
+                ),
+                Ok(Some(r)) => (
+                    row(
+                        &name,
+                        false,
+                        format!(
+                            "pending: record names {}, declared {}",
+                            short(&r.reference),
+                            short(&declared)
+                        ),
+                    ),
+                    "pending",
+                    "other-ref",
+                ),
+                Ok(None) => (
+                    row(
+                        &name,
+                        false,
+                        format!("pending: no record yet; declared {}", short(&declared)),
+                    ),
+                    "pending",
+                    "no-record",
+                ),
+                Err(e) => (
+                    row(&name, false, format!("unknown: {e}")),
+                    "unknown",
+                    "unreadable",
+                ),
             };
             checks.push(check);
-            graded.push(crate::Machine::new(env, &machine, &component, state, reason, &name));
+            graded.push(crate::Machine::new(
+                env, &machine, &component, state, reason, &name,
+            ));
         }
     }
     if checks.is_empty() {
@@ -356,7 +482,10 @@ pub struct Push {
 
 impl Push {
     pub fn new(repo: &Path) -> Self {
-        Push { repo: repo.to_path_buf(), actor: String::new() }
+        Push {
+            repo: repo.to_path_buf(),
+            actor: String::new(),
+        }
     }
 }
 
@@ -366,7 +495,10 @@ impl Push {
 /// require the intent, and the push converger does not start to. A pull
 /// converger will require the signed index.
 fn intent_serial(repo: &Path, env: &str) -> u64 {
-    let p = repo.join("ops/consistency/intent").join(env).join("intent.json");
+    let p = repo
+        .join("ops/consistency/intent")
+        .join(env)
+        .join("intent.json");
     std::fs::read_to_string(p)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -381,7 +513,11 @@ impl Converger for Push {
 
     fn publish(&mut self, env: &str, component: &str, reference: &str, actor: &str) -> Result<u64> {
         let d = crate::push::declared(&self.repo, component, env, None)?;
-        if !d.members.iter().any(|g| crate::push::want(&self.repo, g, &d.var).as_deref() == Some(reference)) {
+        if !d
+            .members
+            .iter()
+            .any(|g| crate::push::want(&self.repo, g, &d.var).as_deref() == Some(reference))
+        {
             return Err(goat_errors::coded(
                 "GB-046",
                 format!("{component} on {env}: {reference} is not what the checkout's pins declare; the push converger deploys the checkout's declaration, so it is published by merging it"),
@@ -392,8 +528,23 @@ impl Converger for Push {
         Ok(intent_serial(&self.repo, env))
     }
 
-    fn observe_on(&mut self, env: &str, component: &str, _reference: &str, only: Option<&[String]>) -> Result<BTreeMap<String, Outcome>> {
-        let o = crate::push::Options { component, goatnet: env, only_group: None, node: None, dry_run: false, verify_only: false, ack: &self.actor, ladder: Default::default() };
+    fn observe_on(
+        &mut self,
+        env: &str,
+        component: &str,
+        _reference: &str,
+        only: Option<&[String]>,
+    ) -> Result<BTreeMap<String, Outcome>> {
+        let o = crate::push::Options {
+            component,
+            goatnet: env,
+            only_group: None,
+            node: None,
+            dry_run: false,
+            verify_only: false,
+            ack: &self.actor,
+            ladder: Default::default(),
+        };
         let (_, graded) = crate::push::deploy_graded(&self.repo, &o)?;
         Ok(graded
             .into_iter()
@@ -414,17 +565,35 @@ impl Converger for Push {
     }
 
     fn deploy(&mut self, _d: &mut dyn Declarations, req: &Converge) -> Result<crate::Report> {
-        let component = req.component.ok_or_else(|| goat_errors::coded("GB-018", "deploy on real hosts takes one --component"))?;
-        let o = crate::push::Options { component, goatnet: req.env, only_group: req.group, node: req.node, dry_run: req.dry_run, verify_only: req.verify_only, ack: req.actor, ladder: req.ladder };
+        let component = req.component.ok_or_else(|| {
+            goat_errors::coded("GB-018", "deploy on real hosts takes one --component")
+        })?;
+        let o = crate::push::Options {
+            component,
+            goatnet: req.env,
+            only_group: req.group,
+            node: req.node,
+            dry_run: req.dry_run,
+            verify_only: req.verify_only,
+            ack: req.actor,
+            ladder: req.ladder,
+        };
         crate::push::deploy(&self.repo, &o)
     }
 
-    fn status(&self, _d: &dyn Declarations, env: &str, only: Option<&str>) -> Result<crate::Report> {
+    fn status(
+        &self,
+        _d: &dyn Declarations,
+        env: &str,
+        only: Option<&str>,
+    ) -> Result<crate::Report> {
         crate::inspect::status(&self.repo, env, only)
     }
 
     fn verify(&self, _d: &dyn Declarations, req: &Converge) -> Result<crate::Report> {
-        let component = req.component.ok_or_else(|| goat_errors::coded("GB-018", "verify takes one component"))?;
+        let component = req
+            .component
+            .ok_or_else(|| goat_errors::coded("GB-018", "verify takes one component"))?;
         crate::inspect::verify(&self.repo, component, req.env, req.group, req.dry_run)
     }
 }
@@ -450,7 +619,10 @@ impl Declarations for NoDeclarations {
 /// declarations it reads.
 pub enum Target {
     Fixture(Box<crate::verbs::Fixture>),
-    Converger { conv: Box<dyn Converger>, decl: Box<dyn Declarations> },
+    Converger {
+        conv: Box<dyn Converger>,
+        decl: Box<dyn Declarations>,
+    },
 }
 
 /// The one place a verb gets its converger (gate D): the fixture's scripted
@@ -460,15 +632,22 @@ pub enum Target {
 pub fn select(repo: &Path, mock: Option<&Path>) -> Result<Target> {
     Ok(match mock {
         Some(dir) => Target::Fixture(Box::new(crate::verbs::Fixture::open(dir)?)),
-        None => Target::Converger { conv: Box::new(Push::new(repo)), decl: Box::new(NoDeclarations) },
+        None => Target::Converger {
+            conv: Box::new(Push::new(repo)),
+            decl: Box::new(NoDeclarations),
+        },
     })
 }
 
 impl Target {
     pub fn deploy(&mut self, req: &Converge) -> Result<crate::Report> {
         match self {
-            Target::Fixture(f) if req.dry_run => crate::verbs::deploy_plan(f, req.env, req.component),
-            Target::Fixture(f) => crate::verbs::deploy(f, req.env, req.component, req.actor, req.frozen),
+            Target::Fixture(f) if req.dry_run => {
+                crate::verbs::deploy_plan(f, req.env, req.component)
+            }
+            Target::Fixture(f) => {
+                crate::verbs::deploy(f, req.env, req.component, req.actor, req.frozen)
+            }
             Target::Converger { conv, decl } => conv.deploy(decl.as_mut(), req),
         }
     }
@@ -482,7 +661,9 @@ impl Target {
 
     pub fn verify(&self, req: &Converge) -> Result<crate::Report> {
         match self {
-            Target::Fixture(f) => crate::inspect::verify_mock(f, req.component.unwrap_or(""), req.env),
+            Target::Fixture(f) => {
+                crate::inspect::verify_mock(f, req.component.unwrap_or(""), req.env)
+            }
             Target::Converger { conv, decl } => conv.verify(decl.as_ref(), req),
         }
     }
@@ -516,13 +697,20 @@ pub struct Scripted {
 impl Scripted {
     pub fn open(root: &Path) -> Result<Self> {
         let p = root.join("converger.yaml");
-        let text = std::fs::read_to_string(&p).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
-        let script: Script = serde_yaml::from_str(&text).map_err(|e| goat_errors::coded("GB-024", format!("{}: {e}", p.display())))?;
+        let text = std::fs::read_to_string(&p)
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())))?;
+        let script: Script = serde_yaml::from_str(&text)
+            .map_err(|e| goat_errors::coded("GB-024", format!("{}: {e}", p.display())))?;
         let ticks = match std::fs::read_to_string(root.join("state/ticks.json")) {
             Ok(t) => serde_json::from_str(&t).unwrap_or_default(),
             Err(_) => BTreeMap::new(),
         };
-        Ok(Scripted { root: root.to_path_buf(), script, ticks, kinds: BTreeMap::new() })
+        Ok(Scripted {
+            root: root.to_path_buf(),
+            script,
+            ticks,
+            kinds: BTreeMap::new(),
+        })
     }
 
     /// The converger kind per environment, from the fixture's config (C6).
@@ -534,16 +722,32 @@ impl Scripted {
     /// a push converger reaches into the machines; a pull agent's machines
     /// fetch the declaration themselves, so nothing is opened for them.
     fn open_transport(&self, env: &str) -> Result<()> {
-        let kind = self.kinds.get(env).map(String::as_str).unwrap_or("push-ansible");
+        let kind = self
+            .kinds
+            .get(env)
+            .map(String::as_str)
+            .unwrap_or("push-ansible");
         if kind == "pull-agent" {
             return Ok(());
         }
-        std::fs::create_dir_all(self.root.join("state")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(self.root.join("state"))).display())))?;
+        std::fs::create_dir_all(self.root.join("state")).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!(
+                    "{}: {e}",
+                    std::path::Path::new(&(self.root.join("state"))).display()
+                ),
+            )
+        })?;
         let p = self.root.join("state/transports.jsonl");
         let mut text = std::fs::read_to_string(&p).unwrap_or_default();
-        text.push_str(&serde_json::to_string(&serde_json::json!({ "env": env, "transport": kind })).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?);
+        text.push_str(
+            &serde_json::to_string(&serde_json::json!({ "env": env, "transport": kind }))
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?,
+        );
         text.push('\n');
-        std::fs::write(&p, text).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into())
+        std::fs::write(&p, text)
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into())
     }
 
     /// Every publication, checked (C2): each row's seal matches its content and
@@ -553,13 +757,23 @@ impl Scripted {
         let text = match std::fs::read_to_string(&p) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into()),
+            Err(e) => {
+                return Err(goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into())
+            }
         };
         let mut out: Vec<Publication> = Vec::new();
-        for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+        for (i, line) in text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty())
+        {
             let n = i + 1;
-            let pubn: Publication = serde_json::from_str(line)
-                .map_err(|e| goat_errors::coded("GB-045", format!("declared/publications.jsonl line {n}: not a publication ({e})")))?;
+            let pubn: Publication = serde_json::from_str(line).map_err(|e| {
+                goat_errors::coded(
+                    "GB-045",
+                    format!("declared/publications.jsonl line {n}: not a publication ({e})"),
+                )
+            })?;
             if pubn.seal != pubn.expected_seal() {
                 return Err(goat_errors::coded("GB-045", format!("declared/publications.jsonl line {n} (serial {}): the signature does not match its content; it was altered after it was published", pubn.serial)).into());
             }
@@ -578,30 +792,70 @@ impl Scripted {
     }
 
     fn record_path(&self, env: &str, machine: &str) -> PathBuf {
-        self.root.join("records").join(env).join(format!("{machine}.jsonl"))
+        self.root
+            .join("records")
+            .join(env)
+            .join(format!("{machine}.jsonl"))
     }
 
     fn append_record(&self, env: &str, machine: &str, rec: &Record) -> Result<()> {
         let p = self.record_path(env, machine);
         if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(d)).display())))?;
+            std::fs::create_dir_all(d).map_err(|e| {
+                goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", std::path::Path::new(&(d)).display()),
+                )
+            })?;
         }
         let mut text = std::fs::read_to_string(&p).unwrap_or_default();
-        text.push_str(&serde_json::to_string(rec).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?);
+        text.push_str(
+            &serde_json::to_string(rec)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?,
+        );
         text.push('\n');
-        std::fs::write(&p, text).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into())
+        std::fs::write(&p, text)
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into())
     }
 
     /// A teardown: append an `action: teardown` row with an empty ref. History
     /// is kept — nothing earlier in the machine's record is removed.
     pub fn record_teardown(&self, env: &str, machine: &str, component: &str) -> Result<()> {
-        let rec = Record { ts: crate::push::stamp_pub(), component: component.into(), reference: String::new(), action: "teardown".into(), serial: self.last_serial(), actor: String::new() };
+        let rec = Record {
+            ts: crate::push::stamp_pub(),
+            component: component.into(),
+            reference: String::new(),
+            action: "teardown".into(),
+            serial: self.last_serial(),
+            actor: String::new(),
+        };
         self.append_record(env, machine, &rec)
     }
 
     fn save_ticks(&self) -> Result<()> {
-        std::fs::create_dir_all(self.root.join("state")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(self.root.join("state"))).display())))?;
-        std::fs::write(self.root.join("state/ticks.json"), serde_json::to_string(&self.ticks).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(self.root.join("state/ticks.json"))).display())))?;
+        std::fs::create_dir_all(self.root.join("state")).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!(
+                    "{}: {e}",
+                    std::path::Path::new(&(self.root.join("state"))).display()
+                ),
+            )
+        })?;
+        std::fs::write(
+            self.root.join("state/ticks.json"),
+            serde_json::to_string(&self.ticks)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?,
+        )
+        .map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!(
+                    "{}: {e}",
+                    std::path::Path::new(&(self.root.join("state/ticks.json"))).display()
+                ),
+            )
+        })?;
         Ok(())
     }
 
@@ -648,7 +902,12 @@ fn iso_utc(secs: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3_600, rem % 3_600 / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
 }
 
 impl Converger for Scripted {
@@ -672,10 +931,21 @@ impl Converger for Scripted {
         if actor.trim().is_empty() {
             return Err(goat_errors::coded("GB-047", format!("{env}/{component}: a declaration names who made it; pass --ack \"<your name>\" (C4)")).into());
         }
-        let serial = self.publications()?.iter().map(|p| p.serial).max().unwrap_or(0) + 1;
+        let serial = self
+            .publications()?
+            .iter()
+            .map(|p| p.serial)
+            .max()
+            .unwrap_or(0)
+            + 1;
         let p = self.root.join("declared/publications.jsonl");
         if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(d)).display())))?;
+            std::fs::create_dir_all(d).map_err(|e| {
+                goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", std::path::Path::new(&(d)).display()),
+                )
+            })?;
         }
         let pubn = Publication {
             serial,
@@ -688,19 +958,40 @@ impl Converger for Scripted {
         }
         .sealed();
         let mut text = std::fs::read_to_string(&p).unwrap_or_default();
-        text.push_str(&serde_json::to_string(&pubn).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?);
+        text.push_str(
+            &serde_json::to_string(&pubn)
+                .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?,
+        );
         text.push('\n');
-        std::fs::write(&p, text).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&p)).display())))?;
+        std::fs::write(&p, text).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", std::path::Path::new(&(&p)).display()),
+            )
+        })?;
         Ok(serial)
     }
 
-    fn observe_on(&mut self, env: &str, component: &str, reference: &str, only: Option<&[String]>) -> Result<BTreeMap<String, Outcome>> {
+    fn observe_on(
+        &mut self,
+        env: &str,
+        component: &str,
+        reference: &str,
+        only: Option<&[String]>,
+    ) -> Result<BTreeMap<String, Outcome>> {
         let last = self.publications()?.into_iter().last();
         let serial = last.as_ref().map(|p| p.serial).unwrap_or(0);
-        let actor = last.filter(|p| p.env == env && p.component == component).map(|p| p.actor).unwrap_or_default();
+        let actor = last
+            .filter(|p| p.env == env && p.component == component)
+            .map(|p| p.actor)
+            .unwrap_or_default();
         self.open_transport(env)?;
         let mut out = BTreeMap::new();
-        for machine in self.machines(env).into_iter().filter(|m| only.map(|o| o.contains(m)).unwrap_or(true)) {
+        for machine in self
+            .machines(env)
+            .into_iter()
+            .filter(|m| only.map(|o| o.contains(m)).unwrap_or(true))
+        {
             let key = format!("{env}/{machine}");
             let behaviour = self.behaviour(env, &machine).cloned();
             let outcome = match behaviour {
@@ -708,14 +999,18 @@ impl Converger for Scripted {
                 Some(Behaviour::Word(w)) if w == "never" => Outcome::Pending,
                 Some(Behaviour::Word(w)) if w == "converge-now" => {
                     if !self.current(env, &machine, component, reference)? {
-                        self.append_record(env, &machine, &Record {
-                            ts: now(),
-                            component: component.to_string(),
-                            reference: reference.to_string(),
-                            action: "deploy".to_string(),
-                            serial,
-                            actor: actor.clone(),
-                        })?;
+                        self.append_record(
+                            env,
+                            &machine,
+                            &Record {
+                                ts: now(),
+                                component: component.to_string(),
+                                reference: reference.to_string(),
+                                action: "deploy".to_string(),
+                                serial,
+                                actor: actor.clone(),
+                            },
+                        )?;
                     }
                     Outcome::Converged
                 }
@@ -726,21 +1021,33 @@ impl Converger for Scripted {
                         let t = self.ticks.entry(key).or_insert(0);
                         *t += 1;
                         if *t >= after {
-                            self.append_record(env, &machine, &Record {
-                                ts: now(),
-                                component: component.to_string(),
-                                reference: reference.to_string(),
-                                action: "deploy".to_string(),
-                                serial,
-                                actor: actor.clone(),
-                            })?;
+                            self.append_record(
+                                env,
+                                &machine,
+                                &Record {
+                                    ts: now(),
+                                    component: component.to_string(),
+                                    reference: reference.to_string(),
+                                    action: "deploy".to_string(),
+                                    serial,
+                                    actor: actor.clone(),
+                                },
+                            )?;
                             Outcome::Converged
                         } else {
                             Outcome::Pending
                         }
                     }
                 }
-                Some(Behaviour::Word(w)) => return Err(goat_errors::coded("GB-024", format!("converger.yaml: {machine}: '{w}' is not a behaviour this converger knows")).into()),
+                Some(Behaviour::Word(w)) => {
+                    return Err(goat_errors::coded(
+                        "GB-024",
+                        format!(
+                        "converger.yaml: {machine}: '{w}' is not a behaviour this converger knows"
+                    ),
+                    )
+                    .into())
+                }
                 None => Outcome::Unknown,
             };
             out.insert(machine, outcome);
@@ -752,14 +1059,21 @@ impl Converger for Scripted {
     fn read_record(&self, env: &str, machine: &str, component: &str) -> Result<Option<Record>> {
         if let Some(Behaviour::Word(w)) = self.behaviour(env, machine) {
             if w == "unreadable" {
-                return Err(goat_errors::coded("GB-024", format!("{machine}: record unreadable")).into());
+                return Err(
+                    goat_errors::coded("GB-024", format!("{machine}: record unreadable")).into(),
+                );
             }
         }
         let p = self.record_path(env, machine);
         let text = match std::fs::read_to_string(&p) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(anyhow::Error::from(goat_errors::coded("GB-254", format!("{}: {e}", p.display())))),
+            Err(e) => {
+                return Err(anyhow::Error::from(goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", p.display()),
+                )))
+            }
         };
         let last = text
             .lines()
@@ -784,25 +1098,44 @@ mod tests {
     #[test]
     fn pull_agent_places_names_the_environment_a_site_and_a_class() {
         use serde_json::json;
-        let push = env_of(json!({"name": "dev", "converger": "push-ansible", "sites": [{"name": "alpha", "classes": {"core": {}}}]}));
+        let push = env_of(
+            json!({"name": "dev", "converger": "push-ansible", "sites": [{"name": "alpha", "classes": {"core": {}}}]}),
+        );
         assert!(pull_agent_places(&push).is_empty());
         let whole = env_of(json!({"name": "dev", "converger": "pull-agent"}));
-        assert_eq!(pull_agent_places(&whole), vec!["environment dev".to_string()]);
-        let site = env_of(json!({"name": "dev", "converger": "push-ansible", "sites": [{"name": "alpha", "converger": "pull-agent"}, {"name": "beta"}]}));
+        assert_eq!(
+            pull_agent_places(&whole),
+            vec!["environment dev".to_string()]
+        );
+        let site = env_of(
+            json!({"name": "dev", "converger": "push-ansible", "sites": [{"name": "alpha", "converger": "pull-agent"}, {"name": "beta"}]}),
+        );
         assert_eq!(pull_agent_places(&site), vec!["site alpha".to_string()]);
-        let class = env_of(json!({"name": "dev", "converger": "push-ansible", "sites": [{"name": "bravo", "classes": {"core": {}, "pod": {"converger": "pull-agent"}}}]}));
-        assert_eq!(pull_agent_places(&class), vec!["site bravo class pod".to_string()]);
+        let class = env_of(
+            json!({"name": "dev", "converger": "push-ansible", "sites": [{"name": "bravo", "classes": {"core": {}, "pod": {"converger": "pull-agent"}}}]}),
+        );
+        assert_eq!(
+            pull_agent_places(&class),
+            vec!["site bravo class pod".to_string()]
+        );
         // A site or class that overrides a pull-agent environment back to push
         // is not named; the rest of the environment still is.
-        let back = env_of(json!({"name": "dev", "converger": "pull-agent", "sites": [{"name": "alpha", "converger": "push-ansible"}, {"name": "beta"}]}));
+        let back = env_of(
+            json!({"name": "dev", "converger": "pull-agent", "sites": [{"name": "alpha", "converger": "push-ansible"}, {"name": "beta"}]}),
+        );
         assert_eq!(pull_agent_places(&back), vec!["site beta".to_string()]);
     }
 
     fn repo_with(converger: &str) -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml");
         let text = std::fs::read_to_string(fixture).unwrap();
-        let text = text.replacen("- name: dev\n    converger: push-ansible", &format!("- name: dev\n    converger: {converger}"), 1);
+        let text = text.replacen(
+            "- name: dev\n    converger: push-ansible",
+            &format!("- name: dev\n    converger: {converger}"),
+            1,
+        );
         std::fs::create_dir_all(t.path().join("ops/goatbuilder")).unwrap();
         std::fs::write(t.path().join("ops/goatbuilder/goatbuilder.yaml"), text).unwrap();
         t
@@ -816,8 +1149,16 @@ mod tests {
         let pull = repo_with("pull-agent");
         let e = refuse_pull_agent(pull.path(), "dev").unwrap_err();
         let shown = format!("{e:#}");
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some(PULL_NOT_BUILT), "{shown}");
-        assert!(shown.contains("not built") && shown.contains("environment dev"), "{shown}");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some(PULL_NOT_BUILT),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("not built") && shown.contains("environment dev"),
+            "{shown}"
+        );
         assert!(refuse_pull_agent(pull.path(), "other").is_ok());
         let push = repo_with("push-ansible");
         assert!(refuse_pull_agent(push.path(), "dev").is_ok());
@@ -842,19 +1183,55 @@ mod tests {
             self.calls.borrow_mut().push("machines".into());
             vec!["m1".into(), "m2".into()]
         }
-        fn publish(&mut self, _env: &str, _component: &str, reference: &str, _actor: &str) -> Result<u64> {
+        fn publish(
+            &mut self,
+            _env: &str,
+            _component: &str,
+            reference: &str,
+            _actor: &str,
+        ) -> Result<u64> {
             self.calls.borrow_mut().push("publish".into());
             self.serial += 1;
             self.records.insert("m1".into(), reference.into());
             Ok(self.serial)
         }
-        fn observe_on(&mut self, _env: &str, _component: &str, reference: &str, _only: Option<&[String]>) -> Result<BTreeMap<String, Outcome>> {
+        fn observe_on(
+            &mut self,
+            _env: &str,
+            _component: &str,
+            reference: &str,
+            _only: Option<&[String]>,
+        ) -> Result<BTreeMap<String, Outcome>> {
             self.calls.borrow_mut().push("observe_on".into());
-            Ok(["m1", "m2"].iter().map(|m| (m.to_string(), if self.records.get(*m).map(String::as_str) == Some(reference) { Outcome::Converged } else { Outcome::Pending })).collect())
+            Ok(["m1", "m2"]
+                .iter()
+                .map(|m| {
+                    (
+                        m.to_string(),
+                        if self.records.get(*m).map(String::as_str) == Some(reference) {
+                            Outcome::Converged
+                        } else {
+                            Outcome::Pending
+                        },
+                    )
+                })
+                .collect())
         }
-        fn read_record(&self, _env: &str, machine: &str, component: &str) -> Result<Option<Record>> {
+        fn read_record(
+            &self,
+            _env: &str,
+            machine: &str,
+            component: &str,
+        ) -> Result<Option<Record>> {
             self.calls.borrow_mut().push("read_record".into());
-            Ok(self.records.get(machine).map(|r| Record { ts: String::new(), component: component.into(), reference: r.clone(), action: "deploy".into(), serial: 0, actor: String::new() }))
+            Ok(self.records.get(machine).map(|r| Record {
+                ts: String::new(),
+                component: component.into(),
+                reference: r.clone(),
+                action: "deploy".into(),
+                serial: 0,
+                actor: String::new(),
+            }))
         }
     }
 
@@ -875,36 +1252,96 @@ mod tests {
     #[test]
     fn a_converger_with_only_the_four_calls_drives_every_converging_verb() {
         let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let rec = Recording { calls: calls.clone(), records: BTreeMap::new(), serial: 0 };
-        let mut t = Target::Converger { conv: Box::new(rec), decl: Box::new(OneComponent) };
-        let req = Converge { env: "dev", component: Some("portal"), group: None, node: None, actor: "tester", dry_run: false, verify_only: false, frozen: false, ladder: Default::default() };
+        let rec = Recording {
+            calls: calls.clone(),
+            records: BTreeMap::new(),
+            serial: 0,
+        };
+        let mut t = Target::Converger {
+            conv: Box::new(rec),
+            decl: Box::new(OneComponent),
+        };
+        let req = Converge {
+            env: "dev",
+            component: Some("portal"),
+            group: None,
+            node: None,
+            actor: "tester",
+            dry_run: false,
+            verify_only: false,
+            frozen: false,
+            ladder: Default::default(),
+        };
 
-        let plan = t.deploy(&Converge { dry_run: true, ..req }).unwrap();
-        assert!(plan.ok && plan.checks[0].detail.contains("would publish") && plan.checks[0].detail.contains("2 machine(s)"), "{:?}", plan.checks);
+        let plan = t
+            .deploy(&Converge {
+                dry_run: true,
+                ..req
+            })
+            .unwrap();
+        assert!(
+            plan.ok
+                && plan.checks[0].detail.contains("would publish")
+                && plan.checks[0].detail.contains("2 machine(s)"),
+            "{:?}",
+            plan.checks
+        );
 
         let d = t.deploy(&req).unwrap();
         assert_eq!(d.verb, "deploy");
         let rows: Vec<(&str, bool)> = d.checks.iter().map(|c| (c.name.as_str(), c.ok)).collect();
-        assert_eq!(rows, [("dev/portal/publish", true), ("dev/m1/portal", true), ("dev/m2/portal", false)]);
+        assert_eq!(
+            rows,
+            [
+                ("dev/portal/publish", true),
+                ("dev/m1/portal", true),
+                ("dev/m2/portal", false)
+            ]
+        );
         assert_eq!(d.exit, crate::EXIT_NOT_CONVERGED);
 
         let s = t.status("dev", None).unwrap();
-        let m: Vec<(&str, &str, &str)> = s.machines.as_ref().unwrap().iter().map(|m| (m.host.as_str(), m.state, m.reason)).collect();
-        assert_eq!(m, [("m1", "converged", "declared"), ("m2", "pending", "no-record")]);
+        let m: Vec<(&str, &str, &str)> = s
+            .machines
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|m| (m.host.as_str(), m.state, m.reason))
+            .collect();
+        assert_eq!(
+            m,
+            [
+                ("m1", "converged", "declared"),
+                ("m2", "pending", "no-record")
+            ]
+        );
         let v = t.verify(&req).unwrap();
         assert_eq!(v.verb, "verify");
         assert_eq!(v.machines, s.machines);
 
         // Every step reached its answer through the four calls, and each was used.
         let used: std::collections::BTreeSet<String> = calls.borrow().iter().cloned().collect();
-        assert_eq!(used, ["machines", "observe_on", "publish", "read_record"].iter().map(|s| s.to_string()).collect());
+        assert_eq!(
+            used,
+            ["machines", "observe_on", "publish", "read_record"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        );
     }
 
     #[test]
     fn select_gives_the_fixture_s_converger_under_mock_and_push_on_real_hosts() {
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/goatbuilder/compat/documents/fixtures/basic");
-        assert!(matches!(select(std::path::Path::new("."), Some(&fixture)).unwrap(), Target::Fixture(_)));
-        assert!(matches!(select(std::path::Path::new("."), None).unwrap(), Target::Converger { .. }));
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/goatbuilder/compat/documents/fixtures/basic");
+        assert!(matches!(
+            select(std::path::Path::new("."), Some(&fixture)).unwrap(),
+            Target::Fixture(_)
+        ));
+        assert!(matches!(
+            select(std::path::Path::new("."), None).unwrap(),
+            Target::Converger { .. }
+        ));
     }
 
     #[test]
@@ -954,8 +1391,18 @@ mod tests {
         let path = t.path().join("records/dev/now.jsonl");
         let once = std::fs::read_to_string(&path).unwrap();
         c.observe("dev", "portal", "r1").unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), once, "C5: no second record");
-        assert_eq!(c.read_record("dev", "now", "portal").unwrap().unwrap().reference, "r1");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            once,
+            "C5: no second record"
+        );
+        assert_eq!(
+            c.read_record("dev", "now", "portal")
+                .unwrap()
+                .unwrap()
+                .reference,
+            "r1"
+        );
     }
 
     #[test]
@@ -964,10 +1411,19 @@ mod tests {
         {
             let mut c = Scripted::open(t.path()).unwrap();
             c.publish("dev", "portal", "r1", "A").unwrap();
-            assert!(matches!(c.observe("dev", "portal", "r1").unwrap()["later"], Outcome::Pending));
+            assert!(matches!(
+                c.observe("dev", "portal", "r1").unwrap()["later"],
+                Outcome::Pending
+            ));
         }
         let mut c = Scripted::open(t.path()).unwrap();
-        assert!(matches!(c.observe("dev", "portal", "r1").unwrap()["later"], Outcome::Converged), "the tick count survives a new run");
+        assert!(
+            matches!(
+                c.observe("dev", "portal", "r1").unwrap()["later"],
+                Outcome::Converged
+            ),
+            "the tick count survives a new run"
+        );
     }
 
     #[test]
@@ -987,8 +1443,20 @@ mod tests {
         c.observe("dev", "portal", "r1").unwrap();
         c.observe("dev", "netvis", "n1").unwrap();
         c.observe("dev", "portal", "r2").unwrap();
-        assert_eq!(c.read_record("dev", "now", "portal").unwrap().unwrap().reference, "r2");
-        assert_eq!(c.read_record("dev", "now", "netvis").unwrap().unwrap().reference, "n1");
+        assert_eq!(
+            c.read_record("dev", "now", "portal")
+                .unwrap()
+                .unwrap()
+                .reference,
+            "r2"
+        );
+        assert_eq!(
+            c.read_record("dev", "now", "netvis")
+                .unwrap()
+                .unwrap()
+                .reference,
+            "n1"
+        );
     }
 
     #[test]
@@ -1025,4 +1493,3 @@ mod tests {
         assert!(e.contains("converger.yaml"), "{e}");
     }
 }
-

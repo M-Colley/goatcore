@@ -12,7 +12,9 @@ use std::process::Command;
 
 /// A temporary checkout copied from a fixture repository under the crate.
 fn checkout(fixture: &str) -> tempfile::TempDir {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(fixture);
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(fixture);
     let d = tempfile::tempdir().unwrap();
     copy(&src, d.path());
     d
@@ -45,7 +47,10 @@ fn run(args: &[&str]) -> (i32, String) {
     }
     c.env("HOME", home.path());
     let out = c.args(args).output().unwrap();
-    (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).into_owned())
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }
 
 /// The fixture repository that declares one peering, hello-ally on zagros.
@@ -68,21 +73,87 @@ fn each_command_line_exits_as_the_table_says() {
         ),
         // The six verbs' context flags, given to a plan or to a peering run: GB-239,
         // exit 2, as for any flag given where it does not apply.
-        ("--context-dir given to a plan", vec!["federate", "plan", "hello-ally", "--context-dir", "/dev/null"], 2, "GB-239"),
-        ("--context-dir given to a peering run", vec!["-C", r, "--yes", "federate", "hello-ally", "--context-dir", "/dev/null"], 2, "GB-239"),
-        ("--over-ssh given to a plan", vec!["federate", "plan", "hello-ally", "--over-ssh", "hello-ally"], 2, "GB-239"),
-        ("--over-ssh given to a peering run", vec!["-C", r, "--yes", "federate", "hello-ally", "--over-ssh", "hello-ally"], 2, "GB-239"),
+        (
+            "--context-dir given to a plan",
+            vec![
+                "federate",
+                "plan",
+                "hello-ally",
+                "--context-dir",
+                "/dev/null",
+            ],
+            2,
+            "GB-239",
+        ),
+        (
+            "--context-dir given to a peering run",
+            vec![
+                "-C",
+                r,
+                "--yes",
+                "federate",
+                "hello-ally",
+                "--context-dir",
+                "/dev/null",
+            ],
+            2,
+            "GB-239",
+        ),
+        (
+            "--over-ssh given to a plan",
+            vec!["federate", "plan", "hello-ally", "--over-ssh", "hello-ally"],
+            2,
+            "GB-239",
+        ),
+        (
+            "--over-ssh given to a peering run",
+            vec![
+                "-C",
+                r,
+                "--yes",
+                "federate",
+                "hello-ally",
+                "--over-ssh",
+                "hello-ally",
+            ],
+            2,
+            "GB-239",
+        ),
         // The federation verbs: an uncoded fault exits 1 there (verbs::fault_exit),
         // so each command-line error below exited 1 before it was coded; it exits 2
         // now, the contract's usage error.
         // A flag for another verb.
-        ("--over-ssh given to lint", vec!["federate", "lint", "/dev/null", "--over-ssh", "xab"], 2, "GB-239"),
+        (
+            "--over-ssh given to lint",
+            vec!["federate", "lint", "/dev/null", "--over-ssh", "xab"],
+            2,
+            "GB-239",
+        ),
         // A flag without the one it needs.
-        ("a host flag without --over-ssh", vec!["federate", "init", "--edge-host", "h"], 2, "GB-325"),
-        ("--side without --over-ssh", vec!["federate", "init", "--side", "edge"], 2, "GB-325"),
+        (
+            "a host flag without --over-ssh",
+            vec!["federate", "init", "--edge-host", "h"],
+            2,
+            "GB-325",
+        ),
+        (
+            "--side without --over-ssh",
+            vec!["federate", "init", "--side", "edge"],
+            2,
+            "GB-325",
+        ),
         (
             "--side edge without --half-out",
-            vec!["-C", r, "federate", "init", "--over-ssh", "hello-ally", "--side", "edge"],
+            vec![
+                "-C",
+                r,
+                "federate",
+                "init",
+                "--over-ssh",
+                "hello-ally",
+                "--side",
+                "edge",
+            ],
             2,
             "GB-325",
         ),
@@ -91,7 +162,10 @@ fn each_command_line_exits_as_the_table_says() {
     for (what, args, want, word) in &table {
         let (got, err) = run(args);
         if got != *want || !err.contains(word) {
-            problems.push(format!("{what}: `goatbuilder {}` exited {got} (want {want}): {err}", args.join(" ")));
+            problems.push(format!(
+                "{what}: `goatbuilder {}` exited {got} (want {want}): {err}",
+                args.join(" ")
+            ));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));

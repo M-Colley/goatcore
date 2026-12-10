@@ -240,8 +240,16 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
                 "the ops/dns/<dir>/mesh-hosts whose records carry the zone, as generate-mesh-hosts.py finds it",
             )
         };
-        v.push(Input::new("mesh_dns_zone_dir_name", m.dir.clone(), zone_rule()));
-        v.push(Input::new("mesh_coredns_smoke_test_name", m.first_name.clone(), zone_rule()));
+        v.push(Input::new(
+            "mesh_dns_zone_dir_name",
+            m.dir.clone(),
+            zone_rule(),
+        ));
+        v.push(Input::new(
+            "mesh_coredns_smoke_test_name",
+            m.first_name.clone(),
+            zone_rule(),
+        ));
         v.push(Input::new(
             "netbird_nameserver_group_name",
             m.group_name.clone(),
@@ -265,9 +273,18 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         ));
         // On a goatnet that names a hub, the group is written there (class 5, GB-560).
         if let Some((hub, h)) = &s.mesh_dns_hub {
-            let hub_rule = |how: &str| Source::derived(format!("goatnet_hub_site {hub} (this site's, else group_vars/all's)"), how.to_string());
+            let hub_rule = |how: &str| {
+                Source::derived(
+                    format!("goatnet_hub_site {hub} (this site's, else group_vars/all's)"),
+                    how.to_string(),
+                )
+            };
             v.push(Input::new("mesh_dns_hub_group", h.group.clone(), hub_rule("the <site_id>_hosts group that is the hub's Spock node: the group's NetBird part runs there")));
-            v.push(Input::new("netbird_nameserver_domain", m.zone.clone(), zone_rule()));
+            v.push(Input::new(
+                "netbird_nameserver_domain",
+                m.zone.clone(),
+                zone_rule(),
+            ));
             v.push(Input::new("mesh_dns_hub_api", h.api.clone(), hub_rule("the hub's management: the founder's when the hub is the founder, else https://<public_mgmt_fqdn or site_dns_zone of the hub's group>/api")));
             v.push(Input::new("handset_dns_enabled", h.handset.clone(), site_rule("handset_dns_enabled of this site (else group_vars/all), with its own <site>-handset-dns and <prefix>-HANDSET names when on")));
         }
@@ -445,7 +462,11 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         push(&mut v, i);
     }
     // The rescue hosts of phase 14 (ADR 1183).
-    let named = |template: &str| template.replace("{site_us}", "<site, - as _>").replace("{site}", "<site>");
+    let named = |template: &str| {
+        template
+            .replace("{site_us}", "<site, - as _>")
+            .replace("{site}", "<site>")
+    };
     for (t, _) in s.targets.phase_14() {
         v.push(Input::new(
             format!("{}_group", t.name_us()),
@@ -492,7 +513,11 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
     let own_token = format!("{u}_NB_API_TOKEN");
     let founder_token = s.founder_var("NB_API_TOKEN");
     // Asked for these names only: the probe's answer is kept in the run record.
-    let asked: Vec<String> = reads.iter().map(|(n, _, _)| n.clone()).chain(founder_token.clone()).collect();
+    let asked: Vec<String> = reads
+        .iter()
+        .map(|(n, _, _)| n.clone())
+        .chain(founder_token.clone())
+        .collect();
     let store = crate::secrets::available(repo, &asked);
     let store_name = if store.is_empty() {
         String::new()
@@ -589,7 +614,8 @@ mod tests {
             "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh"
         };
         let targets = crate::targets::load(Path::new("/nonexistent")).unwrap();
-        let obs_legs = ["baseline", "utility", "stack"].map(|l| targets.obs_leg(l).unwrap().plays.clone());
+        let obs_legs =
+            ["baseline", "utility", "stack"].map(|l| targets.obs_leg(l).unwrap().plays.clone());
         Site {
             targets,
             obs_legs,
@@ -667,7 +693,8 @@ mod tests {
             (false, "lan", true, false, false),
         ] {
             let s = site(joiner, profile, lite, obs, pair);
-            let o = Options { ack: "",
+            let o = Options {
+                ack: "",
                 env: "zagros",
                 site: "zagros-b",
                 profile: Some(profile),
@@ -677,7 +704,9 @@ mod tests {
                 obs_only: false,
                 dry_run: true,
                 parallel: false,
-                graph: crate::standup::GraphView::Main, bundle: None, check: true,
+                graph: crate::standup::GraphView::Main,
+                bundle: None,
+                check: true,
             };
             let inputs = site_inputs(repo, &s, &o, &env);
             let mut missing = Vec::new();
@@ -710,7 +739,8 @@ mod tests {
         let profile = "p$(x) 'q\"r";
         let quoted = format!("'{}'", profile.replace('\'', "'\\''"));
         s.ansible_pre = format!("OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws {quoted} -- ../scripts/ansible-preflight.sh");
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: Some("lan"),
@@ -720,7 +750,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |_: &str| None;
         let inputs = site_inputs(Path::new("/r"), &s, &o, &env);
@@ -738,7 +770,8 @@ mod tests {
     /// no profile, is listed as missing, never as an empty profile.
     #[test]
     fn an_unreadable_aws_profile_is_missing_not_empty() {
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: Some("lan"),
@@ -748,7 +781,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |_: &str| None;
         for pre in [
@@ -770,7 +805,8 @@ mod tests {
     #[test]
     fn a_credential_shows_only_its_source() {
         let s = site(false, "lan", false, false, false);
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: None,
@@ -780,7 +816,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |k: &str| (k == "ZAGROS_B_PG_PASS").then(|| "correct-horse".to_string());
         let inputs = site_inputs(Path::new("/r"), &s, &o, &env);
@@ -815,7 +853,8 @@ mod tests {
         std::fs::create_dir_all(&gv).unwrap();
         std::fs::write(gv.join("vars.yml"), "site_id: zagros-b\ngoatnet_founder: false\njoin_founder_site: zagros-a\npublic_mgmt_fqdn: mgmt.zagros-b.example.org\ndashboard_cert_delivery_mode: acme\n").unwrap();
         let s = site(true, "internet", false, false, false);
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: None,
@@ -825,7 +864,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |_: &str| None;
         let inputs = site_inputs(&repo, &s, &o, &env);

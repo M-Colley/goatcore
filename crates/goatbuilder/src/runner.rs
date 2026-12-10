@@ -180,12 +180,21 @@ const IN_BACKGROUND: &str = "started in the background; its end is not recorded"
 
 /// Close the open phase entry, if any: its end, its exit, its command count.
 fn close_phase(r: &mut Run) {
-    let open = r.phase.as_ref().filter(|p| p.shown).map(|p| (p.node.clone(), p.t0));
+    let open = r
+        .phase
+        .as_ref()
+        .filter(|p| p.shown)
+        .map(|p| (p.node.clone(), p.t0));
     let ended = r.phase.as_ref().and_then(|p| p.ended.clone());
     let failure = r.failure.take();
-    let last_log = r.commands[r.phase_from..].iter().rev().find_map(|c| c.log.clone());
+    let last_log = r.commands[r.phase_from..]
+        .iter()
+        .rev()
+        .find_map(|c| c.log.clone());
     let background = r.commands.len() > r.phase_from
-        && r.commands[r.phase_from..].iter().all(|c| c.log_note.as_deref() == Some(IN_BACKGROUND));
+        && r.commands[r.phase_from..]
+            .iter()
+            .all(|c| c.log_note.as_deref() == Some(IN_BACKGROUND));
     let mut pending = None;
     if let Some(p) = r.phases.last_mut().filter(|p| p.ended.is_none()) {
         let cmds = &r.commands[r.phase_from..];
@@ -214,15 +223,45 @@ fn close_phase(r: &mut Run) {
         if let (Some((node, t0)), true) = (open, crate::progress::json()) {
             if let Some((result, why)) = ended {
                 let why = (result != "ok").then(|| vec![why]);
-                step_finish(Finish { step: &p.id, node: node.as_deref(), name: &p.name, t0, exit: p.exit, commands: 0, result: Some(result), log: None, why, codes: None, fix: None });
+                step_finish(Finish {
+                    step: &p.id,
+                    node: node.as_deref(),
+                    name: &p.name,
+                    t0,
+                    exit: p.exit,
+                    commands: 0,
+                    result: Some(result),
+                    log: None,
+                    why,
+                    codes: None,
+                    fix: None,
+                });
             } else if background {
-                pending = Some(Pending { step: p.id.clone(), node, name: p.name.clone(), t0, log: last_log });
+                pending = Some(Pending {
+                    step: p.id.clone(),
+                    node,
+                    name: p.name.clone(),
+                    t0,
+                    log: last_log,
+                });
             } else {
                 let (why, codes, fix, log) = match failure {
                     Some(f) => (Some(f.why), Some(f.codes), f.fix, f.log.or(last_log)),
                     None => (None, None, None, last_log),
                 };
-                step_finish(Finish { step: &p.id, node: node.as_deref(), name: &p.name, t0, exit: p.exit, commands: p.commands, result: None, log, why, codes, fix });
+                step_finish(Finish {
+                    step: &p.id,
+                    node: node.as_deref(),
+                    name: &p.name,
+                    t0,
+                    exit: p.exit,
+                    commands: p.commands,
+                    result: None,
+                    log,
+                    why,
+                    codes,
+                    fix,
+                });
             }
         }
     }
@@ -295,12 +334,16 @@ pub fn background_done(log: &str, exit: Option<i32>) {
     let Some(r) = guard.as_mut() else { return };
     // The step may still be the open one: no step opened after it.
     if r.phase.as_ref().is_some_and(|p| p.shown)
-        && r.commands[r.phase_from..].iter().any(|c| c.log.as_deref() == Some(log))
+        && r.commands[r.phase_from..]
+            .iter()
+            .any(|c| c.log.as_deref() == Some(log))
     {
         close_phase(r);
         r.phase = None;
     }
-    let Some(i) = r.pending.iter().position(|w| w.log.as_deref() == Some(log)) else { return };
+    let Some(i) = r.pending.iter().position(|w| w.log.as_deref() == Some(log)) else {
+        return;
+    };
     let w = r.pending.remove(i);
     drop(guard);
     let (why, codes, fix) = if step_result(exit, 1) == "failed" {
@@ -309,7 +352,19 @@ pub fn background_done(log: &str, exit: Option<i32>) {
     } else {
         (None, None, None)
     };
-    step_finish(Finish { step: &w.step, node: w.node.as_deref(), name: &w.name, t0: w.t0, exit, commands: 1, result: None, log: Some(log.to_string()), why, codes, fix });
+    step_finish(Finish {
+        step: &w.step,
+        node: w.node.as_deref(),
+        name: &w.name,
+        t0: w.t0,
+        exit,
+        commands: 1,
+        result: None,
+        log: Some(log.to_string()),
+        why,
+        codes,
+        fix,
+    });
 }
 
 /// The background steps the verb never waited for (the run stopped before it
@@ -338,7 +393,10 @@ static FAILED_STEP: Mutex<Option<String>> = Mutex::new(None);
 
 /// The step that stopped the run, when one failed.
 pub fn failed_step() -> Option<String> {
-    FAILED_STEP.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    FAILED_STEP
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 /// One `--progress json` event, on stderr (or a test's sink) and in the run's log.
@@ -433,7 +491,11 @@ fn say(line: &str) {
     let sink = SINK.lock().unwrap_or_else(|e| e.into_inner());
     // Test builds: another test's sink is not this thread's (`owner`).
     #[cfg(test)]
-    let sink = if SINK_OWNER.load(std::sync::atomic::Ordering::Relaxed) == owner::token() { (*sink).clone() } else { None };
+    let sink = if SINK_OWNER.load(std::sync::atomic::Ordering::Relaxed) == owner::token() {
+        (*sink).clone()
+    } else {
+        None
+    };
     match sink.as_ref() {
         Some(path) => {
             if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -663,9 +725,15 @@ fn show_heading(run: &mut Run) {
         .usual
         .map(|u| format!("   (usually {})", crate::progress::human_secs(u)))
         .unwrap_or_default();
-    say_at(Level::Normal, &format!("Phase {} \u{b7} {}{purpose}{usual}", p.id, p.name));
+    say_at(
+        Level::Normal,
+        &format!("Phase {} \u{b7} {}{purpose}{usual}", p.id, p.name),
+    );
     if crate::progress::json() {
-        event("step-start", serde_json::json!({"step": p.id, "node": p.node, "name": p.name, "usual_secs": p.usual}));
+        event(
+            "step-start",
+            serde_json::json!({"step": p.id, "node": p.node, "name": p.name, "usual_secs": p.usual}),
+        );
     }
 }
 
@@ -845,7 +913,12 @@ impl Cmd {
         } else {
             self.streamed(&entry)
         };
-        self.close(&mut entry, t0, status.as_ref().ok().map(|s| s.code()), false);
+        self.close(
+            &mut entry,
+            t0,
+            status.as_ref().ok().map(|s| s.code()),
+            false,
+        );
         status
     }
 
@@ -860,7 +933,10 @@ impl Cmd {
             // it redacted, the terminal at verbose.
             let out = self.inner.output();
             if let Ok(o) = &out {
-                let (so, se) = (crate::redact::text(&String::from_utf8_lossy(&o.stdout)), crate::redact::text(&String::from_utf8_lossy(&o.stderr)));
+                let (so, se) = (
+                    crate::redact::text(&String::from_utf8_lossy(&o.stdout)),
+                    crate::redact::text(&String::from_utf8_lossy(&o.stderr)),
+                );
                 for l in so.lines().chain(se.lines()) {
                     crate::progress::log(&format!("[probe] {l}"));
                     if probes_printed() && crate::progress::shows(Level::Verbose) {
@@ -878,19 +954,29 @@ impl Cmd {
         // The caller gets the output as it is; the logs get it redacted.
         if let (Ok(o), Some(log)) = (&out, &entry.log) {
             if let Some(mut f) = log_file(log) {
-                let _ = f.write_all(crate::redact::text(&String::from_utf8_lossy(&o.stdout)).as_bytes());
-                let _ = f.write_all(crate::redact::text(&String::from_utf8_lossy(&o.stderr)).as_bytes());
+                let _ = f
+                    .write_all(crate::redact::text(&String::from_utf8_lossy(&o.stdout)).as_bytes());
+                let _ = f
+                    .write_all(crate::redact::text(&String::from_utf8_lossy(&o.stderr)).as_bytes());
             }
         }
         // The run's log holds a captured command's output too, under its step.
         if let Ok(o) = &out {
             let step = entry.phase.as_deref().unwrap_or("probe");
-            let (so, se) = (crate::redact::text(&String::from_utf8_lossy(&o.stdout)), crate::redact::text(&String::from_utf8_lossy(&o.stderr)));
+            let (so, se) = (
+                crate::redact::text(&String::from_utf8_lossy(&o.stdout)),
+                crate::redact::text(&String::from_utf8_lossy(&o.stderr)),
+            );
             for l in so.lines().chain(se.lines()) {
                 crate::progress::log(&format!("[{step}] {l}"));
             }
         }
-        self.close(&mut entry, t0, out.as_ref().ok().map(|o| o.status.code()), true);
+        self.close(
+            &mut entry,
+            t0,
+            out.as_ref().ok().map(|o| o.status.code()),
+            true,
+        );
         out
     }
 
@@ -925,19 +1011,34 @@ impl Cmd {
                 let owed_to = || entry.phase.clone().map_or(OwedTo::Nowhere, OwedTo::Record);
                 if !self.stdout_set {
                     if let Some(o) = c.stdout.take() {
-                        copy_in_background(o, log.clone(), step.clone(), Arc::new(Mutex::new(None)), owed_to());
+                        copy_in_background(
+                            o,
+                            log.clone(),
+                            step.clone(),
+                            Arc::new(Mutex::new(None)),
+                            owed_to(),
+                        );
                     }
                 }
                 if !self.stderr_set {
                     if let Some(e) = c.stderr.take() {
-                        copy_in_background(e, log, step.clone(), Arc::new(Mutex::new(None)), owed_to());
+                        copy_in_background(
+                            e,
+                            log,
+                            step.clone(),
+                            Arc::new(Mutex::new(None)),
+                            owed_to(),
+                        );
                     }
                 }
                 entry.log_note = Some(IN_BACKGROUND.into());
                 // A step that writes its own log and runs beside others gets
                 // its own running line, named by its node or its step id.
                 if let (Some(id), Some(own)) = (entry.phase.clone(), self.own_log.as_ref()) {
-                    let node = lock_run().as_ref().and_then(|r| r.phase.as_ref()).and_then(|p| p.node.clone());
+                    let node = lock_run()
+                        .as_ref()
+                        .and_then(|r| r.phase.as_ref())
+                        .and_then(|p| p.node.clone());
                     background_ticker(own.display().to_string(), id.clone(), node.unwrap_or(id));
                 }
                 self.record(entry);
@@ -956,7 +1057,9 @@ impl Cmd {
     /// (`show_probes_outside_a_run`): its command goes to the verb's log, and to
     /// stderr at debug. False for any other verb, or when no log is open.
     fn probe_without_a_run(&self) -> bool {
-        if !PROBES_SHOWN.load(std::sync::atomic::Ordering::Relaxed) || crate::progress::run_dir().is_none() {
+        if !PROBES_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+            || crate::progress::run_dir().is_none()
+        {
             return false;
         }
         let line = crate::redact::line(&self.line());
@@ -1044,7 +1147,13 @@ impl Cmd {
     }
 
     /// `captured`: the command's output was read by goatbuilder, not streamed.
-    fn close(&self, entry: &mut CommandEntry, t0: Instant, code: Option<Option<i32>>, captured: bool) {
+    fn close(
+        &self,
+        entry: &mut CommandEntry,
+        t0: Instant,
+        code: Option<Option<i32>>,
+        captured: bool,
+    ) {
         let secs = t0.elapsed().as_secs_f64();
         entry.ended = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
         entry.secs = Some((secs * 10.0).round() / 10.0);
@@ -1066,24 +1175,42 @@ impl Cmd {
         // inside a phase, the step's outcome, why, the catalog's fix and the logs.
         // At quiet the heading did not print, so the block starts with it.
         let heading = lock_run().as_ref().and_then(|r| r.phase.as_ref()).map(|p| {
-            let purpose = if p.purpose.is_empty() { String::new() } else { format!(": {}", p.purpose) };
+            let purpose = if p.purpose.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", p.purpose)
+            };
             format!("Phase {} \u{b7} {}{purpose}", p.id, p.name)
         });
         let failed = |outcome: String| {
             if in_phase {
-                if let Some(h) = heading.as_deref().filter(|_| !crate::progress::shows(Level::Normal)) {
+                if let Some(h) = heading
+                    .as_deref()
+                    .filter(|_| !crate::progress::shows(Level::Normal))
+                {
                     say_at(Level::Quiet, h);
                 }
                 let step_log = entry.log.as_deref().map(Path::new);
                 let run_log = crate::progress::log_path();
-                for l in crate::progress::failure_block(&outcome, step_log, run_log.as_deref(), captured, shown) {
+                for l in crate::progress::failure_block(
+                    &outcome,
+                    step_log,
+                    run_log.as_deref(),
+                    captured,
+                    shown,
+                ) {
                     say_at(Level::Quiet, &l);
                 }
                 // --progress json: the same facts ride on the phase's step-finish.
                 if crate::progress::json() {
                     let (why, codes, fix) = crate::progress::failure_parts(step_log, captured);
                     if let Some(r) = lock_run().as_mut() {
-                        r.failure = Some(StepFailure { why, codes, fix, log: entry.log.clone() });
+                        r.failure = Some(StepFailure {
+                            why,
+                            codes,
+                            fix,
+                            log: entry.log.clone(),
+                        });
                     }
                 }
             } else {
@@ -1095,7 +1222,10 @@ impl Cmd {
             Some(Some(0)) => {}
             // Exit 3 is the contract's "not converged" (C10): a phase that is
             // waiting or incomplete, not one that broke.
-            Some(Some(3)) if in_phase => say_at(Level::Normal, &format!("  not converged (exit 3) in {took}{log}")),
+            Some(Some(3)) if in_phase => say_at(
+                Level::Normal,
+                &format!("  not converged (exit 3) in {took}{log}"),
+            ),
             Some(Some(n)) => failed(format!("exit {n} in {took}")),
             Some(None) => failed(format!("killed by a signal after {took}")),
             None => {
@@ -1131,14 +1261,29 @@ impl Cmd {
         let mut child = self.inner.spawn()?;
         let mut threads = Vec::new();
         if let Some(o) = child.stdout.take() {
-            threads.push(copy_in_background(o, log.clone(), step.clone(), task.clone(), OwedTo::Collect(owed.clone())));
+            threads.push(copy_in_background(
+                o,
+                log.clone(),
+                step.clone(),
+                task.clone(),
+                OwedTo::Collect(owed.clone()),
+            ));
         }
         if let Some(e) = child.stderr.take() {
-            threads.push(copy_in_background(e, log, step.clone(), task.clone(), OwedTo::Collect(owed.clone())));
+            threads.push(copy_in_background(
+                e,
+                log,
+                step.clone(),
+                task.clone(),
+                OwedTo::Collect(owed.clone()),
+            ));
         }
         // A step in a phase gets a running line while it runs
         // (goatbuilder-output-levels.md); a probe does not.
-        let ticker = entry.phase.as_ref().map(|id| Ticker::start(id.clone(), usual_now(), TaskFrom::Stream(task), None));
+        let ticker = entry
+            .phase
+            .as_ref()
+            .map(|id| Ticker::start(id.clone(), usual_now(), TaskFrom::Stream(task), None));
         let status = child.wait();
         if let Some(t) = ticker {
             t.stop();
@@ -1311,7 +1456,10 @@ enum OwedTo {
 /// An owed line into the open run's record under `phase`, once.
 fn record_owed(phase: &str, line: String) {
     if let Some(r) = lock_run().as_mut() {
-        let e = OwedEntry { phase: phase.to_string(), line };
+        let e = OwedEntry {
+            phase: phase.to_string(),
+            line,
+        };
         if !r.owed.contains(&e) {
             r.owed.push(e);
         }
@@ -1320,7 +1468,10 @@ fn record_owed(phase: &str, line: String) {
 
 /// The open phase's usual time, for its running line.
 fn usual_now() -> Option<u64> {
-    lock_run().as_ref().and_then(|r| r.phase.as_ref()).and_then(|p| p.usual)
+    lock_run()
+        .as_ref()
+        .and_then(|r| r.phase.as_ref())
+        .and_then(|p| p.usual)
 }
 
 /// Whether the running line is redrawn in place: at normal, on a terminal (not
@@ -1356,10 +1507,14 @@ fn last_task(p: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(p).ok()?;
     let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).ok()?;
+    f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)))
+        .ok()?;
     let mut b = Vec::new();
     f.read_to_end(&mut b).ok()?;
-    String::from_utf8_lossy(&b).lines().rev().find_map(crate::progress::task_marker)
+    String::from_utf8_lossy(&b)
+        .lines()
+        .rev()
+        .find_map(crate::progress::task_marker)
 }
 
 /// The running lines drawn on a terminal at normal: one block, one line per
@@ -1374,7 +1529,11 @@ struct Block {
     next: u64,
 }
 
-static BLOCK: Mutex<Block> = Mutex::new(Block { slots: Vec::new(), drawn: 0, next: 1 });
+static BLOCK: Mutex<Block> = Mutex::new(Block {
+    slots: Vec::new(),
+    drawn: 0,
+    next: 1,
+});
 
 /// What erases a block of `n` lines drawn with the cursor at the end of its
 /// last line, leaving the cursor at the start of its first.
@@ -1391,7 +1550,10 @@ fn erase_block(n: usize) -> String {
 
 impl Block {
     fn lines(&self) -> Vec<&str> {
-        self.slots.iter().filter_map(|(_, l)| l.as_deref()).collect()
+        self.slots
+            .iter()
+            .filter_map(|(_, l)| l.as_deref())
+            .collect()
     }
 
     /// Erase the block on the terminal and draw it again from the slots.
@@ -1414,7 +1576,9 @@ fn block_join() -> u64 {
 /// Set slot `id`'s line, and redraw the block when it changed.
 fn block_set(id: u64, line: String) {
     let mut b = BLOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(slot) = b.slots.iter_mut().find(|(i, _)| *i == id) else { return };
+    let Some(slot) = b.slots.iter_mut().find(|(i, _)| *i == id) else {
+        return;
+    };
     if slot.1.as_deref() == Some(line.as_str()) {
         return;
     }
@@ -1428,7 +1592,9 @@ fn block_set(id: u64, line: String) {
 /// Slot `id`'s step ended: its line goes, and the rest of the block is redrawn.
 fn block_leave(id: u64) {
     let mut b = BLOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(i) = b.slots.iter().position(|(s, _)| *s == id) else { return };
+    let Some(i) = b.slots.iter().position(|(s, _)| *s == id) else {
+        return;
+    };
     let had = b.slots.remove(i).1.is_some();
     if had || b.drawn > 0 {
         let out = b.redraw();
@@ -1478,7 +1644,10 @@ impl Ticker {
                 crate::progress::set_json_in_test(Some(json));
             }
             let t0 = Instant::now();
-            let (after, every) = (crate::progress::running_after(), crate::progress::running_every());
+            let (after, every) = (
+                crate::progress::running_after(),
+                crate::progress::running_every(),
+            );
             let mut last_print: Option<u64> = None;
             let slot = redraw.then(block_join);
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1501,7 +1670,8 @@ impl Ticker {
                     }
                 } else if last_print.is_none_or(|p| el >= p + every) {
                     if json {
-                        let mut f = serde_json::json!({"step": step, "elapsed_secs": el, "task": current});
+                        let mut f =
+                            serde_json::json!({"step": step, "elapsed_secs": el, "task": current});
                         if let Some(l) = &label {
                             f["node"] = serde_json::json!(l);
                         }
@@ -1533,7 +1703,10 @@ static BACKGROUND: Mutex<Vec<(String, Ticker)>> = Mutex::new(Vec::new());
 
 fn background_ticker(log: String, step: String, label: String) {
     let t = Ticker::start(step, None, TaskFrom::Log(PathBuf::from(&log)), Some(label));
-    BACKGROUND.lock().unwrap_or_else(|e| e.into_inner()).push((log, t));
+    BACKGROUND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((log, t));
 }
 
 fn background_stop(log: Option<&str>) {
@@ -1703,7 +1876,11 @@ mod tests {
         phase("6", "spock", "pass 3");
         let line = r#"    "msg": "goatbuilder-owed: spock-forward-origins site-c not read, it did not answer over SSH.""#;
         let script = format!("echo 'ok: [site-a] => (item=site-c) => {{'; printf '%s\\n' '{line}' '{line}'; echo '}}'");
-        assert!(Cmd::new("sh").args(["-c", &script]).status().unwrap().success());
+        assert!(Cmd::new("sh")
+            .args(["-c", &script])
+            .status()
+            .unwrap()
+            .success());
         let run = end().unwrap();
         assert_eq!(
             run.owed,
@@ -1723,14 +1900,28 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         begin(t.path(), "standup", vec![], None);
         phase("6", "spock", "pass 3");
-        let mut child = Cmd::new("sh").args(["-c", "echo 'goatbuilder-owed: spock-forward-origins site-c not read'"]).spawn().unwrap();
+        let mut child = Cmd::new("sh")
+            .args([
+                "-c",
+                "echo 'goatbuilder-owed: spock-forward-origins site-c not read'",
+            ])
+            .spawn()
+            .unwrap();
         child.wait().unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while lock_run().as_ref().is_some_and(|r| r.owed.is_empty()) && std::time::Instant::now() < deadline {
+        while lock_run().as_ref().is_some_and(|r| r.owed.is_empty())
+            && std::time::Instant::now() < deadline
+        {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let run = end().unwrap();
-        assert_eq!(run.owed, vec![OwedEntry { phase: "6".into(), line: "spock-forward-origins site-c not read".into() }]);
+        assert_eq!(
+            run.owed,
+            vec![OwedEntry {
+                phase: "6".into(),
+                line: "spock-forward-origins site-c not read".into()
+            }]
+        );
     }
 
     /// A step's goatbuilder-warning line is shown at the normal level, where a
@@ -1743,11 +1934,18 @@ mod tests {
         begin(t.path(), "standup", vec![], None);
         phase("1", "gate", "");
         let line = r#"    "msg": "goatbuilder-warning: spock peer site-c did not answer over SSH (timed out).""#;
-        assert!(Cmd::new("sh").args(["-c", &format!("printf '%s\\n' '{line}'; echo other-output")]).status().unwrap().success());
+        assert!(Cmd::new("sh")
+            .args(["-c", &format!("printf '%s\\n' '{line}'; echo other-output")])
+            .status()
+            .unwrap()
+            .success());
         end();
         crate::progress::set_level_in_test(None);
         let shown = std::fs::read_to_string(sink.path()).unwrap_or_default();
-        assert!(shown.contains("warning: spock peer site-c did not answer over SSH (timed out)."), "{shown}");
+        assert!(
+            shown.contains("warning: spock peer site-c did not answer over SSH (timed out)."),
+            "{shown}"
+        );
         assert!(!shown.contains("other-output"), "{shown}");
     }
 
@@ -1790,7 +1988,10 @@ mod tests {
         // A phase's failure is the failure block (progress::failure_block): its
         // outcome, then its log; the output said nothing, so there is no why.
         assert!(lines[2].starts_with("  FAILED: exit 4 in "), "{f}");
-        assert!(lines[3].starts_with("  log ") && lines[3].contains("-3.log"), "{f}");
+        assert!(
+            lines[3].starts_with("  log ") && lines[3].contains("-3.log"),
+            "{f}"
+        );
         assert!(
             lines[4].starts_with("\u{b7} FAILED: exit 2: exit 2 in ")
                 && lines[4].contains("; log "),
@@ -1916,15 +2117,24 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         begin(t.path(), "standup", vec![], None);
         phase("5", "mgmt-stack", "site-bootstrap up to the account seed");
-        Cmd::new("sh").args(["-c", "echo from-the-child"]).status().unwrap();
+        Cmd::new("sh")
+            .args(["-c", "echo from-the-child"])
+            .status()
+            .unwrap();
         let f = frame();
         let lines: Vec<&str> = f.lines().collect();
-        assert_eq!(lines[0], "Phase 5 \u{b7} mgmt-stack: site-bootstrap up to the account seed", "{f}");
+        assert_eq!(
+            lines[0], "Phase 5 \u{b7} mgmt-stack: site-bootstrap up to the account seed",
+            "{f}"
+        );
         assert!(lines[1].starts_with("  ok in "), "{f}");
         assert_eq!(lines.len(), 2, "{f}");
         let c = &end().unwrap().commands[0];
         let log = std::fs::read_to_string(c.log.as_ref().unwrap()).unwrap();
-        assert!(log.contains("from-the-child"), "the step's log keeps what the screen does not: {log}");
+        assert!(
+            log.contains("from-the-child"),
+            "the step's log keeps what the screen does not: {log}"
+        );
     }
 
     /// A run whose verb shows progress keeps its record beside its log: one
@@ -1938,7 +2148,10 @@ mod tests {
         let logdir = crate::progress::start(&t.path().join("runs"), "standup");
         let dir = begin(t.path(), "standup", vec![], None);
         phase("5", "mgmt-stack", "");
-        Cmd::new("sh").args(["-c", "echo from-the-child"]).status().unwrap();
+        Cmd::new("sh")
+            .args(["-c", "echo from-the-child"])
+            .status()
+            .unwrap();
         end();
         crate::progress::reset();
         assert_eq!(dir, logdir);
@@ -1969,7 +2182,10 @@ mod tests {
         begin(t.path(), "standup", vec![], None);
         phase("2", "baseline", "");
         Cmd::new("sh")
-            .args(["-c", "echo 'TASK [goat-baseline : install]'; echo 'secret-value-1234'; sleep 2.6"])
+            .args([
+                "-c",
+                "echo 'TASK [goat-baseline : install]'; echo 'secret-value-1234'; sleep 2.6",
+            ])
             .status()
             .unwrap();
         end();
@@ -1977,9 +2193,15 @@ mod tests {
         let f = frame();
         let lines: Vec<&str> = f.lines().collect();
         assert_eq!(lines[0], "Phase 2 \u{b7} baseline   (usually 7m50s)", "{f}");
-        let running: Vec<&&str> = lines.iter().filter(|l| l.starts_with("  running ")).collect();
+        let running: Vec<&&str> = lines
+            .iter()
+            .filter(|l| l.starts_with("  running "))
+            .collect();
         assert!(!running.is_empty(), "{f}");
-        assert!(running[0].ends_with("of usually 7m50s \u{b7} TASK [goat-baseline : install]"), "{f}");
+        assert!(
+            running[0].ends_with("of usually 7m50s \u{b7} TASK [goat-baseline : install]"),
+            "{f}"
+        );
         assert!(!f.contains("secret-value-1234"), "{f}");
         assert!(lines.last().unwrap().starts_with("  ok in "), "{f}");
     }
@@ -1997,11 +2219,23 @@ mod tests {
         begin(t.path(), "standup", vec![], None);
         let spawn = |log: &Path, script: &str| {
             let f = std::fs::File::create(log).unwrap();
-            Cmd::new("sh").args(["-c", script]).stdout(Stdio::from(f.try_clone().unwrap())).stderr(Stdio::from(f)).logged_at(log).spawn().unwrap()
+            Cmd::new("sh")
+                .args(["-c", script])
+                .stdout(Stdio::from(f.try_clone().unwrap()))
+                .stderr(Stdio::from(f))
+                .logged_at(log)
+                .spawn()
+                .unwrap()
         };
-        let (leg, wave) = (t.path().join("obs-host.log"), t.path().join("12-netbird.log"));
+        let (leg, wave) = (
+            t.path().join("obs-host.log"),
+            t.path().join("12-netbird.log"),
+        );
         phase("observability-leg-host", "observability host", "");
-        let mut a = spawn(&leg, "echo 'TASK [goat-baseline : luks]'; echo 'secret-value-1234'; sleep 2.6");
+        let mut a = spawn(
+            &leg,
+            "echo 'TASK [goat-baseline : luks]'; echo 'secret-value-1234'; sleep 2.6",
+        );
         phase_node("12", "netbird", "", "netbird-accounts");
         let mut b = spawn(&wave, "echo 'PLAY [netbird accounts]'; sleep 2.6");
         let sa = a.wait().unwrap();
@@ -2012,10 +2246,24 @@ mod tests {
         crate::progress::set_running_secs(30, 30);
         let f = frame();
         let running: Vec<&str> = f.lines().filter(|l| l.starts_with("  running ")).collect();
-        assert!(running.iter().any(|l| l.ends_with("\u{b7} observability-leg-host \u{b7} TASK [goat-baseline : luks]")), "{f}");
-        assert!(running.iter().any(|l| l.ends_with("\u{b7} netbird-accounts \u{b7} PLAY [netbird accounts]")), "{f}");
+        assert!(
+            running
+                .iter()
+                .any(|l| l
+                    .ends_with("\u{b7} observability-leg-host \u{b7} TASK [goat-baseline : luks]")),
+            "{f}"
+        );
+        assert!(
+            running
+                .iter()
+                .any(|l| l.ends_with("\u{b7} netbird-accounts \u{b7} PLAY [netbird accounts]")),
+            "{f}"
+        );
         assert!(!f.contains("secret-value-1234"), "{f}");
-        assert!(BACKGROUND.lock().unwrap().is_empty(), "every step's running line stopped when the verb waited for it");
+        assert!(
+            BACKGROUND.lock().unwrap().is_empty(),
+            "every step's running line stopped when the verb waited for it"
+        );
     }
 
     /// On a terminal the running lines are one block in the order the steps
@@ -2024,7 +2272,15 @@ mod tests {
     #[test]
     fn the_running_lines_on_a_terminal_are_one_block_that_frame_lines_print_above() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let mut b = Block { slots: vec![(1, Some("  running 31s \u{b7} a".into())), (2, None), (3, Some("  running 40s \u{b7} c".into()))], drawn: 0, next: 4 };
+        let mut b = Block {
+            slots: vec![
+                (1, Some("  running 31s \u{b7} a".into())),
+                (2, None),
+                (3, Some("  running 40s \u{b7} c".into())),
+            ],
+            drawn: 0,
+            next: 4,
+        };
         assert_eq!(b.redraw(), "  running 31s \u{b7} a\n  running 40s \u{b7} c");
         assert_eq!(b.drawn, 2);
         b.slots.remove(0);
@@ -2032,9 +2288,19 @@ mod tests {
         assert_eq!(erase_block(0), "");
         assert_eq!(erase_block(1), "\r\x1b[2K");
         let mut g = BLOCK.lock().unwrap();
-        let saved = std::mem::replace(&mut *g, Block { slots: vec![(9, Some("  running 31s \u{b7} a".into()))], drawn: 1, next: 10 });
+        let saved = std::mem::replace(
+            &mut *g,
+            Block {
+                slots: vec![(9, Some("  running 31s \u{b7} a".into()))],
+                drawn: 1,
+                next: 10,
+            },
+        );
         drop(g);
-        assert_eq!(around_block("Phase 3 \u{b7} mesh"), "\r\x1b[2KPhase 3 \u{b7} mesh\n  running 31s \u{b7} a");
+        assert_eq!(
+            around_block("Phase 3 \u{b7} mesh"),
+            "\r\x1b[2KPhase 3 \u{b7} mesh\n  running 31s \u{b7} a"
+        );
         *BLOCK.lock().unwrap() = saved;
     }
 
@@ -2050,10 +2316,19 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         begin(t.path(), "standup", vec![], None);
         phase("4", "certs", "");
-        Cmd::new("sh").args(["-c", "echo 'TASK [ca : mint]'; echo tool-output-here; sleep 1.6"]).status().unwrap();
+        Cmd::new("sh")
+            .args([
+                "-c",
+                "echo 'TASK [ca : mint]'; echo tool-output-here; sleep 1.6",
+            ])
+            .status()
+            .unwrap();
         phase("5", "mgmt-stack", "");
         Cmd::new("sh")
-            .args(["-c", "echo 'fatal: [h]: FAILED! => {\"msg\": \"Missing sudo password\"}'; exit 2"])
+            .args([
+                "-c",
+                "echo 'fatal: [h]: FAILED! => {\"msg\": \"Missing sudo password\"}'; exit 2",
+            ])
             .status()
             .unwrap();
         end();
@@ -2061,21 +2336,51 @@ mod tests {
         crate::progress::set_json_in_test(None);
         let f = frame();
         assert!(!f.contains("tool-output-here"), "{f}");
-        let events: Vec<serde_json::Value> = f.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
-        assert!(events.iter().all(|e| e["schema"] == "goatbuilder.progress/v1" && e["at"].is_string()), "{f}");
-        let names: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap()).collect();
+        let events: Vec<serde_json::Value> = f
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        assert!(
+            events
+                .iter()
+                .all(|e| e["schema"] == "goatbuilder.progress/v1" && e["at"].is_string()),
+            "{f}"
+        );
+        let names: Vec<&str> = events
+            .iter()
+            .map(|e| e["event"].as_str().unwrap())
+            .collect();
         assert_eq!(names.first(), Some(&"step-start"), "{f}");
         assert!(names.contains(&"step-running"), "{f}");
-        let running = events.iter().find(|e| e["event"] == "step-running").unwrap();
+        let running = events
+            .iter()
+            .find(|e| e["event"] == "step-running")
+            .unwrap();
         assert_eq!(running["task"], "TASK [ca : mint]", "{f}");
-        let finishes: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-finish").collect();
+        let finishes: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|e| e["event"] == "step-finish")
+            .collect();
         assert_eq!(finishes.len(), 2, "{f}");
         assert_eq!(finishes[0]["step"], "4");
         assert_eq!(finishes[0]["result"], "ok");
         assert_eq!(finishes[1]["result"], "failed");
         assert_eq!(finishes[1]["exit"], 2);
-        assert!(finishes[1]["codes"].as_array().unwrap().iter().any(|c| c == "X-ANSIBLE-002"), "{f}");
-        assert!(finishes[1]["why"][0].as_str().unwrap().contains("Missing sudo password"), "{f}");
+        assert!(
+            finishes[1]["codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == "X-ANSIBLE-002"),
+            "{f}"
+        );
+        assert!(
+            finishes[1]["why"][0]
+                .as_str()
+                .unwrap()
+                .contains("Missing sudo password"),
+            "{f}"
+        );
         assert!(finishes[1]["fix"].is_string(), "{f}");
         assert_eq!(failed_step().as_deref(), Some("5"));
     }
@@ -2111,10 +2416,19 @@ mod tests {
         assert!(!f.contains("teardown"), "{f}");
         let finishes: Vec<serde_json::Value> = f
             .lines()
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap_or_else(|e| panic!("{e}: {l}"))
+            })
             .filter(|e| e["event"] == "step-finish")
             .collect();
-        assert_eq!(finishes.iter().map(|e| e["step"].as_str().unwrap()).collect::<Vec<_>>(), ["4", "5"], "{f}");
+        assert_eq!(
+            finishes
+                .iter()
+                .map(|e| e["step"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["4", "5"],
+            "{f}"
+        );
     }
 
     /// The result a step-finish carries, from the step's exit and its commands.
@@ -2158,7 +2472,10 @@ mod tests {
         phase_node("12", "first wave step", "", "step-a");
         let mut a = spawn(&log_a, "sleep 0.6");
         phase_node("12", "second wave step", "", "step-b");
-        let mut b = spawn(&log_b, "echo 'fatal: [h]: FAILED! => {\"msg\": \"Missing sudo password\"}'; exit 2");
+        let mut b = spawn(
+            &log_b,
+            "echo 'fatal: [h]: FAILED! => {\"msg\": \"Missing sudo password\"}'; exit 2",
+        );
         phase("observability-leg-stack", "the stack leg", "");
         let mut c = spawn(&log_c, "sleep 0.3");
         // Opening the leg closed neither wave step.
@@ -2172,23 +2489,46 @@ mod tests {
         let _ = c.wait();
         crate::progress::set_json_in_test(None);
         let f = frame();
-        let events: Vec<serde_json::Value> = f.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
-        let starts: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-start").collect();
+        let events: Vec<serde_json::Value> = f
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        let starts: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|e| e["event"] == "step-start")
+            .collect();
         assert_eq!(starts.len(), 3, "{f}");
         assert_eq!(starts[0]["node"], "step-a", "{f}");
         assert_eq!(starts[1]["node"], "step-b", "{f}");
         assert!(starts[2].get("node").is_none(), "{f}");
-        let finishes: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-finish").collect();
+        let finishes: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|e| e["event"] == "step-finish")
+            .collect();
         assert_eq!(finishes.len(), 3, "{f}");
         // In the order the verb waited: b, then a, then the leg it never joined.
-        assert_eq!((finishes[0]["step"].as_str(), finishes[0]["node"].as_str()), (Some("12"), Some("step-b")), "{f}");
+        assert_eq!(
+            (finishes[0]["step"].as_str(), finishes[0]["node"].as_str()),
+            (Some("12"), Some("step-b")),
+            "{f}"
+        );
         assert_eq!(finishes[0]["result"], "failed", "{f}");
         assert_eq!(finishes[0]["exit"], 2, "{f}");
         assert_eq!(finishes[0]["log"], log_b.display().to_string(), "{f}");
-        assert!(finishes[0]["codes"].as_array().unwrap().iter().any(|c| c == "X-ANSIBLE-002"), "{f}");
+        assert!(
+            finishes[0]["codes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == "X-ANSIBLE-002"),
+            "{f}"
+        );
         assert_eq!(finishes[1]["node"], "step-a", "{f}");
         assert_eq!(finishes[1]["result"], "ok", "{f}");
-        assert!(finishes[1]["secs"].as_f64().unwrap() >= 0.5, "the step's own time, not the time to the next step: {f}");
+        assert!(
+            finishes[1]["secs"].as_f64().unwrap() >= 0.5,
+            "the step's own time, not the time to the next step: {f}"
+        );
         assert_eq!(finishes[2]["step"], "observability-leg-stack", "{f}");
         assert_eq!(finishes[2]["result"], "not-waited", "{f}");
         assert_eq!(failed_step().as_deref(), Some("12"));
@@ -2202,13 +2542,25 @@ mod tests {
         crate::progress::set_level_in_test(Some(Level::Normal));
         let t = tempfile::tempdir().unwrap();
         begin(t.path(), "deploy", vec![], None);
-        phase("verify:core", "every host of core names the declared ref", "");
+        phase(
+            "verify:core",
+            "every host of core names the declared ref",
+            "",
+        );
         skipped("--skip-verify was given");
         let done = end().expect("the run");
         let f = frame();
-        assert!(f.contains("Phase verify:core \u{b7} every host of core names the declared ref"), "{f}");
+        assert!(
+            f.contains("Phase verify:core \u{b7} every host of core names the declared ref"),
+            "{f}"
+        );
         assert!(f.contains("  skipped: --skip-verify was given"), "{f}");
-        assert_eq!(done.phases[0].verdict.as_deref(), Some("--skip-verify was given"), "{:?}", done.phases);
+        assert_eq!(
+            done.phases[0].verdict.as_deref(),
+            Some("--skip-verify was given"),
+            "{:?}",
+            done.phases
+        );
     }
 
     /// Under --progress json a skipped step ends with a step-finish whose result
@@ -2220,18 +2572,35 @@ mod tests {
         crate::progress::set_json_in_test(Some(true));
         let t = tempfile::tempdir().unwrap();
         begin(t.path(), "deploy", vec![], None);
-        phase("verify:core", "every host of core names the declared ref", "");
+        phase(
+            "verify:core",
+            "every host of core names the declared ref",
+            "",
+        );
         skipped("--skip-verify was given");
         end();
         crate::progress::set_json_in_test(None);
         let f = frame();
-        let events: Vec<serde_json::Value> = f.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
-        let start = events.iter().find(|e| e["event"] == "step-start").unwrap_or_else(|| panic!("{f}"));
+        let events: Vec<serde_json::Value> = f
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        let start = events
+            .iter()
+            .find(|e| e["event"] == "step-start")
+            .unwrap_or_else(|| panic!("{f}"));
         assert_eq!(start["step"], "verify:core", "{f}");
-        let finishes: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-finish").collect();
+        let finishes: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|e| e["event"] == "step-finish")
+            .collect();
         assert_eq!(finishes.len(), 1, "{f}");
         assert_eq!(finishes[0]["result"], "skipped", "{f}");
-        assert_eq!(finishes[0]["why"], serde_json::json!(["--skip-verify was given"]), "{f}");
+        assert_eq!(
+            finishes[0]["why"],
+            serde_json::json!(["--skip-verify was given"]),
+            "{f}"
+        );
         assert!(finishes[0].get("exit").is_none_or(|e| e.is_null()), "{f}");
     }
 
@@ -2243,11 +2612,18 @@ mod tests {
         crate::progress::set_level_in_test(Some(Level::Normal));
         let t = tempfile::tempdir().unwrap();
         begin(t.path(), "standup", vec![], None);
-        stopped("11", "the operator step", "run the step above, then resume with --from 12");
+        stopped(
+            "11",
+            "the operator step",
+            "run the step above, then resume with --from 12",
+        );
         end();
         let f = frame();
         assert!(f.contains("Phase 11 \u{b7} the operator step"), "{f}");
-        assert!(f.contains("  stopped: run the step above, then resume with --from 12"), "{f}");
+        assert!(
+            f.contains("  stopped: run the step above, then resume with --from 12"),
+            "{f}"
+        );
     }
 
     /// Under --progress json a stopped step ends with a step-finish whose result
@@ -2259,17 +2635,38 @@ mod tests {
         crate::progress::set_json_in_test(Some(true));
         let t = tempfile::tempdir().unwrap();
         begin(t.path(), "standup", vec![], None);
-        stopped("11", "the operator step", "run the step above, then resume with --from 12");
+        stopped(
+            "11",
+            "the operator step",
+            "run the step above, then resume with --from 12",
+        );
         end();
         crate::progress::set_json_in_test(None);
         let f = frame();
-        let events: Vec<serde_json::Value> = f.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
-        let start = events.iter().find(|e| e["event"] == "step-start").unwrap_or_else(|| panic!("{f}"));
-        assert_eq!((start["step"].as_str(), start["name"].as_str()), (Some("11"), Some("the operator step")), "{f}");
-        let finishes: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-finish").collect();
+        let events: Vec<serde_json::Value> = f
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        let start = events
+            .iter()
+            .find(|e| e["event"] == "step-start")
+            .unwrap_or_else(|| panic!("{f}"));
+        assert_eq!(
+            (start["step"].as_str(), start["name"].as_str()),
+            (Some("11"), Some("the operator step")),
+            "{f}"
+        );
+        let finishes: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|e| e["event"] == "step-finish")
+            .collect();
         assert_eq!(finishes.len(), 1, "{f}");
         assert_eq!(finishes[0]["result"], "stopped", "{f}");
-        assert_eq!(finishes[0]["why"], serde_json::json!(["run the step above, then resume with --from 12"]), "{f}");
+        assert_eq!(
+            finishes[0]["why"],
+            serde_json::json!(["run the step above, then resume with --from 12"]),
+            "{f}"
+        );
         assert_eq!(failed_step(), None, "a stop on purpose is not a failure");
     }
 
@@ -2283,8 +2680,14 @@ mod tests {
         done("wrote ops/goatbuilder/goatbuilder.yaml");
         end();
         let f = frame();
-        assert!(f.contains("Phase 1 \u{b7} write the grown configuration"), "{f}");
-        assert!(f.contains("  ok: wrote ops/goatbuilder/goatbuilder.yaml"), "{f}");
+        assert!(
+            f.contains("Phase 1 \u{b7} write the grown configuration"),
+            "{f}"
+        );
+        assert!(
+            f.contains("  ok: wrote ops/goatbuilder/goatbuilder.yaml"),
+            "{f}"
+        );
     }
 
     #[test]
@@ -2299,8 +2702,14 @@ mod tests {
         let run = end().expect("the run");
         crate::progress::set_json_in_test(None);
         let f = frame();
-        let events: Vec<serde_json::Value> = f.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
-        let finishes: Vec<&serde_json::Value> = events.iter().filter(|e| e["event"] == "step-finish").collect();
+        let events: Vec<serde_json::Value> = f
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        let finishes: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|e| e["event"] == "step-finish")
+            .collect();
         assert_eq!(finishes.len(), 1, "{f}");
         assert_eq!(finishes[0]["step"], "1", "{f}");
         assert_eq!(finishes[0]["result"], "ok", "{f}");
@@ -2318,12 +2727,20 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let dir = crate::progress::start(&t.path().join("runs"), "doctor");
         show_probes_outside_a_run(true, true);
-        for (level, output, command) in [(Level::Normal, false, false), (Level::Verbose, true, false), (Level::Debug, true, true)] {
+        for (level, output, command) in [
+            (Level::Normal, false, false),
+            (Level::Verbose, true, false),
+            (Level::Debug, true, true),
+        ] {
             crate::progress::set_level_in_test(Some(level));
             let f = tempfile::NamedTempFile::new().unwrap();
             *SINK.lock().unwrap() = Some(f.path().to_path_buf());
             SINK_OWNER.store(owner::token(), std::sync::atomic::Ordering::Relaxed);
-            let o = Cmd::new("printf").arg("probe-%s\n").arg("said").output().unwrap();
+            let o = Cmd::new("printf")
+                .arg("probe-%s\n")
+                .arg("said")
+                .output()
+                .unwrap();
             assert_eq!(String::from_utf8_lossy(&o.stdout), "probe-said\n");
             let shown = frame();
             assert_eq!(shown.contains("probe-said"), output, "{level:?}: {shown}");
@@ -2369,16 +2786,28 @@ mod tests {
             let f = tempfile::NamedTempFile::new().unwrap();
             *SINK.lock().unwrap() = Some(f.path().to_path_buf());
             SINK_OWNER.store(owner::token(), std::sync::atomic::Ordering::Relaxed);
-            let o = Cmd::new("printf").arg("probe-%s\n").arg("said").output().unwrap();
+            let o = Cmd::new("printf")
+                .arg("probe-%s\n")
+                .arg("said")
+                .output()
+                .unwrap();
             assert_eq!(String::from_utf8_lossy(&o.stdout), "probe-said\n");
             Cmd::new("true").status().unwrap();
             let shown = frame();
-            assert!(!shown.contains("probe-said") && !shown.contains("$ "), "{level:?}: {shown}");
+            assert!(
+                !shown.contains("probe-said") && !shown.contains("$ "),
+                "{level:?}: {shown}"
+            );
         }
         show_probes_outside_a_run(false, false);
         crate::progress::reset();
         let log = std::fs::read_to_string(dir.join("output.log")).unwrap();
-        assert!(log.contains("[probe] $ printf") && log.contains("[probe] probe-said") && log.contains("[probe] $ true"), "{log}");
+        assert!(
+            log.contains("[probe] $ printf")
+                && log.contains("[probe] probe-said")
+                && log.contains("[probe] $ true"),
+            "{log}"
+        );
     }
 
     #[test]
@@ -2396,11 +2825,18 @@ mod tests {
             assert!(interactive(line).is_some(), "{line}");
         }
         // 01-flash.sh asks for root through sudo, which reads /dev/tty: it streams.
-        assert_eq!(interactive("bash ops/rpi-base-image/01-flash.sh /dev/sdb golden.img.xz"), None);
+        assert_eq!(
+            interactive("bash ops/rpi-base-image/01-flash.sh /dev/sdb golden.img.xz"),
+            None
+        );
     }
 
     fn frame_peek() -> String {
-        SINK.lock().unwrap().as_ref().map(|p| std::fs::read_to_string(p).unwrap_or_default()).unwrap_or_default()
+        SINK.lock()
+            .unwrap()
+            .as_ref()
+            .map(|p| std::fs::read_to_string(p).unwrap_or_default())
+            .unwrap_or_default()
     }
 
     /// Quiet prints nothing for a step that passes, and the whole failure block
@@ -2415,7 +2851,10 @@ mod tests {
         Cmd::new("sh").args(["-c", "true"]).status().unwrap();
         phase("5", "mgmt-stack", "");
         Cmd::new("sh")
-            .args(["-c", "echo 'fatal: [h]: FAILED! => {\"msg\": \"Missing sudo password\"}'; exit 2"])
+            .args([
+                "-c",
+                "echo 'fatal: [h]: FAILED! => {\"msg\": \"Missing sudo password\"}'; exit 2",
+            ])
             .status()
             .unwrap();
         let f = frame();
@@ -2445,7 +2884,11 @@ mod tests {
             .spawn()
             .unwrap();
         child.wait().unwrap();
-        assert!(frame().contains(&format!("(log {})", shown(&own))), "{}", frame());
+        assert!(
+            frame().contains(&format!("(log {})", shown(&own))),
+            "{}",
+            frame()
+        );
         let cmds = end().unwrap().commands;
         assert_eq!(
             cmds[0].log.as_deref(),
@@ -2488,11 +2931,21 @@ mod tests {
         c.args(["dev", "--", "ansible", "all"]);
         assert_eq!(c.line_from(base), "../scripts/with-aws dev -- ansible all");
         c.current_dir(base.join("ops/ansible"));
-        assert_eq!(c.line_from(base), "(cd ops/ansible && ../scripts/with-aws dev -- ansible all)");
+        assert_eq!(
+            c.line_from(base),
+            "(cd ops/ansible && ../scripts/with-aws dev -- ansible all)"
+        );
         c.current_dir(base);
-        assert_eq!(c.line_from(base), "../scripts/with-aws dev -- ansible all", "the checkout itself needs no cd");
+        assert_eq!(
+            c.line_from(base),
+            "../scripts/with-aws dev -- ansible all",
+            "the checkout itself needs no cd"
+        );
         c.current_dir("/other place");
-        assert_eq!(c.line_from(base), "(cd '/other place' && ../scripts/with-aws dev -- ansible all)");
+        assert_eq!(
+            c.line_from(base),
+            "(cd '/other place' && ../scripts/with-aws dev -- ansible all)"
+        );
     }
 
     #[test]

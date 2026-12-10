@@ -83,7 +83,9 @@ fn declare_more_publishers_at_gamma(checkout: &Path) {
     let pins = checkout.join("ops/pins/fleet-pins.yaml");
     let mut text = std::fs::read_to_string(&pins).unwrap();
     for name in ["peer-health", "node-net-health", "ntp-health-pub"] {
-        text.push_str(&format!("  {name}:\n    deviations:\n      delta_hosts: {{absent: true}}\n"));
+        text.push_str(&format!(
+            "  {name}:\n    deviations:\n      delta_hosts: {{absent: true}}\n"
+        ));
     }
     std::fs::write(&pins, text).unwrap();
     let manifest = checkout.join("ops/enrollment/manifests/gamma-certs.yaml");
@@ -120,10 +122,17 @@ fn declare_storage_at_gamma(checkout: &Path) {
     std::fs::write(&manifest, text).unwrap();
     let r = repo_root();
     for play in ["minio-bootstrap.yml", "audit-subscriber-deploy.yml"] {
-        std::fs::copy(r.join("ops/ansible").join(play), checkout.join("ops/ansible").join(play)).unwrap();
+        std::fs::copy(
+            r.join("ops/ansible").join(play),
+            checkout.join("ops/ansible").join(play),
+        )
+        .unwrap();
     }
     for role in ["minio", "audit-subscriber", "rollback-ledger"] {
-        copy_tree(&r.join("ops/ansible/roles").join(role), &checkout.join("ops/ansible/roles").join(role));
+        copy_tree(
+            &r.join("ops/ansible/roles").join(role),
+            &checkout.join("ops/ansible/roles").join(role),
+        );
     }
 }
 
@@ -132,13 +141,22 @@ fn declare_storage_at_gamma(checkout: &Path) {
 const STORAGE_SECRETS: [(&str, &str); 4] = [
     ("GAMMA_MINIO_ROOT_USER", "MINIOUSER-SENTINEL-0005"),
     ("GAMMA_MINIO_ROOT_PASSWORD", "MINIOPASS-SENTINEL-0006"),
-    ("GAMMA_AUDIT_SUBSCRIBER_S3_ACCESS_KEY", "S3ACCESS-SENTINEL-0007"),
-    ("GAMMA_AUDIT_SUBSCRIBER_S3_SECRET_KEY", "S3SECRET-SENTINEL-0008"),
+    (
+        "GAMMA_AUDIT_SUBSCRIBER_S3_ACCESS_KEY",
+        "S3ACCESS-SENTINEL-0007",
+    ),
+    (
+        "GAMMA_AUDIT_SUBSCRIBER_S3_SECRET_KEY",
+        "S3SECRET-SENTINEL-0008",
+    ),
 ];
 
 /// The other secrets phase 13 passes through lookup("env") (GB-478 refuses one
 /// that would be empty).
-const PLAY_SECRETS: [(&str, &str); 2] = [("GAMMA_NB_ENCKEY", "NBENCKEY-SENTINEL-0009"), ("GAMMA_BKP_KEY", "BKPKEY-SENTINEL-0010")];
+const PLAY_SECRETS: [(&str, &str); 2] = [
+    ("GAMMA_NB_ENCKEY", "NBENCKEY-SENTINEL-0009"),
+    ("GAMMA_BKP_KEY", "BKPKEY-SENTINEL-0010"),
+];
 
 /// `password_only`: the node takes no key yet, so phase 2 seeds it with the
 /// first-login password.
@@ -245,7 +263,9 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
     // founder in phase 3; the stand-in records it.
     executable(
         &checkout.join("ops/scripts/join-site-secrets.py"),
-        &format!("import sys\nopen('{l}', 'a').write('secrets ' + ' '.join(sys.argv[1:]) + '\\n')\n"),
+        &format!(
+            "import sys\nopen('{l}', 'a').write('secrets ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        ),
     );
     // join-readiness.py is phase 0's read of the goatnet (secrets, the core
     // pair's declarations, every existing Spock site's room and dead state);
@@ -273,7 +293,10 @@ fn site_with(password_only: bool, node_pass: &str) -> Site {
     executable(&checkout.join("ops/validation/run-acceptance.py"), &format!("import sys\nopen('{l}', 'a').write('acceptance ' + ' '.join(sys.argv[1:]) + '\\n')\nprint('every applicable row PASS')\n"));
     // ansible-inventory answers the joining node's resolved values for phase
     // 13's federation gate: none beyond the founder's.
-    executable(&root.join("bin/ansible-inventory"), "#!/bin/sh\nprintf '{}\\n'\n");
+    executable(
+        &root.join("bin/ansible-inventory"),
+        "#!/bin/sh\nprintf '{}\\n'\n",
+    );
 
     // ssh reaches the node. It records its arguments, and what is piped to it
     // separately. A password-only node refuses key auth until the key is
@@ -332,7 +355,12 @@ fn join_node_with(s: &Site, from: Option<&str>, extra: &[&str]) -> (Output, serd
 }
 
 /// As [`join_node_with`], with more credentials in the run's environment.
-fn join_node_env(s: &Site, from: Option<&str>, extra: &[&str], env: &[(&str, &str)]) -> (Output, serde_json::Value) {
+fn join_node_env(
+    s: &Site,
+    from: Option<&str>,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> (Output, serde_json::Value) {
     let mut args = vec![
         "-C".to_string(),
         s.checkout.display().to_string(),
@@ -427,7 +455,20 @@ fn assert_no_secret_in_any_record(s: &Site, printed: &str) {
     ];
     texts_under(&s.root.join(".goat"), &mut places);
     for (where_, text) in &places {
-        for secret in [SETUP_KEY, NODE_PASS, MINTED_KEY, PG_PASS, SPIRE_DB_PASS, FOUNDER_SPIRE_DB_PASS, FOUNDER_PG_PASS].into_iter().chain(STORAGE_SECRETS.iter().map(|(_, v)| *v)).chain(SITE_SERVICE_SECRETS.iter().map(|(_, v)| *v)).chain(OIDC_SURFACE_SECRETS.iter().map(|(_, v)| *v)) {
+        for secret in [
+            SETUP_KEY,
+            NODE_PASS,
+            MINTED_KEY,
+            PG_PASS,
+            SPIRE_DB_PASS,
+            FOUNDER_SPIRE_DB_PASS,
+            FOUNDER_PG_PASS,
+        ]
+        .into_iter()
+        .chain(STORAGE_SECRETS.iter().map(|(_, v)| *v))
+        .chain(SITE_SERVICE_SECRETS.iter().map(|(_, v)| *v))
+        .chain(OIDC_SURFACE_SECRETS.iter().map(|(_, v)| *v))
+        {
             assert!(
                 !text.contains(secret),
                 "{secret} is in {}:\n{text}",
@@ -546,7 +587,10 @@ fn a_joiner_passes_no_bootstrap_owner_and_needs_no_owner_email() {
         .lines()
         .filter(|l| l.starts_with("play ") && l.contains("bootstrap"))
         .collect();
-    assert!(!bootstraps.is_empty(), "phase 13 ran the bootstrap passes:\n{log}");
+    assert!(
+        !bootstraps.is_empty(),
+        "phase 13 ran the bootstrap passes:\n{log}"
+    );
     assert!(
         !log.contains("bootstrap_owner_email") && !log.contains("OWNER_EMAIL"),
         "a joiner passes no bootstrap owner:\n{log}"
@@ -563,7 +607,10 @@ fn after_phase_12_the_node_is_reached_at_its_mesh_address() {
     let (out, v) = join_node_with(&s, None, &["--to", "12"]);
     assert!(out.status.success(), "phases 1 to 12: {}", says(&out));
     assert_eq!(phases(&v).last(), Some(&12), "{}", says(&out));
-    let before = std::fs::read_to_string(&s.log).unwrap_or_default().lines().count();
+    let before = std::fs::read_to_string(&s.log)
+        .unwrap_or_default()
+        .lines()
+        .count();
     // The LAN path is gone: only the mesh reaches the node now.
     std::fs::write(s.root.join("state/lan-down"), "").unwrap();
     let (out, v) = join_node(&s, Some("13"));
@@ -603,9 +650,21 @@ fn a_seed_the_founder_changed_since_stops_phase_13_before_spock_is_wired() {
     assert_eq!(phases(&v).last(), Some(&13), "{}", says(&out));
     assert!(says(&out).contains("GB-367"), "{}", says(&out));
     let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
-    let check = plays.iter().position(|l| l.contains("spock-seed-current-check.yml")).expect("the check ran");
-    assert!(plays[..check].iter().any(|l| l.contains("seed-from-peer.yml")), "the seed ran first: {plays:#?}");
-    assert_eq!(check + 1, plays.len(), "nothing ran after the check: {plays:#?}");
+    let check = plays
+        .iter()
+        .position(|l| l.contains("spock-seed-current-check.yml"))
+        .expect("the check ran");
+    assert!(
+        plays[..check]
+            .iter()
+            .any(|l| l.contains("seed-from-peer.yml")),
+        "the seed ran first: {plays:#?}"
+    );
+    assert_eq!(
+        check + 1,
+        plays.len(),
+        "nothing ran after the check: {plays:#?}"
+    );
 }
 
 /// A joining site's own copy of the seed play that no longer matches the
@@ -616,12 +675,23 @@ fn a_seed_the_founder_changed_since_stops_phase_13_before_spock_is_wired() {
 fn a_stale_site_copy_of_the_seed_play_stops_phase_13_before_any_play() {
     let s = site();
     let r = repo_root();
-    std::fs::copy(r.join("ops/scripts/check-site-play-current.py"), s.checkout.join("ops/scripts/check-site-play-current.py")).unwrap();
-    std::fs::copy(r.join("ops/ansible/site-seed-from-peer.yml"), s.checkout.join("ops/ansible/site-seed-from-peer.yml")).unwrap();
+    std::fs::copy(
+        r.join("ops/scripts/check-site-play-current.py"),
+        s.checkout.join("ops/scripts/check-site-play-current.py"),
+    )
+    .unwrap();
+    std::fs::copy(
+        r.join("ops/ansible/site-seed-from-peer.yml"),
+        s.checkout.join("ops/ansible/site-seed-from-peer.yml"),
+    )
+    .unwrap();
     // Derived from a generic play that has changed since: its digest is not the current one.
     std::fs::write(
         s.checkout.join("ops/ansible/gamma-seed-from-peer.yml"),
-        format!("# derived-from: site-seed-from-peer.yml sha256:{}\n---\n", "0".repeat(64)),
+        format!(
+            "# derived-from: site-seed-from-peer.yml sha256:{}\n---\n",
+            "0".repeat(64)
+        ),
     )
     .unwrap();
     let (out, v) = join_node(&s, None);
@@ -631,7 +701,9 @@ fn a_stale_site_copy_of_the_seed_play_stops_phase_13_before_any_play() {
     assert!(says(&out).contains("GB-362"), "{}", says(&out));
     let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
     assert!(
-        !plays.iter().any(|l| l.contains("participates_in_spock") || l.contains("seed-from-peer.yml") || l.contains("ory-deploy.yml")),
+        !plays.iter().any(|l| l.contains("participates_in_spock")
+            || l.contains("seed-from-peer.yml")
+            || l.contains("ory-deploy.yml")),
         "no phase-13 play ran: {plays:#?}"
     );
 }
@@ -709,7 +781,11 @@ fn from_phase_1_a_node_joins_with_no_operator_step_and_no_secret_in_any_argv() {
         .iter()
         .filter(|(p, _)| p.ends_with("run.json"))
         .map(|(_, t)| serde_json::from_str::<serde_json::Value>(t).unwrap())
-        .find(|r| r["args"].as_array().is_some_and(|a| a.iter().any(|x| x == "join-node")))
+        .find(|r| {
+            r["args"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == "join-node"))
+        })
         .expect("a record of the run");
     assert_eq!(
         rec["wrote"],
@@ -782,7 +858,10 @@ fn a_placeholder_mesh_line_for_the_node_is_refused_before_any_play_reaches_it() 
     let text = std::fs::read_to_string(&mesh).unwrap();
     std::fs::write(
         &mesh,
-        text.replace("[gamma_hosts]\n", "[gamma_hosts]\ngamma-core-1 ansible_host=TBD_GAMMA_MESH_IP_A\n"),
+        text.replace(
+            "[gamma_hosts]\n",
+            "[gamma_hosts]\ngamma-core-1 ansible_host=TBD_GAMMA_MESH_IP_A\n",
+        ),
     )
     .unwrap();
     for from in [None, Some("5")] {
@@ -797,7 +876,9 @@ fn a_placeholder_mesh_line_for_the_node_is_refused_before_any_play_reaches_it() 
             "from {from:?}: the refusal names its code and the line: {all}"
         );
         assert!(
-            !argv.lines().any(|l| l.starts_with("play ") && l.contains("-l gamma-core-1")),
+            !argv
+                .lines()
+                .any(|l| l.starts_with("play ") && l.contains("-l gamma-core-1")),
             "from {from:?}: no play reached the node:\n{argv}"
         );
     }
@@ -831,7 +912,9 @@ fn an_empty_first_login_password_is_refused_with_its_code() {
 fn a_joiners_core_node_runs_its_own_spire_server_before_its_router() {
     let s = site();
     with_role_defaults(&s);
-    let vars = s.checkout.join("ops/ansible/group_vars/gamma_hosts/vars.yml");
+    let vars = s
+        .checkout
+        .join("ops/ansible/group_vars/gamma_hosts/vars.yml");
     let text = std::fs::read_to_string(&vars).unwrap() + "zenoh_stack: gamma-zenoh\n";
     std::fs::write(&vars, text).unwrap();
     let (out, _) = join_node(&s, Some("2"));
@@ -861,44 +944,91 @@ fn a_joiners_core_node_runs_its_own_spire_server_before_its_router() {
     ] {
         assert!(line.contains(want), "{want:?} in {line}");
     }
-    assert_eq!(plays.iter().filter(|l| l.contains("spire-deploy.yml -e target=gamma_hosts")).count(), 1, "{plays:#?}");
+    assert_eq!(
+        plays
+            .iter()
+            .filter(|l| l.contains("spire-deploy.yml -e target=gamma_hosts"))
+            .count(),
+        1,
+        "{plays:#?}"
+    );
     // ADR 1164 D2: then alpha's server is deployed again, on alpha-core-1
     // alone, so it federates with gamma's; then the router.
     let founder = plays
         .iter()
-        .position(|l| l.contains("spire-deploy.yml -e target=alpha_hosts -l alpha-core-1 -e spire_enabled=true"))
+        .position(|l| {
+            l.contains(
+                "spire-deploy.yml -e target=alpha_hosts -l alpha-core-1 -e spire_enabled=true",
+            )
+        })
         .unwrap_or_else(|| panic!("alpha's server was not redeployed: {plays:#?}"));
     assert!(spire < founder && founder < router, "{plays:#?}");
     // A read-only check that alpha-core-1 already runs alpha's server comes
     // first; after, each server is checked to hold the other's bundle.
-    let checks: Vec<usize> = (0..plays.len()).filter(|&i| plays[i].contains("spire-server-check.yml")).collect();
+    let checks: Vec<usize> = (0..plays.len())
+        .filter(|&i| plays[i].contains("spire-server-check.yml"))
+        .collect();
     assert_eq!(checks.len(), 3, "{plays:#?}");
-    assert!(checks[0] < founder && founder < checks[1] && checks[2] < router, "{plays:#?}");
+    assert!(
+        checks[0] < founder && founder < checks[1] && checks[2] < router,
+        "{plays:#?}"
+    );
     assert!(plays[checks[0]].contains("-e target=alpha_hosts -l alpha-core-1 -e spire_expected_trust_domain=alpha.zagros.example.org -e spire_ca_as_held_by=gamma-core-1"), "{}", plays[checks[0]]);
     // alpha's deploy carries alpha's own datastore password, by name only.
-    assert!(plays[founder].contains("lookup(\"env\", \"ALPHA_SPIRE_DB_PASS\")"), "{}", plays[founder]);
+    assert!(
+        plays[founder].contains("lookup(\"env\", \"ALPHA_SPIRE_DB_PASS\")"),
+        "{}",
+        plays[founder]
+    );
     // Each server reaches the bundle endpoint the other site declares.
-    assert!(plays[checks[1]].contains("-e spire_check_bundle_endpoint_url=https://100.127.0.1:8444"), "{}", plays[checks[1]]);
-    assert_eq!(plays.iter().filter(|l| l.contains("spire-deploy.yml")).count(), 2, "{plays:#?}");
+    assert!(
+        plays[checks[1]].contains("-e spire_check_bundle_endpoint_url=https://100.127.0.1:8444"),
+        "{}",
+        plays[checks[1]]
+    );
+    assert_eq!(
+        plays
+            .iter()
+            .filter(|l| l.contains("spire-deploy.yml"))
+            .count(),
+        2,
+        "{plays:#?}"
+    );
 
     // gamma's spire.yml names another router: refused before any phase.
-    let spire_yml = s.checkout.join("ops/ansible/group_vars/gamma_hosts/spire.yml");
+    let spire_yml = s
+        .checkout
+        .join("ops/ansible/group_vars/gamma_hosts/spire.yml");
     let declared = std::fs::read_to_string(&spire_yml).unwrap();
     std::fs::write(&spire_yml, declared.replace("gamma-zenoh", "alpha-zenoh")).unwrap();
     let (out, v) = join_node_with(&s, None, &["--dry-run"]);
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
     assert!(phases(&v).is_empty(), "no phase runs: {all}");
-    assert!(all.contains("GB-465") && all.contains("/etc/gamma-zenoh/tls/ca-root-cert.pem") && all.contains("gamma-zenoh-router"), "{all}");
+    assert!(
+        all.contains("GB-465")
+            && all.contains("/etc/gamma-zenoh/tls/ca-root-cert.pem")
+            && all.contains("gamma-zenoh-router"),
+        "{all}"
+    );
 
     // alpha's group_vars no longer federate with gamma: refused (GB-467).
     std::fs::write(&spire_yml, declared).unwrap();
-    std::fs::remove_file(s.checkout.join("ops/ansible/group_vars/alpha_hosts/spire.yml")).unwrap();
+    std::fs::remove_file(
+        s.checkout
+            .join("ops/ansible/group_vars/alpha_hosts/spire.yml"),
+    )
+    .unwrap();
     let (out, v) = join_node_with(&s, None, &["--dry-run"]);
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
     assert!(phases(&v).is_empty(), "no phase runs: {all}");
-    assert!(all.contains("GB-467") && all.contains("group_vars/alpha_hosts/spire.yml") && all.contains("bootstrap_from: gamma-core-1"), "{all}");
+    assert!(
+        all.contains("GB-467")
+            && all.contains("group_vars/alpha_hosts/spire.yml")
+            && all.contains("bootstrap_from: gamma-core-1"),
+        "{all}"
+    );
 }
 
 /// Gate row I3, the data router: a joining site's core node runs its own
@@ -1047,7 +1177,14 @@ fn a_joiners_core_node_runs_its_declared_minio_and_audit_subscriber() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|c| c["name"].as_str().is_some_and(|n| n.contains("[site storage]")) || c["detail"].as_str().is_some_and(|d| d.contains("[site storage]")))
+        .filter(|c| {
+            c["name"]
+                .as_str()
+                .is_some_and(|n| n.contains("[site storage]"))
+                || c["detail"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("[site storage]"))
+        })
         .collect();
     // Exactly the credentials the plays and roles read, each a phase 3 gate.
     let required: std::collections::BTreeSet<String> = gates
@@ -1066,9 +1203,29 @@ fn a_joiners_core_node_runs_its_declared_minio_and_audit_subscriber() {
     // later runs.
     let s = site();
     std::fs::write(s.root.join("argv.log"), "").unwrap();
-    let path = format!("{}:{}", s.root.join("bin").display(), std::env::var("PATH").unwrap());
+    let path = format!(
+        "{}:{}",
+        s.root.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
-        .args(["-C", &s.checkout.display().to_string(), "--yes", "join-node", "zagros", "--site", "gamma", "--node", "gamma-core-1", "--class", "core", "--address", "192.0.2.30", "--from", "2"])
+        .args([
+            "-C",
+            &s.checkout.display().to_string(),
+            "--yes",
+            "join-node",
+            "zagros",
+            "--site",
+            "gamma",
+            "--node",
+            "gamma-core-1",
+            "--class",
+            "core",
+            "--address",
+            "192.0.2.30",
+            "--from",
+            "2",
+        ])
         .env_clear()
         .env("PATH", path)
         .env("HOME", &s.root)
@@ -1084,14 +1241,25 @@ fn a_joiners_core_node_runs_its_declared_minio_and_audit_subscriber() {
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
         .envs(PLAY_SECRETS)
         .env("GOAT_NO_FUN", "1")
-        .envs(STORAGE_SECRETS.iter().filter(|(k, _)| *k != "GAMMA_MINIO_ROOT_PASSWORD").copied())
+        .envs(
+            STORAGE_SECRETS
+                .iter()
+                .filter(|(k, _)| *k != "GAMMA_MINIO_ROOT_PASSWORD")
+                .copied(),
+        )
         .output()
         .unwrap();
     assert!(!out.status.success(), "{}", says(&out));
     let text = says(&out);
-    assert!(text.contains("GB-462: GAMMA_MINIO_ROOT_PASSWORD is not set"), "{text}");
+    assert!(
+        text.contains("GB-462: GAMMA_MINIO_ROOT_PASSWORD is not set"),
+        "{text}"
+    );
     let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-    assert!(!log.contains("mgmt-host-baseline") && !log.contains("minio-bootstrap.yml"), "nothing after phase 3 ran:\n{log}");
+    assert!(
+        !log.contains("mgmt-host-baseline") && !log.contains("minio-bootstrap.yml"),
+        "nothing after phase 3 ran:\n{log}"
+    );
 }
 
 /// Gate row I3: gamma declares the site services that write no identity
@@ -1109,16 +1277,27 @@ fn declare_site_services_at_gamma(checkout: &Path, more: &str) {
     std::fs::write(&gv, text).unwrap();
     let r = repo_root();
     for (_, play) in SITE_SERVICE_PLAYS {
-        std::fs::copy(r.join("ops/ansible").join(play), checkout.join("ops/ansible").join(play)).unwrap();
+        std::fs::copy(
+            r.join("ops/ansible").join(play),
+            checkout.join("ops/ansible").join(play),
+        )
+        .unwrap();
     }
     for role in ["lan-coredns", "goat-docs", "goat-logship"] {
-        copy_tree(&r.join("ops/ansible/roles").join(role), &checkout.join("ops/ansible/roles").join(role));
+        copy_tree(
+            &r.join("ops/ansible/roles").join(role),
+            &checkout.join("ops/ansible/roles").join(role),
+        );
     }
     // The LAN zone the play serves, under the site's own directory, with the
     // name its smoke test asks (lan-coredns-deploy.yml) and the site's own
     // identity name at the same address.
     std::fs::create_dir_all(checkout.join("ops/dns/gamma")).unwrap();
-    std::fs::write(checkout.join(GAMMA_LAN_ZONE), "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.3    oauth2.gamma.gamma.lan\n").unwrap();
+    std::fs::write(
+        checkout.join(GAMMA_LAN_ZONE),
+        "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.3    oauth2.gamma.gamma.lan\n",
+    )
+    .unwrap();
 }
 
 /// gamma's LAN zone file: ops/dns/<site_id>/<lan_dns_zone, else site_id.lan>.hosts.
@@ -1130,7 +1309,10 @@ const GAMMA_LAN_ZONE: &str = "ops/dns/gamma/gamma.lan.hosts";
 /// partway through phase 13 by the play's missing-file error.
 #[test]
 fn a_joiners_lan_dns_without_its_zone_file_is_refused_before_any_phase() {
-    for (what, zone) in [("no zone file", None), ("no smoke-test name", Some("192.0.2.3    other.gamma.lan\n"))] {
+    for (what, zone) in [
+        ("no zone file", None),
+        ("no smoke-test name", Some("192.0.2.3    other.gamma.lan\n")),
+    ] {
         let s = site();
         declare_site_services_at_gamma(&s.checkout, "");
         match zone {
@@ -1144,7 +1326,10 @@ fn a_joiners_lan_dns_without_its_zone_file_is_refused_before_any_phase() {
         assert!(text.contains(GAMMA_LAN_ZONE), "{what}: {text}");
         assert!(text.contains("mgmt-gamma-01.gamma.lan"), "{what}: {text}");
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-        assert!(!log.lines().any(|l| l.starts_with("play ")), "{what}: a play ran before the refusal:\n{log}");
+        assert!(
+            !log.lines().any(|l| l.starts_with("play ")),
+            "{what}: a play ran before the refusal:\n{log}"
+        );
     }
 }
 
@@ -1156,8 +1341,14 @@ fn a_joiners_lan_dns_without_its_zone_file_is_refused_before_any_phase() {
 #[test]
 fn a_joiners_lan_zone_without_its_own_identity_name_is_refused_before_any_phase() {
     for (what, zone) in [
-        ("no identity name", "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.1    oauth2.zagros.gamma.lan\n"),
-        ("the identity name at another address", "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.1    oauth2.gamma.gamma.lan\n"),
+        (
+            "no identity name",
+            "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.1    oauth2.zagros.gamma.lan\n",
+        ),
+        (
+            "the identity name at another address",
+            "192.0.2.3    mgmt-gamma-01.gamma.lan\n192.0.2.1    oauth2.gamma.gamma.lan\n",
+        ),
     ] {
         let s = site();
         declare_site_services_at_gamma(&s.checkout, "");
@@ -1167,15 +1358,25 @@ fn a_joiners_lan_zone_without_its_own_identity_name_is_refused_before_any_phase(
         let text = says(&out);
         assert!(text.contains("GB-584"), "{what}: {text}");
         assert!(text.contains(GAMMA_LAN_ZONE), "{what}: {text}");
-        assert!(text.contains("192.0.2.3    oauth2.gamma.gamma.lan"), "{what}: the line to add: {text}");
+        assert!(
+            text.contains("192.0.2.3    oauth2.gamma.gamma.lan"),
+            "{what}: the line to add: {text}"
+        );
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-        assert!(!log.lines().any(|l| l.starts_with("play ")), "{what}: a play ran before the refusal:\n{log}");
+        assert!(
+            !log.lines().any(|l| l.starts_with("play ")),
+            "{what}: a play ran before the refusal:\n{log}"
+        );
     }
 }
 
 /// The switches gamma turns on for its site services, and each service's
 /// play, in the order join-node runs them.
-const SITE_SERVICE_SWITCHES: [&str; 3] = ["lan_coredns_enabled", "goat_docs_enabled", "goat_logship_enabled"];
+const SITE_SERVICE_SWITCHES: [&str; 3] = [
+    "lan_coredns_enabled",
+    "goat_docs_enabled",
+    "goat_logship_enabled",
+];
 /// What gamma declares when its docs come from a private release and its log
 /// shipper writes to S3; the credentials the roles then read, with the
 /// stand-in value each run holds; and the phase 3 gate each one is (one name,
@@ -1184,10 +1385,21 @@ const PRIVATE_AND_S3: &str = "goat_docs_release_private: true\nlogship_durable_s
 const SITE_SERVICE_SECRETS: [(&str, &str); 3] = [
     ("GOAT_CLI_RELEASE_TOKEN", "CLITOKEN-SENTINEL-0011"),
     ("LOGSHIP_S3_ACCESS_KEY_ID", "LOGSHIPKEY-SENTINEL-0012"),
-    ("LOGSHIP_S3_SECRET_ACCESS_KEY", "LOGSHIPSECRET-SENTINEL-0013"),
+    (
+        "LOGSHIP_S3_SECRET_ACCESS_KEY",
+        "LOGSHIPSECRET-SENTINEL-0013",
+    ),
 ];
-const SITE_SERVICE_GATES: [&str; 3] = ["GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN", "LOGSHIP_S3_ACCESS_KEY_ID", "LOGSHIP_S3_SECRET_ACCESS_KEY"];
-const SITE_SERVICE_PLAYS: [(&str, &str); 3] = [("lan-coredns", "lan-coredns-deploy.yml"), ("goat-docs", "goat-docs-deploy.yml"), ("goat-logship", "goat-logship-deploy.yml")];
+const SITE_SERVICE_GATES: [&str; 3] = [
+    "GOAT_CLI_RELEASE_TOKEN|GH_TOKEN|GHCR_READ_TOKEN",
+    "LOGSHIP_S3_ACCESS_KEY_ID",
+    "LOGSHIP_S3_SECRET_ACCESS_KEY",
+];
+const SITE_SERVICE_PLAYS: [(&str, &str); 3] = [
+    ("lan-coredns", "lan-coredns-deploy.yml"),
+    ("goat-docs", "goat-docs-deploy.yml"),
+    ("goat-logship", "goat-logship-deploy.yml"),
+];
 
 /// Gate row I3, the site services: each one gamma declares runs its own play
 /// on gamma's core node after the site's storage, the LAN DNS first, and each
@@ -1211,9 +1423,20 @@ fn a_joiners_core_node_runs_the_site_services_it_declares() {
     let order: Vec<usize> = SITE_SERVICE_PLAYS.iter().map(|(_, p)| at(p)).collect();
     assert!(at("audit-subscriber-deploy.yml") < order[0], "{plays:#?}");
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{plays:#?}");
-    let named: Vec<&str> = v["checks"].as_array().unwrap().iter().filter(|c| c["name"] == "not-run").filter_map(|c| c["detail"].as_str()).collect();
+    let named: Vec<&str> = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "not-run")
+        .filter_map(|c| c["detail"].as_str())
+        .collect();
     for (svc, _) in SITE_SERVICE_PLAYS {
-        assert!(!named.iter().any(|d| d.starts_with(&format!("{svc} \u{2014} "))), "{svc} is built and named: {named:#?}");
+        assert!(
+            !named
+                .iter()
+                .any(|d| d.starts_with(&format!("{svc} \u{2014} "))),
+            "{svc} is built and named: {named:#?}"
+        );
     }
     let gates = |v: &serde_json::Value| -> std::collections::BTreeSet<String> {
         v["checks"]
@@ -1232,7 +1455,11 @@ fn a_joiners_core_node_runs_the_site_services_it_declares() {
     declare_site_services_at_gamma(&s.checkout, PRIVATE_AND_S3);
     let (out, v) = join_node_env(&s, Some("2"), &[], &SITE_SERVICE_SECRETS);
     assert!(out.status.success(), "{}", says(&out));
-    assert_eq!(gates(&v), SITE_SERVICE_GATES.iter().map(|g| g.to_string()).collect(), "{v:#}");
+    assert_eq!(
+        gates(&v),
+        SITE_SERVICE_GATES.iter().map(|g| g.to_string()).collect(),
+        "{v:#}"
+    );
     assert_no_secret_in_any_record(&s, &says(&out));
     // One credential missing: phase 3 stops the run with GB-512, naming it,
     // and no site service's play runs.
@@ -1241,10 +1468,16 @@ fn a_joiners_core_node_runs_the_site_services_it_declares() {
     let (out, _) = join_node_env(&s, Some("2"), &[], &SITE_SERVICE_SECRETS[..2]);
     assert!(!out.status.success(), "{}", says(&out));
     let text = says(&out);
-    assert!(text.contains("GB-512: LOGSHIP_S3_SECRET_ACCESS_KEY is not set"), "{text}");
+    assert!(
+        text.contains("GB-512: LOGSHIP_S3_SECRET_ACCESS_KEY is not set"),
+        "{text}"
+    );
     let log = std::fs::read_to_string(&s.log).unwrap_or_default();
     for (_, play) in SITE_SERVICE_PLAYS {
-        assert!(!log.contains(play), "{play} ran after phase 3 refused:\n{log}");
+        assert!(
+            !log.contains(play),
+            "{play} ran after phase 3 refused:\n{log}"
+        );
     }
     // Not declared: no step runs it.
     let s = site();
@@ -1252,7 +1485,10 @@ fn a_joiners_core_node_runs_the_site_services_it_declares() {
     assert!(out.status.success(), "{}", says(&out));
     let log = std::fs::read_to_string(&s.log).unwrap();
     for (_, play) in SITE_SERVICE_PLAYS {
-        assert!(!log.contains(play), "{play} ran for a site that does not declare it:\n{log}");
+        assert!(
+            !log.contains(play),
+            "{play} ran for a site that does not declare it:\n{log}"
+        );
     }
 }
 
@@ -1266,7 +1502,11 @@ fn a_joiners_core_node_runs_the_site_services_it_declares() {
 fn declare_oidc_surfaces_at_gamma(checkout: &Path, hub: Option<&str>) {
     let a = checkout.join("ops/ansible");
     if let Some(h) = hub {
-        std::fs::write(a.join("group_vars/all.yml"), format!("goatnet_hub_site: {h}\n")).unwrap();
+        std::fs::write(
+            a.join("group_vars/all.yml"),
+            format!("goatnet_hub_site: {h}\n"),
+        )
+        .unwrap();
     }
     let gv = a.join("group_vars/gamma_hosts/vars.yml");
     let mut text = std::fs::read_to_string(&gv).unwrap();
@@ -1292,7 +1532,16 @@ fn declare_oidc_surfaces_at_gamma(checkout: &Path, hub: Option<&str>) {
     if hub_play.is_file() {
         std::fs::copy(&hub_play, a.join("site-oidc-client-at-hub.yml")).unwrap();
     }
-    for role in ["isitup", "isitup-oidc-client", "consistency-console", "consistency-console-oidc-client", "relay-health", "compliance-proxy", "rollback-ledger", "site-oidc-client-at-hub"] {
+    for role in [
+        "isitup",
+        "isitup-oidc-client",
+        "consistency-console",
+        "consistency-console-oidc-client",
+        "relay-health",
+        "compliance-proxy",
+        "rollback-ledger",
+        "site-oidc-client-at-hub",
+    ] {
         let from = r.join("ops/ansible/roles").join(role);
         if from.is_dir() {
             copy_tree(&from, &a.join("roles").join(role));
@@ -1305,26 +1554,76 @@ fn declare_oidc_surfaces_at_gamma(checkout: &Path, hub: Option<&str>) {
 /// compliance proxy, whose play writes no client), and the variable its play
 /// takes the client id from.
 const OIDC_SURFACES: [(&str, &str, &str, &str); 4] = [
-    ("isitup", "isitup-deploy.yml", "isitup_oidc_client_at_hub", "isitup_oidc_client_id"),
-    ("consistency-console", "consistency-console-deploy.yml", "consistency_console_oidc_client_at_hub", "consistency_console_oauth2_proxy_client_id"),
-    ("relay-health", "relay-health-deploy.yml", "relay_health_oidc_client_at_hub", "relay_health_oauth2_proxy_oidc_client_id"),
-    ("compliance-proxy", "compliance-proxy-deploy.yml", "", "compliance_proxy_oidc_client_id"),
+    (
+        "isitup",
+        "isitup-deploy.yml",
+        "isitup_oidc_client_at_hub",
+        "isitup_oidc_client_id",
+    ),
+    (
+        "consistency-console",
+        "consistency-console-deploy.yml",
+        "consistency_console_oidc_client_at_hub",
+        "consistency_console_oauth2_proxy_client_id",
+    ),
+    (
+        "relay-health",
+        "relay-health-deploy.yml",
+        "relay_health_oidc_client_at_hub",
+        "relay_health_oauth2_proxy_oidc_client_id",
+    ),
+    (
+        "compliance-proxy",
+        "compliance-proxy-deploy.yml",
+        "",
+        "compliance_proxy_oidc_client_id",
+    ),
 ];
 /// The credentials the four plays read, with the stand-in value each run
 /// holds; each is a phase 3 gate.
 const OIDC_SURFACE_SECRETS: [(&str, &str); 12] = [
-    ("GAMMA_ISITUP_OIDC_CLIENT_SECRET", "ISITUPOIDC-SENTINEL-0021-0123456789abcdef"),
-    ("GAMMA_ISITUP_COOKIE_SECRET", "ISITUPCOOKIE-SENTINEL-0022-0123"),
-    ("GAMMA_CONSISTENCY_CONSOLE_OAUTH2_PROXY_CLIENT_SECRET", "CCOIDC-SENTINEL-0023-0123456789abcdefgh"),
-    ("GAMMA_CONSISTENCY_CONSOLE_OAUTH2_PROXY_COOKIE_SECRET", "CCCOOKIE-SENTINEL-0024-012345678"),
-    ("GAMMA_RELAY_HEALTH_OAUTH2_PROXY_CLIENT_SECRET", "RHOIDC-SENTINEL-0025-0123456789abcdefgh"),
-    ("GAMMA_RELAY_HEALTH_OAUTH2_PROXY_COOKIE_SECRET", "RHCOOKIE-SENTINEL-0026-012345678"),
-    ("COMPLIANCE_PROXY_OIDC_CLIENT_SECRET", "CPOIDC-SENTINEL-0027-0123456789abcdefgh"),
-    ("COMPLIANCE_PROXY_COOKIE_SECRET", "CPCOOKIE-SENTINEL-0028-012345678"),
+    (
+        "GAMMA_ISITUP_OIDC_CLIENT_SECRET",
+        "ISITUPOIDC-SENTINEL-0021-0123456789abcdef",
+    ),
+    (
+        "GAMMA_ISITUP_COOKIE_SECRET",
+        "ISITUPCOOKIE-SENTINEL-0022-0123",
+    ),
+    (
+        "GAMMA_CONSISTENCY_CONSOLE_OAUTH2_PROXY_CLIENT_SECRET",
+        "CCOIDC-SENTINEL-0023-0123456789abcdefgh",
+    ),
+    (
+        "GAMMA_CONSISTENCY_CONSOLE_OAUTH2_PROXY_COOKIE_SECRET",
+        "CCCOOKIE-SENTINEL-0024-012345678",
+    ),
+    (
+        "GAMMA_RELAY_HEALTH_OAUTH2_PROXY_CLIENT_SECRET",
+        "RHOIDC-SENTINEL-0025-0123456789abcdefgh",
+    ),
+    (
+        "GAMMA_RELAY_HEALTH_OAUTH2_PROXY_COOKIE_SECRET",
+        "RHCOOKIE-SENTINEL-0026-012345678",
+    ),
+    (
+        "COMPLIANCE_PROXY_OIDC_CLIENT_SECRET",
+        "CPOIDC-SENTINEL-0027-0123456789abcdefgh",
+    ),
+    (
+        "COMPLIANCE_PROXY_COOKIE_SECRET",
+        "CPCOOKIE-SENTINEL-0028-012345678",
+    ),
     ("COMPLIANCE_FUNCTION_URL_HOST", "CPURLHOST-SENTINEL-0029"),
     ("COMPLIANCE_FUNCTION_URL_REGION", "CPREGION-SENTINEL-0030"),
-    ("COMPLIANCE_INVOKE_AWS_ACCESS_KEY_ID", "CPAKID-SENTINEL-0031"),
-    ("COMPLIANCE_INVOKE_AWS_SECRET_ACCESS_KEY", "CPAKSECRET-SENTINEL-0032"),
+    (
+        "COMPLIANCE_INVOKE_AWS_ACCESS_KEY_ID",
+        "CPAKID-SENTINEL-0031",
+    ),
+    (
+        "COMPLIANCE_INVOKE_AWS_SECRET_ACCESS_KEY",
+        "CPAKSECRET-SENTINEL-0032",
+    ),
 ];
 
 /// The phase 3 gates a run printed under `tag`, by the variable each requires.
@@ -1356,40 +1655,85 @@ fn a_joiners_core_node_runs_its_oidc_surfaces_with_their_clients_at_the_hub() {
     assert!(out.status.success(), "{}", says(&out));
     let log = std::fs::read_to_string(&s.log).unwrap();
     let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
-    let find = |needle: &str| plays.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("no play ran with `{needle}`: {plays:#?}"));
+    let find = |needle: &str| {
+        plays
+            .iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no play ran with `{needle}`: {plays:#?}"))
+    };
     let baseline = find("mgmt-host-baseline.yml");
     let storage = find("audit-subscriber-deploy.yml -e target=gamma_hosts -l gamma-core-1");
     let mut last = storage;
     for (name, play, at_hub, id) in OIDC_SURFACES {
         let hub_args = format!("site-oidc-client-at-hub.yml -e target=alpha_hosts -e joining_site_group=gamma_hosts -e site_oidc_surface={name}");
         let check = find(&format!("{hub_args} -e site_oidc_client_check_only=true"));
-        assert!(check < baseline, "{name}: the hub's checks run in phase 3, before the node changes: {plays:#?}");
+        assert!(
+            check < baseline,
+            "{name}: the hub's checks run in phase 3, before the node changes: {plays:#?}"
+        );
         let write = find(&format!("{hub_args} -e site_oidc_client_check_only=false"));
-        let switch = if at_hub.is_empty() { String::new() } else { format!(" -e {at_hub}=true") };
-        let site_play = find(&format!("{play} -e target=gamma_hosts -l gamma-core-1{switch} -e {id}={name}-{{{{ site_id }}}}"));
+        let switch = if at_hub.is_empty() {
+            String::new()
+        } else {
+            format!(" -e {at_hub}=true")
+        };
+        let site_play = find(&format!(
+            "{play} -e target=gamma_hosts -l gamma-core-1{switch} -e {id}={name}-{{{{ site_id }}}}"
+        ));
         assert!(last < write && write < site_play, "{name}: the hub writes its client after the storage and the surfaces before it, and before its play: {plays:#?}");
         last = site_play;
     }
-    let named: Vec<&str> = v["checks"].as_array().unwrap().iter().filter(|c| c["name"] == "not-run").filter_map(|c| c["detail"].as_str()).collect();
+    let named: Vec<&str> = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "not-run")
+        .filter_map(|c| c["detail"].as_str())
+        .collect();
     for (name, ..) in OIDC_SURFACES {
-        assert!(!named.iter().any(|d| d.starts_with(&format!("{name} \u{2014} "))), "{name} is built and named: {named:#?}");
+        assert!(
+            !named
+                .iter()
+                .any(|d| d.starts_with(&format!("{name} \u{2014} "))),
+            "{name} is built and named: {named:#?}"
+        );
     }
-    assert_eq!(gates_of(&v, "[OIDC surfaces]"), OIDC_SURFACE_SECRETS.iter().map(|(e, _)| e.to_string()).collect(), "{v:#}");
+    assert_eq!(
+        gates_of(&v, "[OIDC surfaces]"),
+        OIDC_SURFACE_SECRETS
+            .iter()
+            .map(|(e, _)| e.to_string())
+            .collect(),
+        "{v:#}"
+    );
     assert_no_secret_in_any_record(&s, &says(&out));
 
     // One credential missing: phase 3 stops the run with GB-513, naming it,
     // and no client is written and no surface play runs.
     let s = site();
     declare_oidc_surfaces_at_gamma(&s.checkout, Some("alpha"));
-    let held: Vec<(&str, &str)> = OIDC_SURFACE_SECRETS.iter().copied().filter(|(e, _)| *e != "GAMMA_RELAY_HEALTH_OAUTH2_PROXY_COOKIE_SECRET").collect();
+    let held: Vec<(&str, &str)> = OIDC_SURFACE_SECRETS
+        .iter()
+        .copied()
+        .filter(|(e, _)| *e != "GAMMA_RELAY_HEALTH_OAUTH2_PROXY_COOKIE_SECRET")
+        .collect();
     let (out, _) = join_node_env(&s, Some("2"), &[], &held);
     assert!(!out.status.success(), "{}", says(&out));
     let text = says(&out);
-    assert!(text.contains("GB-513: GAMMA_RELAY_HEALTH_OAUTH2_PROXY_COOKIE_SECRET is not set"), "{text}");
+    assert!(
+        text.contains("GB-513: GAMMA_RELAY_HEALTH_OAUTH2_PROXY_COOKIE_SECRET is not set"),
+        "{text}"
+    );
     let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-    assert!(!log.contains("site_oidc_client_check_only=false"), "a client was written after phase 3 refused:\n{log}");
+    assert!(
+        !log.contains("site_oidc_client_check_only=false"),
+        "a client was written after phase 3 refused:\n{log}"
+    );
     for (_, play, ..) in OIDC_SURFACES {
-        assert!(!log.contains(play), "{play} ran after phase 3 refused:\n{log}");
+        assert!(
+            !log.contains(play),
+            "{play} ran after phase 3 refused:\n{log}"
+        );
     }
     assert_no_secret_in_any_record(&s, &text);
 
@@ -1399,10 +1743,17 @@ fn a_joiners_core_node_runs_its_oidc_surfaces_with_their_clients_at_the_hub() {
     let (out, v) = join_node_env(&s, Some("2"), &[], &OIDC_SURFACE_SECRETS);
     assert!(!out.status.success(), "{}", says(&out));
     let text = says(&out);
-    assert!(text.contains("GB-513") && text.contains("goatnet_hub_site"), "{text}");
+    assert!(
+        text.contains("GB-513") && text.contains("goatnet_hub_site"),
+        "{text}"
+    );
     assert_eq!(phases(&v), Vec::<u64>::new(), "{text}");
     let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-    assert!(!log.lines().any(|l| l.starts_with("play ") || l.starts_with("ssh ")), "a phase ran:\n{log}");
+    assert!(
+        !log.lines()
+            .any(|l| l.starts_with("play ") || l.starts_with("ssh ")),
+        "a phase ran:\n{log}"
+    );
 
     // A hub no group of the inventory is: refused the same way.
     let s = site();
@@ -1410,7 +1761,10 @@ fn a_joiners_core_node_runs_its_oidc_surfaces_with_their_clients_at_the_hub() {
     let (out, _) = join_node_env(&s, Some("2"), &[], &OIDC_SURFACE_SECRETS);
     assert!(!out.status.success(), "{}", says(&out));
     assert!(says(&out).contains("GB-513"), "{}", says(&out));
-    assert!(!std::fs::read_to_string(&s.log).unwrap_or_default().lines().any(|l| l.starts_with("play ")));
+    assert!(!std::fs::read_to_string(&s.log)
+        .unwrap_or_default()
+        .lines()
+        .any(|l| l.starts_with("play ")));
 }
 
 /// Gate row I3, Grafana at gamma alone: gamma runs its obs stack on its one
@@ -1419,11 +1773,19 @@ fn a_joiners_core_node_runs_its_oidc_surfaces_with_their_clients_at_the_hub() {
 fn declare_grafana_at_gamma(checkout: &Path, hub: Option<&str>) {
     let a = checkout.join("ops/ansible");
     if let Some(h) = hub {
-        std::fs::write(a.join("group_vars/all.yml"), format!("goatnet_hub_site: {h}\n")).unwrap();
+        std::fs::write(
+            a.join("group_vars/all.yml"),
+            format!("goatnet_hub_site: {h}\n"),
+        )
+        .unwrap();
     }
     let gv = a.join("group_vars/gamma_hosts/vars.yml");
     let text = std::fs::read_to_string(&gv).unwrap();
-    std::fs::write(&gv, format!("{text}obs_colocated_site_zones:\n  gamma: zagros.example.org\n")).unwrap();
+    std::fs::write(
+        &gv,
+        format!("{text}obs_colocated_site_zones:\n  gamma: zagros.example.org\n"),
+    )
+    .unwrap();
     let r = repo_root();
     for play in ["obs.yml", "grafana-oidc-client-at-hub.yml"] {
         std::fs::copy(r.join("ops/ansible").join(play), a.join(play)).unwrap();
@@ -1444,7 +1806,12 @@ fn name_hub(s: &Site, group: &str, hub: &str) {
 /// gamma's node. Each inventory that disagrees is refused before any phase
 /// (GB-513), naming each file and its value, with no play run; the
 /// consistent ones run the hub play at alpha.
-fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets: &[(&str, &str)], hub_play: &str, plays: &[&str]) {
+fn every_site_group_names_the_same_hub(
+    declare: fn(&Path, Option<&str>),
+    secrets: &[(&str, &str)],
+    hub_play: &str,
+    plays: &[&str],
+) {
     let refused = |s: &Site, extra: &[&str], words: &[&str]| {
         let (out, v) = join_node_env(s, Some("2"), extra, secrets);
         assert!(!out.status.success(), "{}", says(&out));
@@ -1455,7 +1822,11 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         }
         assert_eq!(phases(&v), Vec::<u64>::new(), "{text}");
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-        assert!(!log.lines().any(|l| l.starts_with("play ") || l.starts_with("ssh ")), "a phase ran:\n{log}");
+        assert!(
+            !log.lines()
+                .any(|l| l.starts_with("play ") || l.starts_with("ssh ")),
+            "a phase ran:\n{log}"
+        );
         assert!(!log.contains(hub_play), "{log}");
         for play in plays {
             assert!(!log.contains(play), "{play} ran:\n{log}");
@@ -1467,9 +1838,21 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         let (out, _) = join_node_env(s, Some("2"), &[], secrets);
         assert!(out.status.success(), "{}", says(&out));
         let log = std::fs::read_to_string(&s.log).unwrap();
-        assert!(log.lines().any(|l| l.starts_with("play ") && l.contains(&format!("{hub_play} -e target=alpha_hosts -e joining_site_group=gamma_hosts")) && l.contains("-e joining_site_id=gamma")), "{log}");
+        assert!(
+            log.lines().any(|l| l.starts_with("play ")
+                && l.contains(&format!(
+                    "{hub_play} -e target=alpha_hosts -e joining_site_group=gamma_hosts"
+                ))
+                && l.contains("-e joining_site_id=gamma")),
+            "{log}"
+        );
         // Every run of the hub play is told the hub join-node read.
-        assert!(log.lines().filter(|l| l.starts_with("play ") && l.contains(hub_play)).all(|l| l.contains("-e expected_goatnet_hub=alpha")), "{log}");
+        assert!(
+            log.lines()
+                .filter(|l| l.starts_with("play ") && l.contains(hub_play))
+                .all(|l| l.contains("-e expected_goatnet_hub=alpha")),
+            "{log}"
+        );
     };
 
     // Each case runs on its own copy; a failing case is named and the rest still run.
@@ -1480,39 +1863,69 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         }
     };
 
-    case("gamma names itself the hub, and no other group names one.", &|| {
-        let s = site();
-        declare(&s.checkout, None);
-        name_hub(&s, "gamma_hosts", "gamma");
-        refused(&s, &[], &["group_vars/gamma_hosts/ says gamma"]);
-    });
+    case(
+        "gamma names itself the hub, and no other group names one.",
+        &|| {
+            let s = site();
+            declare(&s.checkout, None);
+            name_hub(&s, "gamma_hosts", "gamma");
+            refused(&s, &[], &["group_vars/gamma_hosts/ says gamma"]);
+        },
+    );
 
-    case("group_vars/all and the founder's group name gamma, the joining site.", &|| {
-        let s = site();
-        declare(&s.checkout, Some("gamma"));
-        name_hub(&s, "alpha_hosts", "gamma");
-        refused(&s, &[], &["gamma's own group (gamma_hosts)"]);
-    });
+    case(
+        "group_vars/all and the founder's group name gamma, the joining site.",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("gamma"));
+            name_hub(&s, "alpha_hosts", "gamma");
+            refused(&s, &[], &["gamma's own group (gamma_hosts)"]);
+        },
+    );
 
     case("gamma names itself; group_vars/all names alpha.", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
         name_hub(&s, "gamma_hosts", "gamma");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/gamma_hosts/ says gamma"]);
+        refused(
+            &s,
+            &[],
+            &[
+                "group_vars/all says alpha",
+                "group_vars/gamma_hosts/ says gamma",
+            ],
+        );
     });
 
-    case("Another site group, beta's, names beta; group_vars/all names alpha.", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        name_hub(&s, "beta_hosts", "beta");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/beta_hosts/ says beta"]);
-    });
+    case(
+        "Another site group, beta's, names beta; group_vars/all names alpha.",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            name_hub(&s, "beta_hosts", "beta");
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "group_vars/beta_hosts/ says beta",
+                ],
+            );
+        },
+    );
 
     case("group_vars/all and the founder's group disagree.", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
         name_hub(&s, "alpha_hosts", "beta");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/alpha_hosts/ says beta"]);
+        refused(
+            &s,
+            &[],
+            &[
+                "group_vars/all says alpha",
+                "group_vars/alpha_hosts/ says beta",
+            ],
+        );
     });
 
     case("a templated value in gamma's group_vars", &|| {
@@ -1526,7 +1939,11 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         let s = site();
         declare(&s.checkout, Some("alpha"));
         std::fs::create_dir_all(s.checkout.join("ops/ansible/host_vars")).unwrap();
-        std::fs::write(s.checkout.join("ops/ansible/host_vars/gamma-core-1.yml"), "goatnet_hub_site: \"{{ site_id }}\"\n").unwrap();
+        std::fs::write(
+            s.checkout.join("ops/ansible/host_vars/gamma-core-1.yml"),
+            "goatnet_hub_site: \"{{ site_id }}\"\n",
+        )
+        .unwrap();
         refused(&s, &[], &["host_vars/gamma-core-1", "a literal"]);
     });
 
@@ -1542,19 +1959,41 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         declare(&s.checkout, Some("alpha"));
         let ini = s.checkout.join("ops/ansible/inventory/mgmt-hosts.ini");
         let text = std::fs::read_to_string(&ini).unwrap();
-        std::fs::write(&ini, format!("{text}\n[beta_hosts:vars]\ngoatnet_hub_site=beta\n")).unwrap();
-        refused(&s, &[], &["group_vars/all says alpha", "[beta_hosts:vars] says beta"]);
+        std::fs::write(
+            &ini,
+            format!("{text}\n[beta_hosts:vars]\ngoatnet_hub_site=beta\n"),
+        )
+        .unwrap();
+        refused(
+            &s,
+            &[],
+            &["group_vars/all says alpha", "[beta_hosts:vars] says beta"],
+        );
     });
 
-    case("the founder's group names alpha, gamma's node's host_vars name beta", &|| {
-        let s = site();
-        declare(&s.checkout, None);
-        name_hub(&s, "alpha_hosts", "alpha");
-        std::fs::create_dir_all(s.checkout.join("ops/ansible/host_vars")).unwrap();
-        std::fs::write(s.checkout.join("ops/ansible/host_vars/gamma-core-1.yml"), "goatnet_hub_site: beta\n").unwrap();
-        let text = refused(&s, &[], &["group_vars/alpha_hosts/ says alpha", "host_vars/gamma-core-1.yml says beta"]);
-        assert!(!text.contains("group_vars/all says"), "{text}");
-    });
+    case(
+        "the founder's group names alpha, gamma's node's host_vars name beta",
+        &|| {
+            let s = site();
+            declare(&s.checkout, None);
+            name_hub(&s, "alpha_hosts", "alpha");
+            std::fs::create_dir_all(s.checkout.join("ops/ansible/host_vars")).unwrap();
+            std::fs::write(
+                s.checkout.join("ops/ansible/host_vars/gamma-core-1.yml"),
+                "goatnet_hub_site: beta\n",
+            )
+            .unwrap();
+            let text = refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/alpha_hosts/ says alpha",
+                    "host_vars/gamma-core-1.yml says beta",
+                ],
+            );
+            assert!(!text.contains("group_vars/all says"), "{text}");
+        },
+    );
 
     let write = |s: &Site, rel: &str, text: &str| {
         let f = s.checkout.join("ops/ansible").join(rel);
@@ -1572,24 +2011,48 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         name_hub(&s, "gamma_hosts", "\"{% if true %}alpha{% endif %}\"");
         refused(&s, &[], &["group_vars/gamma_hosts/", "a literal"]);
     });
-    case("an !unsafe value in gamma's group_vars is its string", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        name_hub(&s, "gamma_hosts", "!unsafe gamma");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/gamma_hosts/ says gamma"]);
-    });
+    case(
+        "an !unsafe value in gamma's group_vars is its string",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            name_hub(&s, "gamma_hosts", "!unsafe gamma");
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "group_vars/gamma_hosts/ says gamma",
+                ],
+            );
+        },
+    );
     case("a vaulted value in gamma's group_vars", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
-        name_hub(&s, "gamma_hosts", "!vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  61626364");
+        name_hub(
+            &s,
+            "gamma_hosts",
+            "!vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  61626364",
+        );
         refused(&s, &[], &["group_vars/gamma_hosts/", "a literal"]);
     });
-    case("a vaulted variable beside beta's hub does not hide it", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "group_vars/beta_hosts/vault.yml", "some_secret: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  61626364\ngoatnet_hub_site: beta\n");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/beta_hosts/ says beta"]);
-    });
+    case(
+        "a vaulted variable beside beta's hub does not hide it",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(&s, "group_vars/beta_hosts/vault.yml", "some_secret: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  61626364\ngoatnet_hub_site: beta\n");
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "group_vars/beta_hosts/ says beta",
+                ],
+            );
+        },
+    );
     case("a group_vars file that is not YAML", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
@@ -1600,53 +2063,133 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         let s = site();
         declare(&s.checkout, Some("alpha"));
         name_hub(&s, "class_phone", "beta");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/class_phone/ says beta"]);
+        refused(
+            &s,
+            &[],
+            &[
+                "group_vars/all says alpha",
+                "group_vars/class_phone/ says beta",
+            ],
+        );
     });
     case("an inventory's [all:vars] names beta", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
-        append(&s, "inventory/mgmt-hosts.ini", "\n[all:vars]\ngoatnet_hub_site=beta\n");
-        refused(&s, &[], &["group_vars/all says alpha", "[all:vars] says beta"]);
+        append(
+            &s,
+            "inventory/mgmt-hosts.ini",
+            "\n[all:vars]\ngoatnet_hub_site=beta\n",
+        );
+        refused(
+            &s,
+            &[],
+            &["group_vars/all says alpha", "[all:vars] says beta"],
+        );
     });
     case("gamma's node's inventory line names beta", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
         let ini = s.checkout.join("ops/ansible/inventory/mgmt-hosts.ini");
-        let text = std::fs::read_to_string(&ini).unwrap().replace("gamma-core-1 ansible_host=192.0.2.30", "gamma-core-1 ansible_host=192.0.2.30 goatnet_hub_site=beta");
+        let text = std::fs::read_to_string(&ini).unwrap().replace(
+            "gamma-core-1 ansible_host=192.0.2.30",
+            "gamma-core-1 ansible_host=192.0.2.30 goatnet_hub_site=beta",
+        );
         std::fs::write(&ini, text).unwrap();
-        refused(&s, &[], &["group_vars/all says alpha", "inventory/mgmt-hosts.ini says beta"]);
+        refused(
+            &s,
+            &[],
+            &[
+                "group_vars/all says alpha",
+                "inventory/mgmt-hosts.ini says beta",
+            ],
+        );
     });
-    case("gamma's host_vars name alpha and its inventory line beta", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "host_vars/gamma-core-1.yml", "goatnet_hub_site: alpha\n");
-        let ini = s.checkout.join("ops/ansible/inventory/mgmt-hosts.ini");
-        let text = std::fs::read_to_string(&ini).unwrap().replace("gamma-core-1 ansible_host=192.0.2.30", "gamma-core-1 ansible_host=192.0.2.30 goatnet_hub_site=beta");
-        std::fs::write(&ini, text).unwrap();
-        refused(&s, &[], &["group_vars/all says alpha", "inventory/mgmt-hosts.ini says beta"]);
-    });
-    case("the door's inventory names beta, read only through the door", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "inventory/doors-groupvars.ini", "[beta_hosts:vars]\ngoatnet_hub_site=beta\n");
-        refused(&s, &["--via", "door"], &["group_vars/all says alpha", "inventory/doors-groupvars.ini [beta_hosts:vars] says beta"]);
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "inventory/doors-groupvars.ini", "[beta_hosts:vars]\ngoatnet_hub_site=beta\n");
-        passes(&s);
-    });
-    case("gamma's node's host_vars directory holds an extensionless file naming beta", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "host_vars/gamma-core-1/hub", "goatnet_hub_site: beta\n");
-        refused(&s, &[], &["group_vars/all says alpha", "host_vars/gamma-core-1/hub says beta"]);
-    });
-    case("gamma's node's extensionless host_vars file names beta", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "host_vars/gamma-core-1", "goatnet_hub_site: beta\n");
-        refused(&s, &[], &["group_vars/all says alpha", "host_vars/gamma-core-1 says beta"]);
-    });
+    case(
+        "gamma's host_vars name alpha and its inventory line beta",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(
+                &s,
+                "host_vars/gamma-core-1.yml",
+                "goatnet_hub_site: alpha\n",
+            );
+            let ini = s.checkout.join("ops/ansible/inventory/mgmt-hosts.ini");
+            let text = std::fs::read_to_string(&ini).unwrap().replace(
+                "gamma-core-1 ansible_host=192.0.2.30",
+                "gamma-core-1 ansible_host=192.0.2.30 goatnet_hub_site=beta",
+            );
+            std::fs::write(&ini, text).unwrap();
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "inventory/mgmt-hosts.ini says beta",
+                ],
+            );
+        },
+    );
+    case(
+        "the door's inventory names beta, read only through the door",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(
+                &s,
+                "inventory/doors-groupvars.ini",
+                "[beta_hosts:vars]\ngoatnet_hub_site=beta\n",
+            );
+            refused(
+                &s,
+                &["--via", "door"],
+                &[
+                    "group_vars/all says alpha",
+                    "inventory/doors-groupvars.ini [beta_hosts:vars] says beta",
+                ],
+            );
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(
+                &s,
+                "inventory/doors-groupvars.ini",
+                "[beta_hosts:vars]\ngoatnet_hub_site=beta\n",
+            );
+            passes(&s);
+        },
+    );
+    case(
+        "gamma's node's host_vars directory holds an extensionless file naming beta",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(&s, "host_vars/gamma-core-1/hub", "goatnet_hub_site: beta\n");
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "host_vars/gamma-core-1/hub says beta",
+                ],
+            );
+        },
+    );
+    case(
+        "gamma's node's extensionless host_vars file names beta",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(&s, "host_vars/gamma-core-1", "goatnet_hub_site: beta\n");
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "host_vars/gamma-core-1 says beta",
+                ],
+            );
+        },
+    );
     for (line, covers) in [
         ("gamma-core-[0:3] goatnet_hub_site=beta", true),
         ("gamma-core-[01:03] goatnet_hub_site=beta", false),
@@ -1659,9 +2202,20 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
         case(&format!("an inventory host pattern {line}"), &|| {
             let s = site();
             declare(&s.checkout, Some("alpha"));
-            append(&s, "inventory/mgmt-hosts.ini", &format!("\n[extra]\n{line}\n"));
+            append(
+                &s,
+                "inventory/mgmt-hosts.ini",
+                &format!("\n[extra]\n{line}\n"),
+            );
             if covers {
-                refused(&s, &[], &["group_vars/all says alpha", "inventory/mgmt-hosts.ini says beta"]);
+                refused(
+                    &s,
+                    &[],
+                    &[
+                        "group_vars/all says alpha",
+                        "inventory/mgmt-hosts.ini says beta",
+                    ],
+                );
             } else {
                 passes(&s);
             }
@@ -1670,91 +2224,216 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
     case("a vault-encrypted group_vars file", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
-        write(&s, "group_vars/beta_hosts/vault.yml", "$ANSIBLE_VAULT;1.1;AES256\n61626364\n");
-        refused(&s, &[], &["group_vars/beta_hosts/vault.yml is vault-encrypted", "only as a literal in an unencrypted file"]);
+        write(
+            &s,
+            "group_vars/beta_hosts/vault.yml",
+            "$ANSIBLE_VAULT;1.1;AES256\n61626364\n",
+        );
+        refused(
+            &s,
+            &[],
+            &[
+                "group_vars/beta_hosts/vault.yml is vault-encrypted",
+                "only as a literal in an unencrypted file",
+            ],
+        );
     });
     case("a vault-encrypted host_vars file", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
-        write(&s, "host_vars/gamma-core-1/vault.yml", "$ANSIBLE_VAULT;1.1;AES256\n61626364\n");
-        refused(&s, &[], &["host_vars/gamma-core-1/vault.yml is vault-encrypted", "only as a literal in an unencrypted file"]);
+        write(
+            &s,
+            "host_vars/gamma-core-1/vault.yml",
+            "$ANSIBLE_VAULT;1.1;AES256\n61626364\n",
+        );
+        refused(
+            &s,
+            &[],
+            &[
+                "host_vars/gamma-core-1/vault.yml is vault-encrypted",
+                "only as a literal in an unencrypted file",
+            ],
+        );
     });
     case("an inventory file of the run that cannot be read", &|| {
         use std::os::unix::fs::PermissionsExt;
         let s = site();
         declare(&s.checkout, Some("alpha"));
-        write(&s, "inventory/doors-groupvars.ini", "[beta_hosts:vars]\ngoatnet_hub_site=alpha\n");
+        write(
+            &s,
+            "inventory/doors-groupvars.ini",
+            "[beta_hosts:vars]\ngoatnet_hub_site=alpha\n",
+        );
         let f = s.checkout.join("ops/ansible/inventory/doors-groupvars.ini");
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
         let readable = std::fs::read_to_string(&f).is_ok();
-        let text = if readable { None } else { Some(refused(&s, &["--via", "door"], &["inventory/doors-groupvars.ini"])) };
+        let text = if readable {
+            None
+        } else {
+            Some(refused(
+                &s,
+                &["--via", "door"],
+                &["inventory/doors-groupvars.ini"],
+            ))
+        };
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(readable || text.is_some());
     });
-    case("a group named only as a child under [g:children] names beta", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        append(&s, "inventory/mgmt-hosts.ini", "\n[meta:children]\nclass_only_child\n");
-        name_hub(&s, "class_only_child", "beta");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/class_only_child/ says beta"]);
-    });
+    case(
+        "a group named only as a child under [g:children] names beta",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            append(
+                &s,
+                "inventory/mgmt-hosts.ini",
+                "\n[meta:children]\nclass_only_child\n",
+            );
+            name_hub(&s, "class_only_child", "beta");
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "group_vars/class_only_child/ says beta",
+                ],
+            );
+        },
+    );
     case("group_vars/ungrouped names beta", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
         name_hub(&s, "ungrouped", "beta");
-        refused(&s, &[], &["group_vars/all says alpha", "group_vars/ungrouped/ says beta"]);
+        refused(
+            &s,
+            &[],
+            &[
+                "group_vars/all says alpha",
+                "group_vars/ungrouped/ says beta",
+            ],
+        );
     });
-    case("group_vars beside the inventory name gamma for gamma's group", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "inventory/group_vars/gamma_hosts.yml", "goatnet_hub_site: gamma\n");
-        refused(&s, &[], &["group_vars/all says alpha", "inventory/group_vars/gamma_hosts.yml says gamma"]);
-    });
+    case(
+        "group_vars beside the inventory name gamma for gamma's group",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(
+                &s,
+                "inventory/group_vars/gamma_hosts.yml",
+                "goatnet_hub_site: gamma\n",
+            );
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "inventory/group_vars/gamma_hosts.yml says gamma",
+                ],
+            );
+        },
+    );
     case("group_vars/all beside the inventory names beta", &|| {
         let s = site();
         declare(&s.checkout, Some("alpha"));
-        write(&s, "inventory/group_vars/all/hub.yml", "goatnet_hub_site: beta\n");
-        refused(&s, &[], &["group_vars/all says alpha", "inventory/group_vars/all/hub.yml says beta"]);
+        write(
+            &s,
+            "inventory/group_vars/all/hub.yml",
+            "goatnet_hub_site: beta\n",
+        );
+        refused(
+            &s,
+            &[],
+            &[
+                "group_vars/all says alpha",
+                "inventory/group_vars/all/hub.yml says beta",
+            ],
+        );
     });
-    case("host_vars beside the inventory name beta for gamma's node", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        write(&s, "inventory/host_vars/gamma-core-1.yml", "goatnet_hub_site: beta\n");
-        refused(&s, &[], &["group_vars/all says alpha", "inventory/host_vars/gamma-core-1.yml says beta"]);
-    });
+    case(
+        "host_vars beside the inventory name beta for gamma's node",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            write(
+                &s,
+                "inventory/host_vars/gamma-core-1.yml",
+                "goatnet_hub_site: beta\n",
+            );
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "inventory/host_vars/gamma-core-1.yml says beta",
+                ],
+            );
+        },
+    );
     case("only an inventory's [all:vars] names the hub", &|| {
         let s = site();
         declare(&s.checkout, None);
-        append(&s, "inventory/mgmt-hosts.ini", "\n[all:vars]\ngoatnet_hub_site=alpha\n");
+        append(
+            &s,
+            "inventory/mgmt-hosts.ini",
+            "\n[all:vars]\ngoatnet_hub_site=alpha\n",
+        );
         refused(&s, &[], &["[all:vars] says alpha"]);
     });
-    case("only an inventory's [alpha_hosts:vars] names the hub", &|| {
-        let s = site();
-        declare(&s.checkout, None);
-        append(&s, "inventory/mgmt-hosts.ini", "\n[alpha_hosts:vars]\ngoatnet_hub_site=alpha\n");
-        refused(&s, &[], &["[alpha_hosts:vars] says alpha"]);
-    });
-    case("an inventory host pattern with an empty range start", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        append(&s, "inventory/mgmt-hosts.ini", "\n[extra]\ngamma-core-[:5] goatnet_hub_site=beta\n");
-        refused(&s, &[], &["group_vars/all says alpha", "inventory/mgmt-hosts.ini says beta"]);
-    });
-    case("Consistent: every group that names a hub names alpha.", &|| {
-        let s = site();
-        declare(&s.checkout, Some("alpha"));
-        for g in ["alpha_hosts", "beta_hosts", "gamma_hosts"] {
-            name_hub(&s, g, "alpha");
-        }
-        passes(&s);
-    });
+    case(
+        "only an inventory's [alpha_hosts:vars] names the hub",
+        &|| {
+            let s = site();
+            declare(&s.checkout, None);
+            append(
+                &s,
+                "inventory/mgmt-hosts.ini",
+                "\n[alpha_hosts:vars]\ngoatnet_hub_site=alpha\n",
+            );
+            refused(&s, &[], &["[alpha_hosts:vars] says alpha"]);
+        },
+    );
+    case(
+        "an inventory host pattern with an empty range start",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            append(
+                &s,
+                "inventory/mgmt-hosts.ini",
+                "\n[extra]\ngamma-core-[:5] goatnet_hub_site=beta\n",
+            );
+            refused(
+                &s,
+                &[],
+                &[
+                    "group_vars/all says alpha",
+                    "inventory/mgmt-hosts.ini says beta",
+                ],
+            );
+        },
+    );
+    case(
+        "Consistent: every group that names a hub names alpha.",
+        &|| {
+            let s = site();
+            declare(&s.checkout, Some("alpha"));
+            for g in ["alpha_hosts", "beta_hosts", "gamma_hosts"] {
+                name_hub(&s, g, "alpha");
+            }
+            passes(&s);
+        },
+    );
 
-    case("Consistent: the founder's group alone names alpha.", &|| {
-        let s = site();
-        declare(&s.checkout, None);
-        name_hub(&s, "alpha_hosts", "alpha");
-        passes(&s);
-    });
+    case(
+        "Consistent: the founder's group alone names alpha.",
+        &|| {
+            let s = site();
+            declare(&s.checkout, None);
+            name_hub(&s, "alpha_hosts", "alpha");
+            passes(&s);
+        },
+    );
 
     assert!(failed.is_empty(), "failed cases: {failed:#?}");
 }
@@ -1764,14 +2443,24 @@ fn every_site_group_names_the_same_hub(declare: fn(&Path, Option<&str>), secrets
 #[test]
 fn every_site_group_names_the_same_hub_for_the_oidc_surfaces() {
     let plays: Vec<&str> = OIDC_SURFACES.iter().map(|(_, play, ..)| *play).collect();
-    every_site_group_names_the_same_hub(declare_oidc_surfaces_at_gamma, &OIDC_SURFACE_SECRETS, "site-oidc-client-at-hub.yml", &plays);
+    every_site_group_names_the_same_hub(
+        declare_oidc_surfaces_at_gamma,
+        &OIDC_SURFACE_SECRETS,
+        "site-oidc-client-at-hub.yml",
+        &plays,
+    );
 }
 
 /// Gate row I3: every site group names the same hub; join-node refuses an
 /// inventory that disagrees, for Grafana's client.
 #[test]
 fn every_site_group_names_the_same_hub_for_grafana() {
-    every_site_group_names_the_same_hub(declare_grafana_at_gamma, &EVERYTHING_SECRETS, "grafana-oidc-client-at-hub.yml", &["obs.yml"]);
+    every_site_group_names_the_same_hub(
+        declare_grafana_at_gamma,
+        &EVERYTHING_SECRETS,
+        "grafana-oidc-client-at-hub.yml",
+        &["obs.yml"],
+    );
 }
 
 /// Gate row I3, the front door: gamma declares signal federation off and no
@@ -1792,7 +2481,9 @@ fn a_joiners_core_node_gets_its_front_door_with_signal_federation_off() {
     let door = plays
         .iter()
         .position(|l| {
-            l.contains("lan-traefik-routes.yml -e target=gamma_hosts -e site_id=gamma -l gamma-core-1")
+            l.contains(
+                "lan-traefik-routes.yml -e target=gamma_hosts -e site_id=gamma -l gamma-core-1",
+            )
         })
         .unwrap_or_else(|| panic!("gamma's front door did not run: {plays:#?}"));
     assert!(router < door, "the door after the router: {plays:#?}");
@@ -1922,16 +2613,31 @@ fn a_joiner_whose_roles_disagree_on_zenoh_stack_is_refused_before_any_phase() {
     assert!(!out.status.success(), "{all}");
     assert!(phases(&v).is_empty(), "no phase runs: {all}");
     assert!(all.contains("GB-361"), "{all}");
-    assert!(all.contains("gamma-zenoh") && all.contains("goat-zenoh"), "both values: {all}");
-    assert!(all.contains("zenoh_stack: gamma-zenoh"), "the line to add: {all}");
-    assert!(all.contains("group_vars/gamma_hosts"), "where to add it: {all}");
+    assert!(
+        all.contains("gamma-zenoh") && all.contains("goat-zenoh"),
+        "both values: {all}"
+    );
+    assert!(
+        all.contains("zenoh_stack: gamma-zenoh"),
+        "the line to add: {all}"
+    );
+    assert!(
+        all.contains("group_vars/gamma_hosts"),
+        "where to add it: {all}"
+    );
 
-    let vars = s.checkout.join("ops/ansible/group_vars/gamma_hosts/vars.yml");
+    let vars = s
+        .checkout
+        .join("ops/ansible/group_vars/gamma_hosts/vars.yml");
     let mut text = std::fs::read_to_string(&vars).unwrap();
     text.push_str("zenoh_stack: gamma-zenoh\n");
     std::fs::write(&vars, text).unwrap();
     let (out, _) = join_node_with(&s, None, &["--dry-run"]);
-    assert!(out.status.success(), "with zenoh_stack set, every role reads one value: {}", says(&out));
+    assert!(
+        out.status.success(),
+        "with zenoh_stack set, every role reads one value: {}",
+        says(&out)
+    );
 }
 
 /// Like standup, a join-node run leaves a row per executed step in the state
@@ -1941,7 +2647,10 @@ fn a_join_node_run_records_each_step_it_ran_and_a_dry_run_records_none() {
     let s = site();
     let (out, _) = join_node_with(&s, Some("2"), &["--dry-run"]);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(timing_rows(&s).is_none(), "a dry run writes no timings file");
+    assert!(
+        timing_rows(&s).is_none(),
+        "a dry run writes no timings file"
+    );
 
     let (out, v) = join_node(&s, Some("2"));
     assert!(out.status.success(), "{}", says(&out));
@@ -1951,7 +2660,10 @@ fn a_join_node_run_records_each_step_it_ran_and_a_dry_run_records_none() {
     for (row, n) in rows.iter().zip(&ran) {
         assert_eq!(row.len(), 6, "{row:?}");
         assert_eq!(row[1], n.to_string(), "{row:?}");
-        assert!(!row[2].is_empty() && row[3].parse::<u64>().is_ok(), "{row:?}");
+        assert!(
+            !row[2].is_empty() && row[3].parse::<u64>().is_ok(),
+            "{row:?}"
+        );
         assert_eq!((row[4].as_str(), row[5].as_str()), ("0", "ok"), "{row:?}");
     }
     let checks = v["checks"].as_array().unwrap();
@@ -1965,7 +2677,8 @@ fn a_join_node_run_records_each_step_it_ran_and_a_dry_run_records_none() {
     assert!(
         checks
             .iter()
-            .any(|c| c["name"] == "time" && c["detail"].as_str().unwrap().starts_with("phase 2 took ")),
+            .any(|c| c["name"] == "time"
+                && c["detail"].as_str().unwrap().starts_with("phase 2 took ")),
         "{}",
         says(&out)
     );
@@ -1982,7 +2695,6 @@ fn a_failed_join_node_step_is_recorded_with_its_exit_code() {
     assert_eq!(rows[0][1], "2", "{rows:?}");
     assert_ne!(rows[0][4], "0", "{rows:?}");
 }
-
 
 /// Phase 1 checks the node answers over SSH before anything is done on it
 /// (GB-314). A node that does not answer stops the run at phase 1, with the
@@ -2002,11 +2714,23 @@ fn a_node_that_does_not_answer_stops_the_run_at_phase_1() {
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
     assert_eq!(phases(&v), PHASES_TO_1, "{all}");
-    assert!(all.contains("GB-314") && all.contains("Connection timed out"), "{all}");
-    assert!(all.contains("--address"), "the instruction names --address: {all}");
+    assert!(
+        all.contains("GB-314") && all.contains("Connection timed out"),
+        "{all}"
+    );
+    assert!(
+        all.contains("--address"),
+        "the instruction names --address: {all}"
+    );
     assert!(all.contains("--from 1"), "{all}");
     let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-    assert!(!log.lines().any(|l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml")) || l.starts_with("sshpass")), "something ran past phase 1:\n{log}");
+    assert!(
+        !log.lines().any(
+            |l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml"))
+                || l.starts_with("sshpass")
+        ),
+        "something ran past phase 1:\n{log}"
+    );
 }
 
 /// When ssh fails and prints nothing, GB-314 says which case it was: ssh
@@ -2024,9 +2748,18 @@ fn an_ssh_failure_with_no_words_names_its_case_at_phase_1() {
         let all = says(&out);
         assert!(!out.status.success(), "{flag}: {all}");
         assert_eq!(phases(&v), PHASES_TO_1, "{flag}: {all}");
-        assert!(all.contains("GB-314") && all.contains(words), "{flag}: {all}");
+        assert!(
+            all.contains("GB-314") && all.contains(words),
+            "{flag}: {all}"
+        );
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-        assert!(!log.lines().any(|l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml")) || l.starts_with("sshpass")), "{flag}: something ran past phase 1:\n{log}");
+        assert!(
+            !log.lines().any(
+                |l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml"))
+                    || l.starts_with("sshpass")
+            ),
+            "{flag}: something ran past phase 1:\n{log}"
+        );
     }
 }
 
@@ -2043,7 +2776,13 @@ fn a_jump_host_that_refuses_is_not_the_node_answering() {
     assert_eq!(phases(&v), PHASES_TO_1, "{all}");
     assert!(all.contains("GB-314"), "{all}");
     let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-    assert!(!log.lines().any(|l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml")) || l.starts_with("sshpass")), "something ran past phase 1:\n{log}");
+    assert!(
+        !log.lines().any(
+            |l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml"))
+                || l.starts_with("sshpass")
+        ),
+        "something ran past phase 1:\n{log}"
+    );
 }
 
 /// A Jetson's USB device-mode bridge address, 192.168.55.0/24 (l4tbr0), runs
@@ -2058,10 +2797,23 @@ fn the_jetson_usb_bridge_address_is_refused_at_phase_1() {
         let all = says(&out);
         assert!(!out.status.success(), "{address}: {all}");
         assert_eq!(phases(&v), PHASES_TO_1, "{address}: {all}");
-        assert!(all.contains("GB-314") && all.contains("l4tbr0") && all.contains("--address"), "{address}: {all}");
+        assert!(
+            all.contains("GB-314") && all.contains("l4tbr0") && all.contains("--address"),
+            "{address}: {all}"
+        );
         let log = std::fs::read_to_string(&s.log).unwrap_or_default();
-        assert!(!log.lines().any(|l| l.starts_with("ssh ") && !l.starts_with("ssh -G")), "{address}: phase 1 connected:\n{log}");
-        assert!(!log.lines().any(|l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml")) || l.starts_with("sshpass")), "{address}: something ran past phase 1:\n{log}");
+        assert!(
+            !log.lines()
+                .any(|l| l.starts_with("ssh ") && !l.starts_with("ssh -G")),
+            "{address}: phase 1 connected:\n{log}"
+        );
+        assert!(
+            !log.lines().any(
+                |l| (l.starts_with("play ") && !l.contains("spock-peers-answer.yml"))
+                    || l.starts_with("sshpass")
+            ),
+            "{address}: something ran past phase 1:\n{log}"
+        );
     }
     // An address beside it is not the bridge.
     let s = site();
@@ -2090,9 +2842,13 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .find(|l| l.starts_with("acceptance "))
         .unwrap_or_else(|| panic!("phase 15 ran no acceptance:\n{log}"));
     let words: Vec<&str> = run.split(' ').collect();
-    let at = words.iter().position(|w| *w == "--endstate").unwrap_or_else(|| panic!("{run}"));
+    let at = words
+        .iter()
+        .position(|w| *w == "--endstate")
+        .unwrap_or_else(|| panic!("{run}"));
     let model = words[at + 1];
-    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(model).unwrap()).unwrap();
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(model).unwrap()).unwrap();
     let gaps: std::collections::BTreeSet<&str> = doc["services"]
         .as_object()
         .unwrap()
@@ -2102,12 +2858,21 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .collect();
     assert_eq!(
         gaps,
-        ["id-admin-console", "netbird-dashboard", "onboard-runner", "portal"]
-            .into_iter()
-            .collect(),
+        [
+            "id-admin-console",
+            "netbird-dashboard",
+            "onboard-runner",
+            "portal"
+        ]
+        .into_iter()
+        .collect(),
         "{doc}"
     );
-    let yaml = std::process::Command::new("python3").args(["-c", "import yaml"]).status().map(|s| s.success()).unwrap_or(false);
+    let yaml = std::process::Command::new("python3")
+        .args(["-c", "import yaml"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
     if !yaml {
         eprintln!("skipped: the acceptance runner needs python3 with PyYAML");
         return;
@@ -2123,7 +2888,11 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .output()
         .unwrap();
     let plan = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{plan}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{plan}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let line = plan
         .lines()
         .find(|l| l.contains("gaps here, declared and not yet built at this site:"))
@@ -2254,9 +3023,14 @@ fn phase_3_takes_gammas_shared_secrets_from_alpha_before_the_node_changes() {
     assert!(out.status.success(), "{}", says(&out));
     let log = std::fs::read_to_string(&s.log).unwrap();
     let lines: Vec<&str> = log.lines().collect();
-    let secrets: Vec<usize> = (0..lines.len()).filter(|&i| lines[i] == "secrets gamma --founder alpha").collect();
+    let secrets: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i] == "secrets gamma --founder alpha")
+        .collect();
     assert_eq!(secrets.len(), 1, "{log}");
-    let baseline = lines.iter().position(|l| l.starts_with("play ") && l.contains("mgmt-host-baseline.yml")).expect("phase 5 ran");
+    let baseline = lines
+        .iter()
+        .position(|l| l.starts_with("play ") && l.contains("mgmt-host-baseline.yml"))
+        .expect("phase 5 ran");
     assert!(secrets[0] < baseline, "{log}");
 }
 
@@ -2271,12 +3045,22 @@ fn declare_everything_at_gamma(checkout: &Path) {
     std::fs::write(a.join("group_vars/all.yml"), "goatnet_hub_site: alpha\nisland_write_classes: [1]\nspock_mesh_databases:\n  - name: portal_registry\n    replication_sets: [portal_registry]\n").unwrap();
     std::fs::create_dir_all(a.join("files")).unwrap();
     let passed = serde_json::json!({ "passed": { "1": true, "2": false, "3": false, "4": false, "5": false } });
-    std::fs::write(a.join("files/island-write-class-g3.json"), passed.to_string()).unwrap();
+    std::fs::write(
+        a.join("files/island-write-class-g3.json"),
+        passed.to_string(),
+    )
+    .unwrap();
     let gv = a.join("group_vars/gamma_hosts/vars.yml");
-    let text = std::fs::read_to_string(&gv).unwrap().replace("auth_audience: netbird\n", "auth_audience: gamma-mgmt\n");
+    let text = std::fs::read_to_string(&gv)
+        .unwrap()
+        .replace("auth_audience: netbird\n", "auth_audience: gamma-mgmt\n");
     std::fs::write(&gv, format!("{text}obs_colocated_site_zones:\n  gamma: zagros.example.org\nnetbird_dashboard_read_only: true\n")).unwrap();
     std::fs::create_dir_all(a.join("host_vars")).unwrap();
-    std::fs::write(a.join("host_vars/gamma-core-1.yml"), "goatnet_site: gamma\n").unwrap();
+    std::fs::write(
+        a.join("host_vars/gamma-core-1.yml"),
+        "goatnet_site: gamma\n",
+    )
+    .unwrap();
     let r = repo_root();
     for play in [
         "obs.yml",
@@ -2296,7 +3080,10 @@ fn declare_everything_at_gamma(checkout: &Path) {
 /// stand-in value each run holds.
 const EVERYTHING_SECRETS: [(&str, &str); 3] = [
     ("GAMMA_GRAFANA_ADMIN_PASS", "GRAFANAADMIN-SENTINEL-0009"),
-    ("GAMMA_GRAFANA_OIDC_CLIENT_SECRET", "GRAFANAOIDC-SENTINEL-0010-0123456789ab"),
+    (
+        "GAMMA_GRAFANA_OIDC_CLIENT_SECRET",
+        "GRAFANAOIDC-SENTINEL-0010-0123456789ab",
+    ),
     ("GAMMA_POSTGRES_EXPORTER_PASS", "PGEXPORTER-SENTINEL-0011"),
 ];
 
@@ -2329,7 +3116,12 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
         .as_object()
         .unwrap()
         .iter()
-        .filter(|(_, sv)| sv["present"] == true && sv["hosts"].as_array().is_some_and(|h| h.iter().any(|n| n == "gamma-core-1")))
+        .filter(|(_, sv)| {
+            sv["present"] == true
+                && sv["hosts"]
+                    .as_array()
+                    .is_some_and(|h| h.iter().any(|n| n == "gamma-core-1"))
+        })
         .map(|(n, _)| n.as_str())
         .collect();
     let named: Vec<&str> = v["checks"]
@@ -2341,7 +3133,11 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
         .collect();
     let log = std::fs::read_to_string(&s.log).unwrap();
     let plays: Vec<&str> = log.lines().filter(|l| l.starts_with("play ")).collect();
-    let at = |play: &str, target: &str| plays.iter().position(|l| l.contains(play) && l.contains(target));
+    let at = |play: &str, target: &str| {
+        plays
+            .iter()
+            .position(|l| l.contains(play) && l.contains(target))
+    };
     let built = [
         ("traefik", "lan-traefik-routes.yml"),
         ("netbird-mgmt", "bootstrap"),
@@ -2370,25 +3166,44 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
         ("id-admin-console", "id-admin-console-deploy.yml"),
         ("onboard-runner", "onboard-runner-deploy.yml"),
     ];
-    let line = |svc: &str| named.iter().find(|d| d.starts_with(&format!("{svc} \u{2014} "))).copied();
+    let line = |svc: &str| {
+        named
+            .iter()
+            .find(|d| d.starts_with(&format!("{svc} \u{2014} ")))
+            .copied()
+    };
     let mut open: Vec<&str> = Vec::new();
     for svc in &declared {
         if let Some(d) = line(svc) {
-            assert!(d.contains("(ADR 1164)"), "{svc} is declared and named for a reason other than ADR 1164: {d}");
+            assert!(
+                d.contains("(ADR 1164)"),
+                "{svc} is declared and named for a reason other than ADR 1164: {d}"
+            );
             open.push(svc);
             continue;
         }
-        let (_, play) = built
-            .iter()
-            .find(|(b, _)| b == svc)
-            .unwrap_or_else(|| panic!("{svc} is declared at gamma-core-1, and no play of this test builds it: {named:#?}"));
+        let (_, play) = built.iter().find(|(b, _)| b == svc).unwrap_or_else(|| {
+            panic!(
+                "{svc} is declared at gamma-core-1, and no play of this test builds it: {named:#?}"
+            )
+        });
         assert!(
             *play == "bootstrap" || at(play, "gamma-core-1").is_some(),
             "{svc}: {play} did not run on gamma-core-1:\n{log}"
         );
     }
-    for svc in ["prometheus", "grafana", "netbird-dashboard", "portal", "id-admin-console", "onboard-runner"] {
-        assert!(declared.contains(&svc), "gamma declares {svc}: {declared:?}");
+    for svc in [
+        "prometheus",
+        "grafana",
+        "netbird-dashboard",
+        "portal",
+        "id-admin-console",
+        "onboard-runner",
+    ] {
+        assert!(
+            declared.contains(&svc),
+            "gamma declares {svc}: {declared:?}"
+        );
     }
     // The site's clients are written at the hub, before the plays that use them.
     for (hub_play, site_play) in [
@@ -2398,8 +3213,14 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
     ] {
         let hub = plays
             .iter()
-            .position(|l| l.contains(hub_play) && l.contains("joining_site_group=gamma_hosts") && !l.contains("check_only=true"))
-            .unwrap_or_else(|| panic!("{hub_play} did not write gamma's client at the hub:\n{log}"));
+            .position(|l| {
+                l.contains(hub_play)
+                    && l.contains("joining_site_group=gamma_hosts")
+                    && !l.contains("check_only=true")
+            })
+            .unwrap_or_else(|| {
+                panic!("{hub_play} did not write gamma's client at the hub:\n{log}")
+            });
         let site = at(site_play, "gamma-core-1").unwrap();
         assert!(hub < site, "{hub_play} runs before {site_play}:\n{log}");
     }
@@ -2409,7 +3230,10 @@ fn gamma_declares_everything_and_the_run_builds_all_of_it() {
     assert!(console.contains("-e id_admin_console_oidc_client_at_hub=true -e id_admin_console_oauth2_proxy_oidc_client_id=id-console-{{ site_id }}"), "{console}");
     assert_no_secret_in_any_record(&s, &says(&out));
     open.sort();
-    assert!(open.is_empty(), "declared at gamma-core-1 and not built: {open:?}");
+    assert!(
+        open.is_empty(),
+        "declared at gamma-core-1 and not built: {open:?}"
+    );
 }
 
 /// Gate row I3: a health publisher's play also deploys its rollup when the
@@ -2442,19 +3266,33 @@ fn a_rollup_is_built_by_its_publishers_play() {
     }
 
     let s = site();
-    let gv = s.checkout.join("ops/ansible/group_vars/gamma_hosts/vars.yml");
+    let gv = s
+        .checkout
+        .join("ops/ansible/group_vars/gamma_hosts/vars.yml");
     let mut text = std::fs::read_to_string(&gv).unwrap();
-    text.push_str("node_net_health_rollup_enabled: true\nconsistency_health_rollup_enabled: true\n");
+    text.push_str(
+        "node_net_health_rollup_enabled: true\nconsistency_health_rollup_enabled: true\n",
+    );
     std::fs::write(&gv, text).unwrap();
     let (out, v) = join_node(&s, Some("2"));
     assert!(out.status.success(), "{}", says(&out));
     let log = std::fs::read_to_string(&s.log).unwrap();
     let ran = |play: &str| {
-        log.lines()
-            .any(|l| l.starts_with("play ") && l.contains(&format!("{play} -e target=gamma_hosts -l gamma-core-1")))
+        log.lines().any(|l| {
+            l.starts_with("play ")
+                && l.contains(&format!("{play} -e target=gamma_hosts -l gamma-core-1"))
+        })
     };
-    assert!(ran("node-net-health-deploy.yml"), "gamma declares node-net-health:\n{log}");
+    assert!(
+        ran("node-net-health-deploy.yml"),
+        "gamma declares node-net-health:\n{log}"
+    );
     for (svc, play) in rollups {
-        assert_eq!(named(&v, svc), !ran(play), "{svc}: its play ran = {}\n{v:#}", ran(play));
+        assert_eq!(
+            named(&v, svc),
+            !ran(play),
+            "{svc}: its play ran = {}\n{v:#}",
+            ran(play)
+        );
     }
 }

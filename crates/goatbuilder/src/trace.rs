@@ -67,7 +67,10 @@ mod tests {
     fn renders_a_copy_pasteable_command_line() {
         let mut c = Command::new("ansible-playbook");
         c.args(["-i", "inventory/hosts.ini", "site.yml"]);
-        assert_eq!(render(&c), "ansible-playbook -i inventory/hosts.ini site.yml");
+        assert_eq!(
+            render(&c),
+            "ansible-playbook -i inventory/hosts.ini site.yml"
+        );
     }
 
     #[test]

@@ -231,8 +231,24 @@ fn steps(o: &Options) -> Vec<Step> {
             proof: Proof::Tang,
         });
     }
-    s.push(Step { number: "05", name: "fips", place: Place::Machine, script: Some("05-enable-fips.sh"), directions: "", reboot: Some("reboot the Pi and unlock it"), proof: Proof::Rows(&["fips", "ssh"]) });
-    s.push(Step { number: "06", name: "verify-box", place: Place::Reads, script: None, directions: "", reboot: None, proof: Proof::All });
+    s.push(Step {
+        number: "05",
+        name: "fips",
+        place: Place::Machine,
+        script: Some("05-enable-fips.sh"),
+        directions: "",
+        reboot: Some("reboot the Pi and unlock it"),
+        proof: Proof::Rows(&["fips", "ssh"]),
+    });
+    s.push(Step {
+        number: "06",
+        name: "verify-box",
+        place: Place::Reads,
+        script: None,
+        directions: "",
+        reboot: None,
+        proof: Proof::All,
+    });
     s
 }
 
@@ -248,12 +264,20 @@ struct Golden {
 
 /// GB-411: no builder goatbuilder wraps for this model.
 fn no_builder(why: String) -> anyhow::Error {
-    goat_errors::coded("GB-411", format!("goatbuilder image cannot build this model: {why}")).into()
+    goat_errors::coded(
+        "GB-411",
+        format!("goatbuilder image cannot build this model: {why}"),
+    )
+    .into()
 }
 
 /// GB-536: a release the model's builder does not build, or none named where it builds two.
 fn no_release(model: &str, why: String) -> anyhow::Error {
-    goat_errors::coded("GB-536", format!("goatbuilder image {model} cannot build this Ubuntu release: {why}")).into()
+    goat_errors::coded(
+        "GB-536",
+        format!("goatbuilder image {model} cannot build this Ubuntu release: {why}"),
+    )
+    .into()
 }
 
 /// A state of a release on a model that its builder builds.
@@ -288,7 +312,10 @@ fn golden(repo: &Path, model: &str, ubuntu: Option<&str>) -> Result<(String, Gol
         }
     }
     let Some((family, m)) = found else {
-        return Err(no_builder(format!("'{model}' is not a model with an entry in ops/goatbuilder/families/; known: {}", known.join(", "))));
+        return Err(no_builder(format!(
+            "'{model}' is not a model with an entry in ops/goatbuilder/families/; known: {}",
+            known.join(", ")
+        )));
     };
     if m.builder.trim_end_matches('/') != BUILDER {
         return Err(no_builder(format!(
@@ -297,7 +324,12 @@ fn golden(repo: &Path, model: &str, ubuntu: Option<&str>) -> Result<(String, Gol
             wrapped.join(", ")
         )));
     }
-    let built: Vec<&str> = m.os.ubuntu.iter().filter(|(_, st)| builds(st)).map(|(r, _)| r.as_str()).collect();
+    let built: Vec<&str> =
+        m.os.ubuntu
+            .iter()
+            .filter(|(_, st)| builds(st))
+            .map(|(r, _)| r.as_str())
+            .collect();
     let release = match ubuntu {
         Some(r) => match m.os.ubuntu.get(r) {
             Some(st) if builds(st) => r.to_string(),
@@ -313,7 +345,15 @@ fn golden(repo: &Path, model: &str, ubuntu: Option<&str>) -> Result<(String, Gol
     let Some(g) = m.os.golden_image.get(&release).cloned() else {
         return Err(no_builder(format!("ops/goatbuilder/families/{family}.yaml's {model} has no os.golden_image for Ubuntu {release}")));
     };
-    Ok((family, Golden { ubuntu: release, file: g.file, sha256: g.sha256, url: g.url }))
+    Ok((
+        family,
+        Golden {
+            ubuntu: release,
+            file: g.file,
+            sha256: g.sha256,
+            url: g.url,
+        },
+    ))
 }
 
 /// Where the golden image is: `--image`, else where 00-prerequisites.sh
@@ -322,13 +362,18 @@ fn image_path(repo: &Path, o: &Options, g: &Golden) -> Option<PathBuf> {
     if let Some(p) = o.image {
         return Some(p.to_path_buf());
     }
-    let mut dirs: Vec<PathBuf> = std::env::var_os("IMAGES_DIR").map(PathBuf::from).into_iter().collect();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("IMAGES_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
     dirs.push(repo.join("ops/artifacts/images"));
     dirs.push(repo.join("ops/images"));
     if let Some(h) = std::env::var_os("HOME") {
         dirs.push(PathBuf::from(h).join("Downloads"));
     }
-    dirs.into_iter().map(|d| d.join(&g.file)).find(|p| p.is_file())
+    dirs.into_iter()
+        .map(|d| d.join(&g.file))
+        .find(|p| p.is_file())
 }
 
 /// Text without its terminal colour codes.
@@ -359,17 +404,36 @@ fn sha256_file(p: &Path) -> std::io::Result<String> {
 
 /// The machine's facts, read over SSH as root: `ssh <host> sudo -n python3 -`.
 fn machine_facts(repo: &Path, host: &str) -> std::result::Result<Value, String> {
-    let script = std::fs::File::open(repo.join(small_computer::SCRIPT)).map_err(|e| format!("{}: {e}", small_computer::SCRIPT))?;
+    let script = std::fs::File::open(repo.join(small_computer::SCRIPT))
+        .map_err(|e| format!("{}: {e}", small_computer::SCRIPT))?;
     let out = Cmd::new("ssh")
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, "sudo", "-n", "python3", "-"])
+        .args([
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=15",
+            host,
+            "sudo",
+            "-n",
+            "python3",
+            "-",
+        ])
         .stdin(Stdio::from(script))
         .output()
         .map_err(|e| format!("could not start ssh: {e}"))?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("ssh {host} answered {}: {}", out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "a signal".into()), said.lines().last().unwrap_or("").trim()));
+        return Err(format!(
+            "ssh {host} answered {}: {}",
+            out.status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "a signal".into()),
+            said.lines().last().unwrap_or("").trim()
+        ));
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("{} did not print its facts: {e}", small_computer::SCRIPT))
+    serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("{} did not print its facts: {e}", small_computer::SCRIPT))
 }
 
 /// A proof's verdict: holds, does not hold (why), or cannot be read now (why).
@@ -382,7 +446,12 @@ enum Verdict {
 
 /// The machine's rows, by name.
 /// With a key list, the keys row as well.
-fn rows(model: &str, d: &small_computer::Delivers, f: &Value, k: Option<&Keys>) -> Vec<small_computer::Row> {
+fn rows(
+    model: &str,
+    d: &small_computer::Delivers,
+    f: &Value,
+    k: Option<&Keys>,
+) -> Vec<small_computer::Row> {
     let mut r = small_computer::judge(model, d, f);
     if let Some(k) = k {
         r.push(small_computer::keys(f, &k.list));
@@ -390,15 +459,34 @@ fn rows(model: &str, d: &small_computer::Delivers, f: &Value, k: Option<&Keys>) 
     r
 }
 
-fn of_rows(model: &str, d: &small_computer::Delivers, f: &Value, want: &[&str], k: Option<&Keys>) -> Verdict {
+fn of_rows(
+    model: &str,
+    d: &small_computer::Delivers,
+    f: &Value,
+    want: &[&str],
+    k: Option<&Keys>,
+) -> Verdict {
     let all = rows(model, d, f, k);
-    let picked: Vec<&small_computer::Row> = all.iter().filter(|r| want.is_empty() || want.contains(&r.name)).collect();
+    let picked: Vec<&small_computer::Row> = all
+        .iter()
+        .filter(|r| want.is_empty() || want.contains(&r.name))
+        .collect();
     if let Some(w) = want.iter().find(|w| !all.iter().any(|r| r.name == **w)) {
         return Verdict::Unread(format!("the end state has no row '{w}'"));
     }
-    let bad: Vec<String> = picked.iter().filter(|r| !r.ok).map(|r| format!("{}: {}", r.name, r.detail)).collect();
+    let bad: Vec<String> = picked
+        .iter()
+        .filter(|r| !r.ok)
+        .map(|r| format!("{}: {}", r.name, r.detail))
+        .collect();
     if bad.is_empty() {
-        Verdict::Holds(picked.iter().map(|r| format!("{}: {}", r.name, r.detail)).collect::<Vec<_>>().join("; "))
+        Verdict::Holds(
+            picked
+                .iter()
+                .map(|r| format!("{}: {}", r.name, r.detail))
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
     } else {
         Verdict::Fails(bad.join("; "))
     }
@@ -407,7 +495,14 @@ fn of_rows(model: &str, d: &small_computer::Delivers, f: &Value, want: &[&str], 
 /// Whether the unlock row names the Clevis Tang binding among its ways in: its
 /// detail is the ways in, joined by ", ", before any "; " note.
 fn tang_is_a_way_in(rows: &[small_computer::Row]) -> bool {
-    rows.iter().find(|r| r.name == "unlock").is_some_and(|r| r.detail.split("; ").next().unwrap_or_default().split(", ").any(|w| w == "tang"))
+    rows.iter().find(|r| r.name == "unlock").is_some_and(|r| {
+        r.detail
+            .split("; ")
+            .next()
+            .unwrap_or_default()
+            .split(", ")
+            .any(|w| w == "tang")
+    })
 }
 
 /// The golden image, held to its pin: its path, or the verdict that it is not.
@@ -428,7 +523,10 @@ fn read_card(repo: &Path, o: &Options, g: &Golden, k: Option<&Keys>) -> Verdict 
         return Verdict::Unread("needs --device <the card>".into());
     };
     let Some(k) = k else {
-        return Verdict::Unread(format!("the card is held to the key list, and there is none: {}", authorized_keys::how()));
+        return Verdict::Unread(format!(
+            "the card is held to the key list, and there is none: {}",
+            authorized_keys::how()
+        ));
     };
     // A flash leaves the card attached (unmounted on macOS), so a card that is not there was taken out.
     if !Path::new(dev).exists() {
@@ -439,7 +537,13 @@ fn read_card(repo: &Path, o: &Options, g: &Golden, k: Option<&Keys>) -> Verdict 
         Ok(p) => p,
         Err(v) => return v,
     };
-    let out = Cmd::new("bash").arg(repo.join(BUILDER).join("01b-verify-image.sh")).arg(dev).arg(&img).env("AUTHORIZED_KEYS_FILE", &k.file.path).stdin(Stdio::inherit()).output();
+    let out = Cmd::new("bash")
+        .arg(repo.join(BUILDER).join("01b-verify-image.sh"))
+        .arg(dev)
+        .arg(&img)
+        .env("AUTHORIZED_KEYS_FILE", &k.file.path)
+        .stdin(Stdio::inherit())
+        .output();
     match out {
         Ok(x) if x.status.code() == Some(0) => Verdict::Holds(format!("{dev} holds {}, this checkout's boot files, and user-data authorizing the {} keys of the list", g.file, k.list.len())),
         Ok(x) if x.status.code() == Some(1) => Verdict::Fails(plain(&String::from_utf8_lossy(&x.stderr)).lines().map(|l| l.trim().trim_start_matches("[FAIL] ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")),
@@ -459,7 +563,16 @@ struct Read {
 /// Read one step's proof, with what is at hand.
 /// flash and verify-image are both proven by the one read of the card.
 #[allow(clippy::too_many_arguments)]
-fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::Delivers, step: &Step, read: &mut Read, k: Option<&Keys>) -> Verdict {
+fn prove(
+    repo: &Path,
+    o: &Options,
+    g: &Golden,
+    model: &str,
+    d: &small_computer::Delivers,
+    step: &Step,
+    read: &mut Read,
+    k: Option<&Keys>,
+) -> Verdict {
     match step.proof {
         Proof::Image => {
             // The checkout's user-data keeps its placeholder: the card gets the key list.
@@ -467,9 +580,20 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
             match (pinned(repo, o, g), k) {
                 (Ok(p), Some(k)) => {
                     let n = k.list.len();
-                    Verdict::Holds(format!("{} (Ubuntu {}, sha256 {}), and the key list holds {n} SSH public key{}", p.display(), g.ubuntu, &g.sha256[..16], if n == 1 { "" } else { "s" }))
+                    Verdict::Holds(format!(
+                        "{} (Ubuntu {}, sha256 {}), and the key list holds {n} SSH public key{}",
+                        p.display(),
+                        g.ubuntu,
+                        &g.sha256[..16],
+                        if n == 1 { "" } else { "s" }
+                    ))
                 }
-                (Ok(p), None) => Verdict::Unread(format!("{} (Ubuntu {}) is pinned; {}", p.display(), g.ubuntu, none())),
+                (Ok(p), None) => Verdict::Unread(format!(
+                    "{} (Ubuntu {}) is pinned; {}",
+                    p.display(),
+                    g.ubuntu,
+                    none()
+                )),
                 (Err(v), Some(_)) => v,
                 (Err(Verdict::Fails(w)), None) => Verdict::Fails(format!("{w}; and {}", none())),
                 (Err(Verdict::Unread(w)), None) => Verdict::Unread(format!("{w}; and {}", none())),
@@ -484,9 +608,13 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
             read.card = Some(v.clone());
             v
         }
-        _ if o.host.is_none() => Verdict::Unread("needs --host <user@address>, as ssh reaches the Pi".into()),
+        _ if o.host.is_none() => {
+            Verdict::Unread("needs --host <user@address>, as ssh reaches the Pi".into())
+        }
         p => {
-            let f = read.facts.get_or_insert_with(|| machine_facts(repo, o.host.unwrap_or_default()));
+            let f = read
+                .facts
+                .get_or_insert_with(|| machine_facts(repo, o.host.unwrap_or_default()));
             let f = match f {
                 Ok(f) => f.clone(),
                 Err(e) => return Verdict::Unread(e.clone()),
@@ -496,17 +624,28 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                     Some(_) => of_rows(model, d, &f, &["first boot", "keys"], k),
                     // A step after boot reads boot's proof without a list: the keys are not compared.
                     None => match of_rows(model, d, &f, &["first boot"], k) {
-                        Verdict::Holds(h) => Verdict::Holds(format!("{h}; the keys it lets in are not compared (no key list)")),
+                        Verdict::Holds(h) => Verdict::Holds(format!(
+                            "{h}; the keys it lets in are not compared (no key list)"
+                        )),
                         v => v,
                     },
                 },
                 Proof::Cloned => {
                     // 02 sets the boot order at the end of the pass that clones
                     // (its first pass applies the NVMe power fix and reboots).
-                    let disk = f["root"]["chain"].as_array().and_then(|c| c.last()).and_then(|x| x["name"].as_str()).unwrap_or("").to_string();
+                    let disk = f["root"]["chain"]
+                        .as_array()
+                        .and_then(|c| c.last())
+                        .and_then(|x| x["name"].as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let order = f["boot_order"].as_str().map(String::from);
                     if !disk.contains(&format!("/{}", d.root_media)) {
-                        Verdict::Fails(format!("the root's disk is {}, not {}", if disk.is_empty() { "not read" } else { &disk }, d.root_media))
+                        Verdict::Fails(format!(
+                            "the root's disk is {}, not {}",
+                            if disk.is_empty() { "not read" } else { &disk },
+                            d.root_media
+                        ))
                     } else if order.as_deref() != Some(BOOT_ORDER) {
                         match order {
                             Some(o) => Verdict::Fails(format!("the root's disk is {disk}, and the boot order is {o}, not {BOOT_ORDER}, which 02 sets once it has cloned")),
@@ -518,7 +657,10 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                 }
                 Proof::Prepared => {
                     // The next boot's: 03 changes cmdline.txt, and the running boot is the old one.
-                    let words: Vec<&str> = f["cmdline_next"].as_array().map(|a| a.iter().filter_map(|w| w.as_str()).collect()).unwrap_or_default();
+                    let words: Vec<&str> = f["cmdline_next"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|w| w.as_str()).collect())
+                        .unwrap_or_default();
                     let mut missing = Vec::new();
                     if !words.iter().any(|w| w.starts_with("root=/dev/mapper/")) {
                         missing.push("root=/dev/mapper/<name>".to_string());
@@ -530,9 +672,16 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                         missing.push("cryptsetup".to_string());
                     }
                     if missing.is_empty() {
-                        Verdict::Holds(format!("{}; cryptsetup in {}", words.join(" "), f["initramfs"]["file"].as_str().unwrap_or("the initramfs")))
+                        Verdict::Holds(format!(
+                            "{}; cryptsetup in {}",
+                            words.join(" "),
+                            f["initramfs"]["file"].as_str().unwrap_or("the initramfs")
+                        ))
                     } else {
-                        Verdict::Fails(format!("no {} in /boot/firmware/cmdline.txt and the initramfs", missing.join(", no ")))
+                        Verdict::Fails(format!(
+                            "no {} in /boot/firmware/cmdline.txt and the initramfs",
+                            missing.join(", no ")
+                        ))
                     }
                 }
                 Proof::Headless => {
@@ -545,14 +694,20 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
                 Proof::Rows(want) => of_rows(model, d, &f, want, k),
                 Proof::Yubikey => match of_rows(model, d, &f, &["unlock"], k) {
                     Verdict::Holds(h) if h.contains("yubikey-hmac") => Verdict::Holds(h),
-                    Verdict::Holds(h) => Verdict::Fails(format!("the YubiKey is not one of the ways in: {h}")),
+                    Verdict::Holds(h) => {
+                        Verdict::Fails(format!("the YubiKey is not one of the ways in: {h}"))
+                    }
                     v => v,
                 },
                 Proof::Tang => match of_rows(model, d, &f, &["unlock", "primitives"], k) {
                     // The unlock row's ways in, each one whole: "tang" is the Clevis Tang
                     // binding (small_computer::unlock_paths), not a word inside another way.
-                    Verdict::Holds(h) if tang_is_a_way_in(&rows(model, d, &f, k)) => Verdict::Holds(h),
-                    Verdict::Holds(h) => Verdict::Fails(format!("Tang is not one of the ways in: {h}")),
+                    Verdict::Holds(h) if tang_is_a_way_in(&rows(model, d, &f, k)) => {
+                        Verdict::Holds(h)
+                    }
+                    Verdict::Holds(h) => {
+                        Verdict::Fails(format!("Tang is not one of the ways in: {h}"))
+                    }
                     v => v,
                 },
                 Proof::All => of_rows(model, d, &f, &[], k),
@@ -565,22 +720,44 @@ fn prove(repo: &Path, o: &Options, g: &Golden, model: &str, d: &small_computer::
 fn row(step: &Step, v: &Verdict) -> Check {
     let name = format!("step {} {}", step.number, step.name);
     match v {
-        Verdict::Holds(d) => Check { name, ok: true, detail: format!("holds: {d}"), fix: None },
-        Verdict::Fails(d) => Check { name, ok: false, detail: format!("does not hold: {d}"), fix: None },
-        Verdict::Unread(d) => Check { name, ok: false, detail: format!("unknown: {d}"), fix: None },
+        Verdict::Holds(d) => Check {
+            name,
+            ok: true,
+            detail: format!("holds: {d}"),
+            fix: None,
+        },
+        Verdict::Fails(d) => Check {
+            name,
+            ok: false,
+            detail: format!("does not hold: {d}"),
+            fix: None,
+        },
+        Verdict::Unread(d) => Check {
+            name,
+            ok: false,
+            detail: format!("unknown: {d}"),
+            fix: None,
+        },
     }
 }
 
 /// The command a step runs, as it is run.
 fn command(repo: &Path, o: &Options, g: &Golden, step: &Step) -> Option<String> {
     let script = step.script?;
-    let img = image_path(repo, o, g).map(|p| p.display().to_string()).unwrap_or_else(|| format!("<{}>", g.file));
+    let img = image_path(repo, o, g)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| format!("<{}>", g.file));
     let dev = o.device.unwrap_or("<--device>");
     let host = o.host.unwrap_or("<--host>");
     let local = repo.join(BUILDER).join(script).display().to_string();
     Some(match (step.place, step.name) {
-        (Place::Workstation, "prerequisites") => format!("IMAGE_FILE={} IMAGE_URL={} AUTHORIZED_KEYS_FILE=<the key list> {local}", g.file, g.url),
-        (Place::Workstation, _) => format!("AUTHORIZED_KEYS_FILE=<the key list> {local} {dev} {img}"),
+        (Place::Workstation, "prerequisites") => format!(
+            "IMAGE_FILE={} IMAGE_URL={} AUTHORIZED_KEYS_FILE=<the key list> {local}",
+            g.file, g.url
+        ),
+        (Place::Workstation, _) => {
+            format!("AUTHORIZED_KEYS_FILE=<the key list> {local} {dev} {img}")
+        }
         (Place::Machine, _) => format!("ssh -t {host} sudo bash /boot/firmware/{script}"),
         _ => return None,
     })
@@ -606,7 +783,10 @@ fn plan(repo: &Path, o: &Options, g: &Golden, all: &[Step]) -> Vec<Check> {
 fn before(all: &[Step], i: usize) -> Option<&Step> {
     let me = &all[i];
     // flash and verify-image both stand on the prerequisites.
-    all[..i].iter().rev().find(|s| !(me.proof == Proof::Card && s.proof == Proof::Card))
+    all[..i]
+        .iter()
+        .rev()
+        .find(|s| !(me.proof == Proof::Card && s.proof == Proof::Card))
 }
 
 fn the_command(o: &Options, step: &str, check: bool) -> String {
@@ -635,7 +815,10 @@ fn the_command(o: &Options, step: &str, check: bool) -> String {
         c.push_str(&format!(" --ubuntu {}", quoted(u)));
     }
     for f in o.authorized_keys {
-        c.push_str(&format!(" --authorized-key {}", quoted(&f.display().to_string())));
+        c.push_str(&format!(
+            " --authorized-key {}",
+            quoted(&f.display().to_string())
+        ));
     }
     c
 }
@@ -654,7 +837,9 @@ fn checked(step: &str, what: &str, v: Option<&str>, allowed: impl Fn(char) -> bo
 
 /// A word as a shell reads it.
 fn quoted(v: &str) -> String {
-    if v.chars().all(|c| c.is_ascii_alphanumeric() || "@%_+=:,./-".contains(c)) {
+    if v.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "@%_+=:,./-".contains(c))
+    {
         v.to_string()
     } else {
         format!("'{}'", v.replace('\'', "'\\''"))
@@ -663,15 +848,23 @@ fn quoted(v: &str) -> String {
 
 pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let step = o.step.unwrap_or("(status)");
-    checked(step, "host", o.host, |c| c.is_ascii_alphanumeric() || "@._-:[]".contains(c))?;
-    checked(step, "device", o.device, |c| c.is_ascii_alphanumeric() || "/._-+".contains(c))?;
+    checked(step, "host", o.host, |c| {
+        c.is_ascii_alphanumeric() || "@._-:[]".contains(c)
+    })?;
+    checked(step, "device", o.device, |c| {
+        c.is_ascii_alphanumeric() || "/._-+".contains(c)
+    })?;
     checked(step, "ubuntu", o.ubuntu, |c| c.is_ascii_digit() || c == '.')?;
     let (family, g) = golden(repo, o.model, o.ubuntu)?;
     let (model, d) = small_computer::model(crate::targets::load(repo)?.models(&family))?;
     let all = steps(o);
     let mut read = Read::default();
     if o.dry_run && o.step.is_none() {
-        return Ok(Report::new("image", plan(repo, o, &g, &all), crate::EXIT_REFUSED));
+        return Ok(Report::new(
+            "image",
+            plan(repo, o, &g, &all),
+            crate::EXIT_REFUSED,
+        ));
     }
     // The key list: read whenever one is given (a bad one is refused at once),
     // and needed by the steps that write or check the keys. A read of every
@@ -679,7 +872,12 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let keys = match authorized_keys::sources(o.authorized_keys) {
         Some(files) => {
             let list = authorized_keys::load(&files)?;
-            let file = authorized_keys::ListFile::write(&list).map_err(|e| refused(step, format!("the key list could not be written to a private file: {e}")))?;
+            let file = authorized_keys::ListFile::write(&list).map_err(|e| {
+                refused(
+                    step,
+                    format!("the key list could not be written to a private file: {e}"),
+                )
+            })?;
             Some(Keys { list, file })
         }
         None => None,
@@ -696,7 +894,12 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         let mut next = None;
         for s in &all {
             if s.proof.needs_machine() && o.host.is_none() && next.is_some() {
-                checks.push(Check { name: format!("step {} {}", s.number, s.name), ok: true, detail: "not checked: needs --host <user@address>".into(), fix: None });
+                checks.push(Check {
+                    name: format!("step {} {}", s.number, s.name),
+                    ok: true,
+                    detail: "not checked: needs --host <user@address>".into(),
+                    fix: None,
+                });
                 continue;
             }
             let v = prove(repo, o, &g, &model, &d, s, &mut read, k);
@@ -708,19 +911,34 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         // Once the machine has booted from the card, the card is in the Pi and
         // the image may be gone: the workstation's proofs are not read, and the
         // next step is the first of the machine's that does not hold.
-        let machine_read = all.iter().zip(&checks).any(|(s, c)| s.proof.needs_machine() && c.detail.starts_with("holds"));
+        let machine_read = all
+            .iter()
+            .zip(&checks)
+            .any(|(s, c)| s.proof.needs_machine() && c.detail.starts_with("holds"));
         if machine_read {
             for (s, c) in all.iter().zip(checks.iter_mut()) {
                 // Only what cannot be read now: a proof that fails stays red.
                 if !s.proof.needs_machine() && c.detail.starts_with("unknown") {
                     c.ok = true;
-                    let why = c.detail.split_once(": ").map(|(_, w)| w).unwrap_or(&c.detail).to_string();
-                    c.detail = format!("not checked: the machine has booted from the card since ({why})");
+                    let why = c
+                        .detail
+                        .split_once(": ")
+                        .map(|(_, w)| w)
+                        .unwrap_or(&c.detail)
+                        .to_string();
+                    c.detail =
+                        format!("not checked: the machine has booted from the card since ({why})");
                 }
             }
-            next = all.iter().zip(&checks).find(|(s, c)| s.proof.needs_machine() && !c.detail.starts_with("holds")).map(|(s, _)| s.name);
+            next = all
+                .iter()
+                .zip(&checks)
+                .find(|(s, c)| s.proof.needs_machine() && !c.detail.starts_with("holds"))
+                .map(|(s, _)| s.name);
         }
-        let done = checks.last().is_some_and(|c| c.ok && c.detail.starts_with("holds"));
+        let done = checks
+            .last()
+            .is_some_and(|c| c.ok && c.detail.starts_with("holds"));
         checks.push(Check {
             name: "next".into(),
             ok: done,
@@ -739,11 +957,18 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     };
     let names: Vec<&str> = all.iter().map(|s| s.name).collect();
     let Some(i) = all.iter().position(|s| s.name == name) else {
-        return Err(no_builder(format!("the {model} builder has no step '{name}' here; its steps: {}", names.join(", "))));
+        return Err(no_builder(format!(
+            "the {model} builder has no step '{name}' here; its steps: {}",
+            names.join(", ")
+        )));
     };
     let step = &all[i];
     if o.dry_run {
-        return Ok(Report::new("image", plan(repo, o, &g, std::slice::from_ref(step)), crate::EXIT_REFUSED));
+        return Ok(Report::new(
+            "image",
+            plan(repo, o, &g, std::slice::from_ref(step)),
+            crate::EXIT_REFUSED,
+        ));
     }
     let mut ran = false;
     if !o.check {
@@ -751,9 +976,14 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         if (step.proof == Proof::Card || step.name == "flash") && o.device.is_none() {
             return Err(refused(name, "it writes or reads the card: name it with --device <the whole disk> (01-flash.sh --dry-run shows what it would do)".into()));
         }
-        let needs_host = step.proof.needs_machine() || before(&all, i).is_some_and(|b| b.proof.needs_machine());
+        let needs_host =
+            step.proof.needs_machine() || before(&all, i).is_some_and(|b| b.proof.needs_machine());
         if needs_host && o.host.is_none() {
-            return Err(refused(name, "it is read on the Pi: name it with --host <user@address>, as ssh reaches it".into()));
+            return Err(refused(
+                name,
+                "it is read on the Pi: name it with --host <user@address>, as ssh reaches it"
+                    .into(),
+            ));
         }
         // A step whose own proof holds already has nothing to do: running a
         // builder script twice is not always safe (03 appends to fstab). flash
@@ -775,7 +1005,12 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             let mut checks = vec![row(step, &Verdict::Holds(h))];
             checks[0].detail = format!("{} (it already held, so nothing ran)", checks[0].detail);
             if let Some(n) = all.get(i + 1) {
-                checks.push(Check { name: "next".into(), ok: true, detail: the_command(o, n.name, false), fix: None });
+                checks.push(Check {
+                    name: "next".into(),
+                    ok: true,
+                    detail: the_command(o, n.name, false),
+                    fix: None,
+                });
             }
             return Ok(Report::new("image", checks, crate::EXIT_REFUSED));
         }
@@ -785,16 +1020,41 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             match prove(repo, o, &g, &model, &d, b, &mut read, k) {
                 Verdict::Holds(_) => {}
                 Verdict::Fails(why) | Verdict::Unread(why) => {
-                    return Err(refused(name, format!("the step before it, {} ({}), is not proven: {why}. Run: {}", b.name, b.number, the_command(o, b.name, true))));
+                    return Err(refused(
+                        name,
+                        format!(
+                            "the step before it, {} ({}), is not proven: {why}. Run: {}",
+                            b.name,
+                            b.number,
+                            the_command(o, b.name, true)
+                        ),
+                    ));
                 }
             }
         }
         // What the step runs on the Pi is the card's own copy: it must be this checkout's.
         if let Some(host) = o.host {
             for (on_card, ours) in copies(step) {
-                let want = sha256_file(&repo.join(BUILDER).join(ours)).map_err(|e| refused(name, format!("{BUILDER}/{ours}: {e}")))?;
-                let out = Cmd::new("ssh").args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, "sha256sum", &format!("/boot/firmware/{on_card}")]).output();
-                let have = out.ok().filter(|x| x.status.success()).map(|x| String::from_utf8_lossy(&x.stdout).split_whitespace().next().unwrap_or("").to_string());
+                let want = sha256_file(&repo.join(BUILDER).join(ours))
+                    .map_err(|e| refused(name, format!("{BUILDER}/{ours}: {e}")))?;
+                let out = Cmd::new("ssh")
+                    .args([
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "ConnectTimeout=15",
+                        host,
+                        "sha256sum",
+                        &format!("/boot/firmware/{on_card}"),
+                    ])
+                    .output();
+                let have = out.ok().filter(|x| x.status.success()).map(|x| {
+                    String::from_utf8_lossy(&x.stdout)
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_string()
+                });
                 match have {
                     Some(h) if h == want => {}
                     Some(h) => return Err(refused(name, format!("the Pi's /boot/firmware/{on_card} is sha256 {h}, and this checkout's {ours} is {want}: flash the card again from this checkout, or copy the script there"))),
@@ -804,10 +1064,23 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         }
         match (step.place, command(repo, o, &g, step)) {
             (Place::Person, _) => {
-                crate::runner::stopped(step.number, step.name, &format!("a person, now: {}", step.directions));
+                crate::runner::stopped(
+                    step.number,
+                    step.name,
+                    &format!("a person, now: {}", step.directions),
+                );
                 return Ok(Report::new(
                     "image",
-                    vec![Check { name: format!("step {} {}", step.number, step.name), ok: false, detail: format!("a person, now: {}. Then read its proof: {}", step.directions, the_command(o, name, true)), fix: None }],
+                    vec![Check {
+                        name: format!("step {} {}", step.number, step.name),
+                        ok: false,
+                        detail: format!(
+                            "a person, now: {}. Then read its proof: {}",
+                            step.directions,
+                            the_command(o, name, true)
+                        ),
+                        fix: None,
+                    }],
                     crate::EXIT_NOT_CONVERGED,
                 ));
             }
@@ -820,7 +1093,13 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
                 let mut c = match step.place {
                     Place::Machine => {
                         let mut c = Cmd::new("ssh");
-                        c.args(["-t", o.host.unwrap_or_default(), "sudo", "bash", &format!("/boot/firmware/{}", step.script.unwrap_or_default())]);
+                        c.args([
+                            "-t",
+                            o.host.unwrap_or_default(),
+                            "sudo",
+                            "bash",
+                            &format!("/boot/firmware/{}", step.script.unwrap_or_default()),
+                        ]);
                         c
                     }
                     _ => {
@@ -844,12 +1123,16 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
                                     c.env_remove("FLASH_ERASE_CONFIRMED");
                                 }
                             }
-                            c.arg(o.device.unwrap_or_default()).arg(image_path(repo, o, &g).unwrap_or_default());
+                            c.arg(o.device.unwrap_or_default())
+                                .arg(image_path(repo, o, &g).unwrap_or_default());
                         }
                         c
                     }
                 };
-                let st = c.stdin(Stdio::inherit()).status().map_err(|e| refused(name, format!("could not start {line}: {e}")))?;
+                let st = c
+                    .stdin(Stdio::inherit())
+                    .status()
+                    .map_err(|e| refused(name, format!("could not start {line}: {e}")))?;
                 if !st.success() {
                     return Err(goat_errors::coded("GB-413", format!("image step {name} failed: {line} exited {}; its own words above say why", st.code().map(|c| c.to_string()).unwrap_or_else(|| "on a signal".into()))).into());
                 }
@@ -865,7 +1148,15 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         if let Some(r) = step.reboot {
             return Ok(Report::new(
                 "image",
-                vec![Check { name: format!("step {} {}", step.number, step.name), ok: false, detail: format!("ran; a person now: {r}. Then read its proof: {}", the_command(o, name, true)), fix: None }],
+                vec![Check {
+                    name: format!("step {} {}", step.number, step.name),
+                    ok: false,
+                    detail: format!(
+                        "ran; a person now: {r}. Then read its proof: {}",
+                        the_command(o, name, true)
+                    ),
+                    fix: None,
+                }],
                 crate::EXIT_NOT_CONVERGED,
             ));
         }
@@ -911,9 +1202,18 @@ fn copies(step: &Step) -> Vec<(&'static str, &'static str)> {
         // at the console, helper-scripts/ over SSH (01-flash.sh puts both).
         (_, "encrypt", _) => vec![
             ("encrypt-rootfs.sh", "helper-scripts/encrypt-rootfs.sh"),
-            ("encrypt-rootfs-unlock.sh", "helper-scripts/encrypt-rootfs-unlock.sh"),
-            ("helper-scripts/encrypt-rootfs.sh", "helper-scripts/encrypt-rootfs.sh"),
-            ("helper-scripts/encrypt-rootfs-unlock.sh", "helper-scripts/encrypt-rootfs-unlock.sh"),
+            (
+                "encrypt-rootfs-unlock.sh",
+                "helper-scripts/encrypt-rootfs-unlock.sh",
+            ),
+            (
+                "helper-scripts/encrypt-rootfs.sh",
+                "helper-scripts/encrypt-rootfs.sh",
+            ),
+            (
+                "helper-scripts/encrypt-rootfs-unlock.sh",
+                "helper-scripts/encrypt-rootfs-unlock.sh",
+            ),
         ],
         _ => vec![],
     }
@@ -928,15 +1228,36 @@ mod tests {
     }
 
     fn opts(step: Option<&'static str>) -> Options<'static> {
-        Options { model: "rpi5", step, check: false, host: None, device: None, image: None, unlock: Unlock::Yubikey, headless: false, dry_run: false, ubuntu: None, authorized_keys: &[], yes: false }
+        Options {
+            model: "rpi5",
+            step,
+            check: false,
+            host: None,
+            device: None,
+            image: None,
+            unlock: Unlock::Yubikey,
+            headless: false,
+            dry_run: false,
+            ubuntu: None,
+            authorized_keys: &[],
+            yes: false,
+        }
     }
 
     #[test]
     fn the_tang_proof_reads_the_way_in_whole() {
-        let row = |detail: &str| vec![small_computer::Row { name: "unlock", ok: true, detail: detail.into() }];
+        let row = |detail: &str| {
+            vec![small_computer::Row {
+                name: "unlock",
+                ok: true,
+                detail: detail.into(),
+            }]
+        };
         assert!(tang_is_a_way_in(&row("console-passphrase, tang")));
         assert!(tang_is_a_way_in(&row("tang; 2 keyslots")));
-        assert!(!tang_is_a_way_in(&row("keyscript tang, console-passphrase")));
+        assert!(!tang_is_a_way_in(&row(
+            "keyscript tang, console-passphrase"
+        )));
         assert!(!tang_is_a_way_in(&row("key file tang")));
         assert!(!tang_is_a_way_in(&row("console-passphrase; tang")));
     }
@@ -944,10 +1265,42 @@ mod tests {
     #[test]
     fn the_rpi5_steps_are_the_builders_and_each_one_has_its_script() {
         let names: Vec<&str> = steps(&opts(None)).iter().map(|s| s.name).collect();
-        assert_eq!(names, ["prerequisites", "flash", "verify-image", "boot", "clone", "prepare-encryption", "encrypt", "yubikey", "fips", "verify-box"]);
-        let o = Options { headless: true, unlock: Unlock::Passphrase, ..opts(None) };
+        assert_eq!(
+            names,
+            [
+                "prerequisites",
+                "flash",
+                "verify-image",
+                "boot",
+                "clone",
+                "prepare-encryption",
+                "encrypt",
+                "yubikey",
+                "fips",
+                "verify-box"
+            ]
+        );
+        let o = Options {
+            headless: true,
+            unlock: Unlock::Passphrase,
+            ..opts(None)
+        };
         let names: Vec<&str> = steps(&o).iter().map(|s| s.name).collect();
-        assert_eq!(names, ["prerequisites", "flash", "verify-image", "boot", "clone", "prepare-encryption", "headless-unlock", "encrypt", "fips", "verify-box"]);
+        assert_eq!(
+            names,
+            [
+                "prerequisites",
+                "flash",
+                "verify-image",
+                "boot",
+                "clone",
+                "prepare-encryption",
+                "headless-unlock",
+                "encrypt",
+                "fips",
+                "verify-box"
+            ]
+        );
         for s in steps(&o) {
             if let Some(script) = s.script {
                 assert!(repo().join(BUILDER).join(script).is_file(), "{script}");
@@ -955,15 +1308,40 @@ mod tests {
         }
         // --unlock tang: the Tang binding is step 04, a person's (its URL and
         // thumbprint are the site's), copied to the card and proven by the rows.
-        let o = Options { unlock: Unlock::Tang, ..opts(None) };
+        let o = Options {
+            unlock: Unlock::Tang,
+            ..opts(None)
+        };
         let all = steps(&o);
         let names: Vec<&str> = all.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["prerequisites", "flash", "verify-image", "boot", "clone", "prepare-encryption", "encrypt", "tang", "fips", "verify-box"]);
+        assert_eq!(
+            names,
+            [
+                "prerequisites",
+                "flash",
+                "verify-image",
+                "boot",
+                "clone",
+                "prepare-encryption",
+                "encrypt",
+                "tang",
+                "fips",
+                "verify-box"
+            ]
+        );
         let tang = all.iter().find(|s| s.name == "tang").unwrap();
-        assert!(tang.number == "04" && tang.place == Place::Person && matches!(tang.proof, Proof::Tang), "{tang:?}");
+        assert!(
+            tang.number == "04" && tang.place == Place::Person && matches!(tang.proof, Proof::Tang),
+            "{tang:?}"
+        );
         assert!(repo().join(BUILDER).join(tang.script.unwrap()).is_file());
         assert_eq!(copies(tang), vec![("04-bind-tang.sh", "04-bind-tang.sh")]);
-        assert!(tang.directions.contains("TANG_THP=<its key thumbprint, read on the server>"), "{}", tang.directions);
+        assert!(
+            tang.directions
+                .contains("TANG_THP=<its key thumbprint, read on the server>"),
+            "{}",
+            tang.directions
+        );
         assert!(the_command(&o, "tang", false).contains(" --unlock tang"));
     }
 
@@ -972,11 +1350,22 @@ mod tests {
         let (family, g) = golden(&repo(), "rpi5", None).unwrap();
         assert_eq!(family, "small-computer");
         assert_eq!(g.ubuntu, "24.04");
-        assert_eq!(g.file, "ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz");
+        assert_eq!(
+            g.file,
+            "ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"
+        );
         assert_eq!(g.sha256.len(), 64);
-        for (model, says) in [("karbon-801", "goatbuilder does not wrap yet"), ("vax", "not a model")] {
+        for (model, says) in [
+            ("karbon-801", "goatbuilder does not wrap yet"),
+            ("vax", "not a model"),
+        ] {
             let e = golden(&repo(), model, None).unwrap_err();
-            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-411"), "{e:#}");
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some("GB-411"),
+                "{e:#}"
+            );
             assert!(format!("{e:#}").contains(says), "{e:#}");
         }
     }
@@ -991,9 +1380,17 @@ mod tests {
             let e = e.unwrap();
             std::fs::copy(e.path(), fam.join(e.file_name())).unwrap();
         }
-        let src = std::fs::read_to_string(repo().join("ops/goatbuilder/families/small-computer.yaml")).unwrap();
-        let (head, rest) = src.split_once("        \"24.04\": built\n        \"26.04\": not built\n").expect("the rpi5 entry's states");
-        std::fs::write(fam.join("small-computer.yaml"), format!("{head}{states}{rest}")).unwrap();
+        let src =
+            std::fs::read_to_string(repo().join("ops/goatbuilder/families/small-computer.yaml"))
+                .unwrap();
+        let (head, rest) = src
+            .split_once("        \"24.04\": built\n        \"26.04\": not built\n")
+            .expect("the rpi5 entry's states");
+        std::fs::write(
+            fam.join("small-computer.yaml"),
+            format!("{head}{states}{rest}"),
+        )
+        .unwrap();
         t
     }
 
@@ -1001,45 +1398,98 @@ mod tests {
     fn the_golden_image_is_the_one_pinned_for_the_ubuntu_release_asked_for() {
         // Both releases are pinned; each from Ubuntu's signed SHA256SUMS.
         let (_, g) = golden(&repo(), "rpi5", Some("24.04")).unwrap();
-        assert_eq!((g.ubuntu.as_str(), g.file.as_str()), ("24.04", "ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"));
+        assert_eq!(
+            (g.ubuntu.as_str(), g.file.as_str()),
+            (
+                "24.04",
+                "ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"
+            )
+        );
         let t = with_states("        \"24.04\": built\n        \"26.04\": built\n");
         let (_, g) = golden(t.path(), "rpi5", Some("26.04")).unwrap();
-        assert_eq!((g.ubuntu.as_str(), g.file.as_str()), ("26.04", "ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz"));
-        assert_eq!(g.sha256, "d59ef9c6e85b906995501f166d00726ab80b59be7b65cdeac0fa31b996053e13");
+        assert_eq!(
+            (g.ubuntu.as_str(), g.file.as_str()),
+            (
+                "26.04",
+                "ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz"
+            )
+        );
+        assert_eq!(
+            g.sha256,
+            "d59ef9c6e85b906995501f166d00726ab80b59be7b65cdeac0fa31b996053e13"
+        );
         // Two releases built: which one is the person's to say.
         let e = golden(t.path(), "rpi5", None).unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-536"), "{e:#}");
-        assert!(format!("{e:#}").contains("24.04, 26.04") && format!("{e:#}").contains("--ubuntu"), "{e:#}");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-536"),
+            "{e:#}"
+        );
+        assert!(
+            format!("{e:#}").contains("24.04, 26.04") && format!("{e:#}").contains("--ubuntu"),
+            "{e:#}"
+        );
     }
 
     #[test]
     fn a_release_the_models_builder_does_not_build_is_refused_naming_its_state() {
-        for (asked, says) in [("26.04", "26.04 is not built"), ("22.04", "22.04 is not in its entry")] {
+        for (asked, says) in [
+            ("26.04", "26.04 is not built"),
+            ("22.04", "22.04 is not in its entry"),
+        ] {
             let e = golden(&repo(), "rpi5", Some(asked)).unwrap_err();
-            assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-536"), "{e:#}");
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some("GB-536"),
+                "{e:#}"
+            );
             let m = format!("{e:#}");
             assert!(m.contains(says) && m.contains("it builds: 24.04"), "{m}");
         }
         // Built, with no image pinned for it: the entry is what is wrong.
         let t = with_states("        \"24.04\": built\n        \"26.04\": built\n");
-        let f = t.path().join("ops/goatbuilder/families/small-computer.yaml");
+        let f = t
+            .path()
+            .join("ops/goatbuilder/families/small-computer.yaml");
         let y = std::fs::read_to_string(&f).unwrap();
-        let cut = y.find("        \"26.04\":\n          file:").expect("the 26.04 pin");
+        let cut = y
+            .find("        \"26.04\":\n          file:")
+            .expect("the 26.04 pin");
         let end = y[cut..].find("url:").map(|i| cut + i).unwrap();
         let end = end + y[end..].find('\n').unwrap() + 1;
         std::fs::write(&f, format!("{}{}", &y[..cut], &y[end..])).unwrap();
         let e = golden(t.path(), "rpi5", Some("26.04")).unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-411"), "{e:#}");
-        assert!(format!("{e:#}").contains("no os.golden_image for Ubuntu 26.04"), "{e:#}");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-411"),
+            "{e:#}"
+        );
+        assert!(
+            format!("{e:#}").contains("no os.golden_image for Ubuntu 26.04"),
+            "{e:#}"
+        );
     }
 
     #[test]
     fn the_release_is_carried_into_every_command_and_the_prerequisites_fetch_its_image() {
-        let o = Options { ubuntu: Some("24.04"), ..opts(None) };
-        assert!(the_command(&o, "clone", false).ends_with(" --ubuntu 24.04"), "{}", the_command(&o, "clone", false));
+        let o = Options {
+            ubuntu: Some("24.04"),
+            ..opts(None)
+        };
+        assert!(
+            the_command(&o, "clone", false).ends_with(" --ubuntu 24.04"),
+            "{}",
+            the_command(&o, "clone", false)
+        );
         assert!(!the_command(&opts(None), "clone", false).contains("--ubuntu"));
         let (_, g) = golden(&repo(), "rpi5", None).unwrap();
-        let pre = steps(&o).into_iter().find(|s| s.name == "prerequisites").unwrap();
+        let pre = steps(&o)
+            .into_iter()
+            .find(|s| s.name == "prerequisites")
+            .unwrap();
         let c = command(&repo(), &o, &g, &pre).unwrap();
         assert!(c.starts_with("IMAGE_FILE=ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz IMAGE_URL=https://cdimage.ubuntu.com/releases/24.04/release/ "), "{c}");
     }
@@ -1049,7 +1499,10 @@ mod tests {
         let all = steps(&opts(None));
         let at = |n: &str| all.iter().position(|s| s.name == n).unwrap();
         assert_eq!(before(&all, at("flash")).unwrap().name, "prerequisites");
-        assert_eq!(before(&all, at("verify-image")).unwrap().name, "prerequisites");
+        assert_eq!(
+            before(&all, at("verify-image")).unwrap().name,
+            "prerequisites"
+        );
         assert_eq!(before(&all, at("clone")).unwrap().name, "boot");
         assert_eq!(before(&all, at("verify-box")).unwrap().name, "fips");
         assert!(before(&all, 0).is_none());

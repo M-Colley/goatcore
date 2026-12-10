@@ -82,32 +82,65 @@ fn shown(s: &str) -> String {
 /// `payload` (of `payload_type`) is SLSA provenance of the file `name`, whose
 /// SHA-256 is `sha256`, built at `expect`'s tag of its repository by the
 /// workflow `build_config` names (`https://github.com/<repo>/<path>@<ref>`).
-pub fn check_statement(payload_type: &str, payload: &[u8], name: &str, sha256: &str, expect: &Component, build_config: &str) -> Result<(), Refusal> {
+pub fn check_statement(
+    payload_type: &str,
+    payload: &[u8],
+    name: &str,
+    sha256: &str,
+    expect: &Component,
+    build_config: &str,
+) -> Result<(), Refusal> {
     let bad = |why: String| refuse("statement", why);
     if payload_type != PAYLOAD_TYPE {
-        return Err(bad(format!("the envelope's payload is {}, not {PAYLOAD_TYPE}", shown(payload_type))));
+        return Err(bad(format!(
+            "the envelope's payload is {}, not {PAYLOAD_TYPE}",
+            shown(payload_type)
+        )));
     }
-    let text = std::str::from_utf8(payload).map_err(|_| bad("the statement is not UTF-8 text".into()))?;
+    let text =
+        std::str::from_utf8(payload).map_err(|_| bad("the statement is not UTF-8 text".into()))?;
     let st: Statement = serde_json::from_str(text).map_err(|e| {
         bad(format!("it is not an in-toto statement this reads: a field is missing, repeated or of the wrong type, at line {} column {}", e.line(), e.column()))
     })?;
     if st.kind != STATEMENT_TYPE {
-        return Err(bad(format!("the statement is {}, not {STATEMENT_TYPE}", shown(&st.kind))));
+        return Err(bad(format!(
+            "the statement is {}, not {STATEMENT_TYPE}",
+            shown(&st.kind)
+        )));
     }
     if st.predicate_type != PREDICATE_TYPE {
-        return Err(bad(format!("its predicate is {}, not {PREDICATE_TYPE}: no other is read", shown(&st.predicate_type))));
+        return Err(bad(format!(
+            "its predicate is {}, not {PREDICATE_TYPE}: no other is read",
+            shown(&st.predicate_type)
+        )));
     }
     let named: Vec<&Subject> = st.subject.iter().filter(|s| s.name == name).collect();
     let [subject] = named[..] else {
-        return Err(bad(format!("{} of its {} subjects are named {name}, not exactly one", named.len(), st.subject.len())));
+        return Err(bad(format!(
+            "{} of its {} subjects are named {name}, not exactly one",
+            named.len(),
+            st.subject.len()
+        )));
     };
     let want = sha256.to_ascii_lowercase();
-    if subject.digest.sha256.as_deref().map(str::to_ascii_lowercase).as_deref() != Some(want.as_str()) {
-        return Err(bad(format!("its subject {name} is not the file's sha256 {want}")));
+    if subject
+        .digest
+        .sha256
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+        != Some(want.as_str())
+    {
+        return Err(bad(format!(
+            "its subject {name} is not the file's sha256 {want}"
+        )));
     }
     let b = &st.predicate.build_definition;
     if b.build_type != BUILD_TYPE {
-        return Err(bad(format!("its build type is {}, not {BUILD_TYPE}", shown(&b.build_type))));
+        return Err(bad(format!(
+            "its build type is {}, not {BUILD_TYPE}",
+            shown(&b.build_type)
+        )));
     }
     let w = &b.external_parameters.workflow;
     let repository = format!("https://github.com/{}", expect.repo);
@@ -116,10 +149,16 @@ pub fn check_statement(payload_type: &str, payload: &[u8], name: &str, sha256: &
     let path = build_config
         .strip_suffix(&format!("@{tag}"))
         .and_then(|u| Some((u.get(..repository.len())?, u.get(repository.len()..)?)))
-        .filter(|(r, rest)| r.eq_ignore_ascii_case(&repository) && rest.starts_with("/.github/workflows/"))
+        .filter(|(r, rest)| {
+            r.eq_ignore_ascii_case(&repository) && rest.starts_with("/.github/workflows/")
+        })
         .map(|(_, rest)| &rest[1..])
         .unwrap_or("");
-    if !w.repository.eq_ignore_ascii_case(&repository) || w.reference != tag || path.is_empty() || w.path != path {
+    if !w.repository.eq_ignore_ascii_case(&repository)
+        || w.reference != tag
+        || path.is_empty()
+        || w.path != path
+    {
         return Err(bad(format!(
             "its provenance names the workflow {} of {} at {}, and the certificate {} of {repository} at {tag}",
             shown(&w.path),
@@ -157,7 +196,14 @@ mod tests {
     const RAN: &str = "https://github.com/example-org/example-tool/.github/workflows/release.yml@refs/tags/tool/v1.2.0";
 
     fn check(v: &serde_json::Value) -> Result<(), Refusal> {
-        check_statement(PAYLOAD_TYPE, v.to_string().as_bytes(), "tool.tar.gz", SHA, &C, RAN)
+        check_statement(
+            PAYLOAD_TYPE,
+            v.to_string().as_bytes(),
+            "tool.tar.gz",
+            SHA,
+            &C,
+            RAN,
+        )
     }
 
     #[test]
@@ -165,7 +211,8 @@ mod tests {
         check(&statement()).unwrap();
         // GitHub's names are not case-sensitive; a digest in capitals is the same digest.
         let mut v = statement();
-        v["predicate"]["buildDefinition"]["externalParameters"]["workflow"]["repository"] = json!("https://github.com/Example-Org/Example-Tool");
+        v["predicate"]["buildDefinition"]["externalParameters"]["workflow"]["repository"] =
+            json!("https://github.com/Example-Org/Example-Tool");
         v["subject"][0]["digest"]["sha256"] = json!(SHA.to_ascii_uppercase());
         check(&v).unwrap();
     }
@@ -174,21 +221,81 @@ mod tests {
     fn another_predicate_file_digest_or_workflow_is_refused() {
         let wf = "/predicate/buildDefinition/externalParameters/workflow";
         for (what, change) in [
-            ("statement type", Box::new(|v: &mut serde_json::Value| v["_type"] = json!("https://in-toto.io/Statement/v0.1")) as Box<dyn Fn(&mut serde_json::Value)>),
-            ("predicate", Box::new(|v| v["predicateType"] = json!("https://spdx.dev/Document"))),
-            ("predicate v0.2", Box::new(|v| v["predicateType"] = json!("https://slsa.dev/provenance/v0.2"))),
-            ("no subject of the name", Box::new(|v| v["subject"][0]["name"] = json!("tool.tar.gz.bak"))),
-            ("two of the name", Box::new(|v| v["subject"][1]["name"] = json!("tool.tar.gz"))),
-            ("another digest", Box::new(|v| v["subject"][0]["digest"]["sha256"] = json!("1".repeat(64)))),
-            ("no sha256", Box::new(|v| v["subject"][0]["digest"] = json!({"sha512": "a"}))),
-            ("build type", Box::new(|v| v["predicate"]["buildDefinition"]["buildType"] = json!("https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1"))),
-            ("repository", Box::new(move |v| v.pointer_mut(wf).unwrap()["repository"] = json!("https://github.com/example-org/other"))),
-            ("tag", Box::new(move |v| v.pointer_mut(wf).unwrap()["ref"] = json!("refs/tags/tool/v1.1.0"))),
-            ("branch", Box::new(move |v| v.pointer_mut(wf).unwrap()["ref"] = json!("refs/heads/main"))),
-            ("workflow", Box::new(move |v| v.pointer_mut(wf).unwrap()["path"] = json!(".github/workflows/other.yml"))),
-            ("an unknown key at the top", Box::new(|v| v["extra"] = json!(1))),
-            ("subject not a list", Box::new(|v| v["subject"] = json!({"name": "tool.tar.gz"}))),
-            ("no predicate", Box::new(|v| { v.as_object_mut().unwrap().remove("predicate"); })),
+            (
+                "statement type",
+                Box::new(|v: &mut serde_json::Value| {
+                    v["_type"] = json!("https://in-toto.io/Statement/v0.1")
+                }) as Box<dyn Fn(&mut serde_json::Value)>,
+            ),
+            (
+                "predicate",
+                Box::new(|v| v["predicateType"] = json!("https://spdx.dev/Document")),
+            ),
+            (
+                "predicate v0.2",
+                Box::new(|v| v["predicateType"] = json!("https://slsa.dev/provenance/v0.2")),
+            ),
+            (
+                "no subject of the name",
+                Box::new(|v| v["subject"][0]["name"] = json!("tool.tar.gz.bak")),
+            ),
+            (
+                "two of the name",
+                Box::new(|v| v["subject"][1]["name"] = json!("tool.tar.gz")),
+            ),
+            (
+                "another digest",
+                Box::new(|v| v["subject"][0]["digest"]["sha256"] = json!("1".repeat(64))),
+            ),
+            (
+                "no sha256",
+                Box::new(|v| v["subject"][0]["digest"] = json!({"sha512": "a"})),
+            ),
+            (
+                "build type",
+                Box::new(|v| {
+                    v["predicate"]["buildDefinition"]["buildType"] = json!(
+                        "https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1"
+                    )
+                }),
+            ),
+            (
+                "repository",
+                Box::new(move |v| {
+                    v.pointer_mut(wf).unwrap()["repository"] =
+                        json!("https://github.com/example-org/other")
+                }),
+            ),
+            (
+                "tag",
+                Box::new(move |v| {
+                    v.pointer_mut(wf).unwrap()["ref"] = json!("refs/tags/tool/v1.1.0")
+                }),
+            ),
+            (
+                "branch",
+                Box::new(move |v| v.pointer_mut(wf).unwrap()["ref"] = json!("refs/heads/main")),
+            ),
+            (
+                "workflow",
+                Box::new(move |v| {
+                    v.pointer_mut(wf).unwrap()["path"] = json!(".github/workflows/other.yml")
+                }),
+            ),
+            (
+                "an unknown key at the top",
+                Box::new(|v| v["extra"] = json!(1)),
+            ),
+            (
+                "subject not a list",
+                Box::new(|v| v["subject"] = json!({"name": "tool.tar.gz"})),
+            ),
+            (
+                "no predicate",
+                Box::new(|v| {
+                    v.as_object_mut().unwrap().remove("predicate");
+                }),
+            ),
         ] {
             let mut v = statement();
             change(&mut v);
@@ -196,10 +303,34 @@ mod tests {
             assert_eq!(e.check, "statement", "{what}: {e}");
         }
         // A repeated field this reads, the payload type, and text that is not UTF-8.
-        let dup = statement().to_string().replacen("\"predicateType\":", "\"predicateType\":\"https://spdx.dev/Document\",\"predicateType\":", 1);
-        assert_eq!(check_statement(PAYLOAD_TYPE, dup.as_bytes(), "tool.tar.gz", SHA, &C, RAN).unwrap_err().check, "statement");
-        assert!(check_statement("application/json", statement().to_string().as_bytes(), "tool.tar.gz", SHA, &C, RAN).unwrap_err().detail.contains("not application/vnd.in-toto+json"));
-        assert_eq!(check_statement(PAYLOAD_TYPE, b"\xff\xfe", "tool.tar.gz", SHA, &C, RAN).unwrap_err().check, "statement");
+        let dup = statement().to_string().replacen(
+            "\"predicateType\":",
+            "\"predicateType\":\"https://spdx.dev/Document\",\"predicateType\":",
+            1,
+        );
+        assert_eq!(
+            check_statement(PAYLOAD_TYPE, dup.as_bytes(), "tool.tar.gz", SHA, &C, RAN)
+                .unwrap_err()
+                .check,
+            "statement"
+        );
+        assert!(check_statement(
+            "application/json",
+            statement().to_string().as_bytes(),
+            "tool.tar.gz",
+            SHA,
+            &C,
+            RAN
+        )
+        .unwrap_err()
+        .detail
+        .contains("not application/vnd.in-toto+json"));
+        assert_eq!(
+            check_statement(PAYLOAD_TYPE, b"\xff\xfe", "tool.tar.gz", SHA, &C, RAN)
+                .unwrap_err()
+                .check,
+            "statement"
+        );
         // The workflow that ran, as the certificate names it, is the one the
         // provenance must name: another, another repository's, or at another
         // ref is refused; the signer's own reusable workflow is not it.
@@ -213,8 +344,20 @@ mod tests {
             let e = check_statement(PAYLOAD_TYPE, statement().to_string().as_bytes(), "tool.tar.gz", SHA, &C, ran).unwrap_err();
             assert_eq!(e.check, "statement", "{ran}: {e}");
         }
-        let reusable = Component { signer: "https://github.com/example-org/example-tool/.github/workflows/_release-binary.yml", ..C };
-        check_statement(PAYLOAD_TYPE, statement().to_string().as_bytes(), "tool.tar.gz", SHA, &reusable, RAN).unwrap();
+        let reusable = Component {
+            signer:
+                "https://github.com/example-org/example-tool/.github/workflows/_release-binary.yml",
+            ..C
+        };
+        check_statement(
+            PAYLOAD_TYPE,
+            statement().to_string().as_bytes(),
+            "tool.tar.gz",
+            SHA,
+            &reusable,
+            RAN,
+        )
+        .unwrap();
         // The sender's text is shown escaped.
         let mut v = statement();
         v["predicateType"] = json!("\u{1b}[31mred");

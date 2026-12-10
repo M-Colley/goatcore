@@ -32,7 +32,11 @@ fn phase_3_reads_the_generated_peering_declaration() {
     w.clear_log();
     let (out, _) = w.run(&["hello-ally", "--to", "3"]);
     assert!(out.status.success(), "{}", says(&out));
-    assert!(!init_line(&w).contains("--declaration"), "a hand-written file was taken: {}", w.log());
+    assert!(
+        !init_line(&w).contains("--declaration"),
+        "a hand-written file was taken: {}",
+        w.log()
+    );
 
     write(
         &generated,
@@ -46,7 +50,10 @@ fn phase_3_reads_the_generated_peering_declaration() {
         line.contains(&format!("--declaration {}", generated.display())),
         "{line}"
     );
-    assert!(!w.profile.join("contexts").exists(), "something was written to the goat context");
+    assert!(
+        !w.profile.join("contexts").exists(),
+        "something was written to the goat context"
+    );
 }
 
 /// Phase 8 gets the core certificate's names from the deployment's
@@ -101,7 +108,11 @@ fn phase_8_names_the_core_from_the_declarations() {
 fn recording(w: &federate_world::World) -> std::path::PathBuf {
     let seen = w.root.path().join("seen");
     let standup = w.repo.join("ops/federation/standup");
-    std::fs::rename(standup.join("preflight.py"), standup.join("preflight-stub.py")).unwrap();
+    std::fs::rename(
+        standup.join("preflight.py"),
+        standup.join("preflight-stub.py"),
+    )
+    .unwrap();
     exe(
         &standup.join("preflight.py"),
         &format!(
@@ -151,13 +162,22 @@ fn a_goatnet_with_no_cloud_account_sends_no_phase_through_aws_vault() {
     assert!(out.status.success(), "{}", says(&out));
     let l = lines();
     assert!(l.contains("preflight GOAT_AWS_MODE=none "), "phase 1: {l}");
-    assert!(l.contains("with-aws GOAT_AWS_MODE=none\n"), "phase 2's play: {l}");
-    assert!(!l.contains("with-aws GOAT_AWS_MODE=\n"), "a play still chose aws-vault: {l}");
+    assert!(
+        l.contains("with-aws GOAT_AWS_MODE=none\n"),
+        "phase 2's play: {l}"
+    );
+    assert!(
+        !l.contains("with-aws GOAT_AWS_MODE=\n"),
+        "a play still chose aws-vault: {l}"
+    );
     // The dry run lists it among the inputs, with where it comes from.
     let (out, v) = w.run(&["hello-ally", "--dry-run"]);
     assert!(out.status.success(), "{}", says(&out));
     let listed = serde_json::to_string(&v).unwrap();
-    assert!(listed.contains("GOAT_AWS_MODE=none  (from goatbuilder.yaml deploy.cloud: none"), "{listed}");
+    assert!(
+        listed.contains("GOAT_AWS_MODE=none  (from goatbuilder.yaml deploy.cloud: none"),
+        "{listed}"
+    );
 
     // A GOAT_AWS_MODE the person set is theirs.
     std::fs::remove_file(&seen).unwrap();
@@ -167,7 +187,11 @@ fn a_goatnet_with_no_cloud_account_sends_no_phase_through_aws_vault() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", says(&out));
-    assert!(lines().contains("with-aws GOAT_AWS_MODE=profile\n"), "{}", lines());
+    assert!(
+        lines().contains("with-aws GOAT_AWS_MODE=profile\n"),
+        "{}",
+        lines()
+    );
     assert!(!lines().contains("GOAT_AWS_MODE=none"), "{}", lines());
 }
 
@@ -183,7 +207,10 @@ fn an_age_encrypted_ca_key_in_secrets_federation_reaches_phase_1_as_the_age_key(
     write(&key, "age-encryption.org/v1\n");
     declare(
         &w,
-        &format!("secrets:\n  store: env-file\n  federation:\n    ca_key: {}\n", key.display()),
+        &format!(
+            "secrets:\n  store: env-file\n  federation:\n    ca_key: {}\n",
+            key.display()
+        ),
     );
     let (out, _) = w.run(&["hello-ally", "--to", "1"]);
     assert!(out.status.success(), "{}", says(&out));

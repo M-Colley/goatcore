@@ -5,6 +5,7 @@ stopped with "Ansible requires blocking IO on stdin/stdout/stderr". Each child
 opens /dev/null for itself, in the binary and in the script."""
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import unittest
@@ -15,10 +16,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class OwnStdin(unittest.TestCase):
     def test_every_spawn_in_the_binary_sets_a_null_stdin(self):
         src = (ROOT / "crates/goatbuilder/src/standup.rs").read_text()
-        spawns = [l for l in src.splitlines() if ".spawn()" in l and "site_phase_command" in l]
+        # One builder chain per statement: rustfmt lays a chain over many lines.
+        statements = re.sub(r"\s*\n\s*", " ", src).split(";")
+        spawns = [s for s in statements if ".spawn()" in s and "site_phase_command(" in s]
         self.assertGreaterEqual(len(spawns), 3)
-        for l in spawns:
-            self.assertIn(".stdin(Stdio::null())", l, l[:120])
+        for s in spawns:
+            self.assertIn(".stdin(Stdio::null())", s, s[:120])
 
     def test_every_background_start_in_the_script_redirects_stdin(self):
         src = (ROOT / "ops/scripts/goat-standup.sh").read_text()

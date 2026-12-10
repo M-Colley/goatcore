@@ -57,8 +57,13 @@ fn tree(root: &Path) {
         std::fs::create_dir_all(root.join("ops/ansible/group_vars").join(g)).unwrap();
     }
     let mut table: serde_yaml::Value =
-        serde_yaml::from_str(&std::fs::read_to_string(r.join("ops/pins/fleet-pins.yaml")).unwrap()).unwrap();
-    assert_eq!(table["goatnets"], serde_yaml::from_str::<serde_yaml::Value>("{}").unwrap(), "the public table declares no goatnet");
+        serde_yaml::from_str(&std::fs::read_to_string(r.join("ops/pins/fleet-pins.yaml")).unwrap())
+            .unwrap();
+    assert_eq!(
+        table["goatnets"],
+        serde_yaml::from_str::<serde_yaml::Value>("{}").unwrap(),
+        "the public table declares no goatnet"
+    );
     table["goatnets"] = serde_yaml::from_str(
         "zagros:\n  members: [zagros_hosts, zagros_network_tap_hosts]\n  opt_in: [goatrope]\nexample:\n  members: [example_hosts, example_network_tap_hosts]\n",
     )
@@ -69,12 +74,19 @@ fn tree(root: &Path) {
         if c["fleet"].is_null() {
             let mut d = serde_yaml::Mapping::new();
             for g in GROUPS {
-                d.insert(g.into(), serde_yaml::from_str("{absent: true, reason: not run here}").unwrap());
+                d.insert(
+                    g.into(),
+                    serde_yaml::from_str("{absent: true, reason: not run here}").unwrap(),
+                );
             }
             c["deviations"] = d.into();
         }
     }
-    std::fs::write(root.join("ops/pins/fleet-pins.yaml"), serde_yaml::to_string(&table).unwrap()).unwrap();
+    std::fs::write(
+        root.join("ops/pins/fleet-pins.yaml"),
+        serde_yaml::to_string(&table).unwrap(),
+    )
+    .unwrap();
     std::fs::write(
         root.join("ops/pins/lite-pins.yaml"),
         "---\ngoatnets: {}\ncomponents: {}\n",
@@ -116,7 +128,8 @@ fn the_public_goatrope_row_lands_on_an_opted_in_goatnets_tap_group_alone() {
     for root in [&rust, &py] {
         let tap = pins(root, "zagros_network_tap_hosts");
         assert!(
-            tap.lines().any(|l| l == format!("goatrope_release: \"{GOATROPE}\"")),
+            tap.lines()
+                .any(|l| l == format!("goatrope_release: \"{GOATROPE}\"")),
             "{}: an opted-in goatnet's tap group carries goatrope's pin: {tap}",
             root.display()
         );

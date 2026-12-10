@@ -25,8 +25,24 @@ const WIDTH: usize = 80;
 /// printed verbatim and unwrapped, so a line pastes as the command it runs
 /// (docs/design/goatbuilder-legibility.md, step 3). Every other line of that
 /// page, the phase titles under it included, is held to the width.
-const WIDE_ALLOWED: &[&str] =
-    &["deploy", "diff", "history", "rollback", "standup", "teardown", "join-node", "verify", "survey", "pins", "promote", "validate", "explain", "doctor", "preflight", "assay"];
+const WIDE_ALLOWED: &[&str] = &[
+    "deploy",
+    "diff",
+    "history",
+    "rollback",
+    "standup",
+    "teardown",
+    "join-node",
+    "verify",
+    "survey",
+    "pins",
+    "promote",
+    "validate",
+    "explain",
+    "doctor",
+    "preflight",
+    "assay",
+];
 
 /// The lines of a page held to the width: all but the indented command lines
 /// under "What each phase runs:", up to the next heading.
@@ -36,7 +52,11 @@ fn prose_lines(page: &str) -> Vec<&str> {
     for l in page.lines() {
         if l.trim_end() == "What each phase runs:" {
             in_commands = true;
-        } else if in_commands && !l.is_empty() && !l.starts_with(' ') && !l.starts_with(|c: char| c.is_ascii_digit()) {
+        } else if in_commands
+            && !l.is_empty()
+            && !l.starts_with(' ')
+            && !l.starts_with(|c: char| c.is_ascii_digit())
+        {
             in_commands = false;
         }
         if in_commands && l.starts_with("    ") {
@@ -52,8 +72,15 @@ fn only_the_command_block_is_exempt_from_the_width() {
     let long = "x ".repeat(60);
     let page = format!("Plan\n\nWhat each phase runs:\n\n1  Check {long}\n    {long}\n\nNext heading\n    {long}\n");
     let kept = prose_lines(&page);
-    assert!(kept.iter().any(|l| l.starts_with("1  Check")), "a phase title is held to the width: {kept:?}");
-    assert_eq!(kept.iter().filter(|l| l.starts_with("    ")).count(), 1, "only the command line is exempt: {kept:?}");
+    assert!(
+        kept.iter().any(|l| l.starts_with("1  Check")),
+        "a phase title is held to the width: {kept:?}"
+    );
+    assert_eq!(
+        kept.iter().filter(|l| l.starts_with("    ")).count(),
+        1,
+        "only the command line is exempt: {kept:?}"
+    );
 }
 
 /// Verbs still printing em or en dashes (the sweep on #2341). Same surface as
@@ -64,15 +91,33 @@ fn only_the_command_block_is_exempt_from_the_width() {
 /// the acceptance runner), and a parity gate compares the two word for word, so
 /// the dash leaves both at once or neither (ADR 1201). `doctor` left this list
 /// when its rows were rewritten.
-const DASH_ALLOWED: &[&str] =
-    &["deploy", "diff", "history", "rollback", "standup", "teardown", "join-node", "verify", "survey", "pins", "promote", "validate", "explain", "preflight", "assay"];
+const DASH_ALLOWED: &[&str] = &[
+    "deploy",
+    "diff",
+    "history",
+    "rollback",
+    "standup",
+    "teardown",
+    "join-node",
+    "verify",
+    "survey",
+    "pins",
+    "promote",
+    "validate",
+    "explain",
+    "preflight",
+    "assay",
+];
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_goatbuilder")
 }
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("repo root")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repo root")
 }
 
 /// This checkout's own HEAD, given to every run as `GOAT_FRESH_SOURCE_TRUNK`.
@@ -83,8 +128,17 @@ fn repo() -> PathBuf {
 /// different ones. Pinned to HEAD, the check fetches nothing and reads the
 /// checkout as current, in every run alike.
 fn trunk_pin() -> String {
-    let o = Command::new("git").arg("-C").arg(repo()).args(["rev-parse", "HEAD"]).output().expect("git rev-parse HEAD");
-    assert!(o.status.success(), "git rev-parse HEAD in {}", repo().display());
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(repo())
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .expect("git rev-parse HEAD");
+    assert!(
+        o.status.success(),
+        "git rev-parse HEAD in {}",
+        repo().display()
+    );
     String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 
@@ -138,37 +192,256 @@ fn corpus(dir: &Path) -> Vec<Case> {
     let r = repo().display().to_string();
     let v = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     vec![
-        Case { verb: "status", args: v(&["--mock", &t, "status", "--env", "dev"]), dry_run: false },
-        Case { verb: "diff", args: v(&["--mock", &t, "diff", "--env", "dev"]), dry_run: false },
-        Case { verb: "history", args: v(&["--mock", &t, "history", "--env", "preprod", "--component", "portal"]), dry_run: false },
-        Case { verb: "survey", args: v(&["--mock", &t, "survey"]), dry_run: false },
-        Case { verb: "deploy", args: v(&["--mock", &t, "deploy", "--env", "preprod", "--component", "portal", "--dry-run"]), dry_run: true },
-        Case { verb: "rollback", args: v(&["--mock", &t, "rollback", "portal", "1", "--env", "preprod", "--dry-run"]), dry_run: true },
-        Case { verb: "standup", args: v(&["--mock", &f, "standup", "zagros", "--site", "alpha", "--ack", "Standard Test", "--yes"]), dry_run: false },
-        Case { verb: "deploy", args: v(&["-C", &r, "deploy", "--env", "zagros_dev", "--component", "netvis", "--dry-run"]), dry_run: true },
-        Case { verb: "verify", args: v(&["-C", &r, "verify", "netvis", "--env", "zagros_dev", "--dry-run"]), dry_run: true },
-        Case { verb: "standup", args: v(&["-C", &r, "standup", "zagros_dev", "--site", "zagros-dev", "--dry-run"]), dry_run: true },
-        Case { verb: "teardown", args: v(&["-C", &r, "teardown", "zagros_dev", "--site", "zagros-dev", "--dry-run"]), dry_run: true },
-        Case { verb: "join-node", args: v(&["-C", &r, "join-node", "zagros_dev", "--site", "zagros-dev", "--node", "node-x", "--class", "breakglass", "--dry-run"]), dry_run: true },
-        Case { verb: "federate", args: v(&["-C", &r, "--mock", &format!("{r}/ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node"), "federate", "hello-ally", "--work", &work, "--dry-run"]), dry_run: true },
-        Case { verb: "tutor", args: v(&["-C", &r, "tutor", "--workspace", &tw]), dry_run: false },
-        Case { verb: "standup", args: v(&["--mock", &f, "standup", "zagros", "--site", "alpha", "--dry-run"]), dry_run: true },
-        Case { verb: "teardown", args: v(&["--mock", &f, "teardown", "zagros", "--site", "alpha", "--dry-run"]), dry_run: true },
-        Case { verb: "explain", args: v(&["explain", "GB-002"]), dry_run: false },
+        Case {
+            verb: "status",
+            args: v(&["--mock", &t, "status", "--env", "dev"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "diff",
+            args: v(&["--mock", &t, "diff", "--env", "dev"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "history",
+            args: v(&[
+                "--mock",
+                &t,
+                "history",
+                "--env",
+                "preprod",
+                "--component",
+                "portal",
+            ]),
+            dry_run: false,
+        },
+        Case {
+            verb: "survey",
+            args: v(&["--mock", &t, "survey"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "deploy",
+            args: v(&[
+                "--mock",
+                &t,
+                "deploy",
+                "--env",
+                "preprod",
+                "--component",
+                "portal",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "rollback",
+            args: v(&[
+                "--mock",
+                &t,
+                "rollback",
+                "portal",
+                "1",
+                "--env",
+                "preprod",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "standup",
+            args: v(&[
+                "--mock",
+                &f,
+                "standup",
+                "zagros",
+                "--site",
+                "alpha",
+                "--ack",
+                "Standard Test",
+                "--yes",
+            ]),
+            dry_run: false,
+        },
+        Case {
+            verb: "deploy",
+            args: v(&[
+                "-C",
+                &r,
+                "deploy",
+                "--env",
+                "zagros_dev",
+                "--component",
+                "netvis",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "verify",
+            args: v(&[
+                "-C",
+                &r,
+                "verify",
+                "netvis",
+                "--env",
+                "zagros_dev",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "standup",
+            args: v(&[
+                "-C",
+                &r,
+                "standup",
+                "zagros_dev",
+                "--site",
+                "zagros-dev",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "teardown",
+            args: v(&[
+                "-C",
+                &r,
+                "teardown",
+                "zagros_dev",
+                "--site",
+                "zagros-dev",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "join-node",
+            args: v(&[
+                "-C",
+                &r,
+                "join-node",
+                "zagros_dev",
+                "--site",
+                "zagros-dev",
+                "--node",
+                "node-x",
+                "--class",
+                "breakglass",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "federate",
+            args: v(&[
+                "-C",
+                &r,
+                "--mock",
+                &format!("{r}/ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node"),
+                "federate",
+                "hello-ally",
+                "--work",
+                &work,
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "tutor",
+            args: v(&["-C", &r, "tutor", "--workspace", &tw]),
+            dry_run: false,
+        },
+        Case {
+            verb: "standup",
+            args: v(&[
+                "--mock",
+                &f,
+                "standup",
+                "zagros",
+                "--site",
+                "alpha",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "teardown",
+            args: v(&[
+                "--mock",
+                &f,
+                "teardown",
+                "zagros",
+                "--site",
+                "alpha",
+                "--dry-run",
+            ]),
+            dry_run: true,
+        },
+        Case {
+            verb: "explain",
+            args: v(&["explain", "GB-002"]),
+            dry_run: false,
+        },
         // Read-only on this checkout: declarations, records and the catalog.
         // No host is reached (GOAT_MESH_PROBE=0) and no credential is read
         // (that needs --credentials), so these are as safe as the rest.
-        Case { verb: "validate", args: v(&["-C", &r, "validate"]), dry_run: false },
-        Case { verb: "doctor", args: v(&["-C", &r, "doctor", "--env", "zagros_dev"]), dry_run: false },
-        Case { verb: "doctor", args: v(&["-C", &r, "doctor", "--env", "zagros_dev", "--all"]), dry_run: false },
-        Case { verb: "preflight", args: v(&["-C", &r, "preflight", "netvis", "--env", "zagros_dev"]), dry_run: false },
-        Case { verb: "pins", args: v(&["-C", &r, "pins", "--check"]), dry_run: false },
-        Case { verb: "promote", args: v(&["-C", &r, "promote", "review"]), dry_run: false },
-        Case { verb: "promote", args: v(&["-C", &r, "promote", "readiness"]), dry_run: false },
-        Case { verb: "promote", args: v(&["-C", &r, "promote", "status"]), dry_run: false },
-        Case { verb: "promote", args: v(&["-C", &r, "promote", "check"]), dry_run: false },
-        Case { verb: "assay", args: v(&["-C", &r, "assay", "zagros_dev", "--plan"]), dry_run: false },
-        Case { verb: "explain", args: v(&["explain", "--list"]), dry_run: false },
+        Case {
+            verb: "validate",
+            args: v(&["-C", &r, "validate"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "doctor",
+            args: v(&["-C", &r, "doctor", "--env", "zagros_dev"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "doctor",
+            args: v(&["-C", &r, "doctor", "--env", "zagros_dev", "--all"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "preflight",
+            args: v(&["-C", &r, "preflight", "netvis", "--env", "zagros_dev"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "pins",
+            args: v(&["-C", &r, "pins", "--check"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "promote",
+            args: v(&["-C", &r, "promote", "review"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "promote",
+            args: v(&["-C", &r, "promote", "readiness"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "promote",
+            args: v(&["-C", &r, "promote", "status"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "promote",
+            args: v(&["-C", &r, "promote", "check"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "assay",
+            args: v(&["-C", &r, "assay", "zagros_dev", "--plan"]),
+            dry_run: false,
+        },
+        Case {
+            verb: "explain",
+            args: v(&["explain", "--list"]),
+            dry_run: false,
+        },
     ]
 }
 
@@ -189,13 +462,19 @@ fn run(args: &[String], json: bool, dir: &Path) -> Output {
         .env_remove("GOATBUILDER_TUTOR")
         // What this shell has loaded is not part of the standard: a malformed
         // reference in one person's environment adds a row nobody else sees.
-        .envs(std::env::vars().filter(|(_, v)| is_reference(v)).map(|(k, _)| (k, String::new())))
+        .envs(
+            std::env::vars()
+                .filter(|(_, v)| is_reference(v))
+                .map(|(k, _)| (k, String::new())),
+        )
         .output()
         .expect("run goatbuilder")
 }
 
 fn is_reference(v: &str) -> bool {
-    ["op://", "bao://", "bw://"].iter().any(|r| v.starts_with(r))
+    ["op://", "bao://", "bw://"]
+        .iter()
+        .any(|r| v.starts_with(r))
 }
 
 /// The binary on a pseudo-terminal, 80 columns wide: the surface a person reads,
@@ -231,20 +510,42 @@ fn a_failing_row_is_on_the_page_a_person_reads() {
     let v = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let cases = [
         v(&["--mock", &t, "verify", "portal", "--env", "preprod"]),
-        v(&["--mock", &t, "rollback", "db-schema", "1", "--env", "preprod", "--ack", "Standard Test", "--yes"]),
+        v(&[
+            "--mock",
+            &t,
+            "rollback",
+            "db-schema",
+            "1",
+            "--env",
+            "preprod",
+            "--ack",
+            "Standard Test",
+            "--yes",
+        ]),
     ];
     let mut failures = 0;
     for args in &cases {
         let doc: serde_json::Value = serde_json::from_str(&stdout(&run(args, true, &dir))).unwrap();
         let page = on_a_terminal(args, &dir);
-        for row in doc["checks"].as_array().unwrap().iter().filter(|c| c["ok"] == false) {
+        for row in doc["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["ok"] == false)
+        {
             let name = row["name"].as_str().unwrap();
             let place = name.split_once('/').map_or(name, |(_, rest)| rest);
-            assert!(page.contains(place), "{args:?}: {name} is not on the page:\n{page}");
+            assert!(
+                page.contains(place),
+                "{args:?}: {name} is not on the page:\n{page}"
+            );
             failures += 1;
         }
     }
-    assert!(failures > 0, "these cases are here because they fail; nothing failed");
+    assert!(
+        failures > 0,
+        "these cases are here because they fail; nothing failed"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -270,13 +571,16 @@ fn every_verb_keeps_the_machine_contract() {
         }
         let o = run(&c.args, true, dir);
         let out = stdout(&o);
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{:?}: -o json is not JSON ({e}): {out}", c.args));
+        let v: serde_json::Value = serde_json::from_str(&out)
+            .unwrap_or_else(|e| panic!("{:?}: -o json is not JSON ({e}): {out}", c.args));
         let schema = v["schema"].as_str().unwrap_or_default();
         // A versioned document a consumer can pin to. Most are
         // `goatbuilder.<verb>/v<n>`; `survey` and `promote readiness` carry
         // their own names, versioned with a `-v<n>` suffix.
         let versioned = (schema.starts_with("goatbuilder.") && schema.contains("/v"))
-            || schema.rsplit_once("-v").is_some_and(|(head, n)| !head.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            || schema.rsplit_once("-v").is_some_and(|(head, n)| {
+                !head.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+            });
         assert!(versioned, "{:?}: schema {schema:?}", c.args);
     });
 }
@@ -287,7 +591,11 @@ fn no_table_prints_a_banner() {
     with_corpus("banner", |c, dir| {
         let out = stdout(&run(&c.args, false, dir));
         for line in out.lines() {
-            assert!(!line.contains("==="), "{:?}: a banner in the table: {line}", c.args);
+            assert!(
+                !line.contains("==="),
+                "{:?}: a banner in the table: {line}",
+                c.args
+            );
         }
     });
 }
@@ -302,7 +610,11 @@ fn a_dry_run_claims_nothing_it_did_not_read() {
         for json in [false, true] {
             let out = stdout(&run(&c.args, json, dir));
             for claim in ["every host's ledger names", "(ledger-verified)"] {
-                assert!(!out.contains(claim), "{:?}: a dry run says \"{claim}\":\n{out}", c.args);
+                assert!(
+                    !out.contains(claim),
+                    "{:?}: a dry run says \"{claim}\":\n{out}",
+                    c.args
+                );
             }
         }
     });
@@ -315,9 +627,17 @@ fn pages_stay_inside_the_width() {
     let wide = std::sync::Mutex::new(std::collections::BTreeSet::<&'static str>::new());
     with_corpus("width", |c, dir| {
         let out = stdout(&run(&c.args, false, dir));
-        let over: Vec<&str> = prose_lines(&out).into_iter().filter(|l| l.chars().count() > WIDTH && l.trim().contains(' ')).collect();
+        let over: Vec<&str> = prose_lines(&out)
+            .into_iter()
+            .filter(|l| l.chars().count() > WIDTH && l.trim().contains(' '))
+            .collect();
         if !over.is_empty() {
-            assert!(WIDE_ALLOWED.contains(&c.verb), "{}: lines over {WIDTH} columns:\n{}", c.verb, over.join("\n"));
+            assert!(
+                WIDE_ALLOWED.contains(&c.verb),
+                "{}: lines over {WIDTH} columns:\n{}",
+                c.verb,
+                over.join("\n")
+            );
             wide.lock().unwrap().insert(c.verb);
         }
     });
@@ -325,7 +645,10 @@ fn pages_stay_inside_the_width() {
     for v in WIDE_ALLOWED {
         // Only verbs the corpus runs can be judged; the list only shrinks.
         if ["standup", "deploy"].contains(v) {
-            assert!(wide.contains(v), "{v} now fits the page: remove it from WIDE_ALLOWED");
+            assert!(
+                wide.contains(v),
+                "{v} now fits the page: remove it from WIDE_ALLOWED"
+            );
         }
     }
 }
@@ -339,7 +662,11 @@ fn no_dashes_past_the_allowlist() {
         }
         let out = stdout(&run(&c.args, false, dir));
         for line in out.lines() {
-            assert!(!line.contains('\u{2014}') && !line.contains('\u{2013}'), "{}: a dash: {line}", c.verb);
+            assert!(
+                !line.contains('\u{2014}') && !line.contains('\u{2013}'),
+                "{}: a dash: {line}",
+                c.verb
+            );
         }
     });
 }
@@ -353,19 +680,39 @@ fn doctor_prints_problems_and_keeps_every_row_for_machines() {
     let held = scratch("goatbuilder-standard-doctor-");
     let dir = held.path().to_path_buf();
     let r = repo().display().to_string();
-    let args = |extra: &[&str]| -> Vec<String> { ["-C", &r, "doctor", "--env", "zagros_dev"].iter().chain(extra).map(|s| s.to_string()).collect() };
+    let args = |extra: &[&str]| -> Vec<String> {
+        ["-C", &r, "doctor", "--env", "zagros_dev"]
+            .iter()
+            .chain(extra)
+            .map(|s| s.to_string())
+            .collect()
+    };
     let page = stdout(&run(&args(&[]), false, &dir));
     assert!(page.contains("--all"), "{page}");
-    assert!(!page.contains("playbook:netvis"), "a passing row on the page:\n{page}");
+    assert!(
+        !page.contains("playbook:netvis"),
+        "a passing row on the page:\n{page}"
+    );
     for line in page.lines() {
-        assert!(line.chars().count() <= WIDTH || !line.trim().contains(' '), "wider than the page: {line}");
+        assert!(
+            line.chars().count() <= WIDTH || !line.trim().contains(' '),
+            "wider than the page: {line}"
+        );
     }
     assert!(stdout(&run(&args(&["--all"]), false, &dir)).contains("playbook:netvis"));
-    let doc: serde_json::Value = serde_json::from_str(&stdout(&run(&args(&[]), true, &dir))).unwrap();
-    assert!(doc["checks"].as_array().unwrap().iter().any(|c| c["name"] == "playbook:netvis"));
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout(&run(&args(&[]), true, &dir))).unwrap();
+    assert!(doc["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "playbook:netvis"));
     // A check that did not run says so in the contract, not only in its words.
     for c in doc["checks"].as_array().unwrap() {
-        let words = c["detail"].as_str().unwrap_or("").starts_with("not checked");
+        let words = c["detail"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("not checked");
         assert_eq!(c["skipped"] == true, words && c["ok"] == true, "{c}");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -376,8 +723,16 @@ fn doctor_prints_problems_and_keeps_every_row_for_machines() {
 fn no_flourish_when_the_output_is_not_a_terminal() {
     with_corpus("fun", |c, dir| {
         let out = stdout(&run(&c.args, false, dir));
-        assert!(!out.contains('\u{1f410}'), "{:?}: the goat on a pipe:\n{out}", c.args);
-        assert!(!out.contains("\u{2588}\u{2590}\u{2580}\u{2588}"), "{:?}: the banner on a pipe:\n{out}", c.args);
+        assert!(
+            !out.contains('\u{1f410}'),
+            "{:?}: the goat on a pipe:\n{out}",
+            c.args
+        );
+        assert!(
+            !out.contains("\u{2588}\u{2590}\u{2580}\u{2588}"),
+            "{:?}: the banner on a pipe:\n{out}",
+            c.args
+        );
     });
 }
 
@@ -390,9 +745,26 @@ fn json_on_a_terminal_is_the_document() {
     let held = scratch("goatbuilder-standard-jsontty-");
     let dir = held.path().to_path_buf();
     let r = repo().display().to_string();
-    let out = on_a_terminal(&["-o".into(), "json".into(), "-C".into(), r, "promote".into(), "readiness".into()], &dir);
+    let out = on_a_terminal(
+        &[
+            "-o".into(),
+            "json".into(),
+            "-C".into(),
+            r,
+            "promote".into(),
+            "readiness".into(),
+        ],
+        &dir,
+    );
     let v: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
-    assert!(v["schema"].as_str().unwrap_or("").contains("release-readiness"), "{}", v["schema"]);
+    assert!(
+        v["schema"]
+            .as_str()
+            .unwrap_or("")
+            .contains("release-readiness"),
+        "{}",
+        v["schema"]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -419,7 +791,10 @@ fn digits_aside(s: &str) -> String {
 /// slow enough to reach two digits).
 #[test]
 fn digits_aside_ignores_how_many_digits_a_timing_has() {
-    assert_eq!(digits_aside("in 5 ms; 0.004 s"), digits_aside("in 12 ms; 0.1 s"));
+    assert_eq!(
+        digits_aside("in 5 ms; 0.004 s"),
+        digits_aside("in 12 ms; 0.1 s")
+    );
     assert_ne!(digits_aside("in 5 ms"), digits_aside("in 5 s"));
 }
 
@@ -431,10 +806,19 @@ fn the_corpus_reads_this_checkout_as_current_with_its_trunk() {
     let held = scratch("goatbuilder-standard-trunk-");
     let dir = held.path().to_path_buf();
     let r = repo().display().to_string();
-    let args: Vec<String> = ["-C", &r, "preflight", "netvis", "--env", "zagros_dev"].iter().map(|s| s.to_string()).collect();
+    let args: Vec<String> = ["-C", &r, "preflight", "netvis", "--env", "zagros_dev"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let out = stdout(&run(&args, false, &dir));
-    let row = out.lines().find(|l| l.split_whitespace().nth(1) == Some("fresh-source")).unwrap_or_else(|| panic!("no fresh-source row:\n{out}"));
-    assert!(row.starts_with("ok "), "the fresh-source row is not ok, so the page follows the trunk's state:\n{out}");
+    let row = out
+        .lines()
+        .find(|l| l.split_whitespace().nth(1) == Some("fresh-source"))
+        .unwrap_or_else(|| panic!("no fresh-source row:\n{out}"));
+    assert!(
+        row.starts_with("ok "),
+        "the fresh-source row is not ok, so the page follows the trunk's state:\n{out}"
+    );
 }
 
 /// `--progress json` (goatbuilder-output-levels.md, "Progress for a program"):
@@ -453,14 +837,30 @@ fn progress_json_puts_only_events_on_stderr_and_leaves_stdout_alone() {
     let r = repo().display().to_string();
     let noted = Case {
         verb: "standup",
-        args: ["-C", &r, "standup", "zagros_dev", "--site", "zagros-dev", "--dry-run", "--parallel"].iter().map(|s| s.to_string()).collect(),
+        args: [
+            "-C",
+            &r,
+            "standup",
+            "zagros_dev",
+            "--site",
+            "zagros-dev",
+            "--dry-run",
+            "--parallel",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
         dry_run: true,
     };
     let fresh = |i: usize| -> Case {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut all = corpus(&dir);
-        all.push(Case { verb: noted.verb, args: noted.args.clone(), dry_run: noted.dry_run });
+        all.push(Case {
+            verb: noted.verb,
+            args: noted.args.clone(),
+            dry_run: noted.dry_run,
+        });
         all.swap_remove(i)
     };
     let n = corpus(&dir).len() + 1;
@@ -472,20 +872,48 @@ fn progress_json_puts_only_events_on_stderr_and_leaves_stdout_alone() {
             let mut args: Vec<String> = vec!["--progress".into(), "json".into()];
             args.extend(c.args.iter().cloned());
             let o = run(&args, doc, &dir);
-            assert_eq!(o.status.code(), plain.status.code(), "{args:?}: the exit changed");
+            assert_eq!(
+                o.status.code(),
+                plain.status.code(),
+                "{args:?}: the exit changed"
+            );
             // Byte for byte, but for numbers: a document's own timings
             // (`elapsed_secs`, "in 12 ms") differ between any two runs.
-            assert_eq!(digits_aside(&stdout(&o)), digits_aside(&stdout(&plain)), "{args:?} (-o json {doc}): stdout changed");
+            assert_eq!(
+                digits_aside(&stdout(&o)),
+                digits_aside(&stdout(&plain)),
+                "{args:?} (-o json {doc}): stdout changed"
+            );
             let err = String::from_utf8_lossy(&o.stderr).to_string();
             let events: Vec<serde_json::Value> = err
                 .lines()
-                .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{args:?}: a stderr line is not an event ({e}): {l}\n{err}")))
+                .map(|l| {
+                    serde_json::from_str(l).unwrap_or_else(|e| {
+                        panic!("{args:?}: a stderr line is not an event ({e}): {l}\n{err}")
+                    })
+                })
                 .collect();
-            assert!(events.iter().all(|e| e["schema"] == "goatbuilder.progress/v1" && e["at"].is_string()), "{args:?}: {err}");
-            let names: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap_or_default()).collect();
+            assert!(
+                events
+                    .iter()
+                    .all(|e| e["schema"] == "goatbuilder.progress/v1" && e["at"].is_string()),
+                "{args:?}: {err}"
+            );
+            let names: Vec<&str> = events
+                .iter()
+                .map(|e| e["event"].as_str().unwrap_or_default())
+                .collect();
             assert_eq!(names.last(), Some(&"run-finish"), "{args:?}: {err}");
-            assert_eq!(names.iter().filter(|n| **n == "run-finish").count(), 1, "{args:?}: {err}");
-            assert_eq!(events.last().unwrap()["exit"], o.status.code().unwrap(), "{args:?}: {err}");
+            assert_eq!(
+                names.iter().filter(|n| **n == "run-finish").count(),
+                1,
+                "{args:?}: {err}"
+            );
+            assert_eq!(
+                events.last().unwrap()["exit"],
+                o.status.code().unwrap(),
+                "{args:?}: {err}"
+            );
             if let Some(p) = names.iter().position(|n| *n == "run-start") {
                 assert_eq!(p, 0, "{args:?}: {err}");
             }
@@ -495,13 +923,18 @@ fn progress_json_puts_only_events_on_stderr_and_leaves_stdout_alone() {
                 match e["event"].as_str() {
                     Some("step-start") => open.push(key),
                     Some("step-finish") => {
-                        let at = open.iter().position(|k| *k == key).unwrap_or_else(|| panic!("{args:?}: a step-finish with no step-start: {e}\n{err}"));
+                        let at = open.iter().position(|k| *k == key).unwrap_or_else(|| {
+                            panic!("{args:?}: a step-finish with no step-start: {e}\n{err}")
+                        });
                         open.remove(at);
                     }
                     _ => {}
                 }
             }
-            assert!(open.is_empty(), "{args:?}: steps that never finished: {open:?}\n{err}");
+            assert!(
+                open.is_empty(),
+                "{args:?}: steps that never finished: {open:?}\n{err}"
+            );
         }
     }
 }
@@ -517,38 +950,115 @@ fn progress_json_carries_the_graph_before_the_first_step() {
     let dir = held.path().to_path_buf();
     let co = dir.join("checkout");
     std::fs::create_dir_all(co.join("ops/goatbuilder")).unwrap();
-    std::fs::copy(repo().join("ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder/goatbuilder.yaml"), co.join("ops/goatbuilder/goatbuilder.yaml")).unwrap();
-    std::fs::copy(repo().join("ops/goatbuilder/standup-dag.yaml"), co.join("ops/goatbuilder/standup-dag.yaml")).unwrap();
-    let dag: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(repo().join("ops/goatbuilder/standup-dag.yaml")).unwrap()).unwrap();
-    let known: Vec<String> = dag["steps"].as_sequence().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_string()).collect();
+    std::fs::copy(
+        repo().join("ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder/goatbuilder.yaml"),
+        co.join("ops/goatbuilder/goatbuilder.yaml"),
+    )
+    .unwrap();
+    std::fs::copy(
+        repo().join("ops/goatbuilder/standup-dag.yaml"),
+        co.join("ops/goatbuilder/standup-dag.yaml"),
+    )
+    .unwrap();
+    let dag: serde_yaml::Value = serde_yaml::from_str(
+        &std::fs::read_to_string(repo().join("ops/goatbuilder/standup-dag.yaml")).unwrap(),
+    )
+    .unwrap();
+    let known: Vec<String> = dag["steps"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap().to_string())
+        .collect();
     let c = co.display().to_string();
     for mode in ["max-speed", "sequential"] {
-        let args: Vec<String> = ["--progress", "json", "-C", &c, "standup", "zagros", "--site", "alpha", "--profile", "internet", "--dry-run", "--mode", mode].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = [
+            "--progress",
+            "json",
+            "-C",
+            &c,
+            "standup",
+            "zagros",
+            "--site",
+            "alpha",
+            "--profile",
+            "internet",
+            "--dry-run",
+            "--mode",
+            mode,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let o = run(&args, false, &dir);
         let err = String::from_utf8_lossy(&o.stderr).to_string();
-        let events: Vec<serde_json::Value> = err.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect();
-        let names: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap_or_default()).collect();
-        let g = names.iter().position(|n| *n == "graph").unwrap_or_else(|| panic!("{args:?}: no graph event\n{err}"));
-        assert_eq!(names.iter().filter(|n| **n == "graph").count(), 1, "{args:?}: {err}");
-        assert!(names[..g].iter().all(|n| *n == "run-start"), "{args:?}: the graph comes before any step\n{err}");
+        let events: Vec<serde_json::Value> = err
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        let names: Vec<&str> = events
+            .iter()
+            .map(|e| e["event"].as_str().unwrap_or_default())
+            .collect();
+        let g = names
+            .iter()
+            .position(|n| *n == "graph")
+            .unwrap_or_else(|| panic!("{args:?}: no graph event\n{err}"));
+        assert_eq!(
+            names.iter().filter(|n| **n == "graph").count(),
+            1,
+            "{args:?}: {err}"
+        );
+        assert!(
+            names[..g].iter().all(|n| *n == "run-start"),
+            "{args:?}: the graph comes before any step\n{err}"
+        );
         let graph = &events[g];
         assert_eq!(graph["mode"], mode, "{graph}");
-        let ids: Vec<&str> = graph["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+        let ids: Vec<&str> = graph["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["id"].as_str().unwrap())
+            .collect();
         assert!(ids.len() > 20, "{args:?}: {graph}");
         for id in &ids {
-            assert!(known.iter().any(|k| k == id), "{args:?}: {id} is not a node of the graph file");
+            assert!(
+                known.iter().any(|k| k == id),
+                "{args:?}: {id} is not a node of the graph file"
+            );
         }
         // The founder fixture's internet site has two legs: the image pull and the relay's renewal proof.
-        let legs: Vec<&str> = graph["nodes"].as_array().unwrap().iter().filter(|n| !n["leg"].is_null()).map(|n| n["id"].as_str().unwrap()).collect();
-        assert_eq!(legs, ["image-pull", "relay-renewal-proof"], "{args:?}: {graph}");
+        let legs: Vec<&str> = graph["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| !n["leg"].is_null())
+            .map(|n| n["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            legs,
+            ["image-pull", "relay-renewal-proof"],
+            "{args:?}: {graph}"
+        );
         let edges = graph["edges"].as_array().unwrap();
         for e in edges {
-            assert!(ids.contains(&e[0].as_str().unwrap()) && ids.contains(&e[1].as_str().unwrap()), "{args:?}: an edge to no node: {e}");
+            assert!(
+                ids.contains(&e[0].as_str().unwrap()) && ids.contains(&e[1].as_str().unwrap()),
+                "{args:?}: an edge to no node: {e}"
+            );
         }
         if mode == "sequential" {
-            assert_eq!(edges.len(), ids.len() - 1, "{args:?}: sequential is one chain: {graph}");
+            assert_eq!(
+                edges.len(),
+                ids.len() - 1,
+                "{args:?}: sequential is one chain: {graph}"
+            );
         } else {
-            assert!(edges.len() > ids.len() - 1, "{args:?}: maximum speed starts legs beside the phases: {graph}");
+            assert!(
+                edges.len() > ids.len() - 1,
+                "{args:?}: maximum speed starts legs beside the phases: {graph}"
+            );
         }
     }
 }

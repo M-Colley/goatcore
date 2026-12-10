@@ -206,7 +206,12 @@ fn push_new(out: &mut Vec<String>, v: &str) {
 ///    the core's inventory group.
 ///
 /// preflight.py checks that every address of 1 is covered.
-pub fn core_names(repo: &Path, peering: &config::Peering, edge_group: &str, core_group: &str) -> Vec<String> {
+pub fn core_names(
+    repo: &Path,
+    peering: &config::Peering,
+    edge_group: &str,
+    core_group: &str,
+) -> Vec<String> {
     let mut out = Vec::new();
     endpoint_hosts(repo, edge_group, "goat_zenoh_edge_core_endpoints", &mut out);
     for g in [core_group, "all"] {
@@ -214,10 +219,15 @@ pub fn core_names(repo: &Path, peering: &config::Peering, edge_group: &str, core
     }
     // The core's own address, from the one core-identity function the rendered
     // halves use (federate/site_values.rs), so the two never disagree.
-    if let Some((addr, _)) = super::site_values::core_address(repo, peering, core_group, &mut Vec::new()) {
+    if let Some((addr, _)) =
+        super::site_values::core_address(repo, peering, core_group, &mut Vec::new())
+    {
         push_new(&mut out, &addr);
     }
-    let plain = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
+    let plain = |s: &String| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c))
+    };
     out.retain(plain);
     out
 }
@@ -493,9 +503,16 @@ fn from_deployment(
         .or_else(|| record.clone());
     let under_way = read_at
         .as_ref()
-        .and_then(|p| crate::federate::ca_rotation::read(Path::new(p)).ok().flatten().map(|r| (p.clone(), r)))
+        .and_then(|p| {
+            crate::federate::ca_rotation::read(Path::new(p))
+                .ok()
+                .flatten()
+                .map(|r| (p.clone(), r))
+        })
         // A switch --and-retire names our next CA alone, as our CA: no next.
-        .filter(|(_, r)| matches!(r.stage.as_str(), "announced" | "switched" | "switched-back") && !r.retire);
+        .filter(|(_, r)| {
+            matches!(r.stage.as_str(), "announced" | "switched" | "switched-back") && !r.retire
+        });
     let next_fp = under_way.as_ref().and_then(|(_, r)| r.next.clone());
     let next_cert = under_way
         .as_ref()
@@ -503,19 +520,49 @@ fn from_deployment(
         .filter(|p| p.is_file())
         .map(|p| p.display().to_string());
     v.push(input("FED_CA_ROTATION_RECORD", record, record_src));
-    v.push(input("FED_NEXT_CA_FINGERPRINT", next_fp, "the CA rotation record, while our CA's rotation is announced or switched".to_string()));
-    v.push(input("FED_NEXT_CA_CERT", next_cert, "beside the CA rotation record, while our CA's rotation is announced or switched".to_string()));
+    v.push(input(
+        "FED_NEXT_CA_FINGERPRINT",
+        next_fp,
+        "the CA rotation record, while our CA's rotation is announced or switched".to_string(),
+    ));
+    v.push(input(
+        "FED_NEXT_CA_CERT",
+        next_cert,
+        "beside the CA rotation record, while our CA's rotation is announced or switched"
+            .to_string(),
+    ));
     // Switched: phase 8 issues and validates our leaves under the next CA.
-    let signing = under_way.as_ref().filter(|(_, r)| r.stage == "switched").map(|_| "next".to_string());
-    v.push(input("FED_CA_SIGNING", signing, "the CA rotation record, once our CA's rotation is switched".to_string()));
+    let signing = under_way
+        .as_ref()
+        .filter(|(_, r)| r.stage == "switched")
+        .map(|_| "next".to_string());
+    v.push(input(
+        "FED_CA_SIGNING",
+        signing,
+        "the CA rotation record, once our CA's rotation is switched".to_string(),
+    ));
     // The partner CAs this peering distrusted (`rotate <partner> ca distrust`), in
     // any stage: phase 12 leaves them out of the edge's partner CA file.
     let distrusted = read_at
         .as_ref()
-        .and_then(|p| crate::federate::ca_rotation::read(Path::new(p)).ok().flatten())
-        .map(|r| r.partner_retired.iter().map(|d| d.fingerprint.clone()).collect::<Vec<_>>().join(","))
+        .and_then(|p| {
+            crate::federate::ca_rotation::read(Path::new(p))
+                .ok()
+                .flatten()
+        })
+        .map(|r| {
+            r.partner_retired
+                .iter()
+                .map(|d| d.fingerprint.clone())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
         .filter(|d| !d.is_empty());
-    v.push(input("FED_DISTRUSTED_PARTNER_CAS", distrusted, "the CA rotation record: the partner CAs this peering distrusted".to_string()));
+    v.push(input(
+        "FED_DISTRUSTED_PARTNER_CAS",
+        distrusted,
+        "the CA rotation record: the partner CAs this peering distrusted".to_string(),
+    ));
     let home = crate::federate::runenv::var("HOME").unwrap_or_default();
     let (ident, ident_src) = match gv("goat_federation_age_identity") {
         Some(i) => (Some(i), at("goat_federation_age_identity")),
@@ -591,7 +638,10 @@ pub fn export(inputs: &[Input]) {
             .unwrap_or(true)
     };
     if unset("FED_ROUTER_DOCKER_HOST") {
-        if let Some(i) = inputs.iter().find(|i| i.name == "FED_ROUTER_DOCKER_HOST" && i.value.is_none()) {
+        if let Some(i) = inputs
+            .iter()
+            .find(|i| i.name == "FED_ROUTER_DOCKER_HOST" && i.value.is_none())
+        {
             crate::federate::runenv::set("FED_ROUTER_DOCKER_HOST_SOURCES", i.source.clone());
         }
     }
@@ -678,11 +728,22 @@ pub fn recheck_slot_anchors(repo: &Path, peering: &str, work: &str) -> Result<Sl
         .arg(&result)
         .current_dir(repo)
         .status()
-        .map_err(|e| goat_errors::coded("GB-320", format!("could not start python3 {}: {e}", script.display())))?;
+        .map_err(|e| {
+            goat_errors::coded(
+                "GB-320",
+                format!("could not start python3 {}: {e}", script.display()),
+            )
+        })?;
     let r = read_slot_result(&result)?;
     anyhow::ensure!(
         status.success() == r.allows_restart(),
-        goat_errors::coded("GB-315", format!("the slot recheck exited {status} but its result says {}; not trusting either", r.outcome))
+        goat_errors::coded(
+            "GB-315",
+            format!(
+                "the slot recheck exited {status} but its result says {}; not trusting either",
+                r.outcome
+            )
+        )
     );
     Ok(r)
 }
@@ -690,14 +751,24 @@ pub fn recheck_slot_anchors(repo: &Path, peering: &str, work: &str) -> Result<Sl
 // The phase-10 restart step calls this; it is wired by that step's change.
 #[allow(dead_code)]
 fn read_slot_result(path: &Path) -> Result<SlotRecheck> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| goat_errors::coded("GB-321", format!("no preflight result at {} ({e})", path.display())))?;
-    let doc: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| goat_errors::coded("GB-321", format!("{} is not JSON ({e})", path.display())))?;
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        goat_errors::coded(
+            "GB-321",
+            format!("no preflight result at {} ({e})", path.display()),
+        )
+    })?;
+    let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+        goat_errors::coded("GB-321", format!("{} is not JSON ({e})", path.display()))
+    })?;
     let r = doc["results"]
         .as_array()
         .and_then(|rs| rs.iter().find(|r| r["check"] == "slot-anchors"))
-        .ok_or_else(|| goat_errors::coded("GB-321", format!("{} has no slot-anchors result", path.display())))?;
+        .ok_or_else(|| {
+            goat_errors::coded(
+                "GB-321",
+                format!("{} has no slot-anchors result", path.display()),
+            )
+        })?;
     Ok(SlotRecheck {
         outcome: r["outcome"].as_str().unwrap_or("").to_string(),
         detail: r["detail"].as_str().unwrap_or("").to_string(),
@@ -772,9 +843,16 @@ mod tests {
         );
         let g = repo.path().join("ops/ansible/group_vars/xab_edge");
         std::fs::create_dir_all(&g).unwrap();
-        std::fs::write(g.join("federation.yml"), "goat_federation_ca_rotation_record: /srv/ca/xab.json\n").unwrap();
+        std::fs::write(
+            g.join("federation.yml"),
+            "goat_federation_ca_rotation_record: /srv/ca/xab.json\n",
+        )
+        .unwrap();
         let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
-        assert_eq!(get(&v, "FED_CA_ROTATION_RECORD").value.as_deref(), Some("/srv/ca/xab.json"));
+        assert_eq!(
+            get(&v, "FED_CA_ROTATION_RECORD").value.as_deref(),
+            Some("/srv/ca/xab.json")
+        );
     }
 
     /// While our CA's rotation is announced or switched, every run takes our
@@ -788,15 +866,27 @@ mod tests {
         let record = state.path().join("xab-ca-rotation.json");
         crate::federate::runenv::set("FED_CA_ROTATION_RECORD", record.display().to_string());
         let next = format!("sha256:{}", "2".repeat(64));
-        let mut r = crate::federate::ca_rotation::Record::new("announced", &format!("sha256:{}", "1".repeat(64)));
+        let mut r = crate::federate::ca_rotation::Record::new(
+            "announced",
+            &format!("sha256:{}", "1".repeat(64)),
+        );
         r.next = Some(next.clone());
         crate::federate::ca_rotation::write(&record, &r).unwrap();
         std::fs::write(record.with_extension("next-ca.pem"), "CERT").unwrap();
         let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
-        assert_eq!(get(&v, "FED_NEXT_CA_FINGERPRINT").value.as_deref(), Some(next.as_str()));
+        assert_eq!(
+            get(&v, "FED_NEXT_CA_FINGERPRINT").value.as_deref(),
+            Some(next.as_str())
+        );
         assert_eq!(
             get(&v, "FED_NEXT_CA_CERT").value.as_deref(),
-            Some(record.with_extension("next-ca.pem").display().to_string().as_str())
+            Some(
+                record
+                    .with_extension("next-ca.pem")
+                    .display()
+                    .to_string()
+                    .as_str()
+            )
         );
         // Announced: our leaves are still issued by the current CA.
         assert_eq!(get(&v, "FED_CA_SIGNING").value, None);
@@ -805,7 +895,10 @@ mod tests {
         crate::federate::ca_rotation::write(&record, &r).unwrap();
         let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
         assert_eq!(get(&v, "FED_CA_SIGNING").value.as_deref(), Some("next"));
-        assert_eq!(get(&v, "FED_NEXT_CA_FINGERPRINT").value.as_deref(), Some(next.as_str()));
+        assert_eq!(
+            get(&v, "FED_NEXT_CA_FINGERPRINT").value.as_deref(),
+            Some(next.as_str())
+        );
         r.stage = "retired".into();
         crate::federate::ca_rotation::write(&record, &r).unwrap();
         let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
@@ -929,7 +1022,10 @@ mod tests {
         );
         // Only the inventory knows the core: that is the name.
         std::fs::remove_dir_all(&gv).unwrap();
-        assert_eq!(core_names(r, &peering(), "xab_edge", "xab_core"), ["192.0.2.21"]);
+        assert_eq!(
+            core_names(r, &peering(), "xab_edge", "xab_core"),
+            ["192.0.2.21"]
+        );
         // Nothing declares one: unset, and the source names every place looked.
         std::fs::remove_dir_all(r.join("ops/ansible/inventory")).unwrap();
         let v = from_deployment(r, &peering(), "/w", "xab_edge", None);
@@ -962,7 +1058,10 @@ mod tests {
         assert_eq!(peering_declaration(r, &peering()), None);
         std::fs::write(
             &f,
-            format!("{}: x\nsovereign_id = \"xaa\"\n", crate::federate::peering_files::MARKER),
+            format!(
+                "{}: x\nsovereign_id = \"xaa\"\n",
+                crate::federate::peering_files::MARKER
+            ),
         )
         .unwrap();
         assert_eq!(peering_declaration(r, &peering()), Some(f.clone()));
@@ -1039,7 +1138,10 @@ mod tests {
             "a per-peering inventory file is read"
         );
         let src = router_docker_host_sources("xab_core", "xab_edge");
-        assert!(src.contains("hosts.core") && src.contains("peering-xab_edge.ini"), "{src}");
+        assert!(
+            src.contains("hosts.core") && src.contains("peering-xab_edge.ini"),
+            "{src}"
+        );
     }
 
     /// An explicitly set variable wins over a derived one (the script avenue).
@@ -1128,7 +1230,11 @@ mod tests {
         assert_eq!(get(&v, "FED_CA_KEY_FROM_AGE").value, None);
         let gv = repo.path().join("ops/ansible/group_vars/xab_edge");
         std::fs::create_dir_all(&gv).unwrap();
-        std::fs::write(gv.join("fed.yml"), "goat_federation_ca_key_from_age: true\n").unwrap();
+        std::fs::write(
+            gv.join("fed.yml"),
+            "goat_federation_ca_key_from_age: true\n",
+        )
+        .unwrap();
         let v = from_deployment(repo.path(), &peering(), "/w", "xab_edge", None);
         assert_eq!(get(&v, "FED_CA_KEY_FROM_AGE").value.as_deref(), Some("1"));
     }

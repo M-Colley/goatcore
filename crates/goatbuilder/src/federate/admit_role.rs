@@ -2473,7 +2473,12 @@ pub fn fragment_entry(fragment: &str, them: &str, cn: &str) -> Result<Entry, Str
 /// Refused (GB-237) when another of the group's files sets the variable,
 /// because it would then have two owners, and when an entry's `sovereign` is
 /// a template, which no literal id matches.
-pub fn merge_peerings(repo: &Path, group: &str, them: &str, entry: &Entry) -> Result<String, String> {
+pub fn merge_peerings(
+    repo: &Path,
+    group: &str,
+    them: &str,
+    entry: &Entry,
+) -> Result<String, String> {
     let cn = entry.cn.as_str();
     let file = peerings_file(repo, group);
     one_owner(repo, group, &file)?;
@@ -2548,7 +2553,9 @@ pub fn merge_peerings(repo: &Path, group: &str, them: &str, entry: &Entry) -> Re
         for field in ENTRY_FIELDS {
             let v = match *field {
                 "release_key_exprs" => entry.release_key_exprs.as_deref().map(strings),
-                "release_interest_key_exprs" => entry.release_interest_key_exprs.as_deref().map(strings),
+                "release_interest_key_exprs" => {
+                    entry.release_interest_key_exprs.as_deref().map(strings)
+                }
                 "republisher_cn" => entry.republisher_cn.as_deref().map(key),
                 _ => entry.republisher_release_key_exprs.as_deref().map(strings),
             };
@@ -3198,23 +3205,45 @@ mod tests {
                 republisher_release_key_exprs: v(&["release/all/**", "release/xab/**"]),
             }
         );
-        let r = checkout(&[INV, GV, ("ops/ansible/group_vars/core_router/peerings.yml",
-            "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n")]);
+        let r = checkout(&[
+            INV,
+            GV,
+            (
+                "ops/ansible/group_vars/core_router/peerings.yml",
+                "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n",
+            ),
+        ]);
         let text = merge_peerings(r.path(), "core_router", "xab", &e).unwrap();
         let doc: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         let got = &doc["zenoh_sovereign_peerings"][0];
         assert_eq!(got["release_key_exprs"][1], "from/xaa/xab/**", "{text}");
-        assert_eq!(got["release_interest_key_exprs"][0], "from/xaa/**", "{text}");
-        assert_eq!(got["republisher_cn"], "fed.xaa.xab.republisher.01", "{text}");
-        assert_eq!(got["republisher_release_key_exprs"][0], "release/all/**", "{text}");
+        assert_eq!(
+            got["release_interest_key_exprs"][0], "from/xaa/**",
+            "{text}"
+        );
+        assert_eq!(
+            got["republisher_cn"], "fed.xaa.xab.republisher.01",
+            "{text}"
+        );
+        assert_eq!(
+            got["republisher_release_key_exprs"][0], "release/all/**",
+            "{text}"
+        );
         // A receive-only fragment grants nothing to read and no republisher.
-        assert_eq!(fragment_entry(FRAG, "xab", "fed.xab.zagros.01").unwrap(), Entry::cn("fed.xab.zagros.01"));
+        assert_eq!(
+            fragment_entry(FRAG, "xab", "fed.xab.zagros.01").unwrap(),
+            Entry::cn("fed.xab.zagros.01")
+        );
         // The republisher's subject without its read rule is refused.
         let half = frag.replace("id: \"fed-rp-r-xab\"", "id: \"other\"");
-        assert!(fragment_entry(&half, "xab", "fed.xab.xaa.01").unwrap_err().contains("without rule fed-rp-r-xab"));
+        assert!(fragment_entry(&half, "xab", "fed.xab.xaa.01")
+            .unwrap_err()
+            .contains("without rule fed-rp-r-xab"));
         // A key expression the template cannot render unchanged is refused.
         let bad = frag.replace("\"from/xaa/xab/**\"", "\"from/xaa/x b/**\"");
-        assert!(fragment_entry(&bad, "xab", "fed.xab.xaa.01").unwrap_err().contains("fed-r-xab"));
+        assert!(fragment_entry(&bad, "xab", "fed.xab.xaa.01")
+            .unwrap_err()
+            .contains("fed-r-xab"));
     }
 
     #[test]
@@ -3230,7 +3259,13 @@ mod tests {
             .contains("several"));
         // A new file: this partner's entry alone.
         let r = checkout(&[INV, GV]);
-        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
+        let text = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         assert_eq!(v["zenoh_sovereign_peerings"][0]["sovereign"], "xab");
         assert_eq!(v["zenoh_sovereign_peerings"][0]["cn"], "fed.xab.zagros.01");
@@ -3238,7 +3273,13 @@ mod tests {
         // and a grant the fragment no longer makes taken out.
         let r = checkout(&[INV, GV, ("ops/ansible/group_vars/core_router/peerings.yml",
             "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: fed.xac.zagros.01\n- sovereign: xab\n  cn: old\n  note: kept\n  release_key_exprs: [from/zagros/REL-ALL/**]\n")]);
-        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
+        let text = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         let l = v["zenoh_sovereign_peerings"].as_sequence().unwrap();
         assert_eq!(l.len(), 2);
@@ -3249,10 +3290,15 @@ mod tests {
         );
         assert!(l[1].get("release_key_exprs").is_none(), "{text}");
         assert_eq!(
-            merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01"))
-                .unwrap()
-                .matches("sovereign: xab")
-                .count(),
+            merge_peerings(
+                r.path(),
+                "core_router",
+                "xab",
+                &Entry::cn("fed.xab.zagros.01")
+            )
+            .unwrap()
+            .matches("sovereign: xab")
+            .count(),
             1
         );
         // Set in another of the group's files: two owners, refused.
@@ -3263,9 +3309,11 @@ mod tests {
                 "zenoh_router_image: x\nsite_id: zagros\nzenoh_sovereign_peerings: []\n",
             ),
         ]);
-        assert!(merge_peerings(r.path(), "core_router", "xab", &Entry::cn("c"))
-            .unwrap_err()
-            .contains("(GB-237)"));
+        assert!(
+            merge_peerings(r.path(), "core_router", "xab", &Entry::cn("c"))
+                .unwrap_err()
+                .contains("(GB-237)")
+        );
     }
 
     #[test]
@@ -3285,8 +3333,13 @@ mod tests {
                     &format!("zenoh_sovereign_peerings:\n- sovereign: {templated}\n  cn: fed.xab.zagros.01\n"),
                 ),
             ]);
-            let e =
-                merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
+            let e = merge_peerings(
+                r.path(),
+                "core_router",
+                "xab",
+                &Entry::cn("fed.xab.zagros.01"),
+            )
+            .unwrap_err();
             assert!(
                 e.contains("(GB-237)") && e.contains("literal sovereign id"),
                 "{templated}: {e}"
@@ -3312,8 +3365,13 @@ mod tests {
                     .join("ops/ansible/group_vars/core_router/peerings.yml"),
             )
             .unwrap();
-            let e =
-                merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
+            let e = merge_peerings(
+                r.path(),
+                "core_router",
+                "xab",
+                &Entry::cn("fed.xab.zagros.01"),
+            )
+            .unwrap_err();
             assert!(
                 e.contains("(GB-237)") && e.contains(said) && e.contains("Nothing was written"),
                 "{value}: {e}"
@@ -3336,7 +3394,13 @@ mod tests {
                 "zenoh_sovereign_peerings:\n- sovereign: xac\n  cn: c\n- sovereign: \"{{ other }}\"\n  cn: d\n",
             ),
         ]);
-        let e = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
+        let e = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap_err();
         assert!(
             e.contains("entry 2") && !e.contains("sovereign: xab"),
             "{e}"
@@ -3350,7 +3414,13 @@ mod tests {
                 "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: old\n",
             ),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
+        let text = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap();
         assert_eq!(text.matches("sovereign: xab").count(), 1, "{text}");
     }
 
@@ -3465,7 +3535,13 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", body),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
+        let text = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap();
         let before: serde_yaml::Value = serde_yaml::from_str(body).unwrap();
         let after: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
         let (b, a) = (before.as_mapping().unwrap(), after.as_mapping().unwrap());
@@ -3488,7 +3564,13 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", &text),
         ]);
-        let again = merge_peerings(r2.path(), "core_router", "xad", &Entry::cn("fed.xad.zagros.01")).unwrap();
+        let again = merge_peerings(
+            r2.path(),
+            "core_router",
+            "xad",
+            &Entry::cn("fed.xad.zagros.01"),
+        )
+        .unwrap();
         let v: serde_yaml::Value = serde_yaml::from_str(&again).unwrap();
         assert_eq!(
             v["zenoh_peering_limits"], before["zenoh_peering_limits"],
@@ -3517,7 +3599,13 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", &body),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
+        let text = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap();
         assert!(
             text.starts_with(head),
             "everything before the list, byte for byte:\n{text}"
@@ -3544,7 +3632,13 @@ mod tests {
             ("ops/ansible/group_vars/core_router/peerings.yml", &text),
         ]);
         assert_eq!(
-            merge_peerings(r2.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap(),
+            merge_peerings(
+                r2.path(),
+                "core_router",
+                "xab",
+                &Entry::cn("fed.xab.zagros.01")
+            )
+            .unwrap(),
             text
         );
         // No list yet: it is added after the file's last line, which stays as it was.
@@ -3556,7 +3650,13 @@ mod tests {
                 "zenoh_mode: 0644  # octal\n",
             ),
         ]);
-        let t3 = merge_peerings(r3.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
+        let t3 = merge_peerings(
+            r3.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap();
         assert!(
             t3.starts_with("zenoh_mode: 0644  # octal\n") && t3.contains("- sovereign: xab"),
             "{t3}"
@@ -3574,7 +3674,13 @@ mod tests {
             GV,
             ("ops/ansible/group_vars/core_router/peerings.yml", body),
         ]);
-        let text = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap();
+        let text = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap();
         assert!(
             text.starts_with("zenoh_a: 1\n") && text.ends_with("\n...\n"),
             "`...` kept: {text}"
@@ -3589,7 +3695,13 @@ mod tests {
         let file = r
             .path()
             .join("ops/ansible/group_vars/core_router/peerings.yml");
-        let e = merge_peerings(r.path(), "core_router", "xab", &Entry::cn("fed.xab.zagros.01")).unwrap_err();
+        let e = merge_peerings(
+            r.path(),
+            "core_router",
+            "xab",
+            &Entry::cn("fed.xab.zagros.01"),
+        )
+        .unwrap_err();
         assert!(
             e.contains("(GB-237)") && e.contains("Nothing was written"),
             "{e}"
@@ -3807,8 +3919,13 @@ mod tests {
     #[test]
     fn the_leaf_under_a_state_dir_in_the_controllers_home_is_read_as_goat_leaf_reads_it() {
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let plugin = std::fs::read_to_string(real.join("ops/ansible/filter_plugins/goat_leaf.py")).unwrap();
-        let r = checkout(&[INV, GV, ("ops/ansible/filter_plugins/goat_leaf.py", plugin.as_str())]);
+        let plugin =
+            std::fs::read_to_string(real.join("ops/ansible/filter_plugins/goat_leaf.py")).unwrap();
+        let r = checkout(&[
+            INV,
+            GV,
+            ("ops/ansible/filter_plugins/goat_leaf.py", plugin.as_str()),
+        ]);
         let c = find(r.path(), "zagros_core").unwrap().unwrap();
         set_test_inventory_list(Some(
             serde_json::json!({"core_router": {"hosts": ["zagros-core"]}}),
@@ -3825,12 +3942,16 @@ mod tests {
         let p = state("{{ lookup('env', 'HOME') }}/.goat/state").unwrap();
         let shown = p.display().to_string();
         assert!(
-            shown.ends_with("/.goat/state/zagros-leaves/router-cert.pem") && !shown.contains('~') && !shown.contains("{{"),
+            shown.ends_with("/.goat/state/zagros-leaves/router-cert.pem")
+                && !shown.contains('~')
+                && !shown.contains("{{"),
             "{shown}"
         );
         let e = state("{{ goat_state_root }}/goat").unwrap_err();
         assert!(
-            e.contains("GB-236") && e.contains("goat_controller_state_dir") && e.contains("goat_state_root"),
+            e.contains("GB-236")
+                && e.contains("goat_controller_state_dir")
+                && e.contains("goat_state_root"),
             "{e}"
         );
         set_test_host_vars(None);
@@ -4825,8 +4946,14 @@ mod tests {
         let r = checkout(&[INV, GV]);
         let c = find(r.path(), "zagros_core").unwrap().unwrap();
         let owe = c.admit_owe_cmd(r.path());
-        assert!(owe.contains(&format!("-e {ADMIT_RESTART_VAR}=true ")), "{owe}");
-        assert!(owe.contains(&format!("-e {RESTART_OWED_VAR}=true ")), "{owe}");
+        assert!(
+            owe.contains(&format!("-e {ADMIT_RESTART_VAR}=true ")),
+            "{owe}"
+        );
+        assert!(
+            owe.contains(&format!("-e {RESTART_OWED_VAR}=true ")),
+            "{owe}"
+        );
         assert!(!c.admit_restart_cmd(r.path()).contains(RESTART_OWED_VAR));
         assert!(!c.check_cmd_full_diff(r.path()).contains(RESTART_OWED_VAR));
     }
