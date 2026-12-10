@@ -95,14 +95,15 @@ jobs:
           python-version: '3.x'
       - name: Install PyYAML and pytest
         run: pip install --no-input pyyaml pytest
-      # WHERE THE OTHER THREE RUN. check-netbird-acl-parity.py,
-      # test-netbird-acl-parity-qualified.py and test-gear-acting-group-scope.py
-      # judge a goatnet's REAL pair: its taxonomy and the matrix generated from
-      # its own ops/warrant policy, with that policy's exercise rule templates.
-      # This tree carries the example taxonomy and a matrix generated from
-      # ops/warrant/demo, a policy for a different, smaller cast of groups, so
-      # the pair disagrees by construction. Those three run on the assembled
-      # tree of the repository that holds a goatnet's overlay.
+      # On this tree they judge the example taxonomy and the matrix generated
+      # from ops/warrant/demo; a goatnet's environment repository runs them
+      # again on its own pair.
+      - name: taxonomy and matrix both configure every site
+        run: python3 ops/ci/check-netbird-acl-parity.py
+      - name: the parity guard refuses each ADR 1124 qualified-source defect
+        run: python3 ops/ci/test-netbird-acl-parity-qualified.py
+      - name: the gear-scope guard refuses a broken scope template
+        run: python3 ops/ci/test-gear-acting-group-scope.py
       # ADR 1124. The resolver is shared by the cutover playbook and the guard
       # above; these two prove it behaves and that every constraint it claims to
       # enforce actually refuses something. A guard that passes but never fails

@@ -199,16 +199,23 @@ establish a passing hosted recheck of an existing PR after merge.
 
 ## Every ops/ci script is run by something
 
-`ops/ci/check-ci-scripts-wired.py` refuses an `ops/ci/check-*`, `ops/ci/test-*` or `ops/ci/test_*` file whose name appears in nothing that runs: `.github/workflows/`, `tests/` (run by `ci.yml` through `bats tests/` and pytest), `ops/scripts/`, `ops/ansible/roles/`, the `Makefile`, or git and session hooks. A mention inside `ops/ci` itself does not count.
+`ops/ci/check-ci-scripts-wired.py` refuses an `ops/ci/check-*`, `ops/ci/test-*` or `ops/ci/test_*` program that nothing invokes. Built. An invocation is one of:
 
-`ops/ci/ci-scripts-wired-allowlist.txt` lists the files that cannot run in this repository's CI today, grouped by reason:
+- a step's `run:` script, or a `with:` value handed to a reusable workflow (job level) or to a local composite action (step level), in `.github/workflows/*.yml`; another action's `with:` (a path to upload, a file to lint) runs nothing;
+- the `run:` steps of a local composite action a workflow `uses:`;
+- a suite under `tests/` (run by `ci.yml` through `bats tests/` and pytest);
+- a `Makefile` target that one of these runs with `make <target>`;
+- a program under `ops/` that is itself invoked, followed transitively, so a wired script that calls a sibling wires the sibling.
 
-- **Needs a live host or a NetBird API token.** These belong on a management-host timer.
-- **Runs against a goatnet's environment repository.** Its group_vars, doors, Terraform roots or assembled tree are never in this repository. On this tree each of these refuses as vacuous instead of passing.
-- **Checks the operator's local secret values**, and skips without them.
-- **Needs a base and a head revision.**
+Only code counts. Comments, Python docstrings, Markdown and text files, data files (under `tests/` too: a YAML or JSON fixture is not a test program), and workflow keys other than `run:` and `with:` (a `paths:` filter, a step name) are dropped before names are searched, so a gate that is only mentioned is reported as unwired. `--report` prints each script with the caller that first invokes it; `--self-test` proves each kind of invocation and each kind of mere mention on fixtures.
+
+`ops/ci/ci-scripts-wired-allowlist.txt` lists the files that cannot run in this repository's CI today, grouped by reason, one line of reason per file where its section does not say enough:
+
+- **Needs a live host or a NetBird API token**, or is deployed by a role and runs on a host.
+- **Runs against a goatnet's environment repository.** Its group_vars, doors, Terraform roots, overlay pins or assembled tree are never in this repository, so on this tree the check refuses or passes over nothing.
 - **Has its subject in another repository.**
-- **Fails on `main`.** Each is fixed before it is wired.
+- **Is an entry point for a check a workflow already runs** under another name.
+- **Fails on `main` on a real defect.** Each is wired once the defect is fixed; the line names the defect.
 
 The list is shrink-only. Wiring a listed file makes its line stale, and the check refuses until the line is removed. A new script that nothing runs fails on its own pull request.
 

@@ -9,25 +9,29 @@ check-mesh-reach-overgrant.sh
 check-scope-self-sufficiency.py
 # reads the NetBird management API's policy list on stdin
 check-no-all-any-port-policies.py
+# deployed by the topic-decode-health-guard role and run on a host against its
+# live router and portal registry
+check-topic-decode-health.py
 
 # Runs against a goatnet's environment repository (its group_vars, doors,
-# Terraform roots or assembled tree), which this repository never holds; on
-# this tree each refuses as vacuous rather than pass. They belong in the
+# Terraform roots, overlay pins or assembled tree), which this repository never
+# holds; on this tree each refuses or passes over nothing. They belong in the
 # environment repository's CI, not here.
 check-console-door-declared.sh
 check-env-coverage.sh
 check-goatnet-addresses.py
-check-newsite-secrets-coverage.py
-
-# Checks the operator's locally loaded live secret values; it skips when none
-# are loaded, so in CI it would pass without checking anything. Run before a
-# push (CONTRIBUTING.md, gates).
-check-no-live-secret.sh
-
-# Needs a base and a head revision. test-warrant-narrowing.py (wired) runs it
-# on fixtures; a run on each pull request's own diff is not wired yet.
-check-warrant-narrowing.py
+# compares a goatnet's own group_vars pairs; this tree has none (0 scopes)
+check-group-vars-parity.sh
+# judges every fence against a goatnet's group_vars; most fenced surfaces' roles are in goatstuff
+check-group-permissions-parity.sh
+# reads ops/pins/obs-metric-sources.yaml and scrape targets, which a goatnet's overlay holds
+check-obs-dashboards-have-metrics.sh
 
 # Its subject is not in this repository (netvis lives in goatstuff); it fails
 # here for that reason, not on a defect in this tree.
 check-netvis-client.js
+
+# Fails on main on a real defect; wired once the defect is fixed.
+# The example taxonomy (ops/ansible/netbird_acl_taxonomy.yml) lacks the ADR 1216
+# EDGE-SERVER group that ops/goat-zenoh-portal/internal/registry/machines.go issues.
+check-gear-class-parity.py

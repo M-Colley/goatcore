@@ -143,7 +143,7 @@ jobs:
                 while IFS= read -r f; do
                   [ -z "$f" ] && continue
                   case "$f" in
-                    ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|ops/ci/test-rpi-dracut-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
+                    ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|ops/ci/test-rpi-dracut-tang-linux.sh|tests/test_rpi_dracut_tang.py|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
                   esac
                   case "$f" in
                     ops/goat-zenoh-portal/*|.github/workflows/goat-zenoh-portal-test.yml) portal=true ;;

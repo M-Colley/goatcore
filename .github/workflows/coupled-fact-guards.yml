@@ -80,6 +80,10 @@ on:
       - 'ops/ci/check-deadman-sources.py'
       - 'ops/ci/check-fence-client-registered.py'
       - 'ops/ci/check-fence-cookie-secret-length.py'
+      - 'ops/ci/check-logship-dictionary.sh'
+      - 'ops/logging/goat-logship/dictionary.yaml'
+      - 'ops/ci/check-shared-traefik-middlewares-agree.sh'
+      - 'ops/ci/check-per-partner-trust-isolation.sh'
       - 'ops/ansible/roles/*/tasks/**'
       - 'ops/ansible/roles/*/templates/**'
       - 'ops/ansible/roles/rollback-ledger/**'
@@ -250,6 +254,12 @@ jobs:
         run: python3 ops/ci/check-fence-cookie-secret-length.py
       - name: no certificate request names a host its wildcard covers (#2149)
         run: python3 ops/ci/check-acme-san-requests.py
+      - name: every dictionary_id the log collector emits is a dictionary row (ADR 1078)
+        run: bash ops/ci/check-logship-dictionary.sh
+      - name: the middlewares both Traefik config paths define are identical
+        run: bash ops/ci/check-shared-traefik-middlewares-agree.sh
+      - name: each federated edge trust file carries one partner's authority
+        run: bash ops/ci/check-per-partner-trust-isolation.sh
       # The full render (every mgmt host's real group_vars through
       # render-alertmanager.yml) needs goatnets in inventory/mgmt-hosts.ini;
       # this repository carries none, so it runs in an environment repository's
