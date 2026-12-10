@@ -1,0 +1,43 @@
+# Failures the nightly chaos run (ADR 1322; .github/workflows/chaos-nightly.yml) expects
+# under a fault, one per line: fault<TAB>scenario<TAB>failure<TAB>why. A scenario's
+# failures are known only when every one of them is the listed failure (chaos-summary.sh
+# reads run.sh's HARNESS_FAILS file); any other failure fails the job. Remove a line
+# when its scenario passes under the fault.
+#
+# skew: site B's database runs 120 s behind. Spock resolves an insert or update conflict
+# by last update wins on commit time, so the site whose clock is behind loses where a
+# correct clock makes it win. These scenarios' expected spock.exception_log /
+# spock.resolutions rows name the winner a correct clock gives; every other check of the
+# scenario holds. Measured: Actions run 48499353650.
+skew	console-c1-negative-pair-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c1-reactivation-request-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c3-admin-invite-revoke-vs-accept	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c3-hold-release-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c3-offboard-decision-at-a-cut-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c3-offboard-runs-at-both-sites	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c3-operator-key-revoke-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c4-admin-invite-accept-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c4-org-slug-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c4-ssh-key-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	cross-c3-hold-at-a-release-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	cross-c3-offboard-at-a-reissue-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	kratos-c2-owner-edit-at-a-save-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	kratos-c2-reissue-crosses-save-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	kratos-c2-reset-2fa-at-a-save-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	kratos-c2-transfer-at-a-group-remove-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	kratos-c3-deactivate-by-api-at-a-edit-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	kratos-x6-group-remove-at-a-edit-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	netbird-c1-peer-provenance-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	netbird-c3-key-revoke-at-a-use-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	netbird-c5-declared-state-hub-only	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	netbird-c5-warrant-membership-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	netbird-x15-enrol-both-sides-serial	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	netbird-x6-group-remove-at-a-edit-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-c1-ledger-line-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-c1-same-topic-both-sides-loss-reported	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-c1-topic-create-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-c2-custody-restamp-by-hub	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-c2-local-rule-ratify-at-a-arrival-lapse-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-x6-network-admin-remove-at-a-edit-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-x8-first-multipub-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	portal-x8-govern-reconcile-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time

@@ -1,0 +1,97 @@
+name: chaos-nightly
+
+# ADR 1322: the partition harness (ops/postgres/spock/tests/partition-harness,
+# ADR 1165 D5) every night on main, under each fault class of
+# ops/postgres/spock/tests/lib/faults.sh: none (the night's baseline), loss
+# (10% loss and 50 ms +/- 20 ms delay between the two site databases), skew
+# (site B's database 120 s behind) and kill (site B's database killed with
+# SIGKILL and started again between the island writes and the heal). Each
+# class runs the harness's three shards, so every scenario runs once per
+# class. Report-only: no required check and not in ci-result; each job writes
+# its results and convergence times to the job summary and uploads them. A job
+# fails when a scenario fails in a way partition-harness/chaos-known.tsv does
+# not list for its fault, or when a scenario it was to run has no result.
+# CI only: it starts its own containers and never reaches a goatnet.
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/chaos-nightly.yml'
+      - 'ops/postgres/spock/tests/lib/faults.sh'
+      - 'ops/postgres/spock/tests/lib/test-faults.sh'
+      - 'ops/postgres/spock/tests/partition-harness/chaos-summary.sh'
+      - 'ops/postgres/spock/tests/partition-harness/chaos-known.tsv'
+      - 'ops/postgres/spock/tests/partition-harness/test-chaos-summary.sh'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    name: chaos (${{ matrix.fault }}, ${{ matrix.shard }} of 3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, loss, skew, kill]
+        shard: [0, 1, 2]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # ansible-core runs the ory role's and a Hydra client role's real tasks in
+      # the class 5 refusal scenarios (*-off-hub-refused), as partition-harness.yml.
+      - name: Install PyYAML and ansible-core
+        run: python3 -I -m pip install pyyaml==6.0.2 ansible-core==2.20.11
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      - name: The job's verdict reads the known failures as listed (no containers)
+        if: matrix.shard == 0
+        run: bash ops/postgres/spock/tests/partition-harness/test-chaos-summary.sh
+      - name: Each fault takes effect and the sites still replicate (faults.sh)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: bash ops/postgres/spock/tests/lib/test-faults.sh
+      # The harness's own exit status is printed; the next step decides the job
+      # from the results, against the failures known under this fault.
+      - name: Partition harness under the fault
+        id: harness
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_SHARD: ${{ matrix.shard }}/3
+          HARNESS_FAULT: ${{ matrix.fault }}
+          HARNESS_CONVERGE_BOUND: '120'
+          RESULTS: ${{ runner.temp }}/chaos/results.tsv
+          HARNESS_CONVERGE: ${{ runner.temp }}/chaos/converge.tsv
+          HARNESS_FAILS: ${{ runner.temp }}/chaos/fails.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/chaos"
+          HARNESS_LIST=1 ops/postgres/spock/tests/partition-harness/run.sh > "$RUNNER_TEMP/chaos/scenarios.txt"
+          rc=0
+          ops/postgres/spock/tests/partition-harness/run.sh || rc=$?
+          echo "partition harness exited $rc; the verdict is the next step's"
+      - name: Results to the job summary, and the verdict
+        env:
+          FAULT: ${{ matrix.fault }}
+          SHARD: ${{ matrix.shard }}
+        run: bash ops/postgres/spock/tests/partition-harness/chaos-summary.sh "$RUNNER_TEMP/chaos" "$FAULT" "$SHARD" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-${{ matrix.fault }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/chaos/
+          if-no-files-found: warn
+          retention-days: 30

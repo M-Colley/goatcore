@@ -91,17 +91,25 @@ ts_wait_ready() { # ts_wait_ready <container>
 
 # Start both sites, check the ADR 1193 apply settings baked into the image,
 # and create the replicator role the subscriptions connect as.
+# A site runs TS_IMAGE_<site> when it is set, else IMAGE. A caller that
+# defines ts_site_run_args <site> adds the docker run arguments it prints, one
+# per line, to that site's container (the skew fault of faults.sh does).
 ts_up() {
   docker network create "$NET" >/dev/null
-  local s port
+  local s port img line extra
   for s in a b; do
     port="TS_PORT_$s"
+    img="TS_IMAGE_$s"; img="${!img:-$IMAGE}"
+    extra=()
+    if declare -F ts_site_run_args >/dev/null; then
+      while IFS= read -r line; do extra+=("$line"); done < <(ts_site_run_args "$s")
+    fi
     if [[ -n "${!port:-}" ]]; then
       ts_run_published "${!port}" docker run -d --name "$PFX-$s" --network "$NET" -e POSTGRES_PASSWORD="$PW" \
-        -p "127.0.0.1:${!port}:5432" "$IMAGE" \
+        ${extra[@]+"${extra[@]}"} -p "127.0.0.1:${!port}:5432" "$img" \
         postgres -c config_file=/etc/postgresql/postgresql.conf -c cluster_name="site_$s" >/dev/null
     else
-      docker run -d --name "$PFX-$s" --network "$NET" -e POSTGRES_PASSWORD="$PW" "$IMAGE" \
+      docker run -d --name "$PFX-$s" --network "$NET" -e POSTGRES_PASSWORD="$PW" ${extra[@]+"${extra[@]}"} "$img" \
         postgres -c config_file=/etc/postgresql/postgresql.conf -c cluster_name="site_$s" >/dev/null
     fi
   done

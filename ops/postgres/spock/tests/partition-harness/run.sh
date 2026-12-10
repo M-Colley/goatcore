@@ -59,6 +59,20 @@
 #   off the hub (scenarios/netbird-c5-tools-off-hub-refused.sh).
 #   A scenario argument with a slash is a file run as a scenario but outside
 #   inventory §10's coverage: the harness's own self-tests, selftest/*.sh.
+#   HARNESS_FAULT (ADR 1322; ../lib/faults.sh; the nightly chaos run,
+#   .github/workflows/chaos-nightly.yml) injects one fault class into every
+#   scenario, in cut mode only: none (the default); loss (the link between
+#   the two databases drops and delays packets for the whole scenario);
+#   skew (site B's database clock runs FAULT_SKEW_SECONDS, default -120, off
+#   the host's: the image is IMAGE with libfaketime added); kill (site B's
+#   database container, or HARNESS_FAULT_SITE's, is killed with SIGKILL and
+#   started again after both sides' island writes, before the heal).
+#   Every scenario records its convergence time, heal to both sites' slots
+#   confirmed, in HARNESS_CONVERGE (default a file in the run's work
+#   directory: scenario, seconds); with HARNESS_CONVERGE_BOUND=<seconds> set,
+#   a scenario that took longer fails. HARNESS_FAILS, when set, names a file
+#   that gets every failure of every scenario, one per line: scenario, failure
+#   (RESULTS keeps only the first).
 #   HARNESS_SHARD=i/n, with no scenario named, runs every n-th scenario file
 #   starting at the i-th (0-based, in sorted order), so n runs with i = 0..n-1
 #   run each scenario exactly once between them. HARNESS_LIST=1 prints the
@@ -122,6 +136,8 @@ TS_PORT_b="${HARNESS_PORT_PG_B:-25433}"
 source ../lib/two-site.sh
 # shellcheck source=../lib/replication-delay.sh
 source ../lib/replication-delay.sh
+# shellcheck source=../lib/faults.sh
+source ../lib/faults.sh
 MODE="${HARNESS_MODE:-cut}"
 DELAY="${HARNESS_DELAY_SECONDS:-15}"
 case "$MODE" in
@@ -131,6 +147,16 @@ case "$MODE" in
   *) echo "HARNESS_MODE='$MODE' is not cut or delay" >&2; exit 2 ;;
 esac
 echo "  mode: $MODE$([[ "$MODE" == delay ]] && echo " (${DELAY}s)")"
+FAULT="${HARNESS_FAULT:-none}"
+FAULT_SITE="${HARNESS_FAULT_SITE:-b}"
+fault_valid "$FAULT" || exit 2
+case "$FAULT_SITE" in a|b) ;; *) echo "HARNESS_FAULT_SITE='$FAULT_SITE' is not a or b" >&2; exit 2 ;; esac
+if [[ "$FAULT" != none && "$MODE" != cut ]]; then
+  echo "HARNESS_FAULT=$FAULT runs in cut mode only, not HARNESS_MODE=$MODE" >&2; exit 2
+fi
+CONVERGE_BOUND="${HARNESS_CONVERGE_BOUND:-}"
+[[ -z "$CONVERGE_BOUND" || "$CONVERGE_BOUND" =~ ^[1-9][0-9]*$ ]] || { echo "HARNESS_CONVERGE_BOUND='$CONVERGE_BOUND' is not a whole number of seconds above 0" >&2; exit 2; }
+echo "  fault: $FAULT$([[ "$FAULT" == kill ]] && echo " (site $FAULT_SITE)")"
 
 PY=(python3 "$HERE/harness.py")
 DBS=(netbird kratos hydra)
@@ -139,6 +165,10 @@ RUN="$(date +%s)"
 WORK="$(mktemp -d)"
 RESULTS="${RESULTS:-$WORK/results.tsv}"
 : > "$RESULTS"
+CONVERGE="${HARNESS_CONVERGE:-$WORK/converge.tsv}"
+: > "$CONVERGE"
+FAILS="${HARNESS_FAILS:-}"
+[[ -z "$FAILS" ]] || : > "$FAILS"
 KRATOS_ADMIN_a="${HARNESS_PORT_KRATOS_A:-24434}"; KRATOS_ADMIN_b="${HARNESS_PORT_KRATOS_B:-24534}"
 HYDRA_ADMIN="${HARNESS_PORT_HYDRA:-24445}"
 SHARED_NID="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["ory_shared_nid"])' "$REPO/ops/ansible/roles/ory/defaults/main.yml")"
@@ -173,8 +203,15 @@ admin_stores_build &
 # The NetBird client (netbird-client.sh) is built only when a scenario run here uses it.
 if grep -l 'nbc_' "${files[@]}" >/dev/null 2>&1; then nbc_build & fi
 
+if [[ "$FAULT" == skew ]]; then
+  echo "== skew: site B's database on $IMAGE with libfaketime, ${FAULT_SKEW_SECONDS}s"
+  TS_IMAGE_b="$IMAGE-faketime"
+  fault_skew_image "$IMAGE" "$TS_IMAGE_b"
+  ts_site_run_args() { [[ "$1" != b ]] || fault_skew_run_args; }
+fi
 echo "== bring up two sites"
 ts_up
+if [[ "$FAULT" == skew ]]; then fault_skew_verify; fi
 for s in a b; do
   for db in kratos hydra; do q "$s" "$db" "CREATE EXTENSION IF NOT EXISTS spock;"; done
 done
@@ -729,6 +766,7 @@ run_scenario() { # run_scenario <file>
     return 0
   fi
   clear_logs
+  if [[ "$FAULT" == loss ]]; then fault_loss_on; fi
   local rc=0
   # A subshell on the left of || runs with errexit off, so a failing step
   # would be ignored; run it plainly and read its status instead.
@@ -742,6 +780,7 @@ run_scenario() { # run_scenario <file>
     if [[ "$MODE" == delay ]]; then rd_delay "$DELAY" "${DBS[@]}"; t0=$(date +%s); else ts_cut "${DBS[@]}"; fi
     if declare -F write_a >/dev/null; then write_a; fi
     if declare -F write_b >/dev/null; then write_b; fi
+    if [[ "$FAULT" == kill ]]; then fault_kill "$FAULT_SITE"; fi
     if [[ "$MODE" == delay ]]; then
       took=$(( $(date +%s) - t0 ))
       if (( took >= DELAY )); then
@@ -751,8 +790,10 @@ run_scenario() { # run_scenario <file>
     else
       ts_heal "${DBS[@]}"
     fi
+    t_heal=$(date +%s)
     ts_wait_replicating "${DBS[@]}"
     sync_all
+    printf '%s\t%s\n' "$name" "$(( $(date +%s) - t_heal ))" >> "$CONVERGE"
     if declare -F after_heal >/dev/null; then after_heal; sync_all; fi
     # One tick of each site's directives timer, as after any heal: it
     # decides what is pending and re-issues the identities a site queued
@@ -763,6 +804,15 @@ run_scenario() { # run_scenario <file>
   )
   rc=$?
   set -e
+  if [[ "$FAULT" == loss ]]; then fault_loss_off; fi
+  local took; took="$(awk -F'\t' -v n="$name" '$1 == n { t = $2 } END { print t }' "$CONVERGE")"
+  if [[ -z "$took" ]]; then
+    printf '%s\t\n' "$name" >> "$CONVERGE"
+  elif [[ -n "$CONVERGE_BOUND" ]] && (( took > CONVERGE_BOUND )); then
+    fail "converged ${took}s after the heal, over the ${CONVERGE_BOUND}s bound"
+  else
+    echo "    converged ${took}s after the heal"
+  fi
   # A scenario's NetBird management and peers stop before the common
   # conditions are read, so nothing they write lands after the compare.
   if nbc_active; then nbc_down; sync_all; fi
@@ -785,6 +835,7 @@ run_scenario() { # run_scenario <file>
   reset_to_baseline
   if [[ -s "$FAILF" ]]; then
     printf '%s\tFAIL\t%s\n' "$name" "$(head -1 "$FAILF")" >> "$RESULTS"
+    [[ -z "$FAILS" ]] || awk -v n="$name" '{ print n "\t" $0 }' "$FAILF" >> "$FAILS"
   else
     printf '%s\tPASS\t\n' "$name" >> "$RESULTS"
   fi

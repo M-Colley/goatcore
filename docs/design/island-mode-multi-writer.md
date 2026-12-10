@@ -1097,6 +1097,39 @@ twice.
 - Pass: drift-watch reports equal on every table; every exception is in the queue with
   a resolution; no slot id or setup key appears for two subjects.
 - Runs on every PR touching a store package, `ops/postgres/spock/`, or a write handler.
+- Nightly under injected faults ([ADR 1322](../adr/1322-the-partition-harness-runs-every-night-under-injected-faults-and-reports.md),
+  `.github/workflows/chaos-nightly.yml`). Built: `run.sh` takes `HARNESS_FAULT`, in cut mode
+  only, from `ops/postgres/spock/tests/lib/faults.sh`: `loss` (10% packet loss and 50 ms
+  ± 20 ms delay between the two site databases, both directions, for the whole scenario;
+  `tc netem` in each site container's network namespace, filtered to the other site's
+  address), `skew` (site B's database 120 s behind, libfaketime from EPEL 9 in an image
+  built from the harness image; checked within 5 s at start-up) and `kill` (site B's
+  database container killed with SIGKILL and started again after the island writes,
+  before the heal). Every scenario records its convergence time, heal to both sites'
+  slots confirmed (`HARNESS_CONVERGE`); with `HARNESS_CONVERGE_BOUND` set, a scenario over
+  it fails. The nightly workflow runs `none`, `loss`, `skew` and `kill`, three shards
+  each, with a 120 s bound, writes each job's table to its summary and uploads it.
+  A job fails when a scenario fails with any failure that
+  `partition-harness/chaos-known.tsv` does not list for its fault (every failure of the
+  scenario is read, from `run.sh`'s `HARNESS_FAILS`), or when a scenario it was to run has
+  no result; `chaos-summary.sh` decides, and `test-chaos-summary.sh` tests the verdict. The
+  list holds the 32 `skew` scenarios below whose only failure is the clock-ordered
+  resolution rows. Report-only: no required check, not in `ci-result`. `lib/test-faults.sh` checks that
+  each fault takes effect and that the sites still replicate under it. Measured, first
+  run (Actions run 48499353650, 126 scenarios per class, 12 jobs, 409 runner-minutes):
+  `none` and `loss` pass all 126; mean convergence 2.9 s under `none` (max 5 s) and
+  6.9 s under `loss` (max 14 s). `kill` passes 125: in `netbird-x15-enrol-both-sides-serial`
+  NetBird management at site A did not come up (unconfirmed whether the kill caused it).
+  `skew` fails 36: in 32 the `spock.exception_log` / `spock.resolutions` rows are those of
+  the other site winning, since last-update-wins reads the skewed commit times; in
+  `console-c3-invite-revoke-vs-consume` the consumed invite stays `submitted` at both
+  sites instead of `revoked`; in `netbird-x6-role-demote-at-a-login-at-b` B's login is not
+  kept; `portal-c1-schema-same-version-both-sides` keeps A's bytes; and
+  `kratos-c3-deactivate-at-a-edit-at-b` leaves `kratos.identities` different between the
+  sites. No class issued anything to two subjects. Designed, not
+  built: asymmetric partition and long severance, the partition-revoke suite under the
+  same faults, a planted defect the run must catch, and per-release results in
+  `docs/measurements/chaos-<release>/` (ADR 1322 decision 5).
 
 ---
 
