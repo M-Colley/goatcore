@@ -397,6 +397,97 @@ class StaleStoredToken(unittest.TestCase):
         return rc, out.getvalue(), f.read_text()
 
 
+class VerifyOwner(unittest.TestCase):
+    """verify_owner proves a token's owner from NetBird's own last_used stamps,
+    each compared with its value before the request, so this machine's clock
+    ahead of or behind the control plane's decides nothing (issue #1513)."""
+
+    class Server:
+        """A control plane with its own clock: an authenticated request stamps
+        the token's last_used with the server's time, never the caller's."""
+
+        def __init__(self, server_now, tokens, owner_of):
+            self.now = server_now          # the server's clock, as a datetime
+            self.tokens_by_user = tokens   # user id -> [token records]
+            self.owner_of = owner_of       # token value -> (user id, token id), or absent
+            self.reads = 0
+
+        def tokens(self, user_id):
+            self.reads += 1
+            return [dict(t) for t in self.tokens_by_user.get(user_id, [])]
+
+        def call(self, method, path, token=None):
+            hit = self.owner_of.get(token)
+            if hit is None:
+                return 401, None
+            self.now += identities.dt.timedelta(seconds=1)
+            for t in self.tokens_by_user[hit[0]]:
+                if t["id"] == hit[1]:
+                    t["last_used"] = self.now.isoformat().replace("+00:00", "Z")
+            return 200, []
+
+    USERS = {"svc-zagros-portal": {"id": "u-portal"}, "svc-zagros-boot": {"id": "u-boot"}}
+
+    def check(self, skew_s, token, tokens, owner_of):
+        dt = identities.dt
+        local = dt.datetime.now(dt.timezone.utc)
+        server = self.Server(local - dt.timedelta(seconds=skew_s), tokens, owner_of)
+        with patch.object(identities.time, "sleep", lambda s: None):
+            return identities.verify_owner(server, token, "svc-zagros-portal", self.USERS)
+
+    def stamp(self, minutes_ago, skew_s=0):
+        dt = identities.dt
+        at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=skew_s) - dt.timedelta(minutes=minutes_ago)
+        return at.isoformat().replace("+00:00", "Z")
+
+    def test_the_owners_token_is_proved_with_this_machine_ahead_or_behind(self):
+        for skew_s in (-600, -2, 0, 2, 600):  # this machine ahead (+) or behind (-) the control plane
+            with self.subTest(skew_s=skew_s):
+                tokens = {"u-portal": [{"id": "t1", "last_used": self.stamp(30, skew_s)}]}
+                ok, detail = self.check(skew_s, "portal-value", tokens, {"portal-value": ("u-portal", "t1")})
+                self.assertTrue(ok, detail)
+                self.assertEqual(detail, "belongs to svc-zagros-portal")
+
+    def test_a_token_never_used_before_is_proved_by_its_first_stamp(self):
+        tokens = {"u-portal": [{"id": "t1", "last_used": None}]}
+        ok, detail = self.check(600, "portal-value", tokens, {"portal-value": ("u-portal", "t1")})
+        self.assertTrue(ok, detail)
+
+    def test_another_users_token_is_refused_however_recent_the_owners_last_use(self):
+        # The portal user's own token was used seconds before the check (by the server's
+        # clock), and this machine is behind: comparing with this machine's time would
+        # read that earlier stamp as the check's own and pass the boot token as portal's.
+        for skew_s in (-600, -2, 0, 2, 600):
+            with self.subTest(skew_s=skew_s):
+                tokens = {"u-portal": [{"id": "t1", "last_used": self.stamp(0, skew_s)}],
+                          "u-boot": [{"id": "t9", "last_used": None}]}
+                ok, detail = self.check(skew_s, "boot-value", tokens, {"boot-value": ("u-boot", "t9")})
+                self.assertFalse(ok, detail)
+                self.assertIn("not as svc-zagros-portal", detail)
+
+    def test_a_token_that_does_not_authenticate_is_refused(self):
+        tokens = {"u-portal": [{"id": "t1", "last_used": None}]}
+        ok, detail = self.check(0, "dead-value", tokens, {})
+        self.assertEqual((ok, detail), (False, "token does not authenticate (HTTP 401)"))
+
+    def test_tokens_unreadable_before_the_check_prove_nothing(self):
+        dt = identities.dt
+        server = self.Server(dt.datetime.now(dt.timezone.utc), {"u-portal": []}, {"portal-value": ("u-portal", "t1")})
+        server.tokens = lambda user_id: None
+        server.call = lambda method, path, token=None: (200, [])
+        with patch.object(identities.time, "sleep", lambda s: None):
+            ok, detail = identities.verify_owner(server, "portal-value", "svc-zagros-portal", self.USERS)
+        self.assertFalse(ok)
+        self.assertIn("could not be read before the check", detail)
+
+    def test_a_token_near_expiry_still_fails_its_check(self):
+        dt = identities.dt
+        soon = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=5)).isoformat().replace("+00:00", "Z")
+        tokens = {"u-portal": [{"id": "t1", "last_used": None, "expiration_date": soon}]}
+        ok, detail = self.check(0, "portal-value", tokens, {"portal-value": ("u-portal", "t1")})
+        self.assertFalse(ok)
+        self.assertIn("rotate it", detail)
+
 class ClearStale(unittest.TestCase):
     """Teardown's step for the mint (issue #1525, part 2): each stored token is
     live, stale or not verified against the standing control plane, and a

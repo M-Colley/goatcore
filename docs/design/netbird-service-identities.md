@@ -64,9 +64,13 @@ ops/scripts/netbird-service-identities.py <goatnet> --clear-stale <goatnet>   # 
   `ansible-preflight.sh` sources).
 - **Verify (`--live`).** NetBird never returns a token's value or maps a value to
   its record, but it stamps `last_used` on the record when a request
-  authenticates. The script makes one request with the token, then requires the
-  expected service user's token record to show a `last_used` after that moment.
-  It also reports days to expiry and fails under 30.
+  authenticates. The script reads the expected service user's token records,
+  makes one request with the token a second later, then requires one of those
+  records to show a `last_used` later than its own value before the request (or
+  a first one). Only NetBird's stamps are compared, each with its earlier self,
+  so the clock of the machine running the check, ahead or behind, decides
+  nothing (built; `ops/scripts/test_netbird_service_identity_storage.py`,
+  `VerifyOwner`). It also reports days to expiry and fails under 30.
 - **Mint (`--mint`).** Needs the bootstrap token. For each required identity with
   no token: reuse the service user if it exists, else create it (`role: admin`,
   `is_service_user: true`, no auto-groups); mint a 365-day token; store it in

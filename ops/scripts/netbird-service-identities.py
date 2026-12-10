@@ -371,20 +371,32 @@ def verify_owner(nb, token, expected_user, users):
 
     NetBird never returns a PAT's value or maps a value to its id, but it does
     stamp `last_used` on the token record when a request authenticates. So:
-    authenticate one request with the token, then look for the expected user's
-    token whose last_used moved past that moment. Returns (ok, detail)."""
-    before = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=1)
+    read the expected user's tokens, authenticate one request with the token,
+    then look for the token whose last_used moved past what it was before.
+    Only NetBird's own times are compared, each with its earlier self, so this
+    machine's clock, ahead or behind, decides nothing (issue #1513). Returns
+    (ok, detail)."""
+    user = users.get(expected_user)
+    before = None
+    if user is not None:
+        listed = nb.tokens(user["id"])
+        if listed is not None:
+            before = {t.get("id"): parse_ts(t.get("last_used")) for t in listed}
+    # A stamp in the second the tokens were read could equal the one read; one
+    # second later it cannot.
+    time.sleep(1)
     status, _ = nb.call("GET", "/api/groups", token=token)
     if status != 200:
         return False, f"token does not authenticate (HTTP {status})"
-    user = users.get(expected_user)
     if user is None:
         return False, f"authenticates, but service user {expected_user} does not exist"
+    if before is None:
+        return False, f"authenticates, but {expected_user}'s tokens could not be read before the check, so its owner is not proved"
     for _ in range(3):
         time.sleep(1)
         for t in nb.tokens(user["id"]) or []:
-            used = parse_ts(t.get("last_used"))
-            if used and used >= before:
+            used, prior = parse_ts(t.get("last_used")), before.get(t.get("id"))
+            if used and (prior is None or used > prior):
                 expires = parse_ts(t.get("expiration_date"))
                 days = (expires - dt.datetime.now(dt.timezone.utc)).days if expires else None
                 note = f"belongs to {expected_user}"
@@ -394,7 +406,6 @@ def verify_owner(nb, token, expected_user, users):
                         return False, note + f" (under {EXPIRY_WARN_DAYS} d: rotate it)"
                 return True, note
     return False, f"authenticates, but not as {expected_user} (another identity's token?)"
-
 
 # ---------------------------------------------------------------------------
 # 1Password
