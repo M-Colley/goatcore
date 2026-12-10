@@ -128,10 +128,12 @@ note "ledger component:  $LEDGER_COMP"
 
 # A release component (gate J23) deploys through the release-file role and its play.
 RELEASE="$(printf '%s' "$COMP_JSON" | python3 -c 'import json,sys; print(1 if json.load(sys.stdin)["release"] else 0)')"
-[ "$RELEASE" = 1 ] || [ -d "$REPO/ops/ansible/roles/$LEDGER_COMP" ] \
+DECLARED_PLAY="$(printf '%s' "$COMP_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["deploy_playbook"])')"
+# A component that declares its deploy_playbook deploys through that play (checked
+# below), so its ledger needs no role directory of the same name.
+[ "$RELEASE" = 1 ] || [ -n "$DECLARED_PLAY" ] || [ -d "$REPO/ops/ansible/roles/$LEDGER_COMP" ] \
   || die "no ansible role at ops/ansible/roles/$LEDGER_COMP — fastlane deploys through the component's role, and rollback.sh reads the same path"
 
-DECLARED_PLAY="$(printf '%s' "$COMP_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["deploy_playbook"])')"
 if [ -n "$DECLARED_PLAY" ]; then
   DEPLOY_PLAY="$REPO/ops/ansible/$DECLARED_PLAY"
   [ -f "$DEPLOY_PLAY" ] || die "$COMPONENT declares deploy_playbook: $DECLARED_PLAY, which is not in ops/ansible/"

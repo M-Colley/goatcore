@@ -157,7 +157,11 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     note(checks, format!("ledger component:  {ledger}"));
     // A release component (gate J23) deploys through the release-file role and its play.
     let release = crate::release_deploy::component(repo, o.component);
-    if release.is_none() && !repo.join("ops/ansible/roles").join(&ledger).is_dir() {
+    // A component that declares its deploy_playbook deploys through that play (checked
+    // below), so its ledger needs no role directory of the same name: ory-kratos and
+    // ory-hydra keep their own ledgers and deploy through ory-deploy.yml's ory role.
+    let declares_play = comp.get("deploy_playbook").and_then(|x| x.as_str()).is_some_and(|p| !p.is_empty());
+    if release.is_none() && !declares_play && !repo.join("ops/ansible/roles").join(&ledger).is_dir() {
         return Err(refuse(format!("no ansible role at ops/ansible/roles/{ledger} — fastlane deploys through the component's role, and rollback.sh reads the same path")));
     }
     // The deploy at the end is a push: a goatnet declared to pull is refused now,

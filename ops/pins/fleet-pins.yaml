@@ -123,7 +123,7 @@ components:
     var: ory_kratos_image
     image_name: ory-fips
     image_workflow: .github/workflows/ory-fips-image.yml
-    ledger_component: ory
+    ledger_component: ory-kratos
     deploy_playbook: ory-deploy.yml
     fleet: ghcr.io/{{ ghcr_org }}/goat-ory-kratos-fips:sha-3a356b0@sha256:ae93876683f945c4d46c2e7f817187fadbffa2d64259d1c9cd33965e981d12fa
     # the commit its sha-3a356b0 image was built from
@@ -134,7 +134,7 @@ components:
     var: ory_hydra_image
     image_name: ory-fips
     image_workflow: .github/workflows/ory-fips-image.yml
-    ledger_component: ory
+    ledger_component: ory-hydra
     deploy_playbook: ory-deploy.yml
     fleet: ghcr.io/{{ ghcr_org }}/goat-ory-hydra-fips:sha-3a356b0@sha256:d92e00b45fda73157d50e5682df296133edb9b8b3adf85dc6e66b85a59489459
     # the commit its sha-3a356b0 image was built from
