@@ -491,16 +491,39 @@ func TestEnrollCommand_rosenpassToggle(t *testing.T) {
 	// So "off" has to mean "turn it off", not "decline to mention it".
 	// Otherwise a revoke-and-remint remediation hands people a command that
 	// silently leaves the 512 KB key exchange running.
-	off := EnrollCommand("https://netbird.zagros.example", "KEY-123", false, "zagros")
+	off := EnrollCommand("https://netbird.zagros.example", "KEY-123", MeshPQ{}, "zagros")
 	if off != "sudo netbird up --profile zagros --management-url https://netbird.zagros.example --setup-key KEY-123 --enable-rosenpass=false --rosenpass-permissive=false" {
 		t.Errorf("rosenpass-off command unexpected: %q", off)
 	}
 	if !strings.Contains(off, "--enable-rosenpass=false") {
 		t.Errorf("rosenpass-off must EXPLICITLY disable, not merely omit: %q", off)
 	}
-	on := EnrollCommand("https://netbird.zagros.example", "KEY-123", true, "zagros")
+	on := EnrollCommand("https://netbird.zagros.example", "KEY-123", MeshPQ{Rosenpass: true}, "zagros")
 	if !strings.Contains(on, "--enable-rosenpass --rosenpass-permissive") {
 		t.Errorf("rosenpass-on must append both flags: %q", on)
+	}
+}
+
+// ML-KEM (ADR 1303): permissive and strict append their flags after the
+// Rosenpass-off form; off or empty never names an ML-KEM flag, because a client
+// older than v0.85.0 refuses it.
+func TestEnrollCommand_pqMlkemModes(t *testing.T) {
+	base := "sudo netbird up --profile zagros --management-url https://netbird.zagros.example --setup-key KEY-123 --enable-rosenpass=false --rosenpass-permissive=false"
+	for mode, want := range map[string]string{
+		"":           base,
+		"off":        base,
+		"permissive": base + " --enable-pq-mlkem",
+		"strict":     base + " --enable-pq-mlkem --pq-mlkem-strict",
+	} {
+		if got := EnrollCommand("https://netbird.zagros.example", "KEY-123", MeshPQ{PqMlkem: mode}, "zagros"); got != want {
+			t.Errorf("mode %q:\n got %q\nwant %q", mode, got, want)
+		}
+	}
+	cat := zagrosCatalog()
+	cat.PqMlkem = "strict"
+	out := Render(cat, Recipient{Name: "Ada", Handle: "ada", Tier: "developer"}, Artifacts{SetupKey: "KEY-123"})
+	if !strings.Contains(out, "--enable-pq-mlkem --pq-mlkem-strict") {
+		t.Errorf("strict catalog must carry the ML-KEM flags\n---\n%s", out)
 	}
 }
 
@@ -1589,7 +1612,7 @@ func TestRender_step1WindowsSaysNewWindowAfterInstall(t *testing.T) {
 }
 
 func TestWindowsEnrollCommand(t *testing.T) {
-	got := WindowsEnrollCommand("https://netbird.zagros.example", "KEY-123", false, "zagros")
+	got := WindowsEnrollCommand("https://netbird.zagros.example", "KEY-123", MeshPQ{}, "zagros")
 	want := "netbird up --profile zagros --management-url https://netbird.zagros.example --setup-key KEY-123 --enable-rosenpass=false --rosenpass-permissive=false"
 	if got != want {
 		t.Errorf("WindowsEnrollCommand = %q, want %q", got, want)
@@ -1598,10 +1621,10 @@ func TestWindowsEnrollCommand(t *testing.T) {
 		t.Errorf("Windows command must not start with sudo: %q", got)
 	}
 	// Flag parity with the POSIX form: same command minus the sudo prefix.
-	if "sudo "+got != EnrollCommand("https://netbird.zagros.example", "KEY-123", false, "zagros") {
+	if "sudo "+got != EnrollCommand("https://netbird.zagros.example", "KEY-123", MeshPQ{}, "zagros") {
 		t.Errorf("Windows and POSIX forms diverged beyond the sudo prefix: %q", got)
 	}
-	named := WindowsEnrollCommandNamed("https://netbird.example.net", "KEY-123", true, "peer-jane-doe-zagros-2026-08-15", "zagros")
+	named := WindowsEnrollCommandNamed("https://netbird.example.net", "KEY-123", MeshPQ{Rosenpass: true}, "peer-jane-doe-zagros-2026-08-15", "zagros")
 	if !strings.Contains(named, `--hostname "peer-jane-doe-zagros-2026-08-15-%COMPUTERNAME%"`) {
 		t.Errorf("Windows named form must use %%COMPUTERNAME%%: %q", named)
 	}

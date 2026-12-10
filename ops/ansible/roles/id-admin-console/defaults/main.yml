@@ -238,6 +238,11 @@ id_admin_console_notify_get_url: ""
 # the console tracks the same one knob as every other enrollment surface — e.g.
 # a goatnet's group_vars sets `id_admin_console_notify_rosenpass: "{{ rosenpass_enabled }}"`.
 id_admin_console_notify_rosenpass: false
+# NetBird ML-KEM mode (ADR 1303) for the enrollment command the console and its
+# emails hand new peers: off, permissive or strict, from the pq_mlkem_enabled and
+# pq_mlkem_strict group_vars. The console refuses it on with
+# id_admin_console_notify_rosenpass.
+id_admin_console_notify_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
 id_admin_console_notify_portal_url: ""
 # Relay-fleet health dashboard, surfaced in the onboarding guide. Off-mesh by
 # design (see the env template). Empty default is honest: a goatnet that has no

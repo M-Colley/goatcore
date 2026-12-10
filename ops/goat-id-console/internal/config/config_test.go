@@ -327,3 +327,32 @@ func TestLoadClaimSweepEvery(t *testing.T) {
 		}
 	}
 }
+
+// NOTIFY_PQ_MLKEM (ADR 1303) takes off, permissive or strict; anything else, or
+// ML-KEM on with NOTIFY_ROSENPASS, stops Load rather than rendering a command
+// that a client refuses or that runs both mechanisms.
+func TestLoadNotifyPqMlkem(t *testing.T) {
+	for _, tc := range []struct {
+		mlkem, rosenpass string
+		wantErr          bool
+	}{
+		{"", "", false},
+		{"off", "true", false},
+		{"permissive", "", false},
+		{"strict", "false", false},
+		{"on", "", true},
+		{"strict", "true", true},
+	} {
+		t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+		t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+		t.Setenv("NOTIFY_PQ_MLKEM", tc.mlkem)
+		t.Setenv("NOTIFY_ROSENPASS", tc.rosenpass)
+		c, err := Load()
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("NOTIFY_PQ_MLKEM=%q NOTIFY_ROSENPASS=%q: err=%v, wantErr %t", tc.mlkem, tc.rosenpass, err, tc.wantErr)
+		}
+		if err == nil && c.NotifyPqMlkem != tc.mlkem {
+			t.Errorf("NotifyPqMlkem = %q, want %q", c.NotifyPqMlkem, tc.mlkem)
+		}
+	}
+}

@@ -52,6 +52,7 @@ func (s *Server) welcomeCatalog(env string) welcome.Catalog {
 	env = s.emailGoatnet(env)
 	cat := welcome.DeriveCatalog(env, s.Cfg.NotifyMgmtURL, s.Cfg.NotifyGetURL, s.Cfg.NotifyPortalURL)
 	cat.RosenpassEnabled = s.Cfg.NotifyRosenpass
+	cat.PqMlkem = s.Cfg.NotifyPqMlkem
 	cat.RelayHealth = s.Cfg.NotifyRelayHealthURL
 	cat.Map = s.Cfg.NotifyMapURL
 	cat.MintOnCollect = s.Cfg.NotifyMintOnCollect

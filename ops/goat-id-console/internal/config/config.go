@@ -306,6 +306,11 @@ type Config struct {
 	// Permissive means an enabled peer still connects to not-yet-enabled peers, so
 	// turning it on never breaks connectivity.
 	NotifyRosenpass bool
+	// NotifyPqMlkem is NetBird's ML-KEM mode for the mesh-enrollment command
+	// (ADR 1303): "", "off", "permissive" or "strict", from the pq_mlkem_enabled
+	// and pq_mlkem_strict group_vars. Load refuses any other value, and refuses
+	// it on with NotifyRosenpass: ML-KEM replaces Rosenpass.
+	NotifyPqMlkem string
 	// NotifyGoatnetTagline / NotifyGoatnetPurpose identify WHICH environment a
 	// person is being onboarded to and what it is for — the guard against
 	// "which goatnet am I on?" confusion once multiple goatnets onboard the
@@ -571,6 +576,16 @@ func Load() (*Config, error) {
 	c.NotifyStunHosts = parseCommaList(envOr("NOTIFY_STUN_HOSTS", ""))
 	c.NotifyMintOnCollect = envBool("NOTIFY_MINT_ON_COLLECT")
 	c.NotifyRosenpass = envBool("NOTIFY_ROSENPASS")
+	c.NotifyPqMlkem = strings.TrimSpace(envOr("NOTIFY_PQ_MLKEM", ""))
+	switch c.NotifyPqMlkem {
+	case "", "off":
+	case "permissive", "strict":
+		if c.NotifyRosenpass {
+			return nil, fmt.Errorf("NOTIFY_PQ_MLKEM %q and NOTIFY_ROSENPASS are both on; ML-KEM replaces Rosenpass (ADR 1303): set NOTIFY_ROSENPASS=false", c.NotifyPqMlkem)
+		}
+	default:
+		return nil, fmt.Errorf("NOTIFY_PQ_MLKEM %q must be off, permissive or strict", c.NotifyPqMlkem)
+	}
 	c.NotifyGoatnet = envOr("NOTIFY_GOATNET", "")
 	c.NotifyGoatnetTagline = envOr("NOTIFY_GOATNET_TAGLINE", "")
 	c.NotifyGoatnetPurpose = envOr("NOTIFY_GOATNET_PURPOSE", "")

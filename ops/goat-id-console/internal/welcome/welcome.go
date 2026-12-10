@@ -74,6 +74,12 @@ type Catalog struct {
 	// are post-quantum-secured (ADR 0602). Per-goatnet, default off.
 	RosenpassEnabled bool
 
+	// PqMlkem is NetBird's hybrid ML-KEM mode for the mesh-enrollment command
+	// (ADR 1303): "permissive" appends --enable-pq-mlkem, "strict" also
+	// --pq-mlkem-strict. Empty or "off" appends nothing: a client older than
+	// v0.85.0 refuses the flags, so off never names them. Per-goatnet, default off.
+	PqMlkem string
+
 	// Tagline is the short per-goatnet descriptor rendered in parentheses after
 	// the goatnet name (e.g. "integration gateway" → "ACME (integration
 	// gateway)") in email subjects and the environment block. Purpose is the
@@ -101,8 +107,21 @@ type Catalog struct {
 // When rosenpass is true it appends --enable-rosenpass --rosenpass-permissive
 // (permissive = still connects to peers that don't yet have Rosenpass, so
 // enabling it never breaks connectivity).
-func EnrollCommand(mgmtURL, setupKey string, rosenpass bool, goatnet string) string {
-	return EnrollCommandNamed(mgmtURL, setupKey, rosenpass, "", goatnet)
+func EnrollCommand(mgmtURL, setupKey string, pq MeshPQ, goatnet string) string {
+	return EnrollCommandNamed(mgmtURL, setupKey, pq, "", goatnet)
+}
+
+// MeshPQ is a goatnet's post-quantum policy for the mesh-enrollment command:
+// Rosenpass (ADR 0602) and NetBird's ML-KEM mode (ADR 1303). ML-KEM replaces
+// Rosenpass; config.Load refuses a goatnet that turns on both.
+type MeshPQ struct {
+	Rosenpass bool
+	PqMlkem   string
+}
+
+// MeshPQ is the catalog's post-quantum policy.
+func (c Catalog) MeshPQ() MeshPQ {
+	return MeshPQ{Rosenpass: c.RosenpassEnabled, PqMlkem: c.PqMlkem}
 }
 
 // EnrollCommandNamed is EnrollCommand plus a canonical peer name.
@@ -147,14 +166,14 @@ func EnrollCommand(mgmtURL, setupKey string, rosenpass bool, goatnet string) str
 // does not exist yet. This is now the ONLY enrollment command every surface
 // emits, so every "run step 5 again" fix elsewhere (note A, note C, the hosted
 // guide) inherits it for free.
-func EnrollCommandNamed(mgmtURL, setupKey string, rosenpass bool, namePrefix, goatnet string) string {
+func EnrollCommandNamed(mgmtURL, setupKey string, pq MeshPQ, namePrefix, goatnet string) string {
 	cmd := "sudo netbird up --profile " + profileID(goatnet) + " --management-url " + mgmtURL + " --setup-key " + setupKey
 	if namePrefix != "" {
 		// $(hostname -s) expands on the enrolling machine, which is the only
 		// place the machine's own name is known.
 		cmd += " --hostname \"" + namePrefix + "-$(hostname -s)\""
 	}
-	return cmd + rosenpassFlags(rosenpass)
+	return cmd + pqFlags(pq)
 }
 
 // WindowsEnrollCommand is EnrollCommand for an administrator Command Prompt or
@@ -162,8 +181,8 @@ func EnrollCommandNamed(mgmtURL, setupKey string, rosenpass bool, namePrefix, go
 // had to strip it from six commands by trial and error). This
 // unnamed form is the one every email and guide emits; it works in either
 // shell.
-func WindowsEnrollCommand(mgmtURL, setupKey string, rosenpass bool, goatnet string) string {
-	return WindowsEnrollCommandNamed(mgmtURL, setupKey, rosenpass, "", goatnet)
+func WindowsEnrollCommand(mgmtURL, setupKey string, pq MeshPQ, goatnet string) string {
+	return WindowsEnrollCommandNamed(mgmtURL, setupKey, pq, "", goatnet)
 }
 
 // WindowsEnrollCommandNamed is EnrollCommandNamed for Windows, kept for
@@ -175,12 +194,12 @@ func WindowsEnrollCommand(mgmtURL, setupKey string, rosenpass bool, goatnet stri
 // email points Windows readers at Command Prompt rather than PowerShell.
 // --profile carries no sudo/root wrinkle here: an elevated Command Prompt
 // still runs as the same account, unlike macOS/Linux sudo.
-func WindowsEnrollCommandNamed(mgmtURL, setupKey string, rosenpass bool, namePrefix, goatnet string) string {
+func WindowsEnrollCommandNamed(mgmtURL, setupKey string, pq MeshPQ, namePrefix, goatnet string) string {
 	cmd := "netbird up --profile " + profileID(goatnet) + " --management-url " + mgmtURL + " --setup-key " + setupKey
 	if namePrefix != "" {
 		cmd += " --hostname \"" + namePrefix + "-%COMPUTERNAME%\""
 	}
-	return cmd + rosenpassFlags(rosenpass)
+	return cmd + pqFlags(pq)
 }
 
 // profileID returns a NetBird profile identifier safe to splice, unquoted,
@@ -205,23 +224,35 @@ func rosenpassFlags(rosenpass bool) string {
 	return " --enable-rosenpass=false --rosenpass-permissive=false"
 }
 
+// pqFlags is the Rosenpass flags, then the ML-KEM flags of the mode.
+func pqFlags(pq MeshPQ) string {
+	switch pq.PqMlkem {
+	case "permissive":
+		return rosenpassFlags(pq.Rosenpass) + " --enable-pq-mlkem"
+	case "strict":
+		return rosenpassFlags(pq.Rosenpass) + " --enable-pq-mlkem --pq-mlkem-strict"
+	default:
+		return rosenpassFlags(pq.Rosenpass)
+	}
+}
+
 // renderEnrollLine prints step 5's enrollment line for one OS block. build is
 // EnrollCommand or WindowsEnrollCommand; the key/URL fallbacks are identical
 // for both so a keyless or URL-less package degrades the same way everywhere.
-func renderEnrollLine(d *doc, cat Catalog, a Artifacts, build func(mgmtURL, setupKey string, rosenpass bool) string) {
+func renderEnrollLine(d *doc, cat Catalog, a Artifacts, build func(mgmtURL, setupKey string, pq MeshPQ) string) {
 	switch {
 	case a.SetupKey != "" && cat.MgmtURL != "":
-		d.cmd("     " + build(cat.MgmtURL, a.SetupKey, cat.RosenpassEnabled))
+		d.cmd("     " + build(cat.MgmtURL, a.SetupKey, cat.MeshPQ()))
 	case a.SetupKey != "":
 		d.cred("     ", "Your mesh enrollment key", a.SetupKey)
 		if cat.MgmtURL != "" {
-			d.cmd("     " + build(cat.MgmtURL, a.SetupKey, cat.RosenpassEnabled))
+			d.cmd("     " + build(cat.MgmtURL, a.SetupKey, cat.MeshPQ()))
 		}
 	case cat.MgmtURL != "":
 		// No key yet, but we know where the mesh lives — show the enrollment target
 		// so a keyless enrollee isn't dead-ended waiting on an operator with no URL.
 		d.cont("     Your operator will hand you a one-time mesh enrollment key, then run:")
-		d.cmd("       " + build(cat.MgmtURL, "<key>", cat.RosenpassEnabled))
+		d.cmd("       " + build(cat.MgmtURL, "<key>", cat.MeshPQ()))
 	default:
 		d.cont("     Your operator will hand you a one-time mesh enrollment key.")
 	}
@@ -809,9 +840,9 @@ func build(cat Catalog, r Recipient, a Artifacts, up *Upgrade, reissue bool) *do
 		if cat.MgmtURL != "" {
 			d.para("device? An operator hands you a one-time key, then:")
 			d.para("  macOS / Linux (Terminal):")
-			d.cmd("  " + EnrollCommand(cat.MgmtURL, "<key>", cat.RosenpassEnabled, cat.Goatnet))
+			d.cmd("  " + EnrollCommand(cat.MgmtURL, "<key>", cat.MeshPQ(), cat.Goatnet))
 			d.para("  Windows (administrator Command Prompt, no sudo):")
-			d.cmd("  " + WindowsEnrollCommand(cat.MgmtURL, "<key>", cat.RosenpassEnabled, cat.Goatnet))
+			d.cmd("  " + WindowsEnrollCommand(cat.MgmtURL, "<key>", cat.MeshPQ(), cat.Goatnet))
 		} else {
 			d.para("device? An operator hands you a one-time key.")
 		}
@@ -833,8 +864,8 @@ func build(cat Catalog, r Recipient, a Artifacts, up *Upgrade, reissue bool) *do
 		d.step("4) If NetBird was already connected to another network, disconnect first:")
 		d.cmd("     sudo netbird down")
 		d.step("5) Connect to " + goatnet + ":")
-		renderEnrollLine(d, cat, a, func(mgmtURL, setupKey string, rosenpass bool) string {
-			return EnrollCommand(mgmtURL, setupKey, rosenpass, cat.Goatnet)
+		renderEnrollLine(d, cat, a, func(mgmtURL, setupKey string, pq MeshPQ) string {
+			return EnrollCommand(mgmtURL, setupKey, pq, cat.Goatnet)
 		})
 		d.step("6) Confirm you landed on the " + goatnet + " mesh:  netbird status -d")
 		d.blank()
@@ -860,8 +891,8 @@ func build(cat Catalog, r Recipient, a Artifacts, up *Upgrade, reissue bool) *do
 		d.step("4) If NetBird was already connected to another network, disconnect first:")
 		d.cmd("     netbird down")
 		d.step("5) Connect to " + goatnet + ":")
-		renderEnrollLine(d, cat, a, func(mgmtURL, setupKey string, rosenpass bool) string {
-			return WindowsEnrollCommand(mgmtURL, setupKey, rosenpass, cat.Goatnet)
+		renderEnrollLine(d, cat, a, func(mgmtURL, setupKey string, pq MeshPQ) string {
+			return WindowsEnrollCommand(mgmtURL, setupKey, pq, cat.Goatnet)
 		})
 		d.step("6) Confirm you landed on the " + goatnet + " mesh:  netbird status -d")
 		d.blank()

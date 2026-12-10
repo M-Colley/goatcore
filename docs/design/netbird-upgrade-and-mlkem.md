@@ -25,7 +25,7 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | 1 | Tracking: watch row 5, #2699 owning the whole effort, ADR 1303, this document | Merged on green main | designed (this pull request) |
 | 2 | Load-test environment of about 50 peers; first run reproduces the Rosenpass Signal saturation at the pinned version | A recorded run under `docs/measurements/` that shows the saturation | measured: run 1 reproduces the saturation (0 of 50 peers reach the full mesh, every uplink at its cap; [`netbird-load-test-2026-12`](../measurements/netbird-load-test-2026-12/README.md)) |
 | 3 | Upgrade without post-quantum: fork sync to the latest stable release, management, signal, relay, host agents and goat-client together | Load test, goat's NetBird tests and acceptance pass on the upgrade | built in part, measured in part: the `netbird-mgmt` build at v0.85.0 with three patches is built, and run 2 measures it with 50 v0.85.0 clients, ML-KEM off, forming the full mesh as v0.71.4 did; fork sync, host agents and goat-client not built; goat's NetBird tests and acceptance on the upgrade not measured |
-| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | measured in part: runs 3 and 4 (permissive, strict), run 5 (mixed v0.71.4 and v0.85.0 clients), the 12-hour permissive soak and run 6 (the 128-message signal-server queue) form the full mesh at 50 peers, every connected v0.85.0 pair quantum-resistant, no rekey failed; built: the `pq_mlkem_enabled` and `pq_mlkem_strict` settings on every enrollment surface but the onboarding console (see Settings); not built: the console, the management floor, `goat admin pqc`, `goat client pqc` and the probe |
+| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | measured in part: runs 3 and 4 (permissive, strict), run 5 (mixed v0.71.4 and v0.85.0 clients), the 12-hour permissive soak and run 6 (the 128-message signal-server queue) form the full mesh at 50 peers, every connected v0.85.0 pair quantum-resistant, no rekey failed; built: the `pq_mlkem_enabled` and `pq_mlkem_strict` settings on every enrollment surface (see Settings); not built: the management floor, `goat admin pqc`, `goat client pqc` and the probe |
 | 5 | Rollout up the ladder, the first development goatnet first; it does not wait for goatbuilder 1.0 | The probe passes on each goatnet before the next | not built |
 
 ## Load-test environment (step 2)
@@ -50,7 +50,7 @@ If run 1 does not show the saturation at 50 peers, the peer count or offer rate 
 | `pq_mlkem_enabled` | group_vars, read by every enrollment surface that reads `rosenpass_enabled` today | adds `--enable-pq-mlkem` to `netbird up`; sets the management account floor to at least permissive |
 | `pq_mlkem_strict` | same | adds `--pq-mlkem-strict`, and implies `pq_mlkem_enabled`; sets the management floor to strict |
 
-Both default to `false` in `ops/ansible/group_vars/all.yml`; `ops/ansible/group_vars/_examples/mesh-post-quantum.example.yml` shows a goatnet's values. A goatnet sets `rosenpass_enabled` or ML-KEM, never both. `mesh-enroll-host.yml`, `ops/preflight-enrollment.sh` and the enrollment bundle refuse both; the operator onboarding bundle and `goat admin onboard` print the flags of each setting, and a NetBird client given both runs ML-KEM and turns Rosenpass off.
+Both default to `false` in `ops/ansible/group_vars/all.yml`; `ops/ansible/group_vars/_examples/mesh-post-quantum.example.yml` shows a goatnet's values. A goatnet sets `rosenpass_enabled` or ML-KEM, never both. `mesh-enroll-host.yml`, `ops/preflight-enrollment.sh`, the enrollment bundle and the onboarding console refuse both; the operator onboarding bundle and `goat admin onboard` print the flags of each setting, and a NetBird client given both runs ML-KEM and turns Rosenpass off.
 
 | Surface | Reads the settings as | State |
 |---|---|---|
@@ -60,7 +60,7 @@ Both default to `false` in `ops/ansible/group_vars/all.yml`; `ops/ansible/group_
 | `goat admin onboard` join command (`crates/goat-cli/src/cmd/admin.rs`) | the profile's `netbird_pq_mlkem`; absent or unparseable is off | built |
 | Enrollment bundle for goat-client (`ops/enrollment`) | `--inner-mesh-enable-pq-mlkem`, `--inner-mesh-pq-mlkem-strict`; CBOR `pq_mlkem_enabled`, `pq_mlkem_strict` | built; goat-client reading them not built |
 | `ops/preflight-enrollment.sh` | `PQ_MLKEM` = `off`, `permissive` or `strict` | built |
-| Onboarding console (`ops/goat-id-console`, `NOTIFY_ROSENPASS` today) | an ML-KEM analogue | not built |
+| Onboarding console and its emails (`ops/goat-id-console`) | `NOTIFY_PQ_MLKEM` = `off`, `permissive` or `strict`, from `id_admin_console_notify_pq_mlkem`; refused with `NOTIFY_ROSENPASS` | built |
 | Parity report (`ops/pins/parity-capabilities.yaml`) | both settings as capability rows | built |
 
 ### Signal-server outbound queue
