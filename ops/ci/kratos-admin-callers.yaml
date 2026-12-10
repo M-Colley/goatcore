@@ -45,17 +45,17 @@ callers:
     count: 5
     check: "a lab script against its own Kratos (GB-556: a goatnet the VM harness built, Kratos on loopback): it creates, reads and deletes its own tagged test identity at the founder, which the store stamps as the identity's owner (goat_owner_stamp), and PATCHes that identity's group only after it signed in at the same Kratos's public port"
   - path: ops/goat-id-console/internal/handlers/candidate_invites.go
-    count: 2
+    count: 1
     check: "create then recovery link: the store stamps the creating site as the new identity's owner (goat_owner_stamp), so the link is minted at the owner; an identity that already exists gets no link here"
   - path: ops/goat-id-console/internal/handlers/group_change.go
     count: 1
     check: "a group change: its edits of traits, metadata and groups are refused at a non-owner by the store (goat_owner_only in ops/postgres/spock/hub-authority/kratos.sql); removing a group, deactivating and deleting are revocations, which any site makes"
   - path: ops/goat-id-console/internal/handlers/handlers.go
-    count: 5
+    count: 3
     check: "create then link: create then recovery link: the store stamps the creating site as the new identity's owner (goat_owner_stamp), so the link is minted at the owner; an identity that already exists gets no link here; the recovery link for an identity that exists goes through adminTargetGate, which refuses mint_recovery_link at a non-owner (identityOwnerRefusal, 409 not_owner); deleting and a state change are revocations, which any site makes"
-  - path: ops/goat-id-console/internal/handlers/onboard_welcome.go
+  - path: ops/goat-id-console/internal/handlers/recovery_mint.go
     count: 1
-    check: "the welcome package mints no recovery link for an identity another site owns (identityOwnerRefusal)"
+    check: "the one recovery mint every console path calls (mintRecoveryRecorded); each caller keeps to the owner before it: a new identity's link is minted where it was created, which the store stamps as its owner (goat_owner_stamp); an existing identity's link goes through adminTargetGate, which refuses mint_recovery_link at a non-owner (identityOwnerRefusal, 409 not_owner); the welcome package mints none for an identity another site owns (identityOwnerRefusal)"
   - path: ops/goat-id-console/internal/handlers/reset_2fa.go
     count: 1
     check: "behind adminTargetGate, which refuses reset_2fa at a non-owner (identityOwnerRefusal, 409 not_owner); the store also refuses removing a credential type at a non-owner (goat_owner_creds)"

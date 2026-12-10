@@ -249,7 +249,7 @@ goat_table() { [[ "$1" == goat_* ]]; }
 # in place: they go back to baseline with accounts and setup_keys.
 insert_only_table() {
   case "$1" in goat_network_serial_served|goat_setup_key_used) return 1 ;; esac
-  goat_table "$1" || [[ "$1" == operator_key_requesters || "$1" == slot_leaves || "$1" == onboard_action_outcomes || "$1" == admin_invite_uses ]]
+  goat_table "$1" || [[ "$1" == operator_key_requesters || "$1" == slot_leaves || "$1" == onboard_action_outcomes || "$1" == admin_invite_uses || "$1" == recovery_code_mints ]]
 }
 while read -r t; do goat_table "$t" || NB_TABLES+=("$t"); done < <("${PY[@]}" tables netbird)
 nb_list="'$(IFS=,; echo "${NB_TABLES[*]}" | sed "s/,/','/g")'"

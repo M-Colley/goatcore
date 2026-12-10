@@ -7,7 +7,7 @@ it is safe only if every write is shaped so the merge after the link returns los
 design sorts writes into five classes, each with a rule. This document lists every place goat
 writes to the portal registry, the id console, NetBird management or Kratos/Hydra, gives each
 one class, names the schema change it needs and the partition-harness scenario that proves it.
-144 write paths fit as follows: 19 in class 1, 32 in class 2, 18 in class 3, 14 in class 4,
+145 write paths fit as follows: 20 in class 1, 32 in class 2, 18 in class 3, 14 in class 4,
 24 in class 5, 6 local-only, and 31 that fit no class as the code stands. §8 names 15 shapes
 that break the model: 12 cover those 31 paths, and 3 more (X2, X4, X14) break paths that are
 otherwise in classes 2 and 3. Each shape has a rule that resolves it. §9 lists what the design
@@ -40,11 +40,11 @@ Counts per store:
 | Store | 1 | 2 | 3 | 4 | 5 | L | X | Total |
 |---|---|---|---|---|---|---|---|---|
 | Portal (§3) | 12 | 18 | 3 | 3 | 7 | 6 | 11 | 60 |
-| Console (§4) | 4 | 12 | 9 | 9 | 3 | 0 | 10 | 47 |
+| Console (§4) | 5 | 12 | 9 | 9 | 3 | 0 | 10 | 48 |
 | NetBird, writes made by goat (§5) | 3 | 0 | 3 | 0 | 7 | 0 | 6 | 19 |
 | Kratos and Hydra, outside the console (§6) | 0 | 2 | 3 | 2 | 4 | 0 | 4 | 15 |
 | Scripts that write SQLite directly (§7) | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 |
-| **All** | **19** | **32** | **18** | **14** | **24** | **6** | **31** | **144** |
+| **All** | **20** | **32** | **18** | **14** | **24** | **6** | **31** | **145** |
 
 Eight more scripts open the SQLite files read-only (§7).
 
@@ -227,6 +227,14 @@ The console's admin invites were a process map (`internal/store/invites.go`, `Me
 | C38 | `POST /invites` ag (`handlers.go:2486`) → `AdminInvites.Create` `admin_invites.go:156` | `admin_invites` row with a random id, stamped with the minting site (built) | **1** | — | `console-c1-admin-invite-mint-both-sides` |
 | C39 | `POST /invites/{token}/accept` pub (`candidate_invites.go:57`) → `GetForAccept`, then `AdminInvites.MarkUsed` `admin_invites.go:254`, then Kratos `CreateIdentity` and the recovery mint | `MarkUsed` takes the invite in one `UPDATE … RETURNING` that holds every condition, before the identity is created, and the identity is built from the row it took, so one site creates one identity per token (built). Two sites that each take the token while cut off each create one: each accept also writes an insert-only `admin_invite_uses` row for its site in the same transaction; the rows replicate, so after heal `value_collisions` lists the invite under its id as one queue entry at every site (`valuecollisions.go`, built) | **4** | — | `console-c4-admin-invite-accept-both-sides` |
 | C40 | `POST /invites/{token}/revoke` ag, the path naming the invite's id (`handlers.go:2586`) → `AdminInvites.Revoke` `admin_invites.go:303` | `admin_invites.revoked_at` and, where the database holds the ledger, a `goat_revocations` row of kind `console.invite` for the id; every read takes the revocation from the ledger (built). An accept at another site while cut off leaves the identity it made; after heal `value_collisions` lists that accept at every site, with its site and address, for an admin to review: the identity is kept and queued, never removed (built) | **3** | — | `console-c3-admin-invite-revoke-vs-accept` |
+
+### 4.3a Recovery code mint record (`internal/onboardstore/recovery_mints.go`)
+
+Every recovery code the console mints is recorded (ADR 1319 decision 11): one row of `recovery_code_mints` per mint, with the subject identity, the minter, the time, the expiry Kratos returned, the reason, the approver and the minting site. The four places that mint (`handlers.go`, `candidate_invites.go`, `onboard_welcome.go`) go through `mintRecoveryRecorded` (`internal/handlers/recovery_mint.go`), which shows no code whose record was not written. The table is insert-only, made by every `Open` of the store and replicated with its other tables (`onboardstore.ReplicatedTables`).
+
+| # | Route → method | Today | Class | Change | Scenario |
+|---|---|---|---|---|---|
+| C48 | every recovery-code mint → `Store.RecordRecoveryMint` `recovery_mints.go` | `recovery_code_mints` row with a random id, stamped with the minting site; insert-only (built) | **1** | — | not built |
 
 ### 4.4 Kratos admin writes from the console (`internal/kratos/client.go`)
 

@@ -366,6 +366,10 @@ spock_mesh_id_console_onboard_tables:
   # (inventory C39), so every site lists an invite accepted at two sites.
   # Insert-only; never copied by store-migrate.
   - admin_invite_uses
+  # onboardstore.ReplicatedTables: the record of every recovery code the
+  # console mints (inventory C48, ADR 1319 decision 11), made by every Open.
+  # Insert-only; never copied by store-migrate.
+  - recovery_code_mints
 
 spock_mesh_id_console_orgs_tables:
   - orgs

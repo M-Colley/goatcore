@@ -69,7 +69,9 @@ var Tables = []string{"onboard_proposals", "onboard_invites", "ssh_keys", "opera
 // onboard_action_outcomes, a release's outcome (outcomes.go).
 // admin_invites holds the console's admin invites and admin_invite_uses each
 // site's accept of one, insert-only (admin_invites.go).
-var ReplicatedTables = []string{"operator_key_requesters", "goat_revocations", "onboard_action_outcomes", "admin_invites", "admin_invite_uses"}
+// recovery_code_mints records every recovery code minted, insert-only
+// (recovery_mints.go).
+var ReplicatedTables = []string{"operator_key_requesters", "goat_revocations", "onboard_action_outcomes", "admin_invites", "admin_invite_uses", "recovery_code_mints"}
 
 // Store wraps the Postgres handle for the onboarding tables.
 type Store struct {
@@ -219,6 +221,12 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 	}
 	// The console's admin invites (admin_invites.go), with a site or without.
 	if err := openAdminInvites(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	// The record of every recovery code minted (recovery_mints.go), with a
+	// site or without.
+	if err := openRecoveryMints(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

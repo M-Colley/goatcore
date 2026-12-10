@@ -338,3 +338,19 @@ func TestTierCeiling_operatorKeyActsAtOwnersTier(t *testing.T) {
 		t.Fatalf("service key editing a platform admin's groups: %d, want 200", code)
 	}
 }
+
+// Every recovery link minted is recorded (ADR 1319 decision 11): subject,
+// minter, reason and the expiry Kratos returned.
+func TestRecoveryLink_isRecorded(t *testing.T) {
+	s, rt := tcServer(t)
+	if rec := tcPost(t, s, tcAsIAM, "/users/"+tcU+"/recovery-link?idp=tenant", url.Values{}); rec.Code != http.StatusOK || len(rt.mints) != 1 {
+		t.Fatalf("mint: %d mints=%v", rec.Code, rt.mints)
+	}
+	got, err := s.Onboard.RecoveryMintsFor(context.Background(), tcU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Minter != "iam@example.org" || got[0].Reason != mintReasonAdmin || got[0].ExpiresAt <= got[0].MintedAt {
+		t.Fatalf("recorded mints for %s: %+v", tcU, got)
+	}
+}

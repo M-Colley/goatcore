@@ -79,7 +79,7 @@ func (s *Server) handleInviteAcceptSubmit(w http.ResponseWriter, r *http.Request
 		s.candidateError(w, r, 502, "We could not confirm that your account was created. This invitation is now used: please contact your sponsor.")
 		return
 	}
-	rl, err := cli.MintRecoveryLink(r.Context(), identity.ID)
+	rl, err := s.mintRecoveryRecorded(r.Context(), cli, identity.ID, "<invite-redemption>", mintReasonInvite)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "invite recovery link failed", "err", err)
 		s.candidateError(w, r, 502, "Your account was created, but we could not provide its setup link. Please ask your sponsor for a recovery link.")
