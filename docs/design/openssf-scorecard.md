@@ -1,38 +1,66 @@
-# OpenSSF Scorecard: the result per check, and what each check asks of a change
+# OpenSSF Scorecard: the result per check, the plan to 9, and what each check asks of a change
 
 | Field | Value |
 |---|---|
-| Status | **Built: the practices in the rows marked built below. Built: a weekly Scorecard run in CI that publishes the score and the README badge (`.github/workflows/scorecard.yml`). Not built: the rows marked so.** |
+| Status | **Built: the practices in the rows marked built below, and a Scorecard run in CI (`.github/workflows/scorecard.yml`, weekly and on a push to `main` that changes a workflow) that publishes the score and the README badge. Measured: the result of 10 December 2026. Designed, not built: the reviewer App and the required-approval ruleset (sections below). Not built: the rows marked so.** |
 | Anchor ADR | [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) |
-| Related | [ci-discipline.md](ci-discipline.md) (the rules for writing a workflow) · [codeql-coverage.md](codeql-coverage.md) · [ADR 0707](../adr/0707-rust-toolchain-pinning.md) (advisories that stay open are listed with a reason) · [`CONTRIBUTING.md`](../../CONTRIBUTING.md) |
+| Related | [ci-discipline.md](ci-discipline.md) (the rules for writing a workflow) · [codeql-coverage.md](codeql-coverage.md) · [ADR 0707](../adr/0707-rust-toolchain-pinning.md) (advisories that stay open are listed with a reason) · [`CONTRIBUTING.md`](../../CONTRIBUTING.md) · [openssf-badge-answers.md](../security/openssf-badge-answers.md) · issues labelled [`scorecard`](https://github.com/USAREUR-AF/goatcore/issues?q=label%3Ascorecard) |
 | Audience | anyone who adds a workflow, a dependency or a release, and the maintainers |
 
-[OpenSSF Scorecard](https://github.com/ossf/scorecard) reads a public repository and scores 18 checks from 0 to 10. This page records the result for this repository per check, what is built for each, and the rule a contributor follows so that a change keeps the result.
+[OpenSSF Scorecard](https://github.com/ossf/scorecard) reads a public repository and scores 18 checks from 0 to 10. This page records the result for this repository per check, the work that raises it to 9, what is built for each check, and the rule a contributor follows so that a change keeps the result.
+
+## How the aggregate is computed
+
+Scorecard v5.7.0 weights each check by its risk level (`pkg/scorecard/scorecard_result.go`): Critical 10, High 7.5, Medium 5, Low 2.5. The aggregate is the weighted mean. Here the weights sum to 105, so one point on a High check moves the aggregate by 0.071, on a Medium check by 0.048, on a Low check by 0.024.
+
+| Risk | Checks |
+|---|---|
+| Critical (10) | Dangerous-Workflow |
+| High (7.5) | Binary-Artifacts, Branch-Protection, Code-Review, Dependency-Update-Tool, Maintained, Signed-Releases, Token-Permissions, Vulnerabilities |
+| Medium (5) | Fuzzing, Packaging, Pinned-Dependencies, SAST, Security-Policy |
+| Low (2.5) | CI-Tests, CII-Best-Practices, Contributors, License |
 
 ## Result per check
 
-Both columns were measured on 15 November 2026 with Scorecard v5.4.0. The first is `main` before the changes listed here. The second is `main` at commit `194681c4`, with every pull request marked merged below.
+Measured on 10 December 2026 at `main` commit `74738efde`, aggregate **6.6**. The Plan column names the issue or pull request that raises a check; the projected score assumes it is done.
 
-The State column tracks the current implementation; the measured scores are historical.
+| Check | Score | Why | Plan | Projected |
+|---|---|---|---|---|
+| Maintained | 0 | Scorecard scores 0 for a repository younger than 90 days. goatcore was created on 2026-11-03 and is 90 days old on **2027-02-01**. | none needed; re-check [#3308](https://github.com/USAREUR-AF/goatcore/issues/3308) | 10 from 2027-02-01 |
+| Code-Review | 0 | 0 of 30 changesets approved: every pull request is opened and merged by one account, and the automated review is posted as a comment, not a review. | [#3305](https://github.com/USAREUR-AF/goatcore/issues/3305) (maintainer) | 10 |
+| Vulnerabilities | 0 | 20 OSV advisories in Cargo lock files; the score is 10 minus their number. | [#3302](https://github.com/USAREUR-AF/goatcore/issues/3302) | 10 |
+| CII-Best-Practices | 0 | Not registered for the badge. | [#3307](https://github.com/USAREUR-AF/goatcore/issues/3307) (maintainer), [#3301](https://github.com/USAREUR-AF/goatcore/pull/3301) | 5 (passing) |
+| Branch-Protection | 4 | No required approval and no last-push approval, so tier 2 is incomplete (section below). | [#3306](https://github.com/USAREUR-AF/goatcore/issues/3306) (maintainer) | 8 |
+| Contributors | 6 | Recent contributors belong to 2 organizations; 3 score 10. | none | 6 |
+| Pinned-Dependencies | 7 | Base images, `pip` and `npm` installs not pinned by hash. | [#3303](https://github.com/USAREUR-AF/goatcore/issues/3303), [#3299](https://github.com/USAREUR-AF/goatcore/pull/3299) | 10 |
+| SAST | 7 | CodeQL runs on every pull request, and all 30 pull requests behind the newest 30 commits carried a completed CodeQL code-scanning result. Scorecard counted 6: it reads only the first 30 check suites of a head commit (`checkSuites(first: 30)` in its GitHub client), a pull request here runs 27 to 54 workflows, and the code-scanning suite is created last. | `hadolint.yml` ([#3300](https://github.com/USAREUR-AF/goatcore/pull/3300), merged): Scorecard scores SAST 10 when a workflow uses `hadolint/hadolint-action` | 10 |
+| Signed-Releases | 8 | All 5 latest releases are signed; only the newest (`goatbuilder/v0.18.10`) carries provenance. The score is the mean over the 5. | none needed: each new goatbuilder release carries provenance | 10 after 4 more releases |
+| Token-Permissions | 9 | Some write scopes are wider than Scorecard accepts. | [#3304](https://github.com/USAREUR-AF/goatcore/issues/3304), [#3298](https://github.com/USAREUR-AF/goatcore/pull/3298) | 10 |
+| Binary-Artifacts, CI-Tests, Dangerous-Workflow, Dependency-Update-Tool, Fuzzing, License, Packaging, Security-Policy | 10 | Built. | | 10 |
 
-| Check | Before | With the merged changes | State |
-|---|---|---|---|
-| Aggregate | 4.0 | 5.5 | |
-| Dangerous-Workflow | 0 | 10 | **Built** (#895). The three `pull_request_target` gates take no checkout `ref` from the event. Rule W4 in [ci-discipline.md](ci-discipline.md#rules-for-writing-a-workflow). |
-| Vulnerabilities | 0 (35 advisories) | 3 (7 advisories) | **Built**, with dependency updates (#907, #908, #925) and recorded ignores (#909). 7 advisories are not yet cleared. See [Dependency advisories](#dependency-advisories). |
-| SAST | 8 | 8 | **Built** (#900, and `hadolint.yml`). CodeQL runs on every pull request and every push to `main`, and every one of the 30 pull requests behind the newest 30 commits on `main` carried a completed CodeQL code-scanning result (measured 10 December 2026). Scorecard v5.7.0 still counted 6 of 30: it reads only the first 30 check suites of a pull request's head commit (`checkSuites(first: 30)` in its GitHub client), a pull request here runs 27 to 54 workflows, and the code-scanning suite is created last, after the analysis uploads. Scorecard also scores SAST 10 when a workflow uses `hadolint/hadolint-action`; `hadolint.yml` lints every Dockerfile on a pull request that changes one and fails on an error-level finding. |
-| Signed-Releases | 0 | 0 | **Built** in the `wg-cp0` and grant-crypto SDK release workflows (#904); no release has been cut with them. The `goat` and `goatbuilder` releases do not yet carry the files. Scorecard reads the five most recent releases that have assets. See [Release signatures and provenance](#release-signatures-and-provenance). |
-| Token-Permissions | 0 | 0 | **Built** for every workflow. The check scores 0 while any workflow lacks top-level `permissions`. Rules W2 and W3. |
-| Pinned-Dependencies | 1 | 6 | **Built** for action references: every one names a full commit SHA. The scores here were measured when 392 of 446 did (#915). Not built: hashes for `pip`, `npm` and `go install` commands, digests for Dockerfile base images, and checks for download-then-run commands. Rule W1. |
-| Code-Review | 0 | 0 | **Not built.** The ruleset `main-protection` requires a pull request, signed commits and the checks `leak-gate` and `contributor-trust`, and requires no approving review. Owners merge on green checks. Requiring an approval is an owner decision, and it has not been taken. |
-| Branch-Protection | 3 | 3 | **Not built.** The same ruleset. Scorecard reports four settings as absent: required approvers, code-owner review, approval of the last push, and up-to-date branches. |
-| Maintained | 0 | 0 | Scorecard scores this check once the repository is 90 days old. |
-| CII-Best-Practices | 0 | 0 | **Not built.** The project is not registered for the OpenSSF Best Practices badge. |
-| Contributors | 3 | 3 | Scorecard counts the organizations that recent contributors belong to, and it found one. |
-| Dependency-Update-Tool | 10 | 10 | **Built.** `.github/dependabot.yml` opens grouped weekly pull requests, at most five open per ecosystem, for digest-pinned Dockerfile bases, action pins, and the `gomod`, `npm`, `pip` and `cargo` manifests: every directory on `main` that holds a `go.mod`, a `package.json`, a `requirements*.txt` or `pyproject.toml`, or a Cargo workspace root. Zenoh's crates and its Python and TypeScript clients are ignored there: they move through `ops/upstream/upstream.py` ([upstream-upgrade-process.md](upstream-upgrade-process.md)). |
-| Binary-Artifacts, CI-Tests, Fuzzing, License, Packaging, Security-Policy | 10 | 10 | Built. |
+## Projection to 9
 
-`.github/workflows/scorecard.yml` runs Scorecard on `main` weekly, on a push to `main` that changes a workflow, `.github/dependabot.yml` or `SECURITY.md`, and on request. It publishes the result to scorecard.dev, which serves the README badge, and keeps the full result as a five-day run artifact; it does not upload to code scanning.
+| Combination | Aggregate |
+|---|---|
+| Today | 6.6 |
+| Vulnerabilities, Pinned-Dependencies, SAST, Token-Permissions and Signed-Releases at 10, badge passing; before 2027-02-01 | 7.93 |
+| The same, from 2027-02-01 (Maintained 10) | 8.64 |
+| The same, plus Code-Review 10 and Branch-Protection 8; before 2027-02-01 | 8.93 |
+| The same, plus Code-Review 10 and Branch-Protection 8; from 2027-02-01 | **9.64** |
+| From 2027-02-01 with only Vulnerabilities 10, Code-Review 10 and Branch-Protection 8 | 9.02 |
+
+The aggregate reaches 9 only from 2027-02-01, and only with Code-Review points. Without approving reviews the ceiling is 8.64.
+
+| Needs the maintainer | Issue |
+|---|---|
+| Create and install the `goat-reviewer` GitHub App (an organization change) | [#3305](https://github.com/USAREUR-AF/goatcore/issues/3305) |
+| The required-approval ruleset, evaluate mode first (an organization admin) | [#3306](https://github.com/USAREUR-AF/goatcore/issues/3306) |
+| Submit the badge answers under the maintainer's account | [#3307](https://github.com/USAREUR-AF/goatcore/issues/3307) |
+| Re-run Scorecard on 2027-02-01 and update this page | [#3308](https://github.com/USAREUR-AF/goatcore/issues/3308) |
+
+## Result on 15 November 2026
+
+Before the first round of changes: aggregate 4.0; after it, 5.5 (Scorecard v5.4.0, `main` at `194681c4`). Dangerous-Workflow went from 0 to 10 (#895), Vulnerabilities from 0 to 3 (#907, #908, #909, #925), Pinned-Dependencies from 1 to 6 (#915).
 
 ## Run Scorecard yourself
 
@@ -126,7 +154,7 @@ Each release page prints the full commands for its own assets. The text comes fr
 | `goat-pod-api` | `goat-pod-api-release.yml` | built | built; no `goat-pod-api/v<semver>` release has been cut yet |
 | grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built; the next release is the first to carry them |
 | `goat` | `goat-release.yml`, through `_release-binary.yml` | built | not yet |
-| `goatbuilder` | `goatbuilder-release.yml`, through `_release-binary.yml` | built | not yet |
+| `goatbuilder` | `goatbuilder-release.yml`, through `_release-binary.yml` | built | built; `goatbuilder/v0.18.10` is the first release to carry them |
 
 When you cut a release of a component in the "built" rows, list the assets and confirm the new files are there:
 
@@ -142,5 +170,77 @@ A new release workflow follows `wg-cp0-release.yml`: the job that writes `SHA256
 
 - A check that refuses a workflow that breaks rule W1, W2, W3 or W4. The rules are read by a reviewer and by Scorecard.
 - A check that refuses a lock file with an advisory that has no `osv-scanner.toml` entry. `rust-audit.yml` and the `go-vuln` job refuse vulnerabilities; neither reads `osv-scanner.toml`.
-- Per-asset signatures and provenance on the `goat` and `goatbuilder` releases.
-- Registration for the OpenSSF Best Practices badge.
+- Per-asset signatures and provenance on the `goat` CLI releases (`goat-cli-v0.5.21` carries `SHA256SUMS` and its signatures only). `goatbuilder/v0.18.10` carries them.
+- Registration for the OpenSSF Best Practices badge ([#3307](https://github.com/USAREUR-AF/goatcore/issues/3307)).
+
+## Branch-Protection: the proposed settings
+
+Designed, not built ([#3306](https://github.com/USAREUR-AF/goatcore/issues/3306)). Scorecard scores branch protection in tiers (`checks/evaluation/branch_protection.go`), and a tier earns points only when every tier below it is complete. Within a tier, points are proportional to the weights met.
+
+| Tier (points) | Setting Scorecard reads | Weight | `main-protection` (ruleset 26675757) |
+|---|---|---|---|
+| 1 (3) | block force push; block deletion | 1 each | met |
+| 2 (+3) | at least 1 required approving review | 2 | not met (0) |
+| 2 | pull request required; up to date or a merge queue | 1 each | met |
+| 2 | approval of the most recent push | 1 | not met |
+| 3 (+2) | at least 1 required status check | 1 | met, not counted until tier 2 is complete |
+| 4 (+1) | 2 or more required approvals | 1 | not met |
+| 4 | code-owner review | 1 | met (set after `CODEOWNERS` merged in #3253), not counted until tier 2 is complete |
+| 5 (+1) | dismiss stale reviews; rules apply to administrators (no bypass actor on any rule) | 1 each | met |
+
+Today: 3 + 3 x 2/5 = 4.2, reported as 4. Code-owner review, now on, adds nothing while tier 2 is incomplete. One required approval and last-push approval complete tiers 2 and 3 and half of tier 4: 8.5, reported as 8. Two required approvals on every change would complete tier 4 and, with tier 5 already met, give 10 and need two independent reviewers per pull request, so 8 is the target.
+
+With these settings every merge needs an approval from someone other than the last pusher, so they follow the reviewer App ([#3305](https://github.com/USAREUR-AF/goatcore/issues/3305)) or approvals by the owners.
+
+Step 1, an evaluate-mode ruleset that blocks nothing and records under Rule insights whether each merge would have passed. Body (`scorecard-approval-probe.json`):
+
+```json
+{"name":"scorecard-approval-probe (evaluate)","target":"branch","enforcement":"evaluate",
+ "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},"bypass_actors":[],
+ "rules":[{"type":"pull_request","parameters":{"required_approving_review_count":1,"dismiss_stale_reviews_on_push":true,
+   "require_code_owner_review":false,"require_last_push_approval":true,"required_review_thread_resolution":false,
+   "allowed_merge_methods":["squash"]}}]}
+```
+
+```bash
+gh api -X POST repos/USAREUR-AF/goatcore/rulesets --input scorecard-approval-probe.json
+gh api 'repos/USAREUR-AF/goatcore/rulesets/rule-suites?ref=main&time_period=day' --jq '.[] | "\(.pushed_at) \(.result) \(.evaluation_result)"'
+gh api -X DELETE repos/USAREUR-AF/goatcore/rulesets/<id printed by the POST>     # rollback, and the last step once step 2 is done
+```
+
+Step 2, the two settings in `main-protection`. The command reads the live ruleset and changes only these two fields, so it keeps every other setting, code-owner review included. A ruleset `PUT` replaces the whole rules array, which is why it is built from the live read.
+
+```bash
+gh api repos/USAREUR-AF/goatcore/rulesets/26675757 | jq '{name,target,enforcement,conditions,bypass_actors,rules:[.rules[]|{type}+(if .parameters then {parameters} else {} end)]} | (.rules[]|select(.type=="pull_request").parameters) |= (.required_approving_review_count=1 | .require_last_push_approval=true)' | gh api -X PUT repos/USAREUR-AF/goatcore/rulesets/26675757 --input -
+```
+
+Rollback: the same command with `required_approving_review_count=0 | .require_last_push_approval=false`. Check:
+
+```bash
+gh api repos/USAREUR-AF/goatcore/rulesets/26675757 --jq '.rules[]|select(.type=="pull_request").parameters|{required_approving_review_count,require_last_push_approval,require_code_owner_review,dismiss_stale_reviews_on_push}'
+```
+
+No bypass actor is added: Scorecard reads any bypass actor as "rules do not apply to administrators" and drops tier 5.
+
+## Code-Review: the automated reviewer's approval
+
+Designed, not built ([#3305](https://github.com/USAREUR-AF/goatcore/issues/3305)).
+
+Scorecard v5.7.0 (`probes/codeApproved/impl.go`) counts a changeset as reviewed when its pull request has a review in state `APPROVED` by a login other than the pull request's author; the score is the reviewed share of the changesets behind the newest ~30 commits. The probe does not test whether the approving login is a bot. Scorecard's check documentation says reviews by bots, AI-powered ones included, are not code review. An App's approval therefore raises the number while the check's text says it should not; the App's login ends in `[bot]`, so every approval shows that it is automated. If Scorecard adds a bot filter, Code-Review returns to 0. Approving reviews by a second owner raise the same check without that gap.
+
+| Item | Design |
+|---|---|
+| Identity | GitHub App `goat-reviewer` (login `goat-reviewer[bot]`), owned by the organization, installed on goatcore only. An App rather than a machine-user account: a machine user would present as a second person. |
+| Permissions | Pull requests read and write; Contents read; Checks read; Commit statuses read and write; Metadata read. No administration, workflows, secrets or contents write: it cannot push, merge or change rules. |
+| Key | One private key in the organization's password vault, loaded only by the reviewer's run; an installation token per review, one hour, goatcore only. |
+| Writer | `ops/ci/review-verdict.py`, run with the App's token; its writer is the token's own login, added to `.github/review-verdict/reviewers.txt`. |
+
+| Verdict | Review event | `review-verdict` status (built) |
+|---|---|---|
+| PASS | `APPROVE`, pinned to the reviewed head (`commit_id`) | `success` |
+| FIX | `REQUEST_CHANGES` | `failure` |
+| Pending (code clean, checks running) | `COMMENT` | none |
+
+The review body is the review: the findings per file, the head and the rules checked. The script submits `APPROVE` only when the pull request's head is the head named (built, exit 3), every check run and status on it is green (built, exit 4), the writer is on the allowlist and is neither the pull request's author nor a commit author on it (built, exit 5), and the body names the head and at least one file of the pull request (designed, exit 6). `dismiss_stale_reviews_on_push` is on in `main-protection`, so a push after the approval dismisses it. Dependabot pull requests are reviewed the same way: Scorecard skips an approved bot-authored changeset and counts an unapproved one.
+
+The reviewer and the authoring sessions work for the same maintainer. The App separates their identities on GitHub and keeps the key out of authoring sessions; it does not make the reviewer a second person.
