@@ -200,8 +200,8 @@ jobs:
         if mine["ci-result"]["needs"] != doc["ci-result"]["needs"]:
             print("[self-test FAIL] the text reader reads ci-result's needs differently from PyYAML")
             bad += 1
-    if not any(t == "rust" for _, t in real):
-        print("[self-test FAIL] ci.yml's ci-result does not need rust; the matcher read the wrong job")
+    if not any(t == "rust-build" for _, t in real):
+        print("[self-test FAIL] ci.yml's ci-result does not need rust-build; the matcher read the wrong job")
         bad += 1
     if bad:
         return 1
