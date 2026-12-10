@@ -43,7 +43,7 @@ use tracing::{info, warn};
 use zenoh::qos::{CongestionControl, Priority};
 
 use wire::{
-    ConsistencyDetailV1, ConsistencyReportV1, ConsistencyRowV1, ComponentStateV1, EnvDetail,
+    ComponentStateV1, ConsistencyDetailV1, ConsistencyReportV1, ConsistencyRowV1, EnvDetail,
     EnvHealthV1, NodeConsistencyV1, RenderStateV1,
 };
 
@@ -134,14 +134,20 @@ fn now_unix_ms() -> i64 {
 /// `%Y-%m-%dT%H:%M:%SZ` -> unix ms, or 0 when unstatable. Zero is rendered as
 /// unstatable and never treated as the epoch.
 fn stamp_to_ms(text: &str) -> i64 {
-    goat_consistency::intent::parse_utc_stamp(text).map(|s| s * 1000).unwrap_or(0)
+    goat_consistency::intent::parse_utc_stamp(text)
+        .map(|s| s * 1000)
+        .unwrap_or(0)
 }
 
 /// Build the per-node record. Note what is NOT here: a grade. A node knows what
 /// it is running and does not know whether that is current.
 pub fn report_from(snap: &Snapshot, fallback_host: &str) -> ConsistencyReportV1 {
     ConsistencyReportV1 {
-        host_id: if snap.host_id.is_empty() { fallback_host.to_string() } else { snap.host_id.clone() },
+        host_id: if snap.host_id.is_empty() {
+            fallback_host.to_string()
+        } else {
+            snap.host_id.clone()
+        },
         goatnet: snap.goatnet.clone(),
         member_group: snap.member_group.clone(),
         intent_content_hash: snap.intent_content_hash.clone(),
@@ -264,8 +270,7 @@ pub fn roll_up(
         .iter()
         .filter(|r| now_ms - r.collected_at_unix_ms <= stale_after_ms)
         .collect();
-    let observed: Vec<ObservedNode> =
-        fresh.iter().map(|r| observed_from(r, now_ms)).collect();
+    let observed: Vec<ObservedNode> = fresh.iter().map(|r| observed_from(r, now_ms)).collect();
 
     let projection = project_goatnet(intent, &observed, now_ms / 1000, g)
         .map_err(|e| anyhow::anyhow!("grading: {e}"))?;
@@ -301,8 +306,16 @@ pub fn roll_up(
                     why: r.why.clone(),
                     observed: r.observed.clone(),
                     expected: r.expected.clone(),
-                    remediation_kind: r.remediation.as_ref().map(|x| x.kind.clone()).unwrap_or_default(),
-                    remediation: r.remediation.as_ref().map(|x| x.pointer.clone()).unwrap_or_default(),
+                    remediation_kind: r
+                        .remediation
+                        .as_ref()
+                        .map(|x| x.kind.clone())
+                        .unwrap_or_default(),
+                    remediation: r
+                        .remediation
+                        .as_ref()
+                        .map(|x| x.pointer.clone())
+                        .unwrap_or_default(),
                     remediation_refuses: r.remediation.as_ref().map(|x| x.refuses).unwrap_or(false),
                     coverage: r.coverage.clone(),
                 })
@@ -364,7 +377,11 @@ pub struct Args {
 
     /// Path of the collector's snapshot (bind-mounted read-only; written
     /// atomically by the consistency-snapshot systemd timer).
-    #[arg(long, env = "GCH_SNAPSHOT_FILE", default_value = "/state/snapshot.json")]
+    #[arg(
+        long,
+        env = "GCH_SNAPSHOT_FILE",
+        default_value = "/state/snapshot.json"
+    )]
     pub snapshot_file: String,
 
     /// rollup mode: the goatnet's committed IntentV1 artifact, read from disk
@@ -419,8 +436,14 @@ pub async fn open_session(args: &Args) -> Result<zenoh::Session> {
         // Before the session opens: the router link offers SecP256r1MLKEM768
         // first (goat_consistency::tls).
         goat_consistency::tls::install_router_link_provider().map_err(anyhow::Error::msg)?;
-        let cert = args.cert.as_ref().context("--cert required for tls/ endpoint")?;
-        let key = args.key.as_ref().context("--key required for tls/ endpoint")?;
+        let cert = args
+            .cert
+            .as_ref()
+            .context("--cert required for tls/ endpoint")?;
+        let key = args
+            .key
+            .as_ref()
+            .context("--key required for tls/ endpoint")?;
         let root_ca = args
             .root_ca
             .as_ref()
@@ -442,7 +465,9 @@ pub async fn open_session(args: &Args) -> Result<zenoh::Session> {
 fn read_snapshot(path: &Path, stale_after: Duration) -> Result<Snapshot, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("snapshot missing: {e}"))?;
     if let Ok(mtime) = meta.modified() {
-        let age = SystemTime::now().duration_since(mtime).unwrap_or(Duration::ZERO);
+        let age = SystemTime::now()
+            .duration_since(mtime)
+            .unwrap_or(Duration::ZERO);
         if age > stale_after {
             return Err(format!(
                 "snapshot is {}s old — the consistency-snapshot timer is not running",
@@ -470,9 +495,8 @@ async fn publish(session: &zenoh::Session, args: &Args) -> Result<()> {
 
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut sigterm =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .context("install SIGTERM handler")?;
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .context("install SIGTERM handler")?;
 
     loop {
         tokio::select! {
@@ -507,7 +531,8 @@ async fn publish(session: &zenoh::Session, args: &Args) -> Result<()> {
 
 async fn rollup(session: &zenoh::Session, args: &Args) -> Result<()> {
     anyhow::ensure!(!args.site.is_empty(), "--site required in rollup mode");
-    let g = Grammar::load().map_err(|e| anyhow::anyhow!("the committed grammar is unusable: {e}"))?;
+    let g =
+        Grammar::load().map_err(|e| anyhow::anyhow!("the committed grammar is unusable: {e}"))?;
     let health_key = format!("{HEALTH_PREFIX}/{}", args.site);
     let intent_path = std::path::PathBuf::from(&args.intent_file);
     let pubkey_dir = std::path::PathBuf::from(&args.pubkey_dir);
@@ -531,9 +556,8 @@ async fn rollup(session: &zenoh::Session, args: &Args) -> Result<()> {
     let mut latest: BTreeMap<String, ConsistencyReportV1> = BTreeMap::new();
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut sigterm =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .context("install SIGTERM handler")?;
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .context("install SIGTERM handler")?;
 
     loop {
         tokio::select! {
