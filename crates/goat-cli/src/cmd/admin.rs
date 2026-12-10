@@ -466,16 +466,18 @@ pub enum AdminCmd {
     /// Toggle PQC on an ALREADY-ENROLLED peer at BOTH layers — the Zenoh
     /// kx-mode state file (F-259 Tier 1 kill-switch, `/var/lib/goat/pqc-mode`;
     /// new processes latch it, long-running surfaces flip on restart) and
-    /// intra-mesh Rosenpass (ADR 0602) — no setup key, no re-mint. The
-    /// rosenpass leg runs `netbird down` then `netbird up` with the explicit
-    /// flag (`--enable-rosenpass --rosenpass-permissive` for `on`,
-    /// `--enable-rosenpass=false` for `off`). Both the `down` and the
-    /// explicit-`false` matter: a bare `up` no-ops on a connected peer AND
-    /// persists the prior setting, so it silently changes nothing.
-    /// The toggle briefly drops + re-establishes the tunnel.
-    /// Permissive means `on` never breaks connectivity to not-yet-enabled
-    /// peers, and PQC only actually engages between two Rosenpass-enabled peers
-    /// — so a mixed fleet is safe.
+    /// NetBird's hybrid ML-KEM pre-shared key (ADR 1303), which replaces
+    /// Rosenpass — no setup key, no re-mint. The mesh leg runs `netbird down`
+    /// then `netbird up` with every flag explicit: `on` = `--enable-pq-mlkem`
+    /// (permissive), `strict` adds `--pq-mlkem-strict`, `off` =
+    /// `--enable-pq-mlkem=false`; Rosenpass is always `--enable-rosenpass=false`.
+    /// Both the `down` and the explicit `false` matter: a bare `up` no-ops on a
+    /// connected peer AND persists the prior setting. The toggle briefly drops
+    /// and re-establishes the tunnel. `on` and `strict` need a NetBird client of
+    /// v0.85.0 or later and are refused, changing nothing, on an older one.
+    /// Permissive never breaks connectivity to peers without the key; strict
+    /// passes no traffic to them. The management account's floor
+    /// (netbird-pq-mlkem-floor.yml) can raise a peer above what it asks here.
     ///
     /// This is the OTHER-peer surface — admin-gated (needs the NetBird API
     /// token plus SSH). To toggle THIS host, use `goat client pqc` instead
@@ -485,10 +487,12 @@ pub enum AdminCmd {
     /// PQ-secures every service riding it). With `--fleet` it prints the
     /// per-peer plan for the whole mesh (each peer holds its OWN setting, so a
     /// fleet flip is a per-peer re-up, not an instant switch; the durable path
-    /// is the `rosenpass_enabled` ansible group_var + re-onboard). See
-    /// docs/adr/0602-rosenpass-hybrid-rekey.md.
+    /// is the `pq_mlkem_enabled` / `pq_mlkem_strict` group_vars + re-onboard,
+    /// with the management floor). See
+    /// docs/design/netbird-upgrade-and-mlkem.md.
     Pqc {
-        /// `on` (enable Rosenpass) or `off` (revert to classical WireGuard).
+        /// `on` (ML-KEM permissive), `strict` (ML-KEM strict) or `off`
+        /// (classical WireGuard).
         state: PqcState,
         /// Toggle a remote mesh peer over SSH instead of this host. Selector is
         /// an exact peer id, exact mesh IP, or a case-insensitive name/hostname
@@ -548,24 +552,29 @@ pub enum CollabDecision {
     Revoke,
 }
 
-/// `on` / `off` for `goat admin pqc`.
+/// `on` / `strict` / `off` for `goat admin pqc` and `goat client pqc`.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PqcState {
-    /// Enable PQC: zenoh kx-mode `pq` + Rosenpass
-    /// (`--enable-rosenpass --rosenpass-permissive`).
+    /// Enable PQC: zenoh kx-mode `pq` + NetBird ML-KEM permissive
+    /// (`--enable-pq-mlkem`): a link to a peer without the key stays classical.
     On,
-    /// Disable PQC: zenoh kx-mode `classical` + Rosenpass off — revert the
+    /// Enable PQC strictly: zenoh kx-mode `pq` + NetBird ML-KEM strict
+    /// (`--enable-pq-mlkem --pq-mlkem-strict`): no traffic to a peer until
+    /// their ML-KEM key is in place.
+    Strict,
+    /// Disable PQC: zenoh kx-mode `classical` + ML-KEM off — revert the
     /// peer to classical crypto at both layers.
     Off,
 }
 
 impl PqcState {
     fn is_on(self) -> bool {
-        matches!(self, PqcState::On)
+        matches!(self, PqcState::On | PqcState::Strict)
     }
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             PqcState::On => "on",
+            PqcState::Strict => "strict",
             PqcState::Off => "off",
         }
     }
@@ -3170,25 +3179,88 @@ async fn run_peer(ctx: &super::Ctx, op: PeerCmd) -> anyhow::Result<()> {
 }
 
 // ---------------------------------------------------------------------
-// `goat admin pqc on|off` — intra-mesh PQC (Rosenpass) toggle (ADR 0602)
+// `goat admin pqc on|strict|off` — intra-mesh PQC: NetBird's hybrid ML-KEM
+// pre-shared key (ADR 1303), which replaces Rosenpass (ADR 0602)
 // ---------------------------------------------------------------------
 
-/// The `netbird up` argv tail per PQC state.
+/// The `netbird up` argv tail per PQC state, for a client with ML-KEM.
 ///
-/// `off` MUST pass `--enable-rosenpass=false`, NOT omit the flag: a bare
-/// `netbird up` PERSISTS the peer's prior Rosenpass setting, so omitting it is
-/// a silent no-op that leaves PQC on: QR stays `true` after a flagless re-up,
-/// and `--enable-rosenpass=false` drives it to `false`. Permissive is only
-/// meaningful while Rosenpass is on, so
-/// `off` doesn't touch it.
-const ROSENPASS_ON_FLAGS: &[&str] = &["--enable-rosenpass", "--rosenpass-permissive"];
-const ROSENPASS_OFF_FLAGS: &[&str] = &["--enable-rosenpass=false"];
+/// Every state passes each flag explicitly, never omits one: a bare
+/// `netbird up` PERSISTS the peer's prior setting, so an omitted flag is a
+/// silent no-op. Rosenpass is always `false`: ML-KEM replaces it.
+const PQ_ON_FLAGS: &[&str] = &[
+    "--enable-rosenpass=false",
+    "--enable-pq-mlkem",
+    "--pq-mlkem-strict=false",
+];
+const PQ_STRICT_FLAGS: &[&str] = &[
+    "--enable-rosenpass=false",
+    "--enable-pq-mlkem",
+    "--pq-mlkem-strict",
+];
+const PQ_OFF_FLAGS: &[&str] = &[
+    "--enable-rosenpass=false",
+    "--enable-pq-mlkem=false",
+    "--pq-mlkem-strict=false",
+];
+/// `off` for a client older than v0.85.0, which refuses the ML-KEM flags and
+/// cannot have ML-KEM on.
+const PQ_OFF_FLAGS_PRE_MLKEM: &[&str] = &["--enable-rosenpass=false"];
 
-fn rosenpass_flags(state: PqcState) -> &'static [&'static str] {
-    if state.is_on() {
-        ROSENPASS_ON_FLAGS
+/// The first NetBird client release with the hybrid ML-KEM exchange (#7098).
+const MLKEM_MIN_CLIENT: (u64, u64, u64) = (0, 85, 0);
+
+/// Whether a NetBird client version (`0.85.0`, `v0.86.1`, or `netbird version`
+/// output) has ML-KEM. Anything without a leading `X.Y.Z` (`development`, empty)
+/// is false: it cannot be shown to have it.
+fn client_has_mlkem(version: &str) -> bool {
+    let v = version.trim().trim_start_matches('v');
+    let mut parts = v.splitn(3, '.');
+    let mut num = |last: bool| -> Option<u64> {
+        let p = parts.next()?;
+        let p = if last {
+            p.split(|c: char| !c.is_ascii_digit()).next()?
+        } else {
+            p
+        };
+        p.parse().ok()
+    };
+    match (num(false), num(false), num(true)) {
+        (Some(a), Some(b), Some(c)) => (a, b, c) >= MLKEM_MIN_CLIENT,
+        _ => false,
+    }
+}
+
+/// The `netbird up` flags for `state` on a client of `version`. `on` and
+/// `strict` are refused for a client without ML-KEM, before anything changes.
+fn mesh_pq_flags(state: PqcState, version: &str) -> anyhow::Result<&'static [&'static str]> {
+    let has = client_has_mlkem(version);
+    match (state, has) {
+        (PqcState::On, true) => Ok(PQ_ON_FLAGS),
+        (PqcState::Strict, true) => Ok(PQ_STRICT_FLAGS),
+        (PqcState::Off, true) => Ok(PQ_OFF_FLAGS),
+        (PqcState::Off, false) => Ok(PQ_OFF_FLAGS_PRE_MLKEM),
+        (_, false) => anyhow::bail!(
+            "`pqc {}` needs a NetBird client of v0.85.0 or later for ML-KEM, and this \
+             one is {}: upgrade the client, then run it again (ADR 1303). Nothing was changed.",
+            state.label(),
+            if version.trim().is_empty() {
+                "of unknown version".to_string()
+            } else {
+                format!("`{}`", version.trim())
+            }
+        ),
+    }
+}
+
+/// The local NetBird client's version, from `netbird version`; empty when it
+/// cannot be read.
+async fn local_netbird_version(netbird_bin: &str) -> String {
+    let (ok, out) = run_netbird(netbird_bin, &["version".to_string()]).await;
+    if ok {
+        out.lines().next().unwrap_or("").trim().to_string()
     } else {
-        ROSENPASS_OFF_FLAGS
+        String::new()
     }
 }
 
@@ -3245,8 +3317,8 @@ fn write_zenoh_pqc_mode(state: PqcState) -> anyhow::Result<(std::path::PathBuf, 
 }
 
 /// Extract the `Quantum resistance:` line out of a `netbird status` dump —
-/// NetBird's own report of whether Rosenpass is active on this peer (e.g.
-/// `true (permissive)` / `false`). Pure so it's unit-testable.
+/// NetBird's own report of whether this peer is post-quantum protected, by
+/// ML-KEM or Rosenpass (e.g. `true` / `false`). Pure so it's unit-testable.
 fn quantum_line(status: &str) -> Option<String> {
     status
         .lines()
@@ -3286,17 +3358,17 @@ async fn run_pqc(ctx: &super::Ctx, args: &PqcArgs<'_>) -> anyhow::Result<()> {
 }
 
 /// Flip PQC on THIS host at BOTH layers — the Zenoh kx-mode state file
-/// then the netbird Rosenpass re-up — and read back `netbird
+/// then the netbird ML-KEM re-up — and read back `netbird
 /// status` to report the verified state (never an assumed one). This is the
 /// self-service entry point behind `goat client pqc` (no admin token — it
 /// only reconfigures the local host, which the caller already controls).
 ///
 /// The Zenoh file is written FIRST and a write failure aborts before netbird
-/// is touched: a half-flip (rosenpass classical, zenoh still PQ) is worse
+/// is touched: a half-flip (mesh classical, zenoh still PQ) is worse
 /// than failing fast.
 ///
 /// `netbird up` NO-OPS on an already-connected peer ("Already connected") and
-/// does NOT re-apply a changed `--enable-rosenpass`, so a toggle needs
+/// does NOT re-apply a changed `--enable-pq-mlkem`, so a toggle needs
 /// **down → up**. This briefly
 /// drops + re-establishes the tunnel; permissive means no ACL change and no
 /// connectivity loss to already-enabled peers.
@@ -3307,8 +3379,13 @@ pub(crate) async fn pqc_local(
     dry_run: bool,
     json: bool,
 ) -> anyhow::Result<()> {
+    let version = local_netbird_version(netbird_bin).await;
     let mut up_args = vec!["up".to_string()];
-    up_args.extend(rosenpass_flags(state).iter().map(|s| s.to_string()));
+    up_args.extend(
+        mesh_pq_flags(state, &version)?
+            .iter()
+            .map(|s| s.to_string()),
+    );
     let up_display = format!("{netbird_bin} {}", up_args.join(" "));
     let cmd_display = format!("{netbird_bin} down && {up_display}");
     let zenoh_mode = if state.is_on() { "pq" } else { "classical" };
@@ -3417,7 +3494,7 @@ pub(crate) async fn pqc_local(
 }
 
 /// Flip PQC on a remote mesh peer over SSH, both layers: the Zenoh kx-mode
-/// state file then rosenpass. Resolves the selector against the
+/// state file then NetBird ML-KEM. Resolves the selector against the
 /// NetBird peer list (same matcher as `peer cut`), then SSHes to the peer's
 /// mesh IP and launches a **detached** file-write + `down → up`.
 ///
@@ -3459,7 +3536,7 @@ async fn pqc_remote(ctx: &super::Ctx, args: &PqcArgs<'_>, selector: &str) -> any
         [p] => *p,
     };
 
-    let flags = format!(" {}", rosenpass_flags(state).join(" "));
+    let flags = format!(" {}", mesh_pq_flags(state, &p.version)?.join(" "));
     let dest = format!("{ssh_user}@{}", p.ip);
     let zmode = if state.is_on() { "pq" } else { "classical" };
     let zfile = panoscope_core::tls::PQC_MODE_SYSTEM_FILE;
@@ -3596,8 +3673,9 @@ async fn pqc_remote(ctx: &super::Ctx, args: &PqcArgs<'_>, selector: &str) -> any
 /// The honest fleet "sweep": PQC is a per-peer setting, so this prints the
 /// exact command to run on each mesh peer rather than fanning SSH into
 /// heterogeneous peers (laptops/Orins/RPis that won't all accept the same SSH).
-/// The DURABLE fleet path is the `rosenpass_enabled` ansible group_var +
-/// re-onboard; this is the operability helper for reachable peers.
+/// The DURABLE fleet path is the `pq_mlkem_enabled` / `pq_mlkem_strict`
+/// group_vars + re-onboard, with the management floor; this is the operability
+/// helper for reachable peers.
 async fn pqc_fleet_plan(ctx: &super::Ctx, args: &PqcArgs<'_>) -> anyhow::Result<()> {
     let PqcArgs {
         state,
@@ -3630,7 +3708,7 @@ async fn pqc_fleet_plan(ctx: &super::Ctx, args: &PqcArgs<'_>) -> anyhow::Result<
     }
 
     println!(
-        "PQC {} — fleet plan ({} peers). Each peer holds its OWN Rosenpass setting, so a",
+        "PQC {} — fleet plan ({} peers). Each peer holds its OWN ML-KEM setting, so a",
         state.label(),
         peers.len()
     );
@@ -3648,10 +3726,11 @@ async fn pqc_fleet_plan(ctx: &super::Ctx, args: &PqcArgs<'_>) -> anyhow::Result<
     println!();
     println!(
         "Each command flips BOTH layers on the peer: the zenoh kx-mode file (new \
-         processes latch it; restart long-running surfaces) and rosenpass. \
-         Durable fleet path: set `rosenpass_enabled: true` in the goatnet's ansible group_var \
-         and re-onboard (every new peer is then PQC by construction). \
-         See docs/adr/0602-rosenpass-hybrid-rekey.md + docs/design/pqc-kill-switch.md."
+         processes latch it; restart long-running surfaces) and NetBird ML-KEM; peers \
+         on a client older than v0.85.0 refuse `on` and `strict`. Durable fleet path: \
+         set `pq_mlkem_enabled` (and `pq_mlkem_strict`) in the goatnet's group_vars, run \
+         netbird-pq-mlkem-floor.yml and re-onboard. See \
+         docs/design/netbird-upgrade-and-mlkem.md + docs/design/pqc-kill-switch.md."
     );
     Ok(())
 }
@@ -13547,22 +13626,63 @@ ory_ssh_user = "operator"
     }
 
     #[test]
-    fn rosenpass_flags_off_explicitly_disables() {
-        // on = enable + permissive.
+    fn mesh_pq_flags_are_explicit_for_every_state() {
+        // An ML-KEM client gets every flag explicit (a bare `up` persists the
+        // prior setting), and Rosenpass is always off: ML-KEM replaces it.
         assert_eq!(
-            rosenpass_flags(PqcState::On),
-            &["--enable-rosenpass", "--rosenpass-permissive"]
+            mesh_pq_flags(PqcState::On, "0.85.0").unwrap(),
+            &[
+                "--enable-rosenpass=false",
+                "--enable-pq-mlkem",
+                "--pq-mlkem-strict=false"
+            ]
         );
-        // off MUST carry --enable-rosenpass=false, not be empty — a bare `up`
-        // persists the prior setting, so an empty off
-        // would be a silent no-op.
         assert_eq!(
-            rosenpass_flags(PqcState::Off),
+            mesh_pq_flags(PqcState::Strict, "v0.86.1").unwrap(),
+            &[
+                "--enable-rosenpass=false",
+                "--enable-pq-mlkem",
+                "--pq-mlkem-strict"
+            ]
+        );
+        assert_eq!(
+            mesh_pq_flags(PqcState::Off, "0.85.0").unwrap(),
+            &[
+                "--enable-rosenpass=false",
+                "--enable-pq-mlkem=false",
+                "--pq-mlkem-strict=false"
+            ]
+        );
+        // An older client refuses the ML-KEM flags: off only clears Rosenpass,
+        // and on / strict are refused before anything changes.
+        assert_eq!(
+            mesh_pq_flags(PqcState::Off, "0.71.4").unwrap(),
             &["--enable-rosenpass=false"]
         );
-        assert!(rosenpass_flags(PqcState::Off)
-            .iter()
-            .any(|f| f.contains("=false")));
+        for v in ["0.71.4", "0.84.1", "development", ""] {
+            for st in [PqcState::On, PqcState::Strict] {
+                let e = mesh_pq_flags(st, v).unwrap_err().to_string();
+                assert!(e.contains("v0.85.0"), "{v} {st:?}: {e}");
+                assert!(e.contains("Nothing was changed"), "{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn client_has_mlkem_reads_netbird_versions() {
+        for (v, want) in [
+            ("0.85.0", true),
+            ("v0.85.0", true),
+            ("0.85.1-rc.1", true),
+            ("1.0.0", true),
+            ("0.84.1", false),
+            ("0.71.4", false),
+            ("development", false),
+            ("", false),
+            ("0.85", false),
+        ] {
+            assert_eq!(client_has_mlkem(v), want, "{v:?}");
+        }
     }
 
     #[test]
