@@ -97,6 +97,20 @@ names something the config does not declare · `3` not converged, pending, unkno
 Chapter 6 of the book (`docs/reference/goatbuilder/06-contract.md`) has the contract C1 to C11
 behind them.
 
+## Before you push
+
+Run the gates for what you touched (`CONTRIBUTING.md`, "Gates"). Then, for the pull request:
+
+- **Scan its text before posting it.** `git public-text-scan < pr-body.md` scans a title, body or
+  comment with the leak gate's name list and prints `hit on line N`, never the name. Reword any line
+  it names; the example goatnet is `zagros`. The `leak-gate` check scans only after the text is
+  public, and GitHub keeps every earlier version in the edit history.
+- **If a name reached a public page:** rename it in place; scan the branch's commit messages and
+  comments for the same name; see `leak-gate` pass on the new text; delete each earlier revision in
+  the web UI (**edited**, the revision, **Delete revision from history**); record it in the
+  maintainers' private register without the name. The steps are in `CONTRIBUTING.md`, "If
+  identifying text reached a public page".
+
 ## Where to read more
 
 | Question | Read |

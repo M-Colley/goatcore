@@ -13,6 +13,10 @@ You want to stand up a site, add a machine, deploy or roll back a component, rel
 - [docs/reference/errors/](../../../docs/reference/errors/): one page per error code; `goatbuilder explain <code>` reads it.
 - A one-box goatnet to try it on: [docs/tutorials/00-goatlite.md](../../../docs/tutorials/00-goatlite.md).
 
+## Before you push
+
+Run the gates for what you changed ([CONTRIBUTING.md, Gates](../../../CONTRIBUTING.md#gates)). Scan the pull request's title and body before you post them, with `git public-text-scan < pr-body.md`: it prints `hit on line N` for a line that names a deployment, never the name. If a name reached a public page anyway, follow [If identifying text reached a public page](../../../CONTRIBUTING.md#if-identifying-text-reached-a-public-page).
+
 ## The agent's version
 
 The `SKILL.md` beside this file is the same capability written for an agent: the order to work in, which verb to reach for, and the exit codes.
