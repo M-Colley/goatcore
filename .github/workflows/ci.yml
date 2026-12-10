@@ -409,12 +409,16 @@ jobs:
             --go_out=. --go_opt=module=github.com/usareur-af/goatcore/signal-server \
             --go-grpc_out=. --go-grpc_opt=module=github.com/usareur-af/goatcore/signal-server \
             proto/signalexchange.proto proto/federation.proto
+      # -mod=readonly: a build never edits go.mod or go.sum; go mod verify: every
+      # downloaded module matches the hash go.sum records (ADR 1324 decision 8).
       - name: build, vet and test every module
+        env:
+          GOFLAGS: -mod=readonly
         run: |
           rc=0
           for gm in $(git ls-files '*go.mod' | sed 's|/go.mod||'); do
             echo "== $gm"
-            ( cd "$gm" && go build ./... && go vet ./... ) || rc=1
+            ( cd "$gm" && go build ./... && go vet ./... && go mod verify ) || rc=1
             # These tests link the Rust library; its own crate is tested in the rust job.
             [ "$gm" = ops/grant-crypto/sdk/bindings/go ] && continue
             ( cd "$gm" && go test ./... ) || rc=1

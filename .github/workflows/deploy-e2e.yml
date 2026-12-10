@@ -127,7 +127,7 @@ jobs:
           key: deploy-e2e-build-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
       - name: Build goatbuilder and goat
         working-directory: crates
-        run: cargo build -p goatbuilder -p goat-cli
+        run: cargo build --locked -p goatbuilder -p goat-cli
       - name: Save cargo registry + build target (main)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

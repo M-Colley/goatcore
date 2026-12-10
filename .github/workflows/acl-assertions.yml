@@ -75,7 +75,7 @@ jobs:
       - name: Run evaluator and declaration tests
         if: steps.changes.outputs.run_tests == 'true'
         working-directory: crates
-        run: cargo test -p panoscope-core
+        run: cargo test --locked -p panoscope-core
 
       - name: Save Cargo inputs and build (main)
         if: steps.changes.outputs.run_tests == 'true' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'

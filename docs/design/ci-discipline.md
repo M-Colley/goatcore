@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | The checks built, including the self-hosted pool check (S1 to S4), and run on every pull request by the `ops-ci-guards` job in `ci.yml`. The allowlisted guards are not built into CI; each section of the allowlist says what wiring it waits for. Rules W1 to W4 for writing a workflow are written here and no check enforces them. The `dco` sign-off check is built and is not a required check. The pin-move link check is built and advisory. |
+| Status | The checks built, including the self-hosted pool check (S1 to S4), and run on every pull request by the `ops-ci-guards` job in `ci.yml`. The allowlisted guards are not built into CI; each section of the allowlist says what wiring it waits for. Rules W1 to W5 for writing a workflow are written here and no check enforces them. The `dco` sign-off check is built and is not a required check. The pin-move link check is built and advisory. |
 | Related | [ci-results-follow-inputs.md](ci-results-follow-inputs.md) · [ci-redundant-rebuild-guard.md](ci-redundant-rebuild-guard.md) · [openssf-scorecard.md](openssf-scorecard.md) · [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) |
 
 ## Workflow rules
@@ -174,7 +174,7 @@ The arm64 VM types run on GitHub's arm64 runner (`ubuntu-24.04-arm`), so the VM'
 
 ## Rules for writing a workflow
 
-A new workflow, and every line you add to an existing one, follows these four rules ([ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md)). OpenSSF Scorecard reads each of them; [openssf-scorecard.md](openssf-scorecard.md) has the result per check.
+A new workflow, and every line you add to an existing one, follows these five rules ([ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md); W5 is ADR 1324 decision 8). OpenSSF Scorecard reads each of them; [openssf-scorecard.md](openssf-scorecard.md) has the result per check.
 
 | Rule | What it requires | Why |
 |---|---|---|
@@ -182,11 +182,13 @@ A new workflow, and every line you add to an existing one, follows these four ru
 | W2 | Every workflow declares `permissions` at the top level. The default is `contents: read`. | A workflow with no declaration receives the repository's default token, which can hold write scopes that no job uses. |
 | W3 | A write scope (`contents: write`, `packages: write`, `id-token: write`, `attestations: write`, `pull-requests: write`, `security-events: write`) is declared on the one job that needs it, and never at the top level. | A step in another job of the same workflow then cannot use that scope. |
 | W4 | Under `pull_request_target`, a checkout step takes no `ref` from an event expression (`github.event.pull_request.*`). Check out with no `ref`, which gives the base branch, and never build or run the pull request's code. | A `pull_request_target` run holds the base repository's token and secrets. A `ref` from the event can point that run at code its author controls. |
+| W5 | Every `cargo build`, `test`, `clippy`, `check`, `run`, `doc` and `bench` passes `--locked`. Go builds run with `GOFLAGS=-mod=readonly`, and `go mod verify` follows the build. | A build then uses exactly the dependency versions the committed lock file names. Without `--locked`, cargo resolves a newer published version when the lock file and a manifest disagree, which is how a malicious release that is minutes old enters a build. |
 
 How to follow each rule:
 
 - **W1.** Find the commit a version tag points at with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`, and write the tag in the comment. Dependabot moves the SHA and the comment together when the action publishes a new version. An action that versions itself by branch rather than tag can rebuild those branches and leave a pinned commit on no branch. Pin such an action to a commit of its default branch, with the version as an input (`dtolnay/rust-toolchain@<master SHA> # master` with `toolchain: 1.100.0`).
 - **W2 and W3.** A top-level `permissions` block sets every scope it does not name to `none`. A job that needs more declares its own `permissions` with every scope it uses, `contents: read` included. A job that pulls from the package registry, for example through `.github/actions/apt-failover`, declares `packages: read`. A job that calls a reusable workflow grants every scope the called workflow asks for; `ops/ci/check-reusable-workflow-permissions.py` refuses a caller that grants less.
+- **W5.** A lock file that disagrees with its manifest fails the build with `--locked`; regenerate it with `cargo update -p <crate>` and commit it. `cargo nextest run --archive-file` builds nothing and takes no `--locked`. A Dockerfile that builds an upstream source tree with goat's patches (the Zenoh images) is outside W5, because the patches change that tree's manifests.
 - **W4.** `leak-gate.yml` checks out with no `ref` and keeps that trusted base-branch scanner throughout the run. It passes `github.event.pull_request.base.sha` through `env:` as a comparison input and fetches missing commits without checking them out. `agent-references.yml` also checks out with no `ref`, then moves its working tree to the recorded base commit. `contributor-trust.yml` checks out `github.base_ref`, the base branch by name. `commit-identity.yml` and `dco.yml` check out `main` by name, sparse, only the check's own directory, and read the pull request from the API. The pull request's head is fetched as data for the scan and is never executed.
 
 Status of the rules on `main`:
@@ -195,6 +197,7 @@ Status of the rules on `main`:
 |---|---|
 | W1 | Built in every external action reference, and `.github/dependabot.yml` keeps the pins current through its `github-actions` entry. See [`.github/ACTION-PINS.md`](../../.github/ACTION-PINS.md). |
 | W2, W3 | Built in every workflow. Write scopes stay on the jobs that need them. |
+| W5 | Built in every cargo command under `.github/` and in the `go` job of `ci.yml`. No check refuses a new cargo line without `--locked`. npm installs still run install scripts: designed, not built. |
 | W4 | Built in the five `pull_request_target` workflows that check out code: `leak-gate.yml`, `agent-references.yml`, `contributor-trust.yml`, `commit-identity.yml` and `dco.yml`. `stable-guard.yml` runs no checkout under `pull_request_target`. |
 
 `.github/workflows/workflow-lint.yml` runs on every pull request that changes `.github/`, and on main:

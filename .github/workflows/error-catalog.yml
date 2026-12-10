@@ -93,6 +93,6 @@ jobs:
             ~/.cargo/git
           key: goat-errors-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
       - name: cargo clippy (deny warnings)
-        run: cargo clippy -p goat-errors --all-targets -- -D warnings
+        run: cargo clippy --locked -p goat-errors --all-targets -- -D warnings
       - name: cargo test
-        run: cargo test -p goat-errors
+        run: cargo test --locked -p goat-errors

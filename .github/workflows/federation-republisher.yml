@@ -67,8 +67,8 @@ jobs:
 
       - name: cargo clippy
         working-directory: ops/federation/republisher
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: cargo test
         working-directory: ops/federation/republisher
-        run: cargo test --all-features
+        run: cargo test --locked --all-features

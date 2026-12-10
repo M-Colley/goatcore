@@ -68,11 +68,11 @@ jobs:
             target-goatbuilder-pr-
       # What the pull-request job compiles: check, clippy and every test target.
       - name: cargo check
-        run: cargo check -p goatbuilder --all-targets
+        run: cargo check --locked -p goatbuilder --all-targets
       - name: cargo clippy (deny warnings)
-        run: cargo clippy -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate -p goat-pull -p goat-pull-agent --all-targets -- -D warnings
+        run: cargo clippy --locked -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate -p goat-pull -p goat-pull-agent --all-targets -- -D warnings
       - name: cargo test --no-run
-        run: cargo test -p goatbuilder -p goat-fun -p goat-selfupdate -p goat-federation -p goat-pull -p goat-pull-agent --no-run
+        run: cargo test --locked -p goatbuilder -p goat-fun -p goat-selfupdate -p goat-federation -p goat-pull -p goat-pull-agent --no-run
       # The released binaries the upgrade test runs, under the key goatbuilder-pr.yml's
       # host job restores. fetch.sh downloads only what the directory lacks and refuses
       # a file whose SHA-256 is not its pin.

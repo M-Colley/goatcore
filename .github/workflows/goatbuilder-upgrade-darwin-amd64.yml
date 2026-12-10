@@ -82,7 +82,7 @@ jobs:
       - name: cargo test (upgrade, gate rows E1, E2 and E3)
         env:
           GOATBUILDER_UPGRADE_REQUIRED: '1'
-        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
+        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test --locked -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
       - name: The tests wrote nothing into the real state directory
         working-directory: ${{ github.workspace }}
         run: bash ops/ci/check-goatbuilder-tests-leave-home.sh --after "$RUNNER_TEMP/goatbuilder-tests-start"

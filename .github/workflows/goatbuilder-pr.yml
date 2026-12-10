@@ -256,7 +256,7 @@ jobs:
             target-goatbuilder-pr-
       - name: Documents only — every whole configuration example the documents ship validates (tests/doc_configs.rs)
         if: env.FULL != 'true'
-        run: cargo test -p goatbuilder --test doc_configs
+        run: cargo test --locked -p goatbuilder --test doc_configs
       - name: goatbuilder ships no environment or programme name
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
@@ -265,10 +265,10 @@ jobs:
           python3 ops/ci/check-goatbuilder-portable.py
       - name: cargo check
         if: env.FULL == 'true'
-        run: cargo check -p goatbuilder --all-targets
+        run: cargo check --locked -p goatbuilder --all-targets
       - name: cargo clippy (deny warnings)
         if: env.FULL == 'true'
-        run: cargo clippy -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate -p goat-pull -p goat-pull-agent --all-targets -- -D warnings
+        run: cargo clippy --locked -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate -p goat-pull -p goat-pull-agent --all-targets -- -D warnings
       - name: Install the Python the pins and promote flows render with
         if: env.FULL == 'true'
         run: pip install --quiet pyyaml jsonschema cryptography
@@ -288,13 +288,13 @@ jobs:
         env:
           GOAT_TEST_REQUIRE_CRYPTSETUP: "1"
           GOAT_TEST_REQUIRE_CARD_TOOLS: "1"
-        run: cargo test -p goatbuilder --lib --bins --test cli_golden --test tutor --test bound_not_a_tty --test update --test verify_release --test federate_verbs --test legibility --test legibility_one_door --test config_compat --test deprecation --test deploy_success --test doc_configs --test full_plans_unchanged --test no_secret_on_argv --test federate_acceptance_bilateral --test status_real_hosts --test malformed_checkout_file --test doctor_target --test fastlane_owner --test deploy_dry_run_refusals --test release_deploy --test release_promote --test network_tap --test tap_machine --test small_computer_live --test image_rpi5 --test type_services --test component_source --test federation_boundary --test octo_pod --test goat_processors --test first_bite --test scapegoat_build --test standup_ca_id
+        run: cargo test --locked -p goatbuilder --lib --bins --test cli_golden --test tutor --test bound_not_a_tty --test update --test verify_release --test federate_verbs --test legibility --test legibility_one_door --test config_compat --test deprecation --test deploy_success --test doc_configs --test full_plans_unchanged --test no_secret_on_argv --test federate_acceptance_bilateral --test status_real_hosts --test malformed_checkout_file --test doctor_target --test fastlane_owner --test deploy_dry_run_refusals --test release_deploy --test release_promote --test network_tap --test tap_machine --test small_computer_live --test image_rpi5 --test type_services --test component_source --test federation_boundary --test octo_pod --test goat_processors --test first_bite --test scapegoat_build --test standup_ca_id
       - name: cargo test -p goat-fun (the shared hidden runner, goat and goatbuilder bound) and goat-federation (the verbs goatbuilder runs)
         if: env.FULL == 'true'
-        run: cargo test -p goat-fun -p goat-selfupdate -p goat-federation -p goat-pull -p goat-pull-agent
+        run: cargo test --locked -p goat-fun -p goat-selfupdate -p goat-federation -p goat-pull -p goat-pull-agent
       - name: cargo test (the type and family files, and the recorded plans of every type)
         if: env.FULL == 'true'
-        run: cargo test -p goatbuilder --test target_types --test target_type_plans_unchanged
+        run: cargo test --locked -p goatbuilder --test target_types --test target_type_plans_unchanged
       - name: The one-door allow-list only shrinks, against the pull request's base
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
@@ -306,7 +306,7 @@ jobs:
         if: env.FULL == 'true'
         run: |
           set -o pipefail
-          cargo test -p goatbuilder --test flows -- --nocapture 2>&1 | tee /tmp/flows.log
+          cargo test --locked -p goatbuilder --test flows -- --nocapture 2>&1 | tee /tmp/flows.log
           if grep -q '^skipped:' /tmp/flows.log; then echo "::error::a flow skipped for missing Python deps"; exit 1; fi
       # Gate row E4: the goat-get deploy serves a goatbuilder release only once its
       # signature verifies, with this build as the controller's verifier. The test
@@ -319,7 +319,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/e4-ansible"
           "$RUNNER_TEMP/e4-ansible/bin/python" -m pip install --quiet ansible-core==2.20.11
-          PATH="$RUNNER_TEMP/e4-ansible/bin:$PATH" GOAT_GET_RELEASE_TEST_REQUIRED=1 cargo test -p goatbuilder --test goat_get_verifies_release
+          PATH="$RUNNER_TEMP/e4-ansible/bin:$PATH" GOAT_GET_RELEASE_TEST_REQUIRED=1 cargo test --locked -p goatbuilder --test goat_get_verifies_release
       # Gate row E1: a deployment made with each released 0.x binary continues on
       # this build. The released binaries come from a cache keyed on their pinned
       # checksums; only a cache miss downloads, and fetch.sh refuses a download
@@ -338,7 +338,7 @@ jobs:
         if: env.FULL == 'true'
         env:
           GOATBUILDER_UPGRADE_REQUIRED: '1'
-        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
+        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test --locked -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
       - name: The tests wrote nothing into the real state directory
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
@@ -552,7 +552,7 @@ jobs:
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
         run: |
-          (cd crates && cargo build -p goat-cli)
+          (cd crates && cargo build --locked -p goat-cli)
           ops/goatbuilder/parity-federate-verbs.sh crates/target/debug/goat crates/target/debug/goatbuilder
       - name: Every operator-facing phase sequence is whole numbers from 1, no gaps, no letters
         if: env.FULL == 'true'
@@ -629,7 +629,7 @@ jobs:
       - name: Mark the time before the tests, for the state-directory guard
         run: touch "$RUNNER_TEMP/goatbuilder-tests-start"
       - name: cargo test
-        run: cargo test -p goatbuilder
+        run: cargo test --locked -p goatbuilder
       # Gate row E4 on darwin-arm64, as the host job runs it on linux-amd64. Without
       # GOAT_GET_RELEASE_TEST_REQUIRED the test returns early when ansible-playbook
       # is not on PATH, which the plain `cargo test` above allows.
@@ -637,7 +637,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/e4-ansible"
           "$RUNNER_TEMP/e4-ansible/bin/python" -m pip install --quiet ansible-core==2.20.11
-          PATH="$RUNNER_TEMP/e4-ansible/bin:$PATH" GOAT_GET_RELEASE_TEST_REQUIRED=1 cargo test -p goatbuilder --test goat_get_verifies_release
+          PATH="$RUNNER_TEMP/e4-ansible/bin:$PATH" GOAT_GET_RELEASE_TEST_REQUIRED=1 cargo test --locked -p goatbuilder --test goat_get_verifies_release
       # Gate rows E1, E2 and E3 on darwin-arm64, as the host job runs them on
       # linux-amd64: the released darwin-arm64 binaries, from a cache keyed on their
       # pinned checksums, checked by fetch.sh. REQUIRED=1: a missing binary fails the job.
@@ -652,7 +652,7 @@ jobs:
       - name: cargo test (upgrade, gate rows E1, E2 and E3)
         env:
           GOATBUILDER_UPGRADE_REQUIRED: '1'
-        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
+        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test --locked -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
       - name: The tests wrote nothing into the real state directory
         working-directory: ${{ github.workspace }}
         run: bash ops/ci/check-goatbuilder-tests-leave-home.sh --after "$RUNNER_TEMP/goatbuilder-tests-start"
@@ -734,7 +734,7 @@ jobs:
       - name: cargo test (upgrade, gate rows E1, E2 and E3)
         env:
           GOATBUILDER_UPGRADE_REQUIRED: '1'
-        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
+        run: GOATBUILDER_UPGRADE_DIR="$HOME/.cache/goatbuilder-upgrade" cargo test --locked -p goatbuilder --test upgrade --test upgrade_federation --test upgrade_update
       - name: The tests wrote nothing into the real state directory
         working-directory: ${{ github.workspace }}
         run: bash ops/ci/check-goatbuilder-tests-leave-home.sh --after "$RUNNER_TEMP/goatbuilder-tests-start"

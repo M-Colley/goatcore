@@ -83,4 +83,4 @@ jobs:
 
       - name: Rust conformance vectors
         working-directory: crates
-        run: cargo test -p panoscope-core peername
+        run: cargo test --locked -p panoscope-core peername

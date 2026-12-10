@@ -104,13 +104,13 @@ jobs:
         run: python3 ../ops/operators/generate-affiliation-kind.py --check
 
       - name: cargo check (host)
-        run: cargo check -p goat-cli --all-targets
+        run: cargo check --locked -p goat-cli --all-targets
 
       - name: cargo clippy (deny warnings)
-        run: cargo clippy -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate -p panoscope-core --all-targets -- -D warnings
+        run: cargo clippy --locked -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate -p panoscope-core --all-targets -- -D warnings
 
       - name: cargo test
-        run: cargo test -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate
+        run: cargo test --locked -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate
 
       # The offboard's revoke through goat_revoke_identity against a real Kratos
       # database carrying revocation-guard/kratos.sql, as goat_identity_revoker
@@ -126,7 +126,7 @@ jobs:
         working-directory: .
         env:
           IMAGE: postgres-spock:smoke
-          GOAT_RUN_AFTER_LOGIN: cd crates && cargo test -p goat-cli deactivation_through_a_real_revoker -- --ignored
+          GOAT_RUN_AFTER_LOGIN: cd crates && cargo test --locked -p goat-cli deactivation_through_a_real_revoker -- --ignored
         run: ops/postgres/spock/tests/revoke-identity-role/run.sh
 
       - name: Every message has a translation in every shipped language
@@ -212,7 +212,7 @@ jobs:
         # A reference to a Unix-only API that isn't cfg-gated is a hard
         # compile error for this target, so a non-portable change fails
         # the PR here rather than at release time.
-        run: cargo check -p goat-cli --all-targets --target x86_64-pc-windows-gnu
+        run: cargo check --locked -p goat-cli --all-targets --target x86_64-pc-windows-gnu
 
   goat-cli-pr-result:
     name: goat-cli-pr-result

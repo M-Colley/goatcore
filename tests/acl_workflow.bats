@@ -45,7 +45,7 @@ assert job["steps"][0]["with"]["fetch-depth"] >= 2
 assert job["steps"][1]["shell"] == "bash"
 for step in job["steps"][2:]:
     assert step["if"].startswith("steps.changes.outputs.run_tests == 'true'"), step
-assert any(step.get("run") == "cargo test -p panoscope-core" for step in job["steps"])
+assert any(step.get("run") == "cargo test --locked -p panoscope-core" for step in job["steps"])
 # The cargo cache is restored everywhere and saved from main only.
 uses = [step.get("uses", "") for step in job["steps"]]
 assert not any(u.startswith("actions/cache@") for u in uses), uses
