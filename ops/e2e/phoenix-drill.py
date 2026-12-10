@@ -8,11 +8,30 @@ reads the drill file and the goatbuilder it would run, and writes the drill's
 record with each of the design's twelve steps marked runnable or blocked, and
 what blocks it. It touches no host and runs no step: the record is a report.
 
-    phoenix-drill.py plan --drill FILE --record DIR [--goatbuilder PATH]
+    phoenix-drill.py plan      --drill FILE --record DIR [--goatbuilder PATH]
+    phoenix-drill.py preflight --drill FILE --record DIR --vars FILE
 
-Exit 0 when the record is written (whether or not every step is runnable), 2
-when the drill file is not usable or on a usage error. DIR/phoenix-drill.json
-holds the goatcore commit, the goatbuilder that was read, and the steps.
+plan exits 0 when the record is written (whether or not every step is
+runnable), 2 when the drill file is not usable or on a usage error.
+DIR/phoenix-drill.json holds the goatcore commit, the goatbuilder that was
+read, and the steps.
+
+preflight is the drill's step 1 (design §3), and only reads: at each site, the
+Spock node in the netbird database is the one the drill file names, and
+goat_hub_name() in the kratos database names the hub's node; the hub's
+subscriptions from the site are enabled and replicating; and the goatnet's
+goatnet_rebuild_approvers (--vars, the goatnet's group_vars file) lists both
+approvers. It writes DIR/preflight.json with the result and each reading. Exit
+0 when every condition holds, 3 when one does not (the goatnet is not ready
+for the drill), 1 when a site cannot be read (an ssh that loses the host, a
+timeout, an answer that does not parse is a failure, never a result), 2 when
+the drill file or --vars is not usable. It reaches each site as
+ops/e2e/sever-drill.py does, and needs these drill file entries beside plan's:
+
+    ssh: [ssh, -o, BatchMode=yes]     # prefix of the command that runs on a site's host
+    ssh_timeout_s: 120                # optional: one command on a host, then it has failed
+    hub:  {..., host: ubuntu@10.88.0.2, container: postgres-a}
+    site: {..., host: ubuntu@10.88.0.3, container: postgres-a}
 
 The drill file (--drill, YAML):
 
@@ -37,6 +56,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+import importlib.util
 
 import yaml
 
@@ -186,6 +207,87 @@ def plan(drill, goatbuilder):
     return {"goatbuilder": {"path": goatbuilder, "read": top is not None, "commands": sorted(have)}, "steps": steps}
 
 
+def sever_drill():
+    """ops/e2e/sever-drill.py, whose sql() and subs_from() read a site the way that drill does."""
+    spec = importlib.util.spec_from_file_location("sever_drill", ROOT / "ops/e2e/sever-drill.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def reach(drill):
+    """The drill file's entries preflight needs, checked; a dict for sever-drill's sql(), or DrillFileError."""
+    bad = []
+    if not isinstance(drill.get("ssh"), list) or not drill["ssh"] or not all(isinstance(w, str) for w in drill["ssh"]):
+        bad.append("ssh must be a list of words (the prefix of the command that runs on a site's host)")
+    t = drill.get("ssh_timeout_s", 120)
+    if not isinstance(t, (int, float)) or isinstance(t, bool) or t <= 0:
+        bad.append(f"ssh_timeout_s {t!r} is not a number of seconds")
+    for side in ("hub", "site"):
+        s = drill[side]
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+", str(s.get("host") or "")):
+            bad.append(f"{side}.host {s.get('host')!r} must be user@host")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", str(s.get("container") or "")):
+            bad.append(f"{side}.container {s.get('container')!r} is not a container name")
+    if bad:
+        raise DrillFileError("; ".join(bad))
+    return {"ssh": drill["ssh"], "ssh_timeout_s": t, "db": "netbird",
+            "hub": {**drill["hub"]}, "site": {**drill["site"]}}
+
+
+def approver_handles(vars_path):
+    """The handles on goatnet_rebuild_approvers in the group_vars file, or DrillFileError."""
+    try:
+        doc = yaml.safe_load(Path(vars_path).read_text()) or {}
+    except (OSError, yaml.YAMLError) as e:
+        raise DrillFileError(f"{vars_path}: {e}")
+    lst = doc.get("goatnet_rebuild_approvers") if isinstance(doc, dict) else None
+    if not isinstance(lst, list) or not all(isinstance(x, dict) and x.get("handle") for x in lst):
+        raise DrillFileError(f"{vars_path} has no goatnet_rebuild_approvers list of {{handle, ssh_key}}")
+    return [str(x["handle"]) for x in lst]
+
+
+def step_preflight(drill, r, listed):
+    """Design §3 step 1, reads only: {"result": ok|stopped|failed, "why"?, readings...}."""
+    sd = sever_drill()
+    out = {"approvers_listed": listed}
+    absent = [x["handle"] for x in drill["approvers"] if x["handle"] not in listed]
+    if absent:  # read before any host is reached
+        return {**out, "result": "stopped", "why": "goatnet_rebuild_approvers does not list " + ", ".join(absent)}
+    for side in ("hub", "site"):
+        rows, why = sd.sql(r, side, "SELECT n.node_name FROM spock.local_node l JOIN spock.node n ON n.node_id = l.node_id;\n")
+        if rows is None:
+            return {**out, "result": "failed", "why": why}
+        if len(rows) != 1 or len(rows[0]) != 1:
+            return {**out, "result": "failed", "why": f"{side}: the Spock node read does not parse: {rows!r}"}
+        found = rows[0][0]
+        out[f"{side}_node"] = found
+        if found != drill[side]["node"]:
+            return {**out, "result": "stopped", "why": f"{side} {drill[side]['host']}: the Spock node in netbird is "
+                                                        f"{found or 'none'}, not {drill[side]['node']} as the drill file names"}
+        rows, why = sd.sql({**r, "db": "kratos"}, side, "SELECT coalesce(public.goat_hub_name(), '');\n")
+        if rows is None:
+            return {**out, "result": "failed", "why": why}
+        if len(rows) != 1 or len(rows[0]) != 1:
+            return {**out, "result": "failed", "why": f"{side}: the goat_hub_name() read does not parse: {rows!r}"}
+        named = rows[0][0]
+        out[f"{side}_names_hub"] = named
+        if named != drill["hub"]["node"]:
+            return {**out, "result": "stopped", "why": f"{side}: goat_hub_name() in kratos reads {named or 'nothing'}, "
+                                                        f"not the hub {drill['hub']['node']}"}
+    subs, why = sd.subs_from(r, drill["site"]["node"])
+    if subs is None:
+        return {**out, "result": "failed", "why": why}
+    out["hub_subscriptions"] = [{"name": n, "enabled": e, "status": st} for n, e, st in subs]
+    if not subs:
+        return {**out, "result": "stopped", "why": f"the hub has no subscription from {drill['site']['node']} in netbird"}
+    off = [n for n, e, st in subs if not e or st != "replicating"]
+    if off:
+        return {**out, "result": "stopped", "why": "the hub's subscriptions from the site are not all enabled and "
+                                                    "replicating (already severed, or down): " + ", ".join(off)}
+    return {**out, "result": "ok"}
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -193,12 +295,28 @@ def main(argv):
     p.add_argument("--drill", required=True, help="the drill file")
     p.add_argument("--record", required=True, help="directory for phoenix-drill.json")
     p.add_argument("--goatbuilder", default="goatbuilder", help="the goatbuilder the drill would run (default: on PATH)")
+    q = sub.add_parser("preflight", help="the drill's step 1: read both sites and the approvers list; writes nothing to them")
+    q.add_argument("--drill", required=True, help="the drill file")
+    q.add_argument("--record", required=True, help="directory for preflight.json")
+    q.add_argument("--vars", required=True, help="the goatnet's group_vars file with goatnet_rebuild_approvers")
     a = ap.parse_args(argv)
+    r = listed = None
     try:
         drill = load_drill(a.drill)
+        if a.cmd == "preflight":
+            r, listed = reach(drill), approver_handles(a.vars)
     except DrillFileError as e:
         print(f"phoenix-drill: the drill file is not usable: {e}", file=sys.stderr)
         return 2
+    if a.cmd == "preflight":
+        out = step_preflight(drill, r, listed)
+        d = Path(a.record)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "preflight.json").write_text(json.dumps({"goatcore": git_commit(), "goatnet": drill["goatnet"],
+                                                      "hub": drill["hub"]["node"], "site": drill["site"]["node"],
+                                                      "step": "preflight", **out}, indent=2) + "\n")
+        print(f"phoenix-drill: preflight {out['result']}" + (f": {out['why']}" if out.get("why") else ""), file=sys.stderr)
+        return {"ok": 0, "stopped": 3, "failed": 1}[out["result"]]
     out = plan(drill, a.goatbuilder)
     rec = {"goatcore": git_commit(), "goatnet": drill["goatnet"], "mode": drill["mode"], "hub": drill["hub"]["node"],
            "site": drill["site"]["node"], "approvers": [x["handle"] for x in drill["approvers"]], **out}
