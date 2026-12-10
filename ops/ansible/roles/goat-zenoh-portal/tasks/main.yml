@@ -967,6 +967,11 @@
     - portal_traefik_dynamic_filename_legacy | default('') | length > 0
     - portal_traefik_dynamic_filename_legacy != portal_traefik_dynamic_filename
 
+# portal_db_tls: the helper and its three files before the portal starts; off,
+# whatever an earlier run left is removed.
+- name: Database TLS client certificate
+  ansible.builtin.include_tasks: db-tls.yml
+
 - name: Bring up portal
   community.docker.docker_compose_v2:
     project_src: "{{ portal_data_dir }}"

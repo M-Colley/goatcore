@@ -124,6 +124,100 @@
         gzrt_dsn: >-
           {{ ((gzrt_out.results[4].content | b64decode) | regex_search('(?m)^PORTAL_DB_DSN=(.*)$', '\1') | first) }}
 
+    # ADR 1302 row 5: portal_db_tls false is the default, byte for byte; true,
+    # the registry DSN and the NetBird ledger DSN take sslmode=verify-full and
+    # the portal's SVID files, in either database layout; the compose file
+    # gains the spiffe-helper and the portal's /svid mount, and nothing else in
+    # either file changes.
+    - name: Render postgres with portal_db_tls false, true, and true in the shared database
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../goat-zenoh-portal/templates/{{ item.1 }}.j2"
+        dest: "{{ gzrt_dir }}/gzrt-{{ item.0.name }}-{{ item.1 }}"
+        mode: "0600"
+      vars:
+        portal_store: postgres
+        portal_db_password: "{{ gzrt_password }}"
+        portal_db_tls: "{{ item.0.tls }}"
+        portal_netbird_ledger_enabled: "{{ item.0.ledger }}"
+        admin_stores_shared_database: "{{ item.0.shared }}"
+        fabric_health_spiffe_helper_image: "ghcr.io/spiffe/spiffe-helper@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      loop: >-
+        {{ [{'name': 'tls-false', 'tls': false, 'ledger': false, 'shared': false},
+            {'name': 'tls-true', 'tls': true, 'ledger': true, 'shared': false},
+            {'name': 'tls-true-shared', 'tls': true, 'ledger': false, 'shared': true},
+            {'name': 'ledger-tls-false', 'tls': false, 'ledger': true, 'shared': false}]
+           | product(['portal.env', 'docker-compose.yml']) | list }}
+
+    - name: Read the TLS renders
+      ansible.builtin.slurp:
+        src: "{{ gzrt_dir }}/gzrt-{{ item }}"
+      loop:
+        - tls-false-portal.env
+        - tls-false-docker-compose.yml
+        - tls-true-portal.env
+        - tls-true-docker-compose.yml
+        - tls-true-shared-portal.env
+        - tls-true-shared-docker-compose.yml
+        - ledger-tls-false-portal.env
+        - ledger-tls-false-docker-compose.yml
+      register: gzrt_tls
+
+    - name: portal_db_tls false renders byte-identical to the default
+      ansible.builtin.assert:
+        that:
+          - gzrt_tls.results[0].content == gzrt_out.results[4].content
+          - gzrt_tls.results[1].content == gzrt_out.results[5].content
+          - gzrt_ledger_plain is match('^postgres://portal:[A-Za-z0-9%._~-]+@postgres-a:5432/netbird[?]sslmode=disable$')
+        fail_msg: "a render with portal_db_tls false differs from the default's, or the ledger DSN is {{ gzrt_ledger_plain }}"
+      vars:
+        gzrt_ledger_plain: >-
+          {{ ((gzrt_tls.results[6].content | b64decode) | regex_search('(?m)^PORTAL_NETBIRD_LEDGER_DSN=(.*)$', '\1') | first) }}
+
+    - name: portal_db_tls true sets verify-full and the SVID files on both DSNs
+      ansible.builtin.assert:
+        that:
+          - gzrt_tls_dsn is match('^postgres://portal:[A-Za-z0-9%._~-]+@postgres-a:5432/portal_registry[?]' ~ gzrt_ssl ~ '$')
+          - gzrt_tls_ledger is match('^postgres://portal:[A-Za-z0-9%._~-]+@postgres-a:5432/netbird[?]' ~ gzrt_ssl ~ '$')
+          - gzrt_tls_shared is match('^postgres://portal:[A-Za-z0-9%._~-]+@postgres-a:5432/goat_admin[?]' ~ gzrt_ssl ~ '&search_path=portal_registry$')
+          - (gzrt_tls_dsn | urlsplit('password') | urldecode) == gzrt_password
+          - >-
+            (gzrt_tls.results[2].content | b64decode | regex_replace('(?m)^PORTAL_(DB|NETBIRD_LEDGER)_DSN=.*$', ''))
+            == (gzrt_tls.results[6].content | b64decode | regex_replace('(?m)^PORTAL_(DB|NETBIRD_LEDGER)_DSN=.*$', ''))
+        fail_msg: "PORTAL_DB_DSN={{ gzrt_tls_dsn }} PORTAL_NETBIRD_LEDGER_DSN={{ gzrt_tls_ledger }} shared={{ gzrt_tls_shared }}, or another line changed"
+      vars:
+        gzrt_ssl: 'sslmode=verify-full&sslcert=/svid/goat-zenoh-portal-cert[.]pem&sslkey=/svid/goat-zenoh-portal-key[.]pem&sslrootcert=/svid/spire-bundle[.]pem'
+        gzrt_tls_dsn: >-
+          {{ ((gzrt_tls.results[2].content | b64decode) | regex_search('(?m)^PORTAL_DB_DSN=(.*)$', '\1') | first) }}
+        gzrt_tls_ledger: >-
+          {{ ((gzrt_tls.results[2].content | b64decode) | regex_search('(?m)^PORTAL_NETBIRD_LEDGER_DSN=(.*)$', '\1') | first) }}
+        gzrt_tls_shared: >-
+          {{ ((gzrt_tls.results[4].content | b64decode) | regex_search('(?m)^PORTAL_DB_DSN=(.*)$', '\1') | first) }}
+
+    - name: portal_db_tls true adds the spiffe-helper and the portal's /svid mount, and nothing else
+      ansible.builtin.assert:
+        that:
+          - gzrt_helper.user == '65532:65532'
+          - gzrt_helper.network_mode == 'none'
+          - gzrt_helper.cap_drop == ['ALL']
+          - gzrt_helper.deploy.resources.limits.memory == '64m'
+          - gzrt_helper.deploy.resources.limits.cpus == '0.1'
+          - gzrt_helper.image is search('@sha256:1{64}$')
+          - "'/run/spire/sockets:/run/spire/sockets:ro' in gzrt_helper.volumes"
+          - "'/var/lib/goat-zenoh-portal-svid:/svid' in gzrt_helper.volumes"
+          - "'/opt/goat-zenoh-portal/goat-zenoh-portal-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro' in gzrt_helper.volumes"
+          - gzrt_tls_compose is search('(?m)^      - "/var/lib/goat-zenoh-portal-svid:/svid:ro"$')
+          - >-
+            (gzrt_tls_compose | regex_replace(gzrt_helper_re, '')
+             | regex_replace('(?m)^      # The portal.s SVID, written by[^\n]*\n(      #[^\n]*\n)*      - "/var/lib/goat-zenoh-portal-svid:/svid:ro"\n', ''))
+            == gzrt_plain_compose
+        fail_msg: "helper={{ gzrt_helper | to_json }}, or another line of the compose file changed"
+      vars:
+        gzrt_helper_re: '(?s)  # Fetches and rotates the portal.s X509-SVID.*?max-file: "2"\n\n'
+        gzrt_tls_compose: "{{ gzrt_tls.results[3].content | b64decode }}"
+        gzrt_plain_compose: "{{ gzrt_out.results[5].content | b64decode }}"
+        gzrt_helper: >-
+          {{ (gzrt_tls_compose | regex_search(gzrt_helper_re) | from_yaml)['goat-zenoh-portal-spiffe-helper'] }}
+
     - name: Remove the renders
       ansible.builtin.file:
         path: "{{ gzrt_dir }}/gzrt-{{ item }}"
@@ -139,3 +233,11 @@
         - shared-false-docker-compose.yml
         - shared-true-portal.env
         - shared-true-docker-compose.yml
+        - tls-false-portal.env
+        - tls-false-docker-compose.yml
+        - tls-true-portal.env
+        - tls-true-docker-compose.yml
+        - tls-true-shared-portal.env
+        - tls-true-shared-docker-compose.yml
+        - ledger-tls-false-portal.env
+        - ledger-tls-false-docker-compose.yml

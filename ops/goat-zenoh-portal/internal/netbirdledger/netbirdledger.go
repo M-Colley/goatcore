@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,16 +37,39 @@ func New(dsn string) (*Ledger, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return nil, nil
 	}
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := poolConfig(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("PORTAL_NETBIRD_LEDGER_DSN does not parse: %w", err)
+		return nil, err
 	}
-	cfg.MaxConns = 2
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("NetBird ledger: %w", err)
 	}
 	return &Ledger{pool: pool}, nil
+}
+
+// poolConfig is the ledger's pool configuration. pgx reads sslcert, sslkey
+// and sslrootcert when it parses a DSN, and the pool reuses that parse for
+// every connection it opens. The SPIFFE helper rewrites those files each time
+// the SVID rotates, so the pool parses the DSN again before each new
+// connection and takes its TLS settings: a connection opened after a rotation
+// presents the current certificate and trusts the current bundle.
+func poolConfig(dsn string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("PORTAL_NETBIRD_LEDGER_DSN does not parse: %w", err)
+	}
+	cfg.MaxConns = 2
+	cfg.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
+		fresh, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			return fmt.Errorf("NetBird ledger: reading the TLS files named in PORTAL_NETBIRD_LEDGER_DSN: %w", err)
+		}
+		cc.TLSConfig = fresh.TLSConfig
+		cc.Fallbacks = fresh.Fallbacks
+		return nil
+	}
+	return cfg, nil
 }
 
 // Enabled reports whether a DSN was configured.

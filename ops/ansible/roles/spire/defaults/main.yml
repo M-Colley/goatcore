@@ -256,6 +256,14 @@ spire_registration_entries:
     cn_dns_name: "goat-id-console"
     selector: "docker:label:com.docker.compose.service:goat-id-console-spiffe-helper"
     x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+  # goat-zenoh-portal's database identity: with portal_db_tls
+  # (goat-zenoh-portal-store), postgres-a's `cert map=spiffe` line and the
+  # `spiffe` map in pg_ident.conf give this CN the portal's login. Inert until
+  # the portal role runs its spiffe-helper.
+  - spiffe_id: "goat-zenoh-portal"
+    cn_dns_name: "goat-zenoh-portal"
+    selector: "docker:label:com.docker.compose.service:goat-zenoh-portal-spiffe-helper"
+    x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
 
   # --- front door to backends, mutual TLS (ADR 1302 decision 2) ------------
   # Traefik reads its SVID straight from the Workload API

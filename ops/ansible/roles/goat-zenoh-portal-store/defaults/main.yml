@@ -118,10 +118,30 @@ portal_db_password: "{{ lookup('env', portal_db_password_env) }}"  # when: porta
 # Percent-encoded in full ('/' included, which urlencode leaves alone), so any
 # password survives the URL and the compose env file unchanged.
 portal_db_password_url: "{{ portal_db_password | urlencode | replace('/', '%2F') }}"
+# The database hop on the validated module (ADR 1302 row 5;
+# docs/design/validated-encryption-every-hop.md). True: the registry DSN and
+# the NetBird ledger DSN connect with sslmode=verify-full, present the portal's
+# SPIFFE certificate, which the portal role's spiffe-helper writes into /svid,
+# and verify postgres-a against the SPIRE trust bundle. The server
+# authenticates the portal by that certificate: a
+# `hostssl <database> <role> <address> cert map=spiffe` line, and a `spiffe`
+# map in pg_ident.conf that gives the certificate's common name (the portal's
+# SPIRE entry's first DNS name, goat-zenoh-portal) the role portal_db_user.
+# Needs portal_store postgres (tasks/gate.yml). False (the default): both DSNs
+# are unchanged.
+portal_db_tls: false
+portal_db_tls_cert_file: /svid/goat-zenoh-portal-cert.pem
+portal_db_tls_key_file: /svid/goat-zenoh-portal-key.pem
+portal_db_tls_root_file: /svid/spire-bundle.pem
+portal_db_ssl_params: >-
+  {{ ('sslmode=verify-full&sslcert=' ~ portal_db_tls_cert_file
+      ~ '&sslkey=' ~ portal_db_tls_key_file
+      ~ '&sslrootcert=' ~ portal_db_tls_root_file)
+     if (portal_db_tls | bool) else 'sslmode=disable' }}
 # In the shared database the schema travels in the DSN (pgx passes
 # search_path to the server as a session setting).
 portal_db_dsn: >-
-  postgres://{{ portal_db_user }}:{{ portal_db_password_url }}@{{ portal_db_host }}:{{ portal_db_port }}/{{ portal_db_database }}?sslmode=disable{{
+  postgres://{{ portal_db_user }}:{{ portal_db_password_url }}@{{ portal_db_host }}:{{ portal_db_port }}/{{ portal_db_database }}?{{ portal_db_ssl_params }}{{
   ('&search_path=' ~ portal_db_schema) if (admin_stores_shared_database | bool) else '' }}
 
 # Rule X5 (docs/design/island-mode-write-inventory.md): the portal records a
@@ -137,7 +157,7 @@ portal_netbird_ledger_enabled: false
 portal_netbird_db_name: netbird
 portal_netbird_ledger_dsn: >-
   {{ ('postgres://' ~ portal_db_user ~ ':' ~ portal_db_password_url ~ '@' ~ portal_db_host ~ ':'
-      ~ portal_db_port ~ '/' ~ portal_netbird_db_name ~ '?sslmode=disable')
+      ~ portal_db_port ~ '/' ~ portal_netbird_db_name ~ '?' ~ portal_db_ssl_params)
      if (portal_store == 'postgres' and portal_netbird_ledger_enabled | bool) else '' }}
 
 # --- Cutover archive (docs/design/island-mode-multi-writer.md §5) -------------

@@ -256,24 +256,13 @@
 
         - name: "store-migrate export (per-table rows + sha256; refuses on any difference)"
           ansible.builtin.command:
-            argv:
-              - docker
-              - run
-              - --rm
-              - --network
-              - "{{ gzpr_network }}"
-              - --user
-              - "{{ gzpr_portal_uid }}:{{ gzpr_portal_uid }}"
-              - -v
-              - "{{ gzpr_archive }}-rollback-{{ gzpr_stamp }}:/out"
-              - -e
-              - PORTAL_DB_DSN
-              - --entrypoint
-              - /usr/local/bin/store-migrate
-              - "{{ gzpr_running_image.stdout | trim }}"
-              - export
-              - --sqlite
-              - /out/registry.db
+            # With portal_db_tls the DSN names /svid/... files: mount the portal's
+            # certificate directory read only, as the portal itself does.
+            argv: >-
+              {{ ['docker', 'run', '--rm', '--network', gzpr_network, '--user', gzpr_portal_uid ~ ':' ~ gzpr_portal_uid, '-v', gzpr_archive ~ '-rollback-' ~ gzpr_stamp ~ ':/out']
+                 + (['-v', (portal_svid_dir | default('/var/lib/goat-zenoh-portal-svid')) ~ ':/svid:ro']
+                    if (portal_db_tls | default(false) | bool) else [])
+                 + ['-e', 'PORTAL_DB_DSN', '--entrypoint', '/usr/local/bin/store-migrate', gzpr_running_image.stdout | trim, 'export', '--sqlite', '/out/registry.db'] }}
           environment:
             PORTAL_DB_DSN: "{{ portal_db_dsn }}"
           register: gzpr_export
@@ -386,6 +375,10 @@
       ansible.builtin.set_fact:
         portal_image: "{{ gzpr_manifest.previous_image }}"
         portal_store: sqlite
+        # The SQLite store has no database connection: TLS to postgres-a is
+        # off for this run, or the store gate refuses portal_db_tls without
+        # portal_store postgres.
+        portal_db_tls: false
         portal_db_path: "{{ gzpr_manifest.registry.original_path }}"
       tags: [phase4, phase5]
 
