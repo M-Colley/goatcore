@@ -64,10 +64,13 @@ done
 P="scas$$"
 WORK="$(mktemp -d)"
 NET="$P-net"
+HELPER="$P-helper:local"
 cleanup() {
   docker rm -fv "$P-pg" "$P-ne" "$P-prom" "$P-am" "$P-cap" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker volume rm "$P-sock" >/dev/null 2>&1 || true
+  # the per-run helper image (about 280 MB) goes with the run
+  docker rmi -f "$HELPER" >/dev/null 2>&1 || true
   rm -rf "${WORK:?}"
 }
 trap cleanup EXIT
@@ -85,7 +88,6 @@ docker volume create "$P-sock" >/dev/null
 
 # --- the helper image: python with jinja2 and yaml, psql and jq for drift-watch
 step "a helper image with psql, jq, bash and python (jinja2, yaml)"
-HELPER="$P-helper:local"
 docker build -q -t "$HELPER" - >/dev/null <<EOF
 FROM $PY_IMAGE
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client jq >/dev/null \

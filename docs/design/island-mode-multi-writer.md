@@ -363,8 +363,10 @@ admin; a divergence between sites raises an alert.
   `ops/compose/goat-obs/prometheus/rules/spock-ceiling.yml`, installed by the mgmt-host stack and a site's obs machine) alerts on an increase. Built: the count
   and the alert, with a promtool test; the count is run in the partition harness against the
   guard in a local run only, since the guard and this count land separately. Measured end to
-  end on a deployed monitoring stack (`ops/ci/spock-ceiling-alert-stack.sh`): a refused grant
-  reaches Alertmanager's `critical-fanout` through either node-exporter a mgmt host runs. Both
+  end in Docker on one machine, with the pinned images and the roles' own configurations
+  (`ops/ci/spock-ceiling-alert-stack.sh`; not measured on a deployed mgmt host): a refused
+  grant reaches Alertmanager's `critical-fanout` through either node-exporter setup a mgmt
+  host runs. Both
   read drift-watch's directory, `/var/lib/node_exporter/textfile`; the observability role's
   `docker-compose.obs.yml` mounts it at `/textfile`.
 - drift-watch also reports, per peer and watched table, the rows `spock.resolutions` shows
