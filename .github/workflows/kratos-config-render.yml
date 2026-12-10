@@ -19,6 +19,8 @@ on:
       - 'ops/ansible/roles/ory/tests/test_passwords_off_tasks.py'
       - 'ops/ansible/roles/ory/tasks/main.yml'
       - 'ops/ansible/roles/ory/files/**'
+      - 'ops/ansible/roles/ory/tests/password_purge_probe.py'
+      - 'ops/ansible/roles/ory/tasks/password-purge.yml'
       - 'ops/ansible/group_vars/**'
       - 'ops/ci/check-kratos-config-renders.sh'
       - '.github/workflows/kratos-config-render.yml'
@@ -85,3 +87,7 @@ jobs:
         run: cp -R .goatenv/ops/ansible/group_vars/. ops/ansible/group_vars/
       - name: Render every goatnet's kratos.yaml and validate against Kratos
         run: ops/ci/check-kratos-config-renders.sh
+      # The role's purge and done-check scripts on the pinned image's schema: one
+      # site, and two owners each deleting only its own identities' hashes.
+      - name: The password-hash purge deletes each owner's rows, and the done check reads zero
+        run: python3 ops/ansible/roles/ory/tests/password_purge_probe.py

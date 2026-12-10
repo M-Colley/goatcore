@@ -587,6 +587,10 @@
   delay: 2
   until: kratos_ready.status == 200
 
+- name: Delete the password hashes once passwords are off (ADR 1319 decision 11)
+  ansible.builtin.include_tasks: password-purge.yml
+  when: not (ory_kratos_password_enabled | bool)
+
 - name: authz-backfill-gate | Gate after Kratos starts (it was not running before the render)
   ansible.builtin.include_tasks: authz-backfill-gate.yml
   vars:
