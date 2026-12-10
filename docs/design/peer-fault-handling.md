@@ -152,6 +152,19 @@ Each fault becomes a probation entry of kind `peer` with a first-seen time, an o
 state: detected, owner notified, cured, or escalated when the deadline passes. Escalation flags and pages.
 It never disconnects the peer; disconnecting is an operator decision.
 
+**Where an entry lives (designed).** An entry is the record of what one site measured: the reader
+beside that site's router posts its readings to that site's portal, against that site's clock. So the
+entries of kind `peer` are site-local (class L of
+[`island-mode-write-inventory.md`](island-mode-write-inventory.md) §1): their tables are in no
+replication set, each site opens, updates, closes and escalates its own, and a site cut off from the
+others keeps tracking the faults it measures. A peer faulty as seen from two sites has one entry at
+each, each with its own deadline and history, and a view of every site's entries reads each site. The owner notice stays operator-gated
+at each site, so two sites do not send it twice without an operator approving each. Entries of
+kind `peer` get a table of their own, site-local, and are never written to the portal's replicated
+`probation` table: its `kind` column lists `peer` among its values (`schema.sql`) but holds `identity`
+only, and stays so (rows P31 and P32 of the inventory). The new table, its migration and its write
+paths get their inventory rows, class L, when they are built.
+
 ## Stage 5: close automatically
 
 The entry closes when the measurement that opened it reads clean for a set period, and the owner is told
