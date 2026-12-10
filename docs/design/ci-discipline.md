@@ -383,7 +383,7 @@ The slowest jobs can run on a self-hosted runner pool instead of GitHub-hosted r
 | Part | Where |
 |---|---|
 | Opt in | A job sets `runs-on` to the one canonical expression in `ops/ci/check-self-hosted-jobs.py`. Today: `python-tests` in `ci.yml`, the one job measured faster on the pool than on a GitHub-hosted runner, and its shards `python-tests-shards` ("python-tests in shards"). `rust`, `go` and `python-and-ansible` measured slower on the pool and stay GitHub-hosted |
-| Which machine | The pool, labels `self-hosted` and the value of the repository variable `GOAT_CI_POOL`, for push, merge group, manual and scheduled runs and for pull requests whose branch is in this repository. A pull request from a fork always runs on `ubuntu-24.04`, and fork pull requests also wait for a maintainer's approval (repository setting: approval for all outside contributors) |
+| Which machine | The pool, labels `self-hosted` and the value of the repository variable `GOAT_CI_POOL`, for push, merge group, manual and scheduled runs. Every pull request runs on `ubuntu-24.04`, from a fork or from a branch in this repository: pull requests start about twice as many `ci.yml` runs as merge groups and pushes together (941 against 518 on 10 Dec 2026), more than a small pool serves without making jobs wait. Fork pull requests also wait for a maintainer's approval (repository setting: approval for all outside contributors) |
 | Kill switch | Delete the repository variable `GOAT_CI_POOL` (or set it empty): every opted-in job goes back to `ubuntu-24.04` on its next run. No workflow edit |
 | Runner group | An organization runner group that admits this repository only |
 | Who provides machines | The pool's operator, outside this repository. This repository holds no address, account or credential of it |
@@ -392,7 +392,7 @@ The slowest jobs can run on a self-hosted runner pool instead of GitHub-hosted r
 
 | Rule | What it requires | Why |
 |---|---|---|
-| S1 | `runs-on` is exactly the canonical expression. | Any other form could send a fork's pull request to the pool. |
+| S1 | `runs-on` is exactly the canonical expression. | Any other form could send a pull request, a fork's among them, to the pool. |
 | S2 | The workflow is triggered only by `push`, `pull_request`, `merge_group`, `workflow_dispatch` or `schedule`. | `pull_request_target`, `workflow_run`, `workflow_call` and comment triggers can run a fork's code with this repository's privileges. |
 | S3 | The job and its workflow reference no secret but `secrets.GITHUB_TOKEN`. | A pool machine runs code from any branch a maintainer pushed; it is given nothing it could leak. |
 | S4 | Neither the workflow nor the job grants a write permission. | The job's token stays read-only on the pool. |

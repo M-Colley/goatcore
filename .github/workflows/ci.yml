@@ -614,8 +614,8 @@ jobs:
   python-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # ephemeral pool for trusted events, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
-    runs-on: ${{ vars.GOAT_CI_POOL != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
+    # ephemeral pool for every event but a pull request, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
+    runs-on: ${{ vars.GOAT_CI_POOL != '' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
     permissions:
       contents: read
       packages: read
@@ -697,8 +697,8 @@ jobs:
         shard: [1, 2, 3]
     name: python-tests (shard ${{ matrix.shard }} of 3)
     if: needs.changes.outputs.code == 'true'
-    # ephemeral pool for trusted events, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
-    runs-on: ${{ vars.GOAT_CI_POOL != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
+    # ephemeral pool for every event but a pull request, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
+    runs-on: ${{ vars.GOAT_CI_POOL != '' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
     permissions:
       contents: read
       packages: read

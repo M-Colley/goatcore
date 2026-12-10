@@ -2,15 +2,16 @@
 """Every job that may run on the ephemeral self-hosted runner pool keeps the pool's rules.
 
 A job opts in with the one canonical `runs-on` expression below. It sends the job to the
-pool (labels `self-hosted` + the value of the repository variable GOAT_CI_POOL) only for
-trusted events, and to the GitHub-hosted runner otherwise. Deleting the variable sends
+pool (labels `self-hosted` + the value of the repository variable GOAT_CI_POOL) for push,
+merge group, manual and scheduled runs, and to the GitHub-hosted runner for every pull
+request, from a fork or from this repository. Deleting the variable sends
 every job back to GitHub-hosted runners (the kill switch). docs/design/ci-discipline.md,
 "Ephemeral self-hosted runners".
 
 Rules, for every job whose runs-on mentions `self-hosted` or GOAT_CI_POOL:
 
   S1  runs-on is exactly the canonical expression (whitespace aside). Any other form could
-      route a fork's pull request to the pool.
+      route a pull request, a fork's among them, to the pool.
   S2  the workflow is triggered only by push, pull_request, merge_group, workflow_dispatch
       or schedule. pull_request_target, workflow_run, workflow_call, issue_comment and the
       rest can run a fork's code with this repository's privileges.
@@ -36,6 +37,11 @@ except ImportError:  # pragma: no cover
     sys.exit(2)
 
 CANONICAL = (
+    "${{ vars.GOAT_CI_POOL != '' && github.event_name != 'pull_request' && "
+    "fromJSON(format('[\"self-hosted\",\"{0}\"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}"
+)
+# The form before: it also sent pull requests from this repository's branches to the pool.
+SAME_REPO_PR_FORM = (
     "${{ vars.GOAT_CI_POOL != '' && (github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository) && "
     "fromJSON(format('[\"self-hosted\",\"{0}\"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}"
@@ -115,6 +121,7 @@ jobs:
 """
     cases = {
         "ok": (ok, 0),
+        "same-repository pull requests on the pool": (ok.replace(CANONICAL, SAME_REPO_PR_FORM), 1),
         "plain self-hosted label": ("on: push\njobs:\n  a:\n    runs-on: [self-hosted, goat-ci]\n    steps: []\n", 1),
         "pull_request_target": (ok.replace("pull_request: {}", "pull_request_target: {}"), 1),
         "secret in pool job": (ok.replace("secrets.GITHUB_TOKEN", "secrets.DEPLOY_KEY", 1), 1),
