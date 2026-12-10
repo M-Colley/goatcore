@@ -4,8 +4,13 @@ roles of a goatnet, solid where goatbuilder builds one today and dashed where it
 is designed as a target type. Change a role's status here (the sixth field of
 its row: 1 built, 0 designed), update RELEASE and LABEL to match, and run:
 
-    python3 -I docs/assets/goatbuilder-roles.py            # write both files
-    python3 -I docs/assets/goatbuilder-roles.py --check    # fail if either differs
+    python3 -I docs/assets/goatbuilder-roles.py            # write both files and the README links
+    python3 -I docs/assets/goatbuilder-roles.py --check    # fail if any of them differs
+
+The same rows write the line of links under the figure in README.md, one per
+role, each to the file in this repository that best explains it (CODE). GitHub
+draws a README image through <img>, which follows no link inside it, so the
+links are text beside the figure.
 """
 import math
 import pathlib
@@ -30,6 +35,25 @@ T=[
 ('first-bite',['first-bite'],'Edge','either','small computer or host-class',1,'Decodes binary messages from a network tap and hands them to authorized software.','goatbuilder join-node --class first-bite installs the pinned, attested first-bite release.','first-bite'),
 ('tap',['network','tap'],'Edge','either','small computer or host-class',1,'Records one Ethernet link, and can hand chosen traffic to a decoder. The machine must declare its mode: listen fails open, inline does not.','goatbuilder join-node --class network-tap configures the tap mode and installs the pinned goatrope release.','first-bite'),
 ]
+# Where each role is best understood in this repository: its type file, whose
+# header says what the machine is and how join-node builds it.
+CODE={
+'core':'ops/goatbuilder/targets/core.yaml',
+'obs':'ops/goatbuilder/targets/obs.yaml',
+'phone':'ops/goatbuilder/targets/phone.yaml',
+'own':'ops/goatbuilder/targets/README.md#a-types-plays-in-another-repository',
+'breakglass':'ops/goatbuilder/targets/breakglass.yaml',
+'network-jump':'ops/goatbuilder/targets/network-jump.yaml',
+'processors':'ops/goatbuilder/targets/goat-processors.yaml',
+'federation':'ops/goatbuilder/targets/federation-boundary.yaml',
+'simple':'ops/goatbuilder/targets/simple-boundary.yaml',
+'octo-pod':'ops/goatbuilder/targets/octo-pod.yaml',
+'sensor':'ops/goatbuilder/targets/billie.yaml',
+'scapegoat':'ops/goatbuilder/targets/scapegoat.yaml',
+'vendor':'ops/goatbuilder/targets/vendor-gateway.yaml',
+'first-bite':'ops/goatbuilder/targets/first-bite.yaml',
+'tap':'ops/goatbuilder/targets/network-tap.yaml',
+}
 RELEASE='v0.18'
 LABEL=('Fourteen machine roles on one site plan, and a place for your own. All solid, built by goatbuilder today ('+RELEASE+'): core, obs, phone, break-glass, network-gear jump box, goat-processors, federation boundary, simple boundary, octo-pod, Billie node with its kids, scapegoat, vendor gateway, first-bite, network tap, and a role of your own.')
 C30=math.cos(math.pi/6); U=35; OX=430; OY=62
@@ -132,6 +156,36 @@ def drawing(t):
     return scene('scene', f'<style>{st}</style><rect x="30" width="1080" height="612" rx="12" fill="{t["paper"]}"/>').replace('</svg>', leg + '</svg>') + '\n'
 
 
+README_BEGIN = '<!-- goatbuilder-roles-links: written by docs/assets/goatbuilder-roles.py from its role table; run it to change this line -->'
+README_END = '<!-- /goatbuilder-roles-links -->'
+
+
+def role_name(lab):
+    """A role's name from its label lines: a line ending in a hyphen runs on."""
+    out = ''
+    for l in lab:
+        out += l if out.endswith('-') or not out else ' ' + l
+    return out
+
+
+def readme_links():
+    missing = [r[0] for r in T if r[0] not in CODE]
+    assert not missing and set(CODE) == {r[0] for r in T}, f'CODE and the role table differ: {missing or sorted(set(CODE) - {r[0] for r in T})}'
+    # HTML anchors: GitHub renders no Markdown link inside an HTML block.
+    links = ' · '.join(f'<a href="{CODE[r[0]]}">{role_name(r[1])}</a>' for r in T)
+    return f'{README_BEGIN}\n<p align="center"><sub>Each role, where it is defined: {links}</sub></p>\n{README_END}'
+
+
+def readme_with_links(text):
+    """README.md with the links block written or replaced, right after the figure."""
+    if README_BEGIN in text:
+        a = text.index(README_BEGIN); b = text.index(README_END, a) + len(README_END)
+        return text[:a] + readme_links() + text[b:]
+    anchor = 'goatbuilder-roles-light.svg'
+    i = text.index('</p>', text.index(anchor)) + len('</p>')
+    return text[:i] + '\n' + readme_links() + text[i:]
+
+
 if __name__ == '__main__':
     here, bad = pathlib.Path(__file__).resolve().parent, 0
     for name, t in (('light', LIGHT), ('dark', DARK)):
@@ -140,4 +194,9 @@ if __name__ == '__main__':
             bad |= not p.exists() or p.read_text() != drawing(t)
         else:
             p.write_text(drawing(t))
-    sys.exit('goatbuilder-roles: a figure differs from its script' if bad else 0)
+    readme = here.parent.parent / 'README.md'
+    if '--check' in sys.argv:
+        bad |= readme.read_text() != readme_with_links(readme.read_text()) or README_BEGIN not in readme.read_text()
+    else:
+        readme.write_text(readme_with_links(readme.read_text()))
+    sys.exit('goatbuilder-roles: a figure or the README links differ from the script' if bad else 0)
