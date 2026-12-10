@@ -114,6 +114,25 @@ func (i Identity) HasSecondFactor() bool {
 	return i.Credentials["webauthn"].EnrolledKeys > 0
 }
 
+// HoldsCredential reports whether the identity holds any credential a person
+// sets after signing in. Every credential type counts, a type the console
+// does not know included, except the two Kratos creates for an identity on
+// its own: the webauthn placeholder with no enrolled key, and the code
+// method's identifier. So a password, an OIDC link, TOTP, lookup secrets and
+// an enrolled passkey all count. Kratos lists a credential's type without
+// include_credential, so every type shows as its key.
+func (i Identity) HoldsCredential() bool {
+	for t, c := range i.Credentials {
+		switch {
+		case t == "code":
+		case t == "webauthn" && c.EnrolledKeys == 0:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 type VerifiableAddress struct {
 	ID       string `json:"id,omitempty"`
 	Value    string `json:"value"`

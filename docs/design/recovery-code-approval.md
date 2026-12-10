@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part**: the store's tables and decision check (§5 step 2a). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
+| Status | **Built in part**: the classification (§5 step 1a) and the store's tables and decision check (step 2a). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
 | Decides | how goat-id-console applies ADR 1319 decision 11's second approval |
 | Companions | [`phoenix-import.md`](phoenix-import.md) (§4 tiers, §7 approvals), [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (§4.3a) |
 
@@ -26,9 +26,9 @@ its own store before it mints:
 
 | Subject | Read as | Approval |
 |---|---|---|
-| First enrolment | all three hold: the identity holds no credential of any type (password, WebAuthn, TOTP, lookup secret); `recovery_code_mints` holds no earlier mint for it; and Kratos created it less than `ory_recovery_lifespan` (24 hours) ago (`created_at`) | none: the sponsor's mint is released at once, as today |
+| First enrolment, not privileged | all three hold: the identity holds no credential of any type, a type the console does not know included, other than the two Kratos makes on its own (the WebAuthn placeholder with no enrolled key, and the code method's identifier); `recovery_code_mints` holds no earlier mint for it; and Kratos created it less than `ory_recovery_lifespan` (24 hours) ago (`created_at`) | none: the sponsor's mint is released at once, as today |
 | Routine re-bind | any other subject that is not privileged | an identity administrator (`IAM-ADMIN` or `PLATFORM-ADMIN`) |
-| Privileged | any row of the person rows below | a person on `goatnet_rebuild_approvers` |
+| Privileged | any row of the person rows below, first enrolment or not ("any code for a privileged subject") | a person on `goatnet_rebuild_approvers` |
 
 **First enrolment cannot be manufactured.** An administrator can delete an identity's credentials
 (`DELETE /admin/identities/{id}/credentials/{type}`), so "no credential" alone would let one
@@ -51,7 +51,8 @@ than 24 hours is a re-bind.
 
 A row the console cannot read for this subject (Kratos or NetBird does not answer, the NetBird API is not
 configured, the groups or credentials are missing from the answer) makes the subject privileged: the
-console never lowers the rule for lack of data.
+console never lowers the rule for lack of data. A goatnet whose console has no NetBird management API
+configured therefore approves every code as privileged.
 
 The last two rows live outside the console's reach. They decide the tier where it matters most, in an
 eviction: the import's comb reads every §4 row, and its re-bind request (§4) carries the comb's tier, so
@@ -61,8 +62,9 @@ neither admin group, or a hub shell holder without either) is approved as a rout
 identity administrator who is neither the requester nor the person.
 
 The three paths that mint right after creating the identity (an administrator's create, an invite's
-accept, the onboarding welcome package) read the subject too; a new identity meets all three first
-enrolment conditions, so they stay as they are.
+accept, the onboarding welcome package) read the subject too. A new identity meets the three first
+enrolment conditions, so a routine one is minted at once as today; a new privileged identity (an
+administrator created with an admin group) gets a request, as any privileged subject does.
 
 ## 3. Request, approval, release
 
@@ -107,7 +109,8 @@ release follow §3. A privileged person's check and approval are by two differen
 
 | Step | What | Status |
 |---|---|---|
-| 1 | The subject read and the three cases of §2, with the first enrolment conditions and the privileged rows the console reads | designed, not built |
+| 1a | The classification of §2 from what was read (`classifyRecoverySubject`, `internal/handlers/recovery_subject.go`; `Identity.HoldsCredential`) | built |
+| 1b | Reading the facts: the NetBird user's role, the person's handle against `goatnet_rebuild_approvers`, their operator keys, their earlier mints | designed, not built |
 | 2a | `recovery_mint_requests`, `recovery_mint_approvals`, `recovery_mint_request_uses` and the decision check, in the store (`internal/onboardstore/recovery_requests.go`, inventory C49 to C51) | built |
 | 2b | The three routes of §3 | designed, not built |
 | 3 | `GOATNET_REBUILD_APPROVERS` in the console's role and configuration | designed, not built |
