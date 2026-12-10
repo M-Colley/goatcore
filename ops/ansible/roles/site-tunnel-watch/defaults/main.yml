@@ -1,0 +1,15 @@
+---
+# site-tunnel-watch — a goatnet's founder pages when it has had no tunnel to a
+# declared host-site machine of its goatnet for an hour. Contract:
+# docs/design/live-state-guard-scheduling.md §4 (timer + textfile + rule).
+site_tunnel_watch_enabled: true
+# The NetBird peer names (the FQDN's first label, as `netbird status` prints
+# them) of every other host-site machine this founder must reach. Empty =
+# nothing to watch: the role installs nothing and says so.
+site_tunnel_watch_peers: []
+# node_exporter's textfile directory on this host. Differs per goatnet; the
+# role refuses to install without it.
+site_tunnel_watch_textfile_dir: ""
+site_tunnel_watch_oncalendar: "*:2/10"
+site_tunnel_watch_state_dir: "/var/lib/site-tunnel-watch"
+site_tunnel_watch_rules_dir: "/opt/{{ site_id }}-obs/prometheus/rules"

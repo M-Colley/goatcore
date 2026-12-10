@@ -3513,6 +3513,15 @@ export STUB_START_SLEEP=""
 # ops/relay/update-stun-config.sh
 export STUN_IPS=""
 
+# ops/ansible/roles/site-tunnel-watch/files/site-tunnel-watch.sh
+export STW_PEERS=""
+
+# ops/ansible/roles/site-tunnel-watch/files/site-tunnel-watch.sh
+export STW_STATE_DIR=""
+
+# ops/ansible/roles/site-tunnel-watch/files/site-tunnel-watch.sh
+export STW_TEXTFILE_DIR=""
+
 # ops/netbird-loadtest/submit.sh
 export SUBMIT=""
 

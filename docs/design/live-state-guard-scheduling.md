@@ -165,3 +165,10 @@ Conform to these, and folding later is mechanical rather than a redesign:
 | **Teardown** | `<guard>_enabled: false` stops, disables and removes units, script, env file **and the stale metric**. Never merely skip. |
 | **Credentials** | Dedicated service identity per guard per goatnet, minted by an operator-run script, never as a playbook side effect (the one exception is the bootstrap identity, which a founder's standup mints: [ADR 1274](../adr/1274-standup-mints-the-bootstrap-netbird-token-through-the-management-image.md), Proposed). Refuse to install unconfigured rather than deploying a unit that fails nightly. |
 | **Config on the host** | Anything a reviewer would want to see — allowlists, exception lists — is rendered from `group_vars`, never hand-edited on the box. |
+
+## 5. Guards built to this contract
+
+| Guard | Role | Reads | Finding | Status |
+|---|---|---|---|---|
+| `mesh-membership-reconcile` | `roles/mesh-membership-reconcile` | the NetBird management API, with a dedicated service identity | a peer's group membership differs from what its setup key granted | built |
+| `site-tunnel-watch` | `roles/site-tunnel-watch` | `netbird status --json` on the founder, through the local daemon's socket; no credential | a declared host-site peer the founder has no tunnel to (`HostSiteTunnelDown` at 55 minutes; `SiteTunnelWatchStale` when the guard stops) | built; tested against a fake `netbird` (`tests/test_site_tunnel_watch.py`), not yet run on a goatnet |

@@ -1,0 +1,43 @@
+# Managed by ansible (roles/site-tunnel-watch). Do not edit on the host.
+#
+# Reads `netbird status --json` on the founder and writes, per declared
+# host-site peer, whether it has a tunnel and since when it has not. Read-only
+# against the mesh; on this host it writes its state/report directory and its
+# metrics file, and nothing else.
+[Unit]
+Description=site-tunnel-watch — does the founder have a tunnel to every declared host-site machine
+Documentation=https://github.com/usareur-af/goatcore/blob/main/docs/design/live-state-guard-scheduling.md
+After=netbird.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/goat/site-tunnel-watch.env
+ExecStart=/usr/local/bin/site-tunnel-watch.sh
+# Exit 1 is the finding (a peer without a tunnel), not a crash. Exit 2 (netbird
+# status unreadable) is a failure and is left to surface as one.
+SuccessExitStatus=0 1
+
+# Confinement (live-state-guard-scheduling.md §4). netbird status reaches the
+# daemon over its Unix socket; nothing else is needed.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths={{ site_tunnel_watch_state_dir }} {{ site_tunnel_watch_textfile_dir }}
+
+# Politeness.
+Nice=10
+IOSchedulingClass=idle
