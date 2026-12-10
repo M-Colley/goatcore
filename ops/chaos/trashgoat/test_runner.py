@@ -175,6 +175,34 @@ def test_cadence_exhausted_reads_trashgoats_log_for_that_spec_only():
     assert not runner.cadence_exhausted("publisher started spec_id=9002", 9002)
 
 
+def test_audit_records_reads_put_records_for_the_scenario_only(tmp_path):
+    lines = [
+        {"key_expr": "trashgoat/s/v1/0", "sample_kind": "put", "payload_len": 100},
+        {"key_expr": "trashgoat/s/v1/0", "sample_kind": "delete", "payload_len": 0},
+        {"key_expr": "trashgoat/other/v1/0", "sample_kind": "put", "payload_len": 5},
+    ]
+    (tmp_path / "audit-2026-12-10.ndjson").write_text("\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
+    (tmp_path / "state").mkdir()
+    assert runner.audit_records(str(tmp_path), "s") == {"trashgoat/s/v1/0": [100]}
+    assert runner.audit_records(str(tmp_path / "none"), "s") == {}
+
+
+def test_audit_sees_every_publish():
+    records = {"trashgoat/s/v1/0": [100], "trashgoat/s/v1/1": [100]}
+    assert runner.check_audit_sees_every_publish(KEYS, {"trashgoat/s/v1/2"}, records)[0] == []
+    fails, m = runner.check_audit_sees_every_publish(KEYS, set(), {"trashgoat/s/v1/0": [99]})
+    assert m == {"audit_records": 1, "audit_missing": 2}
+    assert fails == ["2 of 3 published keys have no audit record, first trashgoat/s/v1/1",
+                     "1 audit records give the wrong size, first trashgoat/s/v1/0 (99 of 100 bytes)"]
+    assert runner.check_audit_sees_every_publish([("trashgoat/j/v1/0", None)], set(), {"trashgoat/j/v1/0": [7]})[0] == []
+
+
+def test_every_shipped_scenario_checks_the_audit():
+    for f in os.listdir(os.path.join(HERE, "scenarios")):
+        if f.endswith(".json"):
+            assert "audit_sees_every_publish" in runner.load_scenario(os.path.join(HERE, "scenarios", f))["checks"], f
+
+
 def test_fabric_up():
     assert runner.check_fabric_up({"r": True, "t": True}, True)[0] == []
     assert runner.check_fabric_up({"r": True, "t": False}, False)[0] == [

@@ -10,8 +10,9 @@
 |---|---|---|
 | `chaos-fabric-router` | `zenoh-pqc-fips`, the fleet digest in `ops/pins/fleet-pins.yaml` (zenohd 1.10.2) | router; plain tcp inside the network, published on `127.0.0.1:27447`; a RocksDB storage for `trashgoat/**` in the volume `chaos-fabric-data` (`fabric/router.json5`) |
 | `chaos-fabric-trashgoat` | `goat-trashgoat`, pinned by digest, as goatstuff's `goat-trashgoat-image.yml` publishes it | subscribes to `ops/trashgoat/control/**`, publishes specs under `trashgoat/<slug>/...` |
+| `chaos-fabric-audit` | `goat-audit-subscriber`, pinned by digest, as goatstuff's `audit-subscriber-image.yml` publishes it | subscribes to `**`; writes one NDJSON record per sample (`key_expr`, `sample_kind`, `payload_len`, ...) into `FABRIC_AUDIT_DIR` (`AUDIT_SUBSCRIBER_LOCAL_NDJSON_DIR`), batches flushed every second; no S3. The image runs as a non-root user with no shell, so the directory is a host directory it may write, and its batch state is initialized once for an empty stream (`--initialize-state-after 0`) |
 
-Built. Not built: the audit subscriber (goatstuff `ops/zenoh-trial-peers/audit-subscriber`, with `AUDIT_SUBSCRIBER_LOCAL_NDJSON_DIR`), which the audit-count invariant needs.
+Built.
 
 ## The runner
 
@@ -28,7 +29,7 @@ The topic pattern is `trashgoat/<name>/v1/{seq}` and the cadence fixes the count
 | `no_starvation` | the canary's publish and arrival times over the scenario's window | every canary sample arrives, each within 1 s | built |
 | `storage_bounded` | `du -sb /var/zenoh` in the router before the scenario and after its cleanse; `session.get` after the cleanse | nothing is returned after the cleanse, and the directory grew by no more than the bytes published plus 4 KiB per key plus 1 MiB (RocksDB keeps deleted values until compaction, so the directory does not shrink at once) | built |
 | `fabric_up` | `docker inspect` of both containers; a canary published after the scenario | both run and the canary arrives | built |
-| `audit_sees_every_publish` | the audit subscriber's NDJSON records under `trashgoat/<name>/**` against the keys published | equal counts | designed, not built |
+| `audit_sees_every_publish` | the audit subscriber's `put` records under `trashgoat/<name>/` (its NDJSON), against the keys published less those trashgoat logged as failed | every published key has a record, and a `bytes` key's record gives its size | built |
 
 Outputs, in `--out`: `results.tsv`, `fails.tsv` (every failure as `<check>: <detail>`), `measures.tsv`, `summary.md`. The job fails when a failure's check is not listed for its scenario in `scenarios/known.tsv` (scenario, check, why), or a scenario could not run. `test_runner.py` tests the loader, the checks and the verdict with no containers.
 

@@ -38,7 +38,7 @@ import sys
 import threading
 import time
 
-CHECKS = ("no_silent_drop", "no_starvation", "storage_bounded", "fabric_up")
+CHECKS = ("no_silent_drop", "no_starvation", "storage_bounded", "fabric_up", "audit_sees_every_publish")
 CANARY_KEY = "chaos/canary/v1"
 CANARY_HZ = 10
 CANARY_BOUND_S = 1.0
@@ -199,6 +199,39 @@ def check_storage_bounded(before, after, published_bytes, keys, leftover):
     return fails, {"storage_growth_bytes": growth, "published_bytes": published_bytes, "left_after_cleanse": len(leftover)}
 
 
+def audit_records(audit_dir, name):
+    """{key: [payload_len, ...]} of the audit subscriber's put records under trashgoat/<name>/."""
+    out = {}
+    prefix = f"trashgoat/{name}/"
+    for f in sorted(os.listdir(audit_dir)) if os.path.isdir(audit_dir) else []:
+        if not (f.startswith("audit-") and f.endswith(".ndjson")):
+            continue
+        with open(os.path.join(audit_dir, f), encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                key = rec.get("key_expr", "")
+                if key.startswith(prefix) and str(rec.get("sample_kind", "")).lower() == "put":
+                    out.setdefault(key, []).append(rec.get("payload_len"))
+    return out
+
+
+def check_audit_sees_every_publish(keys, reported, records):
+    """keys [(key, size)]; reported {keys trashgoat logged as failed}; records {key: [payload_len]}."""
+    published = [(k, s) for k, s in keys if k not in reported]
+    missing = [k for k, _ in published if k not in records]
+    wrong = [f"{k} ({records[k][0]} of {s} bytes)" for k, s in published
+             if k in records and s is not None and records[k][0] != s]
+    fails = []
+    if missing:
+        fails.append(f"{len(missing)} of {len(published)} published keys have no audit record, first {missing[0]}")
+    if wrong:
+        fails.append(f"{len(wrong)} audit records give the wrong size, first {wrong[0]}")
+    return fails, {"audit_records": sum(len(v) for v in records.values()), "audit_missing": len(missing)}
+
+
 def check_fabric_up(running, canary_after):
     """running {container: bool}; canary_after: a canary published after the scenario arrived."""
     fails = [f"{c} is not running" for c, up in sorted(running.items()) if not up]
@@ -356,9 +389,11 @@ def run_scenario(zenoh, session, canary, sc, spec_id, args):
         elif check == "storage_bounded":
             published = sum(stored.get(k, 0) if s is None else s for k, s in sc["keys"])
             f, m = check_storage_bounded(before, after, published, len(sc["keys"]), leftover)
+        elif check == "audit_sees_every_publish":
+            f, m = check_audit_sees_every_publish(sc["keys"], reported, audit_records(args.audit_dir, name))
         else:
-            f, m = check_fabric_up({args.router: running(args.router), args.trashgoat: running(args.trashgoat)},
-                                   bool(recv_after))
+            up = {c: running(c) for c in (args.router, args.trashgoat, args.audit)}
+            f, m = check_fabric_up(up, bool(recv_after))
         fails += [f"{check}: {d}" for d in f]
         measures.update(m)
     if slow_count is not None:
@@ -428,6 +463,8 @@ def main(argv=None):
     ap.add_argument("--endpoint", default="tcp/127.0.0.1:27447")
     ap.add_argument("--router", default="chaos-fabric-router")
     ap.add_argument("--trashgoat", default="chaos-fabric-trashgoat")
+    ap.add_argument("--audit", default="chaos-fabric-audit", help="the audit subscriber's container")
+    ap.add_argument("--audit-dir", default="", help="the host directory the audit subscriber writes NDJSON into")
     ap.add_argument("--settle", type=float, default=5.0, help="seconds to wait after a cadence and a cleanse")
     ap.add_argument("--out", required=True)
     ap.add_argument("--check-only", action="store_true", help="load every scenario and the known list; run nothing")
@@ -440,6 +477,8 @@ def main(argv=None):
     stale = sorted(n for n, _ in known if n not in names)
     if stale:
         raise ScenarioError(f"known.tsv names scenarios that do not exist: {', '.join(stale)}")
+    if not args.check_only and any("audit_sees_every_publish" in sc["checks"] for sc in scenarios) and not args.audit_dir:
+        raise ScenarioError("a scenario checks audit_sees_every_publish: give --audit-dir")
     if args.check_only:
         print(f"{len(scenarios)} scenarios, {len(known)} known failures: ok")
         return 0

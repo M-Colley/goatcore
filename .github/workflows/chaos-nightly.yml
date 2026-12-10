@@ -130,13 +130,15 @@ jobs:
         run: python3 -I -m pip install eclipse-zenoh==1.10.2 pytest==9.0.3
       - name: The runner's checks and scenario files (no containers)
         run: python3 -m pytest -q ops/chaos/trashgoat/test_runner.py
-      - name: The fabric (router with storage, trashgoat)
-        run: bash ops/chaos/trashgoat/fabric.sh up
+      - name: The fabric (router with storage, trashgoat, audit subscriber)
+        run: |
+          mkdir -p "$RUNNER_TEMP/fabric"
+          FABRIC_AUDIT_DIR="$RUNNER_TEMP/fabric/audit" bash ops/chaos/trashgoat/fabric.sh up
       # The runner's exit status is printed; the summary step decides the job.
       - name: trashgoat scenarios
         run: |
           rc=0
-          python3 ops/chaos/trashgoat/runner.py --out "$RUNNER_TEMP/fabric" || rc=$?
+          python3 ops/chaos/trashgoat/runner.py --out "$RUNNER_TEMP/fabric" --audit-dir "$RUNNER_TEMP/fabric/audit" || rc=$?
           echo "$rc" > "$RUNNER_TEMP/fabric/exit"
           echo "runner exited $rc; the verdict is the next step's"
       - name: Results to the job summary, and the verdict

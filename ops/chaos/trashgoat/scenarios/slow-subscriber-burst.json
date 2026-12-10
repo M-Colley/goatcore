@@ -15,7 +15,8 @@
     "no_silent_drop",
     "no_starvation",
     "storage_bounded",
-    "fabric_up"
+    "fabric_up",
+    "audit_sees_every_publish"
   ],
   "slow_subscriber_s": 1.0
 }

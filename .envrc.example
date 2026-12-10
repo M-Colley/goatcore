@@ -1071,6 +1071,9 @@ export EVIDENCE=""
 # docs/design/deception-layer.md
 export EXAMPLE_DECEPTION_SEED=""
 
+# ops/chaos/trashgoat/fabric.sh
+export FABRIC_AUDIT_DIR=""
+
 # ops/relay/health/zenoh-fabric-sampler.sh
 export FABRIC_JSON=""
 
