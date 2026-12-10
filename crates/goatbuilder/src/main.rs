@@ -63,6 +63,7 @@ mod promote;
 #[cfg_attr(not(test), allow(dead_code))]
 mod pull;
 mod push;
+mod rebuild_check;
 mod redact;
 mod release;
 mod release_deploy;
@@ -737,6 +738,34 @@ pub enum Cmd {
         /// Decide and print the play; read nothing.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// The root-of-trust check an eviction rebuild passes before the first site
+    /// is burnt down (ADR 1319 decision 8): the release, images, configuration
+    /// commits, approvers' keys, offline CA and administrative workstation, each
+    /// PASS, FAIL or NOT BUILT. Exit 0 only when every row passes; otherwise
+    /// refused, naming each row (GB-673). A hygiene rebuild needs no such check.
+    /// Reads only
+    #[command(name = "rebuild-check")]
+    RebuildCheck {
+        /// The environment (goatnet).
+        env: String,
+        /// The rebuild's mode: eviction, or hygiene (which needs no check).
+        #[arg(long, value_parser = ["eviction", "hygiene"])]
+        mode: String,
+        /// The downloaded release the rebuild runs: its files and `.sha256`s.
+        #[arg(long, value_name = "DIR", required_if_eq("mode", "eviction"))]
+        release_dir: Option<PathBuf>,
+        /// The release's version: its tag is `goatbuilder/v<version>`, or
+        /// `goat-cli-v<version>` for goat.
+        #[arg(long, required_if_eq("mode", "eviction"))]
+        version: Option<String>,
+        /// The release's offline verification bundle (ADR 1317).
+        #[arg(long, value_name = "BUNDLE", required_if_eq("mode", "eviction"))]
+        bundle: Option<PathBuf>,
+        /// Print one canonical goat-root-of-trust/v1 JSON object (RFC 8785)
+        /// for the validation record and the review page.
+        #[arg(long)]
+        json: bool,
     },
     /// Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image
     /// the site's pins name, copied by digest with crane into one OCI layout, and
@@ -1772,6 +1801,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::JoinNode { .. } => "join-node",
         Cmd::AdmitSite { .. } => "admit-site",
         Cmd::Extract { .. } => "extract",
+        Cmd::RebuildCheck { .. } => "rebuild-check",
         Cmd::Grow { .. } => "grow",
         Cmd::Bundle(_) => "bundle",
         Cmd::Explain { .. } => "explain",
@@ -1812,6 +1842,8 @@ fn writes_no_record(cmd: &Cmd) -> bool {
             | Cmd::Assay { .. }
             // `extract` reads the hub and writes only its own file and signature.
             | Cmd::Extract { .. }
+            // `rebuild-check` reads the checkout and the release it is given.
+            | Cmd::RebuildCheck { .. }
             // `federate plan` and the six federation verbs read packages, hosts or
             // the plan and write only their own output files; `federate backout`
             // and the whole peering change hosts and keep their record.
@@ -2403,6 +2435,13 @@ fn main() {
             }
         }
         Cmd::Pins { check } => pins::run(&repo, *check),
+        Cmd::RebuildCheck { env, mode, release_dir, version, bundle, json } => {
+            if *json && !matches!(cli.output, OutputFormat::Table) {
+                Err(goat_errors::coded("GB-242", "rebuild-check --json prints its own document: leave out -o json|yaml, or --json").into())
+            } else {
+                rebuild_check::run(&repo, &rebuild_check::Options { env, mode, release_dir: release_dir.as_deref(), version: version.as_deref(), bundle: bundle.as_deref(), json: *json, table: matches!(cli.output, OutputFormat::Table).then_some(cli.color) })
+            }
+        }
         Cmd::Extract { env, site, signer, key, out, at_site, via, dry_run } => extract::run(&repo, &extract::Options { env, site, signer, key, out: out.as_deref(), at_site: *at_site, via, dry_run: *dry_run }),
         Cmd::AdmitSite { env, site, reason, expires, ack, via, dry_run } => {
             if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {

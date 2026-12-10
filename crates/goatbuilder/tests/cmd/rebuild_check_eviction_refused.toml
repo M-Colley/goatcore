@@ -1,0 +1,18 @@
+# rebuild-check --mode eviction reports the six rows of ADR 1319 decision 8 and refuses (GB-673):
+# the release row fails on a bundle that is not there, the others are not built.
+bin.name = "goatbuilder"
+args = ["rebuild-check", "-C", "tests/fixtures/rebuild-check", "zagros", "--mode", "eviction", "--release-dir", "tests/fixtures/offline/goatbuilder-v0.18.9", "--version", "0.18.9", "--bundle", "tests/fixtures/rebuild-check/absent-offline-bundle.tar"]
+status.code = 1
+stdout = """
+FAIL  release                       GB-647: refused: tests/fixtures/rebuild-check/absent-offline-bundle.tar cannot be read (No such file or directory (os error 2)) (check: bundle)
+FAIL  images                        NOT BUILT: each image's provenance and SBOM checked before use (ADR 1318): not built; digests are pinned
+FAIL  configuration commits         NOT BUILT: every overlay commit since the last reviewed baseline checked with git verify-commit against the overlay's allowed signers: not built
+FAIL  extract signer and approvers  NOT BUILT: built half passed: every key on goatnet_rebuild_approvers is hardware-held (ana, ben); not built: the list read at a signed commit older than compromised_since, a second approver's signature on a later change, and each approver's statement that their token was not used on a host in scope
+FAIL  offline CA                    NOT BUILT: a custody record showing the offline CA was never on a host in scope: not built
+FAIL  administrative workstation    NOT BUILT: the operator's record that the workstation was installed from known-good media, never joined the mesh and runs the verified goatbuilder: not built
+rebuild-check: refused (6 checks)
+"""
+stderr = """
+goatbuilder: an eviction rebuild's root-of-trust check did not pass: 6 of 6 rows did not pass: release (FAIL), images (NOT BUILT), configuration commits (NOT BUILT), extract signer and approvers (NOT BUILT), offline CA (NOT BUILT), administrative workstation (NOT BUILT). An eviction rebuild starts only when every row passes (ADR 1319 decision 8)
+  (GB-673 — goatbuilder explain GB-673)
+"""

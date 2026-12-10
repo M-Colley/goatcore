@@ -1,0 +1,16 @@
+# --mode eviction without the release to check is a usage error.
+bin.name = "goatbuilder"
+args = ["rebuild-check", "-C", "tests/fixtures/rebuild-check", "zagros", "--mode", "eviction"]
+status.code = 2
+stdout = ""
+stderr = """
+error: the following required arguments were not provided:
+  --release-dir <DIR>
+  --version <VERSION>
+  --bundle <BUNDLE>
+
+Usage: goatbuilder rebuild-check --mode <MODE> --repo <DIR> --release-dir <DIR> --version <VERSION> --bundle <BUNDLE> <ENV>
+
+For more information, try '--help'.
+  (GB-242 — goatbuilder explain GB-242)
+"""

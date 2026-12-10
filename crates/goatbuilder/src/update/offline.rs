@@ -792,7 +792,7 @@ fn octal(f: &[u8]) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/offline");
@@ -861,7 +861,7 @@ mod tests {
     /// signatures, a tag object naming the published commit and a stand-in
     /// commit object: layout 1, with no per-asset member (the releases cut so
     /// far publish none).
-    fn bundle_of(release: &str, change: Option<(&str, Vec<u8>)>) -> Vec<u8> {
+    pub(crate) fn bundle_of(release: &str, change: Option<(&str, Vec<u8>)>) -> Vec<u8> {
         let (tag, commit) = published(release);
         let mut m: Vec<(String, Vec<u8>)> = vec![("layout".into(), b"1\n".to_vec())];
         m.extend(MEMBERS.iter().map(|f| (f.to_string(), fixture(release, f))));
@@ -880,7 +880,7 @@ mod tests {
     }
 
     /// A release directory holding the release's `.sha256` files and `bundle`.
-    fn release_dir(release: &str, bundle: &[u8]) -> tempfile::TempDir {
+    pub(crate) fn release_dir(release: &str, bundle: &[u8]) -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         for e in std::fs::read_dir(format!("{FIX}/{release}")).unwrap() {
             let e = e.unwrap();

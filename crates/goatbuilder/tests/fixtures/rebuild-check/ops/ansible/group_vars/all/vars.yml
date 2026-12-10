@@ -1,0 +1,5 @@
+goatnet_rebuild_approvers:
+- handle: ana
+  ssh_key: "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIExample0000000000000000000000000000000AAAABHNzaDo= ana@example.org"
+- handle: ben
+  ssh_key: "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20Example ben@example.org"

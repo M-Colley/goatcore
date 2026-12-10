@@ -35,10 +35,15 @@ pub const SCHEMA: &str = "goat-site-extract/v1";
 pub const NAMESPACE: &str = "goat-site-extract";
 /// The key types a signer may use: the FIDO2 types goatbuilder already takes
 /// for an image's authorized keys (authorized_keys.rs).
-const SK_TYPES: &[&str] = &[
+pub(crate) const SK_TYPES: &[&str] = &[
     "sk-ssh-ed25519@openssh.com",
     "sk-ecdsa-sha2-nistp256@openssh.com",
 ];
+
+/// Whether a public key line is one of the FIDO2 types a signer may use.
+pub(crate) fn hardware_key(line: &str) -> bool {
+    key_words(line).is_some_and(|(t, _)| SK_TYPES.contains(&t.as_str()))
+}
 
 pub struct Options<'a> {
     pub env: &'a str,
@@ -149,7 +154,7 @@ fn key_words(line: &str) -> Option<(String, String)> {
 
 /// The goatnet's approvers: `goatnet_rebuild_approvers` in the site's
 /// group_vars, else group_vars/all's; each `{handle, ssh_key}` (ADR 1237 D8).
-fn approvers(repo: &Path, site_group: &str) -> Result<Vec<(String, String)>> {
+pub(crate) fn approvers(repo: &Path, site_group: &str) -> Result<Vec<(String, String)>> {
     let v = crate::joinnode::group_value(repo, site_group, "goatnet_rebuild_approvers")
         .or_else(|| crate::joinnode::group_value(repo, "all", "goatnet_rebuild_approvers"));
     let Some(serde_yaml::Value::Sequence(list)) = v else {
@@ -251,7 +256,7 @@ pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
         return Err(coded("GB-652", format!("--signer {}: not on goatnet_rebuild_approvers ({}). Only a listed person signs an extract (ADR 1237 D8)", sh_word(o.signer), list.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>().join(", "))));
     };
     let (lt, lb) = key_words(listed).unwrap_or_default();
-    if !SK_TYPES.contains(&lt.as_str()) {
+    if !hardware_key(listed) {
         return Err(coded("GB-652", format!("goatnet_rebuild_approvers lists {} with a {lt} key: an extract is signed with a FIDO2 key ({})", o.signer.trim(), SK_TYPES.join(" or "))));
     }
     let given = public_key(o.key)?;

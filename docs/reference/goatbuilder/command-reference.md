@@ -39,6 +39,7 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 - [`goatbuilder join-node`](#goatbuilder-join-node) — One more machine of a class at a live site, declared → converged → verified: the node-addition sequence of docs/tutorials/02-first-federated-node.md as numbered phases with its gates (reach, key, repo work first, baseline, kernel WireGuard before and after enrolment, the kernel ACL plane as the enrolment gate, the class's converge, acceptance)
 - [`goatbuilder admit-site`](#goatbuilder-admit-site) — At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an admit_site directive into the hub's ledger, which every site's spock-hub-directives timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
 - [`goatbuilder extract`](#goatbuilder-extract) — One site's people, machines and processes as a signed extract, the only thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only transaction per store, written as <site>-<UTC time>.extract.json (goat-site-extract/v1) and signed with the signer's hardware key, who must be on goatnet_rebuild_approvers (GB-652). Refused while the goatnet holds any mesh peer, whose site no record names (GB-651)
+- [`goatbuilder rebuild-check`](#goatbuilder-rebuild-check) — The root-of-trust check an eviction rebuild passes before the first site is burnt down (ADR 1319 decision 8): the release, images, configuration commits, approvers' keys, offline CA and administrative workstation, each PASS, FAIL or NOT BUILT. Exit 0 only when every row passes; otherwise refused, naming each row (GB-673). A hygiene rebuild needs no such check. Reads only
 - [`goatbuilder bundle`](#goatbuilder-bundle) — Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that release's archive holding the site's packages and their dependencies. Each file the roles download with a declared digest, fetched into bin/<sha256> and checked
 - [`goatbuilder grow`](#goatbuilder-grow) — Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown into ops/goatbuilder/goatbuilder.yaml with the same values, the generated headers taken off the files its render wrote, and goatlite.yaml removed. Shows the difference first; --dry-run stops there
 - [`goatbuilder federate`](#goatbuilder-federate) — A sovereign peering declared, converged and verified (ADR 1157): our half measured, the packages exchanged through the peering directory, one agreement composed and verified, the leaves minted from it, the rules rendered by the one writer, the edge deployed, the transport the agreement chose opened, acceptance in all four tiers. Replaces ops/scripts/peering-standup.sh step for step
@@ -357,6 +358,25 @@ One site's people, machines and processes as a signed extract, the only thing a 
 | `--at-site` | Read the site's own stores instead of the hub's: the file says "source": "site", evidence only for the import (ADR 1237 D2) |  |
 | `--via <VIA>` | How this machine reaches the hosts: mesh, or door (its env door) | `mesh` |
 | `--dry-run` | Decide and print the play; read nothing |  |
+
+## `goatbuilder rebuild-check`
+
+The root-of-trust check an eviction rebuild passes before the first site is burnt down (ADR 1319 decision 8): the release, images, configuration commits, approvers' keys, offline CA and administrative workstation, each PASS, FAIL or NOT BUILT. Exit 0 only when every row passes; otherwise refused, naming each row (GB-673). A hygiene rebuild needs no such check. Reads only
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ENV>` | The environment (goatnet) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--mode <MODE>` | The rebuild's mode: eviction, or hygiene (which needs no check) |  |
+| `--release-dir <RELEASE_DIR>` | The downloaded release the rebuild runs: its files and `.sha256`s |  |
+| `--bundle <BUNDLE>` | The release's offline verification bundle (ADR 1317) |  |
+| `--json` | Print one canonical goat-root-of-trust/v1 JSON object (RFC 8785) for the validation record and the review page |  |
 
 ## `goatbuilder bundle`
 
