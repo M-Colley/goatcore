@@ -128,8 +128,13 @@ func TestEndToEnd_FleetServiceUserBootstrap(t *testing.T) {
 		t.Fatalf("a pending token answered %d, want 401 or 404: %s", code, truncate(body, 300))
 	}
 
-	// 2. A value the store did not keep switches nothing on.
-	if _, err := run(token[:39]+"x", suCommand("bootstrap-token-install", "--dir", suDir)...); err == nil {
+	// 2. A value the store did not keep switches nothing on. Its last character
+	// differs from the token's, so it is never the token itself.
+	other := "x"
+	if token[39] == 'x' {
+		other = "y"
+	}
+	if _, err := run(token[:39]+other, suCommand("bootstrap-token-install", "--dir", suDir)...); err == nil {
 		t.Fatal("install took a value that is not the pending token")
 	}
 	if code, _ := apiGet(t, stk, token, "/api/users"); code != http.StatusUnauthorized && code != http.StatusNotFound {
