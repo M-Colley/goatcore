@@ -31,7 +31,7 @@ services:
     # from group_vars/zagros_hosts/spire.yml. Allowlisted in
     # ops/ci/check-pin-compat.sh (digest-not-achievable-yet — confirm SPIRE
     # license + source before the real digest pin, ADR 0412).
-    image: ${SPIRE_SERVER_IMAGE:-ghcr.io/usareur-af/goat-spire-server-fips@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331}
+    image: ${SPIRE_SERVER_IMAGE:-ghcr.io/usareur-af/goat-spire-server-fips@sha256:540ff91e883eb2e6265e258096bddeb13ab5610dee0947f29cc6821e3459f844}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -74,7 +74,7 @@ services:
   spire-agent:
     # Tag-only dev default; deploy overrides SPIRE_AGENT_IMAGE with a digest
     # from group_vars (allowlisted in ops/ci/check-pin-compat.sh, ADR 0412).
-    image: ${SPIRE_AGENT_IMAGE:-ghcr.io/usareur-af/goat-spire-agent-fips@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148}
+    image: ${SPIRE_AGENT_IMAGE:-ghcr.io/usareur-af/goat-spire-agent-fips@sha256:525c4f9be356c5b237b17e29e3ebf7c32101c2a6cdee266eb7025a989c979b66}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:

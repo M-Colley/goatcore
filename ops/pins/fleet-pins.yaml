@@ -160,9 +160,9 @@ components:
     image_name: spire-fips
     image_workflow: .github/workflows/spire-fips-image.yml
     ledger_component: spire
-    fleet: ghcr.io/{{ ghcr_org }}/goat-spire-server-fips:sha-d900865@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331
-    # the commit its sha-d900865 image was built from
-    source_commit: d900865949e5a76c376dd458b83ff5511468dac5
+    fleet: ghcr.io/{{ ghcr_org }}/goat-spire-server-fips:sha-3e74b18@sha256:540ff91e883eb2e6265e258096bddeb13ab5610dee0947f29cc6821e3459f844
+    # the commit its sha-3e74b18 image was built from
+    source_commit: 3e74b180ce4eff057659c57e8d2eb362d15dcff6
   spire-agent:
     owns_state: true
     rollback: none
@@ -172,9 +172,9 @@ components:
     image_name: spire-fips
     image_workflow: .github/workflows/spire-fips-image.yml
     ledger_component: null
-    fleet: ghcr.io/{{ ghcr_org }}/goat-spire-agent-fips:sha-d900865@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148
-    # the commit its sha-d900865 image was built from
-    source_commit: d900865949e5a76c376dd458b83ff5511468dac5
+    fleet: ghcr.io/{{ ghcr_org }}/goat-spire-agent-fips:sha-3e74b18@sha256:525c4f9be356c5b237b17e29e3ebf7c32101c2a6cdee266eb7025a989c979b66
+    # the commit its sha-3e74b18 image was built from
+    source_commit: 3e74b180ce4eff057659c57e8d2eb362d15dcff6
   zenoh-router:
     owns_state: true
     rollback: pin-revert
