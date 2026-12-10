@@ -1,6 +1,6 @@
 # NetBird load test, December 2026
 
-Runs of `ops/netbird-loadtest/` for ADR 1303. Run 1 is step 2; run 2 is step 3; runs 3 and 4 are step 4.
+Runs of `ops/netbird-loadtest/` for ADR 1303. Run 1 is step 2; run 2 is step 3; runs 3 to 6 and the 12-hour soak are step 4.
 
 ## Run 1: Rosenpass at 50 peers on the pinned version (2026-12-07)
 
