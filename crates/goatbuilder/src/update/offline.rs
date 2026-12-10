@@ -218,6 +218,7 @@ fn verify_with(o: &Bundled, root: &TrustRoot) -> Result<Report> {
     }
 
     check_commit(&commit, &commit_object, &tag_obj)?;
+    check_holds_an_asset(&present, o.dir)?;
     rows.push(ok("commit", format!("{commit}, the commit the signing certificates name; git/tag {tag} points at it")));
     rows.extend(file_rows);
     rows.extend(asset_rows);
@@ -234,6 +235,16 @@ fn check_commit(commit: &str, object: &[u8], tag: &GitTag) -> Result<()> {
     let id = git_id("commit", object, commit.len()).ok_or_else(|| coded(COMMIT_REFUSED, "commit", format!("the certificates name the source commit {}, which is not a SHA-1 or SHA-256 object id", said(commit))))?;
     if id != commit {
         return Err(coded(COMMIT_REFUSED, "commit", format!("git/commit is the object {id}, and the signing certificates name the source commit {commit}")));
+    }
+    Ok(())
+}
+
+/// `<DIR>` holds at least one file `SHA256SUMS` lists. A `<DIR>` of only
+/// `.sha256` files, or of nothing but the bundle, would pass with every asset
+/// row "not checked": nothing the operator holds would have been verified.
+fn check_holds_an_asset(present: &BTreeMap<String, Vec<u8>>, dir: &Path) -> Result<()> {
+    if present.is_empty() {
+        return Err(coded(FILE_REFUSED, "listed", format!("{} holds none of the files SHA256SUMS lists, so no release file in it was checked", dir.display())));
     }
     Ok(())
 }
@@ -694,6 +705,17 @@ mod tests {
         let e = code(asset_checks("goatbuilder-linux-amd64", b"x", &members, release, &signer, "0.18.9", "goatbuilder/v0.18.9", "64bc7ed2f2f9b76a062669d0f7dc0ec36c5f2fe8", &root));
         assert!(e.starts_with(ATTESTATION_REFUSED) && e.contains("goatbuilder-linux-amd64.sigstore.json"), "{e}");
         assert!(is_docs("goatbuilder-docs.tar.gz", release) && !is_docs("goatbuilder-linux-amd64", release));
+    }
+
+    /// A `<DIR>` holding none of the files `SHA256SUMS` lists is refused, and
+    /// one holding any is not. `run` reaches this check only after the commit
+    /// check, which the stand-in commit object fails, so it is tested here.
+    #[test]
+    fn a_release_dir_with_no_listed_file_is_refused() {
+        let dir = Path::new("/srv/release");
+        let e = code(check_holds_an_asset(&BTreeMap::new(), dir));
+        assert!(e.starts_with(FILE_REFUSED) && e.contains("/srv/release holds none of the files SHA256SUMS lists"), "{e}");
+        check_holds_an_asset(&BTreeMap::from([("goatbuilder-linux-amd64".to_string(), b"x".to_vec())]), dir).unwrap();
     }
 
     /// An object's id is git's: the empty blob's and empty tree's well-known
