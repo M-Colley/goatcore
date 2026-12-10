@@ -180,9 +180,11 @@ For "all entities currently in this cell", the publisher MAY emit a sibling topi
 
 ### Deployment topology + ACL contract
 
-**Zenoh inside NetBird.** Peers on the same site LAN ride the same substrate: they join the NetBird mesh and reach the routers through it, with the same identity, encryption and ACL stack. Zenoh is the primary substrate by design, not the only one: peers may use direct TCP / HTTP / gRPC / vendor-native protocols over the same mesh when a case justifies it.
+**Zenoh inside NetBird.** Peers on the same site LAN ride the same substrate: they join the NetBird mesh and reach the routers through it, with the same identity, encryption and ACL stack. A device on a site LAN that does not join the mesh reaches the fabric through the octopod or a tactical pod, never the router directly (ADR 1326 decision 6; designed). Zenoh is the primary substrate by design, not the only one: peers may use direct TCP / HTTP / gRPC / vendor-native protocols over the same mesh when a case justifies it.
 
 **One logical Zenoh mesh** across a goatnet's routers. Routers live on management hosts, and each router binds **one interface — the host's NetBird mesh IP**. A LAN goatlite is the exception, built: its router binds the LAN address its goat contexts dial (`goatlite_host`), and once it peers with another site's router (`goat_zenoh_connect_endpoints`) it listens on every address, because the other router dials its mesh IP (`ops/scripts/goatlite-render.py`, `tests/test_goatlite_router_listens_where_its_peer_dials.py`); not measured on a joined LAN site. Router-to-router federation and all publisher/subscriber traffic ride the mesh. Two planes stay separate: the **control plane on wg-cp0** (management API, signal federation, replication, peer-key attestation — [ADR 0313](../adr/0313-silent-control-plane-outer-wg-wrap.md)), and the **data plane on the NetBird mesh** (Zenoh and peer-to-peer application traffic).
+
+**Core-pair replication is not on wg-cp0.** Replication between a site's two core machines runs on the site's management LAN with its own mutual TLS, outside NetBird and outside wg-cp0 ([node-topologies-and-replication-mechanisms.md](node-topologies-and-replication-mechanisms.md#links-between-a-sites-machines), ADR 1326; designed).
 
 **Authority model.** Only command-echelon identities publish on `task/…` and `cmd/effector/…`; sensors are deny-by-default there. **No cross-site command authority:** command at site A publishes only `task/A/…` and `cmd/effector/A/…`.
 

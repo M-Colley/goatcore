@@ -46,6 +46,14 @@ unreachable node ≠ degraded node**, and a state is never a guessed colour.
 Vantage independence is the whole point: the canary runs on hosts that are **not**
 the target. A node can never mark *itself* reachable.
 
+**Collection path (ADR 1326; designed).** A site's monitoring hosts, Obs A and Obs B,
+collect metrics and logs over the site's management LAN, not through NetBird, so
+monitoring keeps seeing the site when the mesh is the fault. Every exporter requires
+a client certificate, and only Obs A and Obs B are admitted. The NetBird path is
+measured as a thing under test: each target also gets a probe of its mesh address,
+which is the comparison `lan_reachable` and `overlay_only_down` make. Per-link
+configuration: [node-topologies-and-replication-mechanisms.md](node-topologies-and-replication-mechanisms.md#links-between-a-sites-machines).
+
 ## Signals (all proven in F-263, not invented)
 
 **Active reachability (ground truth)** — per (vantage → node):
