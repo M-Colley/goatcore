@@ -125,9 +125,9 @@ components:
     image_workflow: .github/workflows/ory-fips-image.yml
     ledger_component: ory-kratos
     deploy_playbook: ory-deploy.yml
-    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-kratos-fips:sha-3a356b0@sha256:ae93876683f945c4d46c2e7f817187fadbffa2d64259d1c9cd33965e981d12fa
-    # the commit its sha-3a356b0 image was built from
-    source_commit: 3a356b02af1ff02ff258fb1e75817965b4982da3
+    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409
+    # the commit its sha-5e257e9 image was built from
+    source_commit: 5e257e97855b46bb0ba3f087882d04056a6d7e5e
   ory-hydra:
     owns_state: true
     rollback: pin-revert
@@ -136,9 +136,9 @@ components:
     image_workflow: .github/workflows/ory-fips-image.yml
     ledger_component: ory-hydra
     deploy_playbook: ory-deploy.yml
-    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-hydra-fips:sha-3a356b0@sha256:d92e00b45fda73157d50e5682df296133edb9b8b3adf85dc6e66b85a59489459
-    # the commit its sha-3a356b0 image was built from
-    source_commit: 3a356b02af1ff02ff258fb1e75817965b4982da3
+    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-hydra-fips:sha-5e257e9@sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9
+    # the commit its sha-5e257e9 image was built from
+    source_commit: 5e257e97855b46bb0ba3f087882d04056a6d7e5e
   spire:
     owns_state: true
     rollback: none

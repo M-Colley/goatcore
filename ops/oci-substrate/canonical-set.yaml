@@ -76,18 +76,18 @@ canonical_set:
     notes:
       - "Docker Hub upstream; multi-arch index preserved by crane copy."
 
-  - upstream_name: ghcr.io/usareur-af/goat-ory-kratos-fips:sha-3a356b0
+  - upstream_name: ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9
     canonical_name: kratos
-    digest: sha256:ae93876683f945c4d46c2e7f817187fadbffa2d64259d1c9cd33965e981d12fa
+    digest: sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409
     sign_anchor: goat-first-party
     consumers: [mgmt-host]
     notes:
       - "Ory Kratos identity service per ADR 0411 + Block 21C."
       - "Kratos v1.3.1 rebuilt on the Go FIPS module (ADR 1302 row 1), .github/workflows/ory-fips-image.yml."
 
-  - upstream_name: ghcr.io/usareur-af/goat-ory-hydra-fips:sha-3a356b0
+  - upstream_name: ghcr.io/usareur-af/goat-ory-hydra-fips:sha-5e257e9
     canonical_name: hydra
-    digest: sha256:d92e00b45fda73157d50e5682df296133edb9b8b3adf85dc6e66b85a59489459
+    digest: sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9
     sign_anchor: goat-first-party
     consumers: [mgmt-host]
     notes:

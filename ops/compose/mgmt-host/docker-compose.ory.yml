@@ -49,7 +49,7 @@ services:
   # One-shot migration container — applies Kratos schema, then exits.
   # Re-runs are idempotent (Kratos's migrate is safe to re-apply).
   kratos-migrate:
-    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-3a356b0@sha256:ae93876683f945c4d46c2e7f817187fadbffa2d64259d1c9cd33965e981d12fa}
+    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409}
     # GHSA-6x9h: no capabilities. In particular no CAP_NET_RAW, which a
     # container on the shared mgmt bridge could use to ARP-spoof a
     # neighbour's address. Verified to start and serve without any.
@@ -71,7 +71,7 @@ services:
   # Kratos — identity management. Public API for browser flows; admin API
   # for `kratos identity import` and similar.
   kratos:
-    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-3a356b0@sha256:ae93876683f945c4d46c2e7f817187fadbffa2d64259d1c9cd33965e981d12fa}
+    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409}
     # GHSA-6x9h: no capabilities. In particular no CAP_NET_RAW, which a
     # container on the shared mgmt bridge could use to ARP-spoof a
     # neighbour's address. Verified to start and serve without any.
@@ -149,7 +149,7 @@ services:
     restart: unless-stopped
 
   hydra-migrate:
-    image: ${ORY_HYDRA_IMAGE:-ghcr.io/usareur-af/goat-ory-hydra-fips:sha-3a356b0@sha256:d92e00b45fda73157d50e5682df296133edb9b8b3adf85dc6e66b85a59489459}
+    image: ${ORY_HYDRA_IMAGE:-ghcr.io/usareur-af/goat-ory-hydra-fips:sha-5e257e9@sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -167,7 +167,7 @@ services:
       - mgmt
 
   hydra:
-    image: ${ORY_HYDRA_IMAGE:-ghcr.io/usareur-af/goat-ory-hydra-fips:sha-3a356b0@sha256:d92e00b45fda73157d50e5682df296133edb9b8b3adf85dc6e66b85a59489459}
+    image: ${ORY_HYDRA_IMAGE:-ghcr.io/usareur-af/goat-ory-hydra-fips:sha-5e257e9@sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
