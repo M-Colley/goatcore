@@ -1,0 +1,18 @@
+code: GB-592
+tool: goatbuilder
+title: a site is not declared ready for the admin stores migration
+what: "goatbuilder migrate admin-stores reads every site's declarations before it touches any site (ADR 1296, Rollout order step 4), and one is missing or wrong. The message names the site and the value. Each site's group_vars must set admin_stores_shared_database: true (the store roles read it once the stores are merged, and every later deploy reads it too, so it is committed, never passed on the command line) and admin_stores_merge_offhost: HOST:DIR (the second host drive.sh backup copies each old database's dump to). A run that is not the drill needs the drill record in the overlay; --drill runs only on the goatnet the record names as drill_goatnet. Each service's deploy to each site must pass its own dry run. Nothing was changed on any site."
+causes:
+  - "the overlay does not yet commit admin_stores_shared_database: true for the site, or sets it as a string or a template"
+  - "the site has no admin_stores_merge_offhost, or one that is not a plain HOST:DIR"
+  - "no drill record at ops/drills/admin-stores-merge/record.json: the drill on a development goatnet has not run"
+  - "--drill on a goatnet other than the record's drill_goatnet"
+  - "the environment declares no sites in ops/goatbuilder/goatbuilder.yaml"
+  - "the portal's or the ID console's deploy to a site fails its own dry run (a missing secret, the release ladder, the rollout preflight): step 6 runs it after the services stop, so it is decided first"
+fixes:
+  - "commit the named value in the overlay's ops/ansible/group_vars/<site>_hosts/, re-assemble, and run the same command again"
+  - "for the drill record, run the drill first on the goatnet it names: goatbuilder migrate admin-stores <drill goatnet> --drill"
+read: ops/postgres/admin-stores-merge/RUNBOOK.md
+exit: 1
+matches:
+  - "GB-592: "

@@ -1,0 +1,16 @@
+code: GB-596
+tool: goatbuilder
+title: the admin stores migration stopped at a site
+what: "goatbuilder migrate admin-stores runs the sites of a goatnet one at a time and stops at the first step that fails (ADR 1296, Recovery). Every site that starts from step 1 is preflighted before any site moves, so a site that cannot run stops the run with nothing touched. The message names the site, the step and why; the sites after it were not touched. The fix line carries the rollback: the lines drive.sh printed when it stopped (preflight, backup, merge), or, once the services' deploys have started, pointing the services back (admin_stores_shared_database: false and their deploys) and drive.sh rollback-merge for each store. The run's journal keeps every finished step, so the next run skips the finished sites."
+causes:
+  - "a drive.sh gate stopped the step: Spock not replicating, too few free replication slots, no fresh backup, an off-host dump that differs, merge.sh refusing or failing"
+  - "a site failed its preflight in the pass over every site before any site moved; no site was touched. Its second host (admin_stores_merge_offhost) did not answer over SSH without a prompt, the directory there is not writable, or the host has no sha256sum"
+  - "the portal or the ID console did not stop, did not deploy, or did not answer healthy after the switch"
+  - "the site could not be reached (no mesh, no door)"
+fixes:
+  - "read the step's output above the report; the platform admin on duty, then the operator, decides between the printed rollback and a fix"
+  - "after the fix, run the same command again: finished sites are skipped, and a site whose deploy step started resumes at that step"
+read: ops/postgres/admin-stores-merge/RUNBOOK.md
+exit: 1
+matches:
+  - "GB-596: "

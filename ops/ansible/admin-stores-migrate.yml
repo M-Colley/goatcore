@@ -1,0 +1,180 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# admin-stores-migrate.yml — one step of one site's move of the admin stores
+# into goat_admin (ADR 1296), on the site's admin writer host.
+#
+#   Driver: goatbuilder migrate admin-stores <environment> runs it once per step
+#           and site, with -e target=<site group> -e admin_stores_migrate_step=<step>,
+#           and reads the drive.sh lines it prints. Run by hand, it takes the same
+#           arguments (ADR 1296 Rollout order step 4; RUNBOOK.md beside drive.sh).
+#
+# Steps (admin_stores_migrate_step):
+#   preflight       copy drive.sh, merge.sh and the drill record to the host, then
+#                   drive.sh preflight --offhost <admin_stores_merge_offhost> (--drill
+#                   --goatnet <name> when admin_stores_migrate_drill_goatnet is set):
+#                   the gates, and this host reaches its second host over SSH
+#   backup          drive.sh backup --stanza <pgbackrest_stanza> --offhost <admin_stores_merge_offhost>
+#   stop            stop the portal and the ID console containers (the services in
+#                   admin_stores_migrate_services, comma separated: portal, console)
+#   merge           drive.sh merge (all three stores)
+#   health-portal   the portal's own health check answers healthy (it reads the registry)
+#   health-console  the console's /healthz answers 200
+#
+# drive.sh decides whether a phase may start and says how to undo it: its
+# output is printed whole, and a non-zero exit fails the step. The store roles
+# and the start are the services' own deploys (goatbuilder deploy portal and
+# id-admin-console), not this play. Nothing here writes configuration.
+
+- name: admin stores | one step of one site's migration (ADR 1296)
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+  vars:
+    admin_write_surface: "admin stores migration (portal registry + ID console stores)"
+    asm_step: "{{ admin_stores_migrate_step | mandatory }}"
+    asm_steps: [preflight, backup, stop, merge, health-portal, health-console]
+    asm_root: "{{ admin_stores_migrate_root | default('/opt/goat-admin-stores-merge') }}"
+    asm_tool: "{{ asm_root }}/ops/postgres/admin-stores-merge"
+    asm_record: "{{ admin_stores_migrate_record | default(playbook_dir ~ '/../drills/admin-stores-merge/record.json') }}"
+    asm_services: "{{ (admin_stores_migrate_services | default('')).split(',') | select | list }}"
+    # The pgbackrest role's stanza: its own value, else its default's rule.
+    asm_stanza: "{{ pgbackrest_stanza if pgbackrest_stanza is defined else site_name ~ '-netbird' }}"
+    asm_drill_goatnet: "{{ admin_stores_migrate_drill_goatnet | default('') }}"
+    # drive.sh's settings; admin_stores_migrate_env adds or overrides any
+    # (its test points OFFHOST_COPY and OFFHOST_HASH at a local directory).
+    asm_env: >-
+      {{ {'DOCKER': admin_stores_migrate_docker | default('docker'),
+          'PG_CONTAINER': postgres_container_name | default('postgres-a'),
+          'STATE_DIR': admin_stores_migrate_state_dir | default('/var/lib/goat-admin-stores-merge')}
+         | combine(admin_stores_migrate_env | default({})) }}
+    asm_containers:
+      portal: "{{ portal_container_name | default('goat-zenoh-portal') }}"
+      console: goat-id-console
+  pre_tasks:
+    # The writer host only: the portal, the console and postgres-a live there.
+    - name: "Guard — admin surfaces are single-homed (ADR 1084 §D3)"
+      ansible.builtin.include_tasks: tasks/assert-admin-write-host.yml
+      vars:
+        admin_write_island_surface: true
+
+    - name: "Guard — a known step"
+      ansible.builtin.assert:
+        that: asm_step in asm_steps
+        fail_msg: "admin_stores_migrate_step must be one of {{ asm_steps | join(', ') }}; got {{ asm_step }}"
+        quiet: true
+
+  tasks:
+    - name: Install the migration tool on the host
+      when: asm_step == 'preflight'
+      block:
+        - name: The tool's directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0750"
+          loop:
+            - "{{ asm_tool }}"
+            - "{{ asm_root }}/ops/drills/admin-stores-merge"
+
+        - name: drive.sh and merge.sh, from this tree
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../postgres/admin-stores-merge/{{ item }}"
+            dest: "{{ asm_tool }}/{{ item }}"
+            mode: "0750"
+          loop: [drive.sh, merge.sh]
+
+        - name: Is there a drill record in this tree
+          ansible.builtin.stat:
+            path: "{{ asm_record }}"
+          register: asm_record_stat
+          delegate_to: localhost
+          become: false
+
+        # drive.sh reads it beside itself ($HERE/../../drills/...); without one,
+        # its preflight stops and says so.
+        - name: The drill record, where drive.sh reads it
+          ansible.builtin.copy:
+            src: "{{ asm_record }}"
+            dest: "{{ asm_root }}/ops/drills/admin-stores-merge/record.json"
+            mode: "0640"
+          when: asm_record_stat.stat.exists
+
+        - name: No stale drill record on the host
+          ansible.builtin.file:
+            path: "{{ asm_root }}/ops/drills/admin-stores-merge/record.json"
+            state: absent
+          when: not asm_record_stat.stat.exists
+
+    - name: drive.sh {{ asm_step }}
+      when: asm_step in ['preflight', 'backup', 'merge']
+      block:
+        - name: drive.sh {{ asm_step }}
+          ansible.builtin.command:
+            argv: >-
+              {{ [asm_tool ~ '/drive.sh', asm_step]
+                 + ((['--drill', '--goatnet', asm_drill_goatnet] if asm_drill_goatnet | length > 0 else [])
+                    if asm_step == 'preflight' else [])
+                 + (['--stanza', asm_stanza] if asm_step == 'backup' else [])
+                 + (['--offhost', admin_stores_merge_offhost | mandatory] if asm_step in ['preflight', 'backup'] else []) }}
+            chdir: "{{ asm_tool }}"
+          environment: "{{ asm_env }}"
+          register: asm_drive
+          changed_when: asm_step != 'preflight'
+          failed_when: false
+
+        - name: What drive.sh said
+          ansible.builtin.debug:
+            msg: "{{ asm_drive.stdout_lines + asm_drive.stderr_lines }}"
+
+        - name: drive.sh {{ asm_step }} stopped the step
+          ansible.builtin.fail:
+            msg: "drive.sh {{ asm_step }} exited {{ asm_drive.rc }}; its lines above say why and how to roll back"
+          when: asm_drive.rc != 0
+
+    - name: Stop the services that use the stores
+      when: asm_step == 'stop'
+      block:
+        - name: Which of them run here
+          ansible.builtin.command:
+            argv: [docker, inspect, --format, "{{ '{{.State.Running}}' }}", "{{ asm_containers[item] }}"]
+          loop: "{{ asm_services }}"
+          register: asm_present
+          changed_when: false
+          failed_when: false
+
+        - name: Stop each one that runs
+          ansible.builtin.command:
+            argv: [docker, stop, "{{ asm_containers[item.item] }}"]
+          loop: "{{ asm_present.results }}"
+          loop_control:
+            label: "{{ asm_containers[item.item] }}"
+          when: item.rc == 0 and item.stdout | trim == 'true'
+
+    # /api/health reads the registry (Registry.Ping), so a healthy answer means
+    # the portal reached its store, not merely that it listens.
+    - name: The portal answers healthy
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ asm_containers.portal }}"
+          - /usr/local/bin/goat-zenoh-portal
+          - healthcheck
+          - "--url=http://127.0.0.1:{{ portal_listen_port | default(8090) }}/api/health"
+      register: asm_portal_health
+      changed_when: false
+      until: asm_portal_health.rc == 0
+      retries: "{{ admin_stores_migrate_health_retries | default(60) }}"
+      delay: 2
+      when: asm_step == 'health-portal'
+
+    - name: The ID console answers healthy
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ id_admin_console_host_port | default(8088) }}/healthz"
+        status_code: 200
+      register: asm_console_health
+      until: asm_console_health.status == 200
+      retries: "{{ admin_stores_migrate_health_retries | default(60) }}"
+      delay: 2
+      when: asm_step == 'health-console'

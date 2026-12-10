@@ -5,17 +5,20 @@ name: admin-stores-merge
 # real PostgreSQL 16 in Docker, three stores merged and verified, a re-run, a
 # conflict refused, a live session refused, a failed run's leftovers recovered,
 # and a rollback; and drive.sh's backups, gates, rollbacks and drill record on
-# the fleet's postgres-spock image.
+# the fleet's postgres-spock image; and the play goatbuilder migrate admin-stores
+# runs for each step of each site, through drive.sh, on the same image.
 
 on:
   pull_request:
     paths:
       - 'ops/postgres/admin-stores-merge/**'
+      - 'ops/ansible/admin-stores-migrate.yml'
       - '.github/workflows/admin-stores-merge.yml'
   push:
     branches: [main]
     paths:
       - 'ops/postgres/admin-stores-merge/**'
+      - 'ops/ansible/admin-stores-migrate.yml'
       - '.github/workflows/admin-stores-merge.yml'
   workflow_dispatch:
 
@@ -30,7 +33,7 @@ jobs:
   merge-test:
     name: merge, re-run, refuse, recover and roll back on PostgreSQL 16
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: shellcheck
@@ -39,3 +42,10 @@ jobs:
         run: bash ops/postgres/admin-stores-merge/tests/test.sh
       - name: drive-test.sh (backups, gates, rollbacks, drill record; the fleet's postgres-spock image)
         run: bash ops/postgres/admin-stores-merge/tests/drive-test.sh
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: ansible-core
+        run: python3 -m pip install --quiet --retries 5 --timeout 30 'ansible-core==2.20.3'
+      - name: play-test.sh (the per-step play goatbuilder migrate admin-stores runs)
+        run: bash ops/postgres/admin-stores-merge/tests/play-test.sh

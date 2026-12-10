@@ -2751,6 +2751,9 @@ export OFFHOST_COPY=""
 # ops/postgres/admin-stores-merge/drive.sh
 export OFFHOST_HASH=""
 
+# ops/postgres/admin-stores-merge/drive.sh
+export OFFHOST_REACH=""
+
 # ops/goat-id-console/internal/config/config.go
 export ONBOARD_CLAIM_REQUEUE_AFTER=""
 

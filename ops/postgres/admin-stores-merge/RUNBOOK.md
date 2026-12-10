@@ -6,6 +6,14 @@ What this does: moves `portal_registry`, `id_console_onboard` and
 Every step goes through `drive.sh`, which refuses a step whose backups, drill
 record or gates are missing, and prints the rollback when it stops.
 
+A whole goatnet runs steps 1 to 4 on every site with one command,
+`goatbuilder migrate admin-stores <environment>` (`--drill` for the drill,
+`--dry-run` to see each site's steps and commands): it stops at the first site
+that fails and prints that site's rollback from `drive.sh`, and a re-run skips
+finished sites ([goatbuilder.md](../../../docs/design/goatbuilder.md),
+"migrate admin-stores"). The steps below are what it runs, and the recovery
+when it stops.
+
 Who decides when it stops: the goatnet's platform admin on duty, then the
 operator. Any stop (exit 5) halts the rollout at this site until one of them
 decides.
@@ -26,12 +34,15 @@ other goatnet names that file in step 1.
 ## 1. Preflight
 
 ```
-./drive.sh preflight --drill-record <drill-record.json>     # the drill itself: --drill --goatnet <drill goatnet>
+./drive.sh preflight --drill-record <drill-record.json> --offhost <second-host>:<dir>     # the drill itself: --drill --goatnet <drill goatnet>
 ```
 
 Passes when the drill record is complete, every Spock subscription on the site
 is `replicating` with every table sync ready, and the site has a free
-replication slot for each other site (GB-504's condition). Nothing changes.
+replication slot for each other site (GB-504's condition). With `--offhost`, it
+also checks, as the user that runs the backup, that this host reaches the second
+host over SSH with no prompt, that the directory there is writable and that the
+host has `sha256sum`. Nothing changes.
 
 ## 2. Backups
 

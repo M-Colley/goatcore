@@ -174,6 +174,7 @@ A team points `goatbuilder` at their own config — their components, their envi
 | `goatbuilder pins {check,regenerate}` | declarative | declare | `generate-pins.py` |
 | `goatbuilder standup <env> --site <s>` | declarative | all — declares the site's whole topology (founder or joiner), converges the doctrine's phases in order, verifies every record; the one-hour target | `goat-standup.sh` |
 | `goatbuilder join-node <env> --site <s> --class <c>` | declarative | declares one more machine of a class at a live site → converge → verify | node-addition.md by hand |
+| `goatbuilder migrate admin-stores <env> [--drill]` | declarative | moves a goatnet's admin stores into `goat_admin` site by site through `drive.sh` and the services' deploys, stopping at the first site that fails ([ADR 1296](../adr/1296-admin-stores-share-one-database-one-schema-each.md)) | ops/postgres/admin-stores-merge/RUNBOOK.md by hand, per site |
 | `goatbuilder federate <partner>` | declarative | declares a sovereign peering → converges ADR 1157's four steps → verifies each; also carries the six package verbs `init\|lint\|compose\|diff\|verify\|apply` ([ADR 1225](../adr/1225-federation-belongs-to-goatbuilder-one-command-one-decision.md)) | the peering runbook by hand; `goat federate` |
 | `goatbuilder federate init\|lint\|compose\|diff\|verify\|apply` | read-only (`init --out`, `compose --out` and `apply --confirm` write the files they name) | the six federation verbs, in process from the `goat-federation` library, with `goat federate <verb>`'s flags and exit codes | `goat federate <verb>`, which runs the same library |
 | `goatbuilder status <component>` | read-only | verify: converged / pending / unknown per machine | `graduate.py status` |
@@ -557,6 +558,68 @@ a tree that is not an overlay (no marker, and no declared environment or a
 public-organization origin): a lock record never goes to a public repository. A standup resumed with `--from N` checks the lock before its first
 step, and phase 12's controller-side ACL play checks it in its own command. An
 assembled tree whose overlay cannot be found is refused, never read as free.
+
+### `migrate admin-stores`: a goatnet's admin stores into one database (ADR 1296)
+
+`goatbuilder migrate admin-stores <environment>` moves the portal registry and
+the ID console's two stores into `goat_admin` on every site of the goatnet, in
+the order `environments[].sites` declares them, one site at a time. Per site:
+
+| Step | What runs | On failure |
+|---|---|---|
+| 1 preflight | `drive.sh preflight --offhost <admin_stores_merge_offhost>` on the site's admin writer host (the play copies `drive.sh`, `merge.sh` and the drill record there first): the gates, and the host reaches its second host over SSH with no prompt, the directory there is writable and the host has `sha256sum` | nothing has changed |
+| 2 backup | `drive.sh backup --stanza <pgbackrest_stanza> --offhost <admin_stores_merge_offhost>` | nothing has changed |
+| 3 stop | the portal and the ID console containers stop | set the flag false, then start them with their deploys (the flag is already true, and a deploy onto an empty `goat_admin` is refused, GB-593) |
+| 4 merge | `drive.sh merge` | `drive.sh`'s rollback line (`rollback-merge <store>`), then as step 3 |
+| 5 flag | the site's group_vars read `admin_stores_shared_database: true` | nothing switched yet |
+| 6 deploy | `deploy portal`, then `deploy id-admin-console`, for the site's group: each role runs its store role, then starts its service | point the services back (flag false, their deploys), then `drive.sh rollback-merge` per store |
+| 7 health | the portal's own health check, then the console's `/healthz` | as step 6 |
+
+Steps 1 to 4 and 7 run `ops/ansible/admin-stores-migrate.yml` with
+`-e admin_stores_migrate_step=<step>`; `drive.sh` owns the backups, the gates,
+the drill-record gate and the rollback commands, and the verb prints its
+`STOPPED` and `rollback` lines when a step fails (GB-596). A site that does not
+run the portal or the console (the pins' members) has steps 3, 6 and 7 with
+nothing to do. The run stops at the first site that fails; the sites after it
+are not touched.
+
+Before any site moves, every site that starts from step 1 runs its preflight,
+so a site that cannot run (a gate, or a second host it cannot reach) stops the
+run while every site is untouched (GB-596). Each site runs its preflight again
+as its own step 1 once another site has moved; the first site's preflight from
+that pass stands for its step 1.
+
+Before any site, every site must declare `admin_stores_shared_database: true`
+and a plain `admin_stores_merge_offhost: HOST:DIR` in its group_vars, a run that
+is not the drill needs the drill record, `--drill` runs only on the record's
+`drill_goatnet`, each service's deploy to each site must pass its own dry run
+(secrets, the release ladder, the rollout preflight), since step 6 runs after
+the services stop, and the goatnet's lock must be free or the runner's (GB-592,
+GB-510, GB-517). The verb writes no configuration: the flag is committed for
+every site before the run, and the store roles refuse a site whose old database
+still holds tables while it is true, so a committed flag does not start a
+service on an empty schema.
+
+The journal `<state_dir>/migrate-admin-stores-<environment>.json` records each
+step of each site. A site whose health step passed is finished and a later run
+skips it. An unfinished site starts again at preflight, except once its deploy
+step has started (its services may already use `goat_admin`): then at that
+step. A journal that cannot be read stops the run (GB-597).
+
+Downtime, per site and service: from the start of the stop step to that
+service's passing health check, in seconds. The run prints it, the journal
+keeps it (`stopped_at`, `healthy_at`, `downtime_seconds`), and with `--drill`
+each finished site's figures go into the drill record `drive.sh` reads, under
+`downtime.<site>` (`portal_seconds`, `console_seconds`, `stopped_at`), in the
+overlay checkout the assembled tree names. `--dry-run` prints every site's steps
+and the commands they would run, and runs and writes nothing; a dry run that the
+declarations refuse still prints the plan, below the refusals, and exits 1.
+
+Status: built; unit tested on a scripted executor in
+`crates/goatbuilder/src/admin_stores.rs` (site order, every site's preflight
+before any site moves, the stop at the first failure, resume, the dry run,
+downtime and the drill record); the play is tested against a PostgreSQL
+container (`ops/postgres/admin-stores-merge/tests/play-test.sh`). Not run on hosts.
 
 ### `federate`: which party we are in phases 7, 8, 9 and 14
 

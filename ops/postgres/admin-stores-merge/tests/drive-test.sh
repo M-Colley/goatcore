@@ -25,6 +25,10 @@
 #   D12 restore-dump after drop-old                    -> old database back, rows equal
 #   D13 production preflight with a complete drill record -> passes
 #   D3a --drill on a goatnet the record does not name -> stopped
+#   R1  preflight --offhost a second host this host cannot reach (or no such directory) -> stopped, exit 5, nothing recorded
+#   R2  preflight --offhost with the default ssh check, to a host that does not resolve -> stopped, exit 5
+#   R3  preflight --offhost a reachable writable directory -> passes, says so
+#   R4  preflight --offhost without HOST:DIR -> exit 2
 #   S3  a store without a verified dump -> merge stopped
 #   B1  rollback-merge: writes in the new schema refused unless --discard-writes, which dumps it off-host first;
 #       after drop-old, refused (the only current copy)
@@ -43,11 +47,13 @@ fi
 PG=drive-test-$$; export PG_CONTAINER=$PG
 WORK=$(mktemp -d); export STATE_DIR="$WORK/state"; OFF="$WORK/offhost"; mkdir -p "$OFF"
 # The test's second host is a directory: "local:DIR" stands for HOST:DIR.
-export OFFHOST_COPY="$WORK/offhost-copy" OFFHOST_HASH="$WORK/offhost-hash"
+export OFFHOST_COPY="$WORK/offhost-copy" OFFHOST_HASH="$WORK/offhost-hash" OFFHOST_REACH="$WORK/offhost-reach"
 # shellcheck disable=SC2016  # $1 and $2 belong to the generated script
 printf '#!/usr/bin/env bash\ncp "$1" "${2#local:}"\n' > "$OFFHOST_COPY"; chmod +x "$OFFHOST_COPY"
 # shellcheck disable=SC2016  # $2 belongs to the generated script
 printf '#!/usr/bin/env bash\nsha256sum "$2" | cut -d" " -f1\n' > "$OFFHOST_HASH"; chmod +x "$OFFHOST_HASH"
+# shellcheck disable=SC2016  # $2 belongs to the generated script
+printf '#!/usr/bin/env bash\n[[ -d "$2" && -w "$2" ]]\n' > "$OFFHOST_REACH"; chmod +x "$OFFHOST_REACH"
 pass=0; failn=0
 ok()  { echo "PASS  $1"; pass=$((pass+1)); }
 bad() { echo "FAIL  $1"; failn=$((failn+1)); }
@@ -81,6 +87,14 @@ rm -rf "$STATE_DIR"
 # D3
 printf '{"drill_goatnet":"dev","verdict":"not-run"}' > "$WORK/drill.json"
 expect "D3a --drill on a goatnet the record does not name -> stopped" 5 preflight --drill --goatnet prod --drill-record "$WORK/drill.json"
+# R1-R4  the second host is checked before anything moves
+expect "R1 preflight --offhost an unreachable second host -> stopped" 5 preflight --drill --goatnet dev --drill-record "$WORK/drill.json" --offhost "local:$WORK/nowhere"
+grep -q "STOPPED at preflight: this host cannot reach its second host local over SSH" "$WORK/out" && grep -q "rollback: none needed" "$WORK/out" \
+  && ! grep -q "preflight.ok.second host" "$STATE_DIR/journal.tsv" && ok "R1b says why and records no pass" || bad "R1b"
+OFFHOST_REACH="" expect "R2 the default ssh check, a host that does not resolve -> stopped" 5 preflight --drill --goatnet dev --drill-record "$WORK/drill.json" --offhost "nohost.invalid:/srv/dumps"
+expect "R3 preflight --offhost a reachable directory" 0 preflight --drill --goatnet dev --drill-record "$WORK/drill.json" --offhost "local:$OFF"
+grep -q "second host local:$OFF reachable over SSH" "$WORK/out" && ok "R3b says the second host is reachable" || bad "R3b"
+expect "R4 --offhost without HOST:DIR -> exit 2" 2 preflight --drill --goatnet dev --drill-record "$WORK/drill.json" --offhost "nodir"
 expect "D3 preflight --drill on the drill goatnet" 0 preflight --drill --goatnet dev --drill-record "$WORK/drill.json"
 expect "D3 merge before any backup -> stopped" 5 merge
 grep -q "rollback: none needed" "$WORK/out" && ok "D3b the stop prints the rollback" || bad "D3b no rollback printed"

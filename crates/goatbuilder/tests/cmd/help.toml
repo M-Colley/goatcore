@@ -95,6 +95,11 @@ Commands:
               TEXT`, `lock check <env>`. The record is on the overlay's `goatnet-locks` branch;
               join-node, standup, deploy and ansible-preflight refuse a goatnet another holder has
               locked (GB-510), and refuse when the lock cannot be read (GB-517)
+  migrate     A goatnet's state moved to a new shape, site by site, in one command. `migrate
+              admin-stores <env>`: the admin stores into the one database `goat_admin` (ADR 1296)
+              through drive.sh, the services' deploys and their health; stops at the first site that
+              fails and prints its rollback; a re-run skips finished sites; prints each site's
+              portal and console downtime, and `--drill` writes it into the drill record
   explain     Interpret an error: a code (`GB-007`, `X-SSH-001`, `E_OFF_MESH`), or any error text —
               this binary's own, or a tool's words it carried (ansible, ssh, op, aws, git, gh,
               cosign, docker, netbird). Prints what happened, why, what to do and where to read

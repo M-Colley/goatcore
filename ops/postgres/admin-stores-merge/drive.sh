@@ -6,7 +6,7 @@
 # section binds. merge.sh does the copy; this script decides whether a phase may
 # start, records what it did, and says how to undo it.
 #
-#   drive.sh preflight   [--drill-record FILE] | --drill --goatnet NAME   (default record: the overlay's ops/drills/admin-stores-merge/record.json; --drill only on its drill_goatnet)
+#   drive.sh preflight   [--drill-record FILE] | --drill --goatnet NAME  [--offhost DEST]   (default record: the overlay's ops/drills/admin-stores-merge/record.json; --drill only on its drill_goatnet; --offhost: this host reaches DEST over SSH)
 #   drive.sh backup      --stanza NAME --offhost DEST
 #   drive.sh merge       [store ...]           (default: all three)
 #   drive.sh rollback-merge STORE [--discard-writes]  (refused after drop-old; dumps the schema off-host first)
@@ -27,12 +27,16 @@
 #     MAX_BACKUP_AGE_HOURS, before merge or drop-old
 #   - no drill record, or one without measured recovery time and rows lost,
 #     unless this run is the drill (--drill); this holds for drop-old too
+#   - preflight --offhost HOST:DIR: this host cannot reach HOST over SSH
+#     non-interactively, DIR there is not a writable directory, or HOST has no
+#     sha256sum (backup copies and checks each dump there)
 #
 # Settings (environment): DOCKER (docker), PG_CONTAINER (postgres-a),
 # STATE_DIR (/var/lib/goat-admin-stores-merge), TARGET (goat_admin),
 # PEERS (number of other sites in the goatnet; read from Spock when unset),
 # MAX_BACKUP_AGE_HOURS (6), OFFHOST_COPY (scp -q), OFFHOST_HASH
-# ("ssh HOST sha256sum" form, see offhost_hash below).
+# ("ssh HOST sha256sum" form, see offhost_hash below), OFFHOST_REACH (receives
+# host and directory; the default asks the host over ssh, see offhost_reach).
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -125,10 +129,13 @@ gate_drill() { # gate_drill <phase> <rollback>
 DEFAULT_DRILL_RECORD="$HERE/../../drills/admin-stores-merge/record.json"
 
 phase_preflight() {
-  local rec="${DRILL_RECORD:-$DEFAULT_DRILL_RECORD}" drill=0 goatnet="" dg
+  local rec="${DRILL_RECORD:-$DEFAULT_DRILL_RECORD}" drill=0 goatnet="" dg dest=""
   while (( $# )); do case "$1" in
     --drill-record) rec="$2"; shift 2 ;; --drill) drill=1; shift ;; --goatnet) goatnet="$2"; shift 2 ;;
+    --offhost) dest="$2"; shift 2 ;;
     *) say "unknown argument $1"; exit 2 ;; esac; done
+  [[ -z "$dest" || ( "${dest%%:*}" != "" && "${dest#*:}" != "" && "$dest" == *:* ) ]] \
+    || { say "--offhost needs HOST:DIR"; exit 2; }
   if (( drill )); then
     # Only the goatnet the drill record names as the drill's may run as the drill.
     dg=$( [[ -f "$rec" ]] && python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("drill_goatnet") or "")' "$rec" 2>/dev/null)
@@ -148,6 +155,13 @@ if bad or r.get("verdict") != "pass" or r["recovery_time_seconds"] <= 0:
 PY
     state_put drill.mode record; state_put drill.record "$rec"
     note preflight ok "drill record $rec"
+  fi
+  # The second host, before anything moves: backup copies each dump there and
+  # reads its hash back over SSH, as this user, with no prompt.
+  if [[ -n "$dest" ]]; then
+    offhost_reach "${dest%%:*}" "${dest#*:}" \
+      || stop preflight "this host cannot reach its second host ${dest%%:*} over SSH without a prompt, or ${dest#*:} there is not a writable directory, or that host has no sha256sum; backup copies each dump there before any merge" "none needed: nothing has changed"
+    note preflight ok "second host $dest reachable"; say "second host $dest reachable over SSH"
   fi
   gate_spock preflight "none needed: nothing has changed"
   gate_capacity preflight "none needed: nothing has changed"
@@ -211,6 +225,17 @@ offhost_put() {
 offhost_hash() {
   if [[ -n "${OFFHOST_HASH:-}" ]]; then $OFFHOST_HASH "$1" "$2"
   else ssh -o BatchMode=yes "$1" sha256sum "$2" | cut -d' ' -f1; fi
+}
+
+# offhost_reach <host> <dir>: the host answers over SSH without a prompt, <dir>
+# is a writable directory there, and sha256sum runs there. OFFHOST_REACH
+# overrides the command (it receives host and directory).
+offhost_reach() {
+  if [[ -n "${OFFHOST_REACH:-}" ]]; then $OFFHOST_REACH "$1" "$2"
+  else
+    local d; d=$(printf '%q' "$2")
+    ssh -o BatchMode=yes -o ConnectTimeout=15 "$1" "test -d $d && test -w $d && command -v sha256sum >/dev/null" </dev/null
+  fi
 }
 
 phase_merge() {
@@ -320,5 +345,5 @@ case "$cmd" in
   drop-old) phase_drop_old "$@" ;;
   restore-dump) phase_restore_dump "$@" ;;
   status) phase_status ;;
-  *) sed -n '3,40p' "$0"; exit 2 ;;
+  *) sed -n '3,39p' "$0"; exit 2 ;;
 esac

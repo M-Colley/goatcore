@@ -28,6 +28,7 @@ mod converger;
 mod deprecation;
 mod docs;
 mod doctor;
+mod admin_stores;
 mod endstate;
 mod envrefs;
 mod explain_phase;
@@ -910,6 +911,16 @@ pub enum Cmd {
     /// ansible-preflight refuse a goatnet another holder has locked (GB-510), and
     /// refuse when the lock cannot be read (GB-517).
     Lock(LockArgs),
+    /// A goatnet's state moved to a new shape, site by site, in one command.
+    /// `migrate admin-stores <env>`: the admin stores into the one database
+    /// `goat_admin` (ADR 1296) through drive.sh, the services' deploys and
+    /// their health; stops at the first site that fails and prints its
+    /// rollback; a re-run skips finished sites; prints each site's portal and
+    /// console downtime, and `--drill` writes it into the drill record.
+    Migrate {
+        #[command(subcommand)]
+        what: MigrateCmd,
+    },
     /// Interpret an error: a code (`GB-007`, `X-SSH-001`, `E_OFF_MESH`), or any
     /// error text — this binary's own, or a tool's words it carried (ansible,
     /// ssh, op, aws, git, gh, cosign, docker, netbird). Prints what happened,
@@ -1594,6 +1605,39 @@ fn takes_fixture(cmd: &Cmd) -> bool {
     )
 }
 
+/// What `goatbuilder migrate` moves.
+#[derive(clap::Subcommand, Debug)]
+pub enum MigrateCmd {
+    /// The admin stores (portal registry, ID console onboarding and orgs) into
+    /// `goat_admin` (ADR 1296), every site of the environment in its declared
+    /// order. Per site: drive.sh preflight and backup, stop the portal and the
+    /// ID console, drive.sh merge, the committed `admin_stores_shared_database:
+    /// true`, their deploys (the store roles, then the start), their health.
+    /// Stops at the first site that fails and prints its rollback; a re-run
+    /// skips finished sites. Prints each site's portal and console downtime.
+    AdminStores(AdminStoresMigrateArgs),
+}
+
+/// `goatbuilder migrate admin-stores`' arguments, built by their own function
+/// so the verb adds nothing to the frame of the command tree's builder.
+#[derive(clap::Args, Debug)]
+pub struct AdminStoresMigrateArgs {
+    /// The environment (goatnet) whose sites move, in the order
+    /// ops/goatbuilder/goatbuilder.yaml declares them.
+    pub env: String,
+    /// This run is the drill (drive.sh preflight --drill --goatnet <env>; only
+    /// on the drill record's drill_goatnet). Each finished site's downtime is
+    /// written into the overlay's ops/drills/admin-stores-merge/record.json.
+    #[arg(long)]
+    pub drill: bool,
+    /// Print every site's steps and the commands they run; run and write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Who runs it, passed to each service's deploy (ADR 1211).
+    #[arg(long, value_name = "NAME", default_value = "", value_parser = parse_ack)]
+    pub ack: String,
+}
+
 /// `goatbuilder lock`'s arguments, built by their own function so the verb
 /// adds nothing to the frame of the command tree's builder.
 #[derive(clap::Args, Debug)]
@@ -1732,6 +1776,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Bundle(_) => "bundle",
         Cmd::Explain { .. } => "explain",
         Cmd::Lock(_) => "lock",
+        Cmd::Migrate { .. } => "migrate",
         _ => "this verb",
     }
 }
@@ -1755,6 +1800,7 @@ fn writes_no_record(cmd: &Cmd) -> bool {
             | Cmd::AdmitSite { dry_run: true, .. }
             | Cmd::Federate { dry_run: true, .. }
             | Cmd::Teardown { dry_run: true, .. }
+            | Cmd::Migrate { what: MigrateCmd::AdminStores(AdminStoresMigrateArgs { dry_run: true, .. }) }
             // Reads only. `deploy --verify-only` reads the ledgers back and runs no play.
             | Cmd::Deploy { verify_only: true, .. }
             // `rollback --list` and `--status` read the ledgers and the running refs
@@ -1787,6 +1833,7 @@ fn run_verb(cmd: &Cmd) -> &'static str {
         Cmd::Teardown { .. } => "teardown",
         Cmd::Apply { .. } => "apply",
         Cmd::Assay { .. } => "assay",
+        Cmd::Migrate { .. } => "migrate",
         _ => "other",
     }
 }
@@ -1858,6 +1905,7 @@ fn long_running(cmd: &Cmd) -> bool {
             | Cmd::Teardown { .. }
             | Cmd::Apply { .. }
             | Cmd::Assay { .. }
+            | Cmd::Migrate { .. }
     )
 }
 
@@ -2345,6 +2393,13 @@ fn main() {
                 Err(goat_errors::coded("GB-008", "fastlane is a mutation: pass --yes without a terminal (C10)").into())
             } else {
                 fastlane::fastlane(&repo, &fastlane::Options { component, reference: r#ref, reason, ack, dry_run: *dry_run, deploy: !*no_deploy })
+            }
+        }
+        Cmd::Migrate { what: MigrateCmd::AdminStores(AdminStoresMigrateArgs { env, drill, dry_run, ack }) } => {
+            if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                Err(goat_errors::coded("GB-008", "migrate admin-stores is a mutation: pass --yes without a terminal (C10)").into())
+            } else {
+                admin_stores::run(&repo, &admin_stores::Options { env, drill: *drill, dry_run: *dry_run, ack })
             }
         }
         Cmd::Pins { check } => pins::run(&repo, *check),
