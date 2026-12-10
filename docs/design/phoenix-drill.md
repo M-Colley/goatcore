@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. It designs the drill of decision D7 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. Building waits for `goatbuilder import`. An eviction run of the drill (ADR 1319) is designed, not built, and not yet written here |
+| Status | **Designed; its plan built.** `ops/e2e/phoenix-drill.py plan` is built (§7): it writes the drill's record with each step runnable or blocked, and runs no step. The drill's steps are designed, not built. This document designs the drill of decision D7 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. Building waits for `goatbuilder import`. An eviction run of the drill (ADR 1319) is designed, not built, and not yet written here |
 | Gate | Not a gate row. Listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md): the phoenix row (ADR 1237) and, in the same run, the sever-and-restore row (ADR 1205 D4 and D12) |
 | Companions | `phoenix-site-extract.md` (slice 1, pull request #2900), `phoenix-provenance.md` (slice 2, #2908), `phoenix-import.md` (slice 3, #2914); the partition drill of gate row I5 (`ops/e2e/partition-drill.py`), whose shape this drill follows |
 | Audience | Whoever builds the drill, whoever runs it, and the reviewer of its record |
@@ -18,8 +18,8 @@ nowhere, and both sites agree.
 **Detail.** The goatnet is the VM harness's two-site goatnet at the full preset, as gate row I5 uses it
 (`ops/e2e/vm/founder.sh --preset full --phase-11-stand-in --joiner-site beta`): `zagros` is the hub,
 `beta` the joiner. It runs as a cloud-horse job, like I5's `drill-7`. A drill on a second standing goatnet
-follows, as for I5. The drill is `ops/e2e/phoenix-drill.py` (not built), with the subcommands of the
-partition drill (`preflight`, `run --drill FILE`, `teardown`), and it reuses that drill's steps for
+follows, as for I5. The drill is `ops/e2e/phoenix-drill.py`, whose `plan` subcommand is built (§7); its `preflight`, `run --drill FILE` and `teardown`, the subcommands of the
+partition drill, are not built. It reuses that drill's steps for
 admitting a person through a site's console and enrolling a machine through its portal.
 
 ## 2. The planted elements
@@ -84,4 +84,25 @@ a later run of the same tool, once this one passes.
 | 2 | Provenance (`phoenix-provenance.md`) | design | written |
 | 3 | The import (`phoenix-import.md`) | design | written |
 | 4 | This document | design | written |
-| 5 | `goatbuilder extract`, the provenance records, `goatbuilder import`, then `ops/e2e/phoenix-drill.py` | code | `goatbuilder extract` built in part; the provenance records, `goatbuilder import` and `ops/e2e/phoenix-drill.py` not built |
+| 5 | `goatbuilder extract`, the provenance records, `goatbuilder import`, then `ops/e2e/phoenix-drill.py` | code | `goatbuilder extract` built in part; `ops/e2e/phoenix-drill.py plan` built (§7); the provenance records, `goatbuilder import` and the drill's steps not built |
+
+## 7. The plan, and the drill in CI on the VM tier, report-only
+
+**The plan (built).** `ops/e2e/phoenix-drill.py plan --drill FILE --record DIR [--goatbuilder PATH]`
+reads the drill file (the goatnet, the rebuild's mode, hygiene or eviction (ADR 1319), the hub and the joiner by
+site id and Spock node, and approvers A and B with the keys `goatbuilder extract --key` takes) and the goatbuilder the drill would run, and writes
+`DIR/phoenix-drill.json`: the goatcore commit, the goatbuilder's commands, and the twelve steps of §3, each
+`runnable` or `blocked` with the pieces it lacks. A piece is a goatbuilder command or flag, read from
+`goatbuilder <command> --help` (the whole flag: `--hold` is not `--hold-group`), or a file in this tree (the partition and sever drills, the VM harness,
+`hub-authority/netbird.sql`). It touches no host, runs no step and records no key; it exits 0 whenever the
+record is written and 2 when the drill file is not usable (`tests/test_phoenix_drill.py`, against a
+stand-in goatbuilder). On goatbuilder 0.11.0, and on `main` until `extract` takes `--mode` (#3194), it reads
+7 of 12 steps runnable; with `extract --mode`, every step but hold, comb and agree, which wait for
+`goatbuilder import`.
+
+**In CI on the VM tier, report-only (designed, not built).** The drill's first runs are on the VM
+harness's two-site goatnet (§1), in a job that reports and gates nothing: it runs `plan` against the
+goatbuilder the job builds, then the steps the record marks runnable, in order, stopping at the first
+blocked or failing step, and publishes the record as the job's artifact and summary. A blocked step is
+a finding, not a failure, so the job stays green while `goatbuilder import` is not built. It becomes a
+failing check only when every step is runnable and the drill has passed on a standing goatnet, as for I5.

@@ -16,6 +16,7 @@ docs/design/goatlite.md
 docs/design/isitup-status-page.md
 docs/design/island-mode-write-inventory.md
 docs/design/netbird-relay-wire-protocol.md
+docs/design/phoenix-drill.md
 docs/design/phone-node.md
 docs/goat-cli-book/src/reference.md
 docs/operations/audit-replay-cutover.md
