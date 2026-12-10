@@ -7417,3 +7417,767 @@ mod targets_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod decision_tests {
+    use super::*;
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn write(root: &Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn eval_when_decides_each_condition_shape() {
+        let v = map(&[
+            ("on", "true"),
+            ("off", "false"),
+            ("two", "ab"),
+            ("empty", ""),
+            ("word", "maybe"),
+            ("paren", "a(b)"),
+            ("mode", "on"),
+        ]);
+        let r = BTreeMap::new();
+        let e = |c: &str| eval_when(c, &v, &r);
+        // truthy and falsy words
+        for c in [
+            "on",
+            "on | bool",
+            "(on)",
+            "word",
+            "mode == 'on'",
+            "mode == \"on\"",
+            "mode != 'off'",
+        ] {
+            assert_eq!(e(c), Some(true), "{c}");
+        }
+        for c in [
+            "off",
+            "off | bool",
+            "empty",
+            "not on",
+            "mode != 'on'",
+            "mode == 'off'",
+        ] {
+            assert_eq!(e(c), Some(false), "{c}");
+        }
+        assert_eq!(
+            e("word | bool"),
+            None,
+            "a word that is no boolean under | bool is not decided"
+        );
+        assert_eq!(e("not off"), Some(true));
+        assert_eq!(e("missing"), None);
+        assert_eq!(e("mode > 1"), None, "an order on a string is not decided");
+        assert_eq!(e("on or off"), None);
+        // and: any false decides; else any unknown leaves it open
+        assert_eq!(e("on and on"), Some(true));
+        assert_eq!(e("on and off"), Some(false));
+        assert_eq!(e("missing and off"), Some(false));
+        assert_eq!(e("on and missing"), None);
+        // outer parentheses come off only when they are the only ones
+        assert_eq!(e("(two | length > 1)"), Some(true));
+        assert_eq!(
+            e("paren == 'a(b)'"),
+            Some(true),
+            "a value with parentheses is compared whole"
+        );
+        // length and its comparisons, at their edges
+        assert_eq!(e("two | length"), Some(true));
+        assert_eq!(e("empty | length"), Some(false));
+        for (c, want) in [
+            ("two | length == 2", true),
+            ("two | length == 1", false),
+            ("two | length != 2", false),
+            ("two | length != 1", true),
+            ("two | length > 2", false),
+            ("two | length > 1", true),
+            ("two | length >= 2", true),
+            ("two | length >= 3", false),
+            ("two | length < 2", false),
+            ("two | length < 3", true),
+            ("two | length <= 2", true),
+            ("two | length <= 1", false),
+        ] {
+            assert_eq!(e(c), Some(want), "{c}");
+        }
+        assert_eq!(
+            e("two | length > x"),
+            None,
+            "a length compared with no number is not decided"
+        );
+    }
+
+    #[test]
+    fn var_value_follows_aliases_a_bounded_number_of_hops() {
+        let r = map(&[("from_role", "r")]);
+        let v = map(&[
+            ("a", "{{ b }}"),
+            ("b", "'x'"),
+            ("d", "{{ undeclared | default('z') }}"),
+            ("n", "{{ undeclared }}"),
+            ("to_role", "{{ from_role | default('d') }}"),
+            ("t", "{{ a ~ b }}"),
+            ("h0", "{{ h1 }}"),
+            ("h1", "{{ h2 }}"),
+            ("h2", "{{ h3 }}"),
+            ("h3", "{{ h4 }}"),
+            ("h4", "v"),
+            ("g0", "{{ g1 }}"),
+            ("g1", "{{ g2 }}"),
+            ("g2", "{{ g3 }}"),
+            ("g3", "{{ g4 }}"),
+            ("g4", "{{ g5 }}"),
+            ("g5", "v"),
+        ]);
+        assert_eq!(var_value("a", &v, &r).as_deref(), Some("x"));
+        assert_eq!(
+            var_value("d", &v, &r).as_deref(),
+            Some("z"),
+            "an undeclared alias falls to its default"
+        );
+        assert_eq!(var_value("n", &v, &r), None);
+        assert_eq!(
+            var_value("to_role", &v, &r).as_deref(),
+            Some("r"),
+            "an alias declared only by a role is followed"
+        );
+        assert_eq!(var_value("from_role", &v, &r).as_deref(), Some("r"));
+        assert_eq!(var_value("t", &v, &r), None, "an expression is not a value");
+        assert_eq!(
+            var_value("h0", &v, &r).as_deref(),
+            Some("v"),
+            "four hops are followed"
+        );
+        assert_eq!(var_value("g0", &v, &r), None, "a fifth hop is not");
+    }
+
+    #[test]
+    fn name_in_reads_literal_computed_and_aliased_names() {
+        let r = map(&[("from_role", "ROLE_NAME")]);
+        let v = map(&[
+            ("lit", "LIT_NAME"),
+            ("from_role", ""),
+            ("site_id", "ab-c"),
+            ("comp", "{{ site_id }}_TOKEN"),
+            ("comp_r", "{{ site_id | replace('-', '_') | upper }}_TOKEN"),
+            ("up", "{{ site_id_upper }}_UP"),
+            (
+                "founder",
+                "{{ (join_founder_site | default(site_id, true)) | upper }}_DB",
+            ),
+            ("hop", "{{ undeclared | default('DEF') }}"),
+            ("hop_real", "{{ lit | default('DEF') }}"),
+            ("x0", "{{ x1 }}"),
+            ("x1", "{{ x2 }}"),
+            ("x2", "{{ x3 }}"),
+            ("x3", "NAME3"),
+            ("y0", "{{ y1 }}"),
+            ("y1", "{{ y2 }}"),
+            ("y2", "{{ y3 }}"),
+            ("y3", "{{ y4 }}"),
+            ("y4", "NAME4"),
+        ]);
+        let n = |var: &str, vars: &BTreeMap<String, String>| name_in(var, vars, &r, 0);
+        assert_eq!(n("lit", &v).as_deref(), Some("LIT_NAME"));
+        assert_eq!(
+            n("from_role", &v).as_deref(),
+            Some("ROLE_NAME"),
+            "an empty group value falls to the role's"
+        );
+        assert_eq!(n("comp", &v).as_deref(), Some("AB-C_TOKEN"));
+        assert_eq!(n("comp_r", &v).as_deref(), Some("AB_C_TOKEN"));
+        assert_eq!(
+            n("up", &v),
+            None,
+            "no site_id_upper and no default: no name"
+        );
+        let with_upper = map(&[("up", "{{ site_id_upper }}_UP"), ("site_id_upper", "ZZ")]);
+        assert_eq!(n("up", &with_upper).as_deref(), Some("ZZ_UP"));
+        let empty_upper = map(&[
+            ("up", "{{ site_id_upper | default('YY') }}_UP"),
+            ("site_id_upper", ""),
+        ]);
+        assert_eq!(
+            n("up", &empty_upper).as_deref(),
+            Some("YY_UP"),
+            "an empty site_id_upper falls to the default"
+        );
+        assert_eq!(
+            n("founder", &v).as_deref(),
+            Some("AB-C_DB"),
+            "no founder: the site's own"
+        );
+        let mut joiner = v.clone();
+        joiner.insert("join_founder_site".into(), "fd".into());
+        assert_eq!(n("founder", &joiner).as_deref(), Some("FD_DB"));
+        joiner.insert("join_founder_site".into(), String::new());
+        assert_eq!(
+            n("founder", &joiner).as_deref(),
+            Some("AB-C_DB"),
+            "an empty founder is no founder"
+        );
+        assert_eq!(
+            n(
+                "comp",
+                &map(&[("comp", "{{ site_id }}_T"), ("site_id", "{{ h }}")])
+            ),
+            None,
+            "a templated site_id is no name"
+        );
+        assert_eq!(n("hop", &v).as_deref(), Some("DEF"));
+        assert_eq!(n("hop_real", &v).as_deref(), Some("LIT_NAME"));
+        assert_eq!(
+            n("x0", &v).as_deref(),
+            Some("NAME3"),
+            "three hops are followed"
+        );
+        assert_eq!(n("y0", &v), None, "a fourth is not");
+    }
+
+    #[test]
+    fn scalar_text_and_strings_of_read_what_a_task_holds() {
+        assert_eq!(
+            scalar_text(&serde_yaml::Value::Bool(true)).as_deref(),
+            Some("True")
+        );
+        assert_eq!(
+            scalar_text(&serde_yaml::Value::Bool(false)).as_deref(),
+            Some("False")
+        );
+        assert_eq!(
+            scalar_text(&serde_yaml::from_str("3").unwrap()).as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            scalar_text(&serde_yaml::Value::String("s".into())).as_deref(),
+            Some("s")
+        );
+        assert_eq!(scalar_text(&serde_yaml::Value::Null), None);
+        let task: serde_yaml::Value = serde_yaml::from_str("{name: skip, copy: {content: a, dest: b}, listen: x, when: y, list: [c, {inner: d}], n: 1}").unwrap();
+        let mut out = Vec::new();
+        strings_of(&task, None, &mut out);
+        let want: Vec<(Option<String>, String)> = [
+            ("content", "a"),
+            ("dest", "b"),
+            ("list", "c"),
+            ("inner", "d"),
+        ]
+        .iter()
+        .map(|(k, s)| (Some(k.to_string()), s.to_string()))
+        .collect();
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn play_roles_follow_imports_three_deep_and_skip_templated_names() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        write(d, "p0.yml", "- import_playbook: p1.yml\n- hosts: all\n  roles:\n    - a\n    - role: b\n    - name: c\n    - \"{{ templ }}\"\n");
+        for i in 1..5 {
+            write(d, &format!("p{i}.yml"), &format!("- import_playbook: p{i}.yml\n- import_playbook: p{}.yml\n- hosts: all\n  roles: [r{i}]\n", i + 1));
+        }
+        assert_eq!(
+            play_roles(&d.join("p0.yml"), 0),
+            ["r3", "r2", "r1", "a", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn the_task_walk_finds_the_lookups_of_the_tasks_that_run() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path();
+        let fact = |name: &str, env: &str| {
+            format!("    - set_fact:\n        {name}: \"{{{{ lookup('env', \x27{env}') }}}}\"\n")
+        };
+        let mut p0 = String::from("- import_playbook: p1.yml\n- hosts: all\n  pre_tasks:\n");
+        p0 += &fact("pre0", "PRE0");
+        p0 += "  roles:\n    - r_main\n    - role: r_off\n      when: feature_off | bool\n    - \"{{ templ }}\"\n  tasks:\n";
+        p0 += &fact("task0", "TASK0");
+        p0 += &fact("never0", "NEVER0");
+        p0 += "      tags: [never]\n";
+        p0 += &fact("nevers", "NEVERS");
+        p0 += "      tags: \"never,x\"\n";
+        p0 += &fact("off0", "OFF0");
+        p0 += "      when: feature_off\n";
+        p0 += &fact("false0", "FALSE0");
+        p0 += "      when: false\n";
+        p0 += &fact("lk0", "LK0");
+        // \x27 is the quote before each env name, so .envrc.example's generator
+        // does not take the fixture's names for variables goatbuilder reads.
+        p0 += "      when: \"lookup('env', \x27GATE')\"\n";
+        p0 += "    - block:\n        - set_fact:\n            blk: \"{{ lookup('env', \x27BLK') }}\"\n      rescue:\n        - set_fact:\n            resc: \"{{ lookup('env', \x27RESC') }}\"\n";
+        p0 += "    - include_tasks: inc.yml\n    - include_tasks:\n        file: inc2.yml\n    - include_tasks: \"{{ dyn }}.yml\"\n    - include_tasks: loop.yml\n";
+        p0 += "    - include_role:\n        name: r_inc\n        tasks_from: extra\n";
+        p0 += "    - debug:\n        msg: \"{{ lookup('env', \x27MSG_ONLY') }}\"\n";
+        p0 += "    - copy:\n        content: \"{{ lookup('env', \x27COPIED') }}\"\n        dest: /x\n";
+        p0 += "    - set_fact:\n        soft: \"{{ lookup('env', \x27SOFT') if x else 'y' }}\"\n";
+        p0 += "  post_tasks:\n";
+        p0 += &fact("post0", "POST0");
+        write(repo, "ops/ansible/p0.yml", &p0);
+        for i in 1..5 {
+            let mut p = format!(
+                "- import_playbook: p{i}.yml\n- import_playbook: p{}.yml\n- hosts: all\n  tasks:\n",
+                i + 1
+            );
+            p += &fact(&format!("depth{i}"), &format!("DEPTH{i}"));
+            write(repo, &format!("ops/ansible/p{i}.yml"), &p);
+        }
+        write(repo, "ops/ansible/inc.yml", &fact("incf", "INCF"));
+        write(repo, "ops/ansible/inc2.yml", &fact("inc2f", "INC2F"));
+        write(
+            repo,
+            "ops/ansible/loop.yml",
+            "    - include_tasks: loop.yml\n",
+        );
+        let roles = "ops/ansible/roles";
+        write(
+            repo,
+            &format!("{roles}/r_main/tasks/main.yml"),
+            &(fact("main0", "MAIN0")
+                + "    - assert:\n        that: [\"lookup('env', \x27ASSERTED') | length > 0\"]\n"),
+        );
+        write(repo, &format!("{roles}/r_main/meta/main.yml"), "dependencies:\n  - r_dep\n  - role: r_dep2\n    when: feature_off\n  - \"{{ templ }}\"\n  - r_missing\n");
+        write(
+            repo,
+            &format!("{roles}/r_dep/tasks/main.yml"),
+            &fact("dep0", "DEP0"),
+        );
+        write(
+            repo,
+            &format!("{roles}/r_dep/meta/main.yml"),
+            "dependencies: [r_main]\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/r_dep2/tasks/main.yml"),
+            &fact("dep2", "DEP2"),
+        );
+        write(
+            repo,
+            &format!("{roles}/r_off/tasks/main.yml"),
+            &fact("roff", "ROFF"),
+        );
+        write(
+            repo,
+            &format!("{roles}/r_inc/tasks/main.yml"),
+            &fact("incmain", "INCMAIN"),
+        );
+        write(
+            repo,
+            &format!("{roles}/r_inc/tasks/extra.yaml"),
+            &fact("extra0", "EXTRA0"),
+        );
+        let vars = map(&[("feature_off", "false")]);
+        let got = task_bindings(
+            repo,
+            &repo.join("ops/ansible/p0.yml"),
+            &["r_main".to_string()],
+            &vars,
+        );
+        let keys: Vec<&str> = got.keys().map(String::as_str).collect();
+        let mut want = vec![
+            "blk",
+            "dep0",
+            "depth1",
+            "depth2",
+            "depth3",
+            "extra0",
+            "inc2f",
+            "incf",
+            "main0",
+            "play:COPIED",
+            "post0",
+            "pre0",
+            "r_main:ASSERTED",
+            "resc",
+            "task0",
+        ];
+        want.sort();
+        assert_eq!(keys, want);
+        assert_eq!(got["task0"], ["TASK0"]);
+    }
+
+    #[test]
+    fn role_scalars_closure_and_group_files_read_what_ansible_reads() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path();
+        let roles = "ops/ansible/roles";
+        write(
+            repo,
+            &format!("{roles}/one/defaults/main.yaml"),
+            "a_var: 'one' # why\nb_var: two\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/one/defaults/notes.txt"),
+            "c_var: no\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/one/vars/main.yml"),
+            "a_var: other\nd_var: \"four\"\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/two/defaults/main.yml"),
+            "a_var: second\ne_var: five\n",
+        );
+        let got = role_scalars(repo, &["one".into(), "two".into()]);
+        assert_eq!(
+            got,
+            map(&[
+                ("a_var", "one"),
+                ("b_var", "two"),
+                ("d_var", "four"),
+                ("e_var", "five")
+            ])
+        );
+
+        write(
+            repo,
+            &format!("{roles}/r1/tasks/main.yml"),
+            "- include_role:\n    name: r2\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/r1/tasks/notes.txt"),
+            "- include_role:\n    name: not_a_role\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/r1/handlers/sub/x.yaml"),
+            "- import_role:\n    name: r3\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/r1/meta/main.yml"),
+            "dependencies:\n  - r4\n  - role: r5\n  - \"{{ t }}\"\n",
+        );
+        write(
+            repo,
+            &format!("{roles}/r2/tasks/main.yml"),
+            "- include_role:\n    name: r1\n",
+        );
+        let mut got = role_closure(repo, &["r1".into()]);
+        got.sort();
+        assert_eq!(got, ["r1", "r2", "r3", "r4", "r5"]);
+
+        write(repo, "ops/ansible/group_vars/g_dir/b.yaml", "");
+        write(repo, "ops/ansible/group_vars/g_dir/a.yml", "");
+        write(repo, "ops/ansible/group_vars/g_dir/c.txt", "");
+        write(repo, "ops/ansible/group_vars/g_dir.yml", "");
+        let gv = repo.join("ops/ansible/group_vars");
+        assert_eq!(
+            group_vars_files(repo, "g_dir"),
+            [gv.join("g_dir/a.yml"), gv.join("g_dir/b.yaml")]
+        );
+        write(repo, "ops/ansible/group_vars/g_file.yaml", "");
+        assert_eq!(group_vars_files(repo, "g_file"), [gv.join("g_file.yaml")]);
+        write(repo, "ops/ansible/group_vars/g_both.yml", "");
+        write(repo, "ops/ansible/group_vars/g_both.yaml", "");
+        assert_eq!(group_vars_files(repo, "g_both"), [gv.join("g_both.yml")]);
+        assert!(group_vars_files(repo, "g_none").is_empty());
+    }
+
+    #[test]
+    fn a_group_lookup_is_needed_only_when_a_play_or_role_names_its_variable() {
+        // \x27 is the quote before each env name, so .envrc.example's generator
+        // does not take the fixture's names for variables goatbuilder reads.
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path();
+        write(
+            repo,
+            "ops/ansible/group_vars/g_hosts/vars.yml",
+            concat!(
+                "x: \"{{ lookup('env', \x27X_ONE') }}\"\n",
+                "ab: \"{{ lookup('env', \x27AB_TWO') }}\"\n",
+                "lives: \"{{ lookup('env', \x27LIVES') }}\"\n",
+                "imported_var: \"{{ lookup('env', \x27IMPORTED') }}\"\n",
+                "led_var: \"{{ lookup('env', \x27LED') }}\"\n",
+                "tail_word: \"{{ lookup('env', \x27TAIL') }}\"\n",
+                "dq: \"{{ lookup(\"env\", \"DQ\") }}\"\n",
+                "opt: \"{{ lookup('env', \x27OPT') | default('v') }}\"\n",
+                "_hidden: \"{{ lookup('env', \x27HIDDEN') }}\"\n",
+                ": \"{{ lookup('env', \x27EMPTYKEY') }}\"\n",
+                "  indented: \"{{ lookup('env', \x27INDENTED') }}\"\n",
+                "spaced key: \"{{ lookup('env', \x27SPACED') }}\"\n",
+                "notenv: \"{{ lookup('file', 'NOTENV') }}\"\n",
+                "noname: \"{{ lookup('env', \x27lower') }}\"\n",
+                "unused_var: \"{{ lookup('env', \x27UNUSED') }}\"\n",
+            ),
+        );
+        write(repo, "ops/ansible/base.yml", "# imported_var\n");
+        let play = repo.join("ops/ansible/app-deploy.yml");
+        write(
+            repo,
+            "ops/ansible/app-deploy.yml",
+            concat!(
+                "- import_playbook: base.yml\n- hosts: all\n  tasks:\n",
+                "    - set_fact:\n        ab: \"{{ lookup('env', \x27AB_OTHER') }}\"\n",
+                "    - set_fact:\n        again: \"{{ lookup('env', \x27LIVES') }}\"\n",
+                "    - set_fact:\n        fresh: \"{{ lookup('env', \x27FRESH') }}\"\n",
+            ),
+        );
+        write(
+            repo,
+            "ops/ansible/roles/app/tasks/main.yml",
+            "x ab 9lives _hidden noname notenv dq indented spaced key opt\nends with tail_word",
+        );
+        write(repo, "ops/ansible/roles/led/notes.txt", "led_var\n");
+        let got = secrets_needed(repo, &["g_hosts".into()], "app", "led", &play);
+        let want = map(&[
+            ("ab", "AB_TWO"),
+            ("dq", "DQ"),
+            ("fresh", "FRESH"),
+            ("imported_var", "IMPORTED"),
+            ("led_var", "LED"),
+            ("lives", "LIVES"),
+            ("tail_word", "TAIL"),
+        ]);
+        assert_eq!(got, want);
+
+        let env = config::Environment {
+            name: "dev".into(),
+            converger: "push-ansible".into(),
+            transport: None,
+            inventory: None,
+            groups: vec!["g_hosts".into()],
+            sites: vec![],
+            peering_edge_reserved_udp: None,
+            peering_directory: None,
+        };
+        let comp = |ledger: Option<&str>| Component {
+            image_workflow: None,
+            var: None,
+            declared_in: "test".into(),
+            ledger: ledger.map(String::from),
+        };
+        assert_eq!(
+            component_secrets(repo, &env, "app", &comp(Some("led"))),
+            Some(want),
+            "the component's own play when its ledger has none"
+        );
+        assert_eq!(
+            component_secrets(repo, &env, "nothing", &comp(None)),
+            None,
+            "no deploy play: nothing"
+        );
+        write(repo, "ops/ansible/quiet-deploy.yml", "- hosts: all\n");
+        assert_eq!(
+            component_secrets(repo, &env, "quiet", &comp(None)),
+            None,
+            "a play that templates nothing needs nothing"
+        );
+    }
+
+    #[test]
+    fn the_catalog_finds_a_service_by_name_or_ledger() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path();
+        write(repo, "ops/goatbuilder/endstate/catalog.yaml", "services:\n  alpha:\n    ledger: alpha-led\n    present: {var: alpha_enabled, pin: alpha}\n  beta: {}\n");
+        assert_eq!(
+            catalog_present(repo, "alpha", "var").as_deref(),
+            Some("alpha_enabled")
+        );
+        assert_eq!(
+            catalog_present(repo, "alpha-led", "pin").as_deref(),
+            Some("alpha")
+        );
+        assert_eq!(catalog_present(repo, "beta", "var"), None);
+        assert_eq!(catalog_present(repo, "gamma", "var"), None);
+    }
+
+    #[test]
+    fn secrets_advice_names_the_cause_and_the_steps_of_the_store() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path();
+        let (why, _) = secrets_advice(1, true, "vault", false, repo, &[]);
+        assert!(why.contains("the vault store is signed out"), "{why}");
+        let (why, _) = secrets_advice(1, false, "vault", true, repo, &[]);
+        assert!(why.contains("resolves them per command"), "{why}");
+        let (why, _) = secrets_advice(1, false, "vault", false, repo, &[]);
+        assert!(why.contains("Some are not in the vault store"), "{why}");
+        let (why, _) = secrets_advice(0, true, "vault", false, repo, &[]);
+        assert!(
+            why.contains("cannot read the vault store until you sign in"),
+            "{why}"
+        );
+        assert_eq!(
+            secrets_advice(0, true, "vault", false, repo, &[]).1,
+            ["sign in to the vault store"]
+        );
+        assert!(
+            secrets_advice(1, false, "vault", false, repo, &[])
+                .1
+                .is_empty(),
+            "signed in, with no hint to give: no step"
+        );
+        let (_, steps) = secrets_advice(2, true, "1password", true, repo, &[]);
+        assert_eq!(steps.len(), 5, "{steps:?}");
+        assert_eq!(steps[0], "mkdir -p .envrc.local.d &&");
+        assert_eq!(steps[4], "eval $(op signin)");
+        assert_eq!(
+            secrets_advice(0, true, "1password", true, repo, &[]).1,
+            ["eval $(op signin)"]
+        );
+        assert!(secrets_advice(0, false, "1password", true, repo, &[])
+            .1
+            .is_empty());
+    }
+
+    #[test]
+    fn the_fix_layout_decides_what_is_a_command() {
+        for c in [
+            "OP_ACCOUNT=x op run",
+            "A_B=1 x",
+            "AB=1 x",
+            "A1=x y",
+            "(cd /x && y)",
+            "./run.sh",
+            "ops/scripts/x",
+            "git status",
+            "mkdir -p d",
+            "goatbuilder doctor",
+        ] {
+            assert!(is_command(c), "{c}");
+        }
+        for c in [
+            "lower=x foo",
+            "=x foo",
+            "sign in: eval $(op signin)",
+            "",
+            "put a line",
+        ] {
+            assert!(!is_command(c), "{c}");
+        }
+        // A command with a `; ` stays one step; a sentence with one is two.
+        assert_eq!(fix_lines_at("git a; git b", "> ", "  "), "> git a; git b\n");
+        assert_eq!(fix_lines_at("do a; do b", "> ", "  "), "> do a\n  do b\n");
+        // Every part of a broken command but the last ends with `&&`.
+        let long = "(cd /very/long/path/that/goes/on/and/on/for/ever/and/ever/and/then/some/more && npm ci && npx playwright install chromium)";
+        let laid = fix_lines_at(long, "        fix: ", "             ");
+        assert!(laid.ends_with("chromium)\n"), "{laid}");
+        assert_eq!(laid.matches(" &&").count(), 2, "{laid}");
+    }
+
+    #[test]
+    fn yellow_fix_colors_only_a_whole_label() {
+        let block = "    Fix: run this\nshort\n    Fix: \n    Fix:\u{e9}x";
+        assert_eq!(yellow_fix(block, false), block);
+        let got = yellow_fix(block, true);
+        let lines: Vec<&str> = got.lines().collect();
+        assert_eq!(lines[0], "    \x1b[1mFix:\x1b[0m \x1b[33mrun this\x1b[0m");
+        assert_eq!(lines[1], "short");
+        assert_eq!(
+            lines[2], "    \x1b[1mFix:\x1b[0m \x1b[33m\x1b[0m",
+            "a label of exactly nine bytes is colored"
+        );
+        assert_eq!(
+            lines[3], "    Fix:\u{e9}x",
+            "a label that ends inside a character is left alone"
+        );
+    }
+
+    #[test]
+    fn run_with_deadline_answers_success_failure_and_a_timeout() {
+        let (ok_, out) = run_with_deadline("sh", &["-c", "echo hi"], 30);
+        assert!(ok_ && out == "hi", "{ok_} {out}");
+        let (ok_, out) = run_with_deadline("sh", &["-c", "echo no >&2; exit 3"], 30);
+        assert!(!ok_ && out == "no", "{ok_} {out}");
+        let (ok_, out) = run_with_deadline("sleep", &["3"], 0);
+        assert!(
+            !ok_ && out.contains("did not answer within 0s"),
+            "{ok_} {out}"
+        );
+        let (ok_, out) = run_with_deadline("goatbuilder-no-such-tool", &[], 5);
+        assert!(
+            !ok_ && out.starts_with("goatbuilder-no-such-tool: "),
+            "{ok_} {out}"
+        );
+    }
+
+    fn env_t(name: &str, transport: Option<&str>) -> config::Environment {
+        config::Environment {
+            name: name.into(),
+            converger: "push-ansible".into(),
+            transport: transport.map(String::from),
+            inventory: None,
+            groups: vec![],
+            sites: vec![],
+            peering_edge_reserved_udp: None,
+            peering_directory: None,
+        }
+    }
+
+    #[test]
+    fn aws_rows_are_skipped_only_as_declared_on_the_fixture() {
+        let base = config::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../ops/goatbuilder/fixtures/standup/goatbuilder.yaml"),
+        )
+        .unwrap();
+        let cfg = |envs: Vec<config::Environment>| config::Config {
+            environments: envs,
+            ..base.clone()
+        };
+        assert!(aws_rows_skipped(None, Some("none"))
+            .unwrap()
+            .contains("GOAT_AWS_MODE=none"));
+        assert_eq!(aws_rows_skipped(None, Some("aws-vault")), None);
+        assert_eq!(
+            aws_rows_skipped(Some(&cfg(vec![])), None),
+            None,
+            "no environment: the rows stay"
+        );
+        let direct = cfg(vec![
+            env_t("pasture", Some("direct")),
+            env_t("meadow", Some("direct")),
+        ]);
+        assert_eq!(
+            aws_rows_skipped(Some(&direct), None).as_deref(),
+            Some("every declared environment (pasture, meadow) is reached directly at its inventory address; no ssm door")
+        );
+        assert_eq!(
+            aws_rows_skipped(
+                Some(&cfg(vec![
+                    env_t("pasture", Some("direct")),
+                    env_t("zagros", Some("ssm"))
+                ])),
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            aws_rows_skipped(
+                Some(&cfg(vec![
+                    env_t("pasture", Some("direct")),
+                    env_t("zagros", None)
+                ])),
+                None
+            ),
+            None
+        );
+        let mut site_ssm = env_t("pasture", Some("direct"));
+        site_ssm.sites.push(config::Site {
+            name: "pasture".into(),
+            role: None,
+            joins: None,
+            converger: None,
+            transport: Some("ssm".into()),
+            classes: Default::default(),
+        });
+        assert_eq!(aws_rows_skipped(Some(&cfg(vec![site_ssm])), None), None);
+    }
+
+    // --- doctor --target ------------------------------------------------------
+}
