@@ -575,7 +575,11 @@ jobs:
           export PYTHONPATH="$PWD/ops/consistency/python"
           # -n auto: one worker per runner core. A test that fails only here shares a
           # port, a path or a file with another test.
-          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
+          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
+          # tests/test_vm_tap_farend_base.py takes far-end bases from the one host-wide
+          # lock directory and holds them for seconds; on parallel workers a test that
+          # picks twice is handed the next base. So it runs in one process, after the rest.
+          python3 -m pytest -q tests/test_vm_tap_farend_base.py 2>&1 | tail -20
 
   # The federation standup tests, apart from python-and-ansible: they were 78%
   # of its pytest time (measured 2026-11-19 on main: 1085 of 1399 test-seconds,
