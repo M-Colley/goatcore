@@ -10,6 +10,7 @@ what blocks it. It touches no host and runs no step: the record is a report.
 
     phoenix-drill.py plan      --drill FILE --record DIR [--goatbuilder PATH]
     phoenix-drill.py preflight --drill FILE --record DIR --vars FILE
+    phoenix-drill.py run       --drill FILE --record DIR --vars FILE --report-only [--goatbuilder PATH]
 
 plan exits 0 when the record is written (whether or not every step is
 runnable), 2 when the drill file is not usable or on a usage error.
@@ -26,12 +27,19 @@ approvers. It writes DIR/preflight.json with the result and each reading. Exit
 for the drill), 1 when a site cannot be read (an ssh that loses the host, a
 timeout, an answer that does not parse is a failure, never a result), 2 when
 the drill file or --vars is not usable. It reaches each site as
-ops/e2e/sever-drill.py does, and needs these drill file entries beside plan's:
+ops/e2e/sever-drill.py does (run below needs the same), and needs these drill file entries beside plan's:
 
     ssh: [ssh, -o, BatchMode=yes]     # prefix of the command that runs on a site's host
     ssh_timeout_s: 120                # optional: one command on a host, then it has failed
     hub:  {..., host: ubuntu@10.88.0.2, container: postgres-a}
     site: {..., host: ubuntu@10.88.0.3, container: postgres-a}
+
+run drives the drill report-only: it writes plan's record, runs preflight as
+step 1, and stops at step 2, the first step this tool does not build yet (as
+blocked when plan marks it so), recording each step's outcome (ok, stopped,
+failed, blocked, not built, not run) and the step that stopped it. --report-only is required: no step that writes to a goatnet is
+built, and run refuses (exit 2) without it. Exit 0 when preflight passes and it
+stops at step 2, 3 or 1 when preflight stops or fails, 2 as plan and preflight.
 
 The drill file (--drill, YAML):
 
@@ -288,6 +296,43 @@ def step_preflight(drill, r, listed):
     return {**out, "result": "ok"}
 
 
+def run(drill, r, listed, goatbuilder, d):
+    """Plan, preflight, then stop at step 2, the first step this tool does not build."""
+    out = plan(drill, goatbuilder)
+    rec = {"goatcore": git_commit(), "goatnet": drill["goatnet"], "mode": drill["mode"], "hub": drill["hub"]["node"],
+           "site": drill["site"]["node"], "approvers": [x["handle"] for x in drill["approvers"]],
+           "report_only": True, "stopped_at": None, **out}
+    for s in rec["steps"]:
+        s["outcome"] = "not run"
+    d.mkdir(parents=True, exist_ok=True)
+
+    def write():
+        (d / "phoenix-drill.json").write_text(json.dumps(rec, indent=2) + "\n")
+
+    pre = step_preflight(drill, r, listed)
+    first = rec["steps"][0]
+    first["outcome"] = pre["result"]
+    first["readings"] = {k: v for k, v in pre.items() if k not in ("result", "why")}
+    if pre.get("why"):
+        first["why"] = pre["why"]
+    if pre["result"] != "ok":
+        rec["stopped_at"] = "preflight"
+        write()
+        print(f"phoenix-drill: run stopped at preflight ({pre['result']}): {pre.get('why')}", file=sys.stderr)
+        return {"stopped": 3, "failed": 1}[pre["result"]]
+    # Steps 2 to 12 are not built in this tool: step 2 stops the run, as blocked when plan says so.
+    stop = rec["steps"][1]
+    if stop["result"] == "blocked":
+        stop["outcome"], stop["why"] = "blocked", "lacks " + ", ".join(stop["missing"])
+    else:
+        stop["outcome"], stop["why"] = "not built", "this tool does not run this step yet (docs/design/phoenix-drill.md §7)"
+    rec["stopped_at"] = stop["step"]
+    write()
+    print(f"phoenix-drill: report-only run: preflight ok; stopped at {stop['step']} ({stop['outcome']}: {stop['why']}) "
+          f"(record {d / 'phoenix-drill.json'})", file=sys.stderr)
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -299,11 +344,21 @@ def main(argv):
     q.add_argument("--drill", required=True, help="the drill file")
     q.add_argument("--record", required=True, help="directory for preflight.json")
     q.add_argument("--vars", required=True, help="the goatnet's group_vars file with goatnet_rebuild_approvers")
+    u = sub.add_parser("run", help="preflight, then each later step until one is blocked or not built; report-only")
+    u.add_argument("--drill", required=True, help="the drill file")
+    u.add_argument("--record", required=True, help="directory for phoenix-drill.json")
+    u.add_argument("--vars", required=True, help="the goatnet's group_vars file with goatnet_rebuild_approvers")
+    u.add_argument("--goatbuilder", default="goatbuilder", help="the goatbuilder the drill would run (default: on PATH)")
+    u.add_argument("--report-only", action="store_true", help="required: no step that writes to a goatnet is built")
     a = ap.parse_args(argv)
+    if a.cmd == "run" and not a.report_only:
+        print("phoenix-drill: run is report-only until the drill's writing steps are built; pass --report-only",
+              file=sys.stderr)
+        return 2
     r = listed = None
     try:
         drill = load_drill(a.drill)
-        if a.cmd == "preflight":
+        if a.cmd in ("preflight", "run"):
             r, listed = reach(drill), approver_handles(a.vars)
     except DrillFileError as e:
         print(f"phoenix-drill: the drill file is not usable: {e}", file=sys.stderr)
@@ -317,6 +372,8 @@ def main(argv):
                                                       "step": "preflight", **out}, indent=2) + "\n")
         print(f"phoenix-drill: preflight {out['result']}" + (f": {out['why']}" if out.get("why") else ""), file=sys.stderr)
         return {"ok": 0, "stopped": 3, "failed": 1}[out["result"]]
+    if a.cmd == "run":
+        return run(drill, r, listed, a.goatbuilder, Path(a.record))
     out = plan(drill, a.goatbuilder)
     rec = {"goatcore": git_commit(), "goatnet": drill["goatnet"], "mode": drill["mode"], "hub": drill["hub"]["node"],
            "site": drill["site"]["node"], "approvers": [x["handle"] for x in drill["approvers"]], **out}

@@ -1,10 +1,12 @@
-"""ops/e2e/phoenix-drill.py preflight: the phoenix drill's step 1 (docs/design/phoenix-drill.md §3).
+"""ops/e2e/phoenix-drill.py preflight and run: the phoenix drill's step 1, and the report-only run
+(docs/design/phoenix-drill.md §3, §7).
 
 A stand-in ssh plays the hub and the site from a state file: it answers the
 Spock node and the subscriptions in netbird and goat_hub_name() in kratos, as
 the two Postgres containers would, and records every command and its SQL, so
 each case can check that preflight only reads.
 """
+import importlib.util
 import json
 import os
 import subprocess
@@ -54,7 +56,9 @@ def drill_file(**over):
     return doc
 
 
-class Preflight(unittest.TestCase):
+class StandIn(unittest.TestCase):
+    """The stand-in sites, a ready goatnet, and the approvers list both drill approvers are on."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = Path(self.tmp.name)
@@ -68,6 +72,8 @@ class Preflight(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+
+class Preflight(StandIn):
     def run_preflight(self, drill=None):
         doc = drill or drill_file()
         if doc.get("ssh") is None:
@@ -154,6 +160,75 @@ class Preflight(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("goatnet_rebuild_approvers", p.stderr)
         self.assertEqual(self.calls, [])
+
+
+def plan_helpers():
+    """tests/test_phoenix_drill.py's stand-in goatbuilder and its two command sets."""
+    spec = importlib.util.spec_from_file_location("test_phoenix_drill", ROOT / "tests/test_phoenix_drill.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Run(StandIn):
+    def run_drill(self, gb_commands, extra=()):
+        doc = drill_file()
+        doc["ssh"] = [sys.executable, str(self.d / "ssh.py")]
+        (self.d / "drill.yaml").write_text(yaml.safe_dump(doc))
+        (self.d / "vars.yml").write_text(yaml.safe_dump(self.vars))
+        (self.d / "state.json").write_text(json.dumps(self.state))
+        gb = plan_helpers().stand_in(self.d, *gb_commands)
+        p = subprocess.run([sys.executable, str(TOOL), "run", "--drill", str(self.d / "drill.yaml"), "--record",
+                            str(self.d / "rec"), "--vars", str(self.d / "vars.yml"), "--goatbuilder", gb, *extra],
+                           capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "FAKE_STATE": str(self.d / "state.json")})
+        rec = self.d / "rec/phoenix-drill.json"
+        self.calls = json.loads((self.d / "state.json").read_text())["calls"]
+        return p, (json.loads(rec.read_text()) if rec.exists() else None)
+
+    def outcomes(self, rec):
+        return {s["step"]: s["outcome"] for s in rec["steps"]}
+
+    def test_without_report_only_run_refuses_and_reaches_no_host(self):
+        p, rec = self.run_drill(plan_helpers().WITH_IMPORT, extra=())
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("--report-only", p.stderr)
+        self.assertIsNone(rec)
+        self.assertEqual(self.calls, [])
+
+    def test_a_ready_goatnet_passes_preflight_and_stops_at_step_2_not_built(self):
+        p, rec = self.run_drill(plan_helpers().WITH_IMPORT, extra=("--report-only",))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        o = self.outcomes(rec)
+        self.assertEqual((o["preflight"], o["plant"]), ("ok", "not built"))
+        self.assertEqual(rec["stopped_at"], "plant")
+        self.assertTrue(rec["report_only"])
+        self.assertEqual({o[s] for s in list(o)[2:]}, {"not run"})
+        self.assertEqual(rec["steps"][0]["readings"]["hub_names_hub"], "zagros")
+        sql = " ".join(c[2] for c in self.calls).upper()
+        for verb in ("INSERT", "UPDATE", "DELETE", "ALTER", "DROP"):
+            self.assertNotIn(verb, sql, "a report-only run writes nothing to either site")
+
+    def test_a_goatnet_not_ready_stops_the_run_at_preflight(self):
+        self.state["subs"] = [["sub_beta_zagros", False, "disabled"]]
+        p, rec = self.run_drill(plan_helpers().WITH_IMPORT, extra=("--report-only",))
+        self.assertEqual(p.returncode, 3)
+        self.assertEqual(rec["stopped_at"], "preflight")
+        self.assertEqual(self.outcomes(rec)["plant"], "not run")
+        self.assertIn("already severed, or down", rec["steps"][0]["why"])
+
+    def test_a_lost_host_fails_the_run_at_preflight(self):
+        self.state["lost"] = HUB
+        p, rec = self.run_drill(plan_helpers().WITH_IMPORT, extra=("--report-only",))
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.outcomes(rec)["preflight"], "failed")
+
+    def test_the_record_keeps_each_later_steps_readiness_from_plan(self):
+        p, rec = self.run_drill(plan_helpers().BUILT_TODAY, extra=("--report-only",))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        comb = next(s for s in rec["steps"] if s["step"] == "comb")
+        self.assertEqual((comb["result"], comb["outcome"]), ("blocked", "not run"))
+        self.assertIn("goatbuilder import", comb["missing"])
 
 
 if __name__ == "__main__":
