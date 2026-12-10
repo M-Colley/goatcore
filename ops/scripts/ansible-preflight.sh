@@ -29,7 +29,7 @@
 # the whole tree must also equal the trunk; a feature branch is SUPPOSED
 # to carry its own commits, so it is judged only on what a deploy reads.
 #
-# - HEAD == origin/<branch>      → exec ansible-playbook with args.
+# - HEAD == origin/<branch>      → run ansible-playbook with args.
 # - HEAD ancestor of origin      → REFUSE; print the fast-forward
 #                                  command operator must run first.
 # - Diverged (local commits ahead OR forked) → REFUSE; list local-only
@@ -69,8 +69,57 @@
 # the overlay checkout's master worktree. Every play exports
 # GOAT_DEPLOY_SOURCE_TREE, which the deploy ledger row records as
 # `source_tree` (both avenues, clone or assembled).
+#
+# The one-role route (ops/ansible/one-role.yml)
+# ---------------------------------------------
+# A play named one-role.yml never runs from this checkout. Stage 1, below and
+# before anything else runs, refuses the dynamic loader's variables, then hands
+# the environment as data to ops/scripts/lib/one_role.py bootstrap (run under
+# env -i), which refuses what the route never runs with and copies the reviewed
+# commit (the trunk, or for an assembled tree the overlay's main and the tree its
+# assemble.sh builds) into a fresh folder under ~/.cache/goat/one-role. The
+# copy's own preflight then runs from the copy's ops/ansible with only the
+# environment the copy names (env -i), and this script removes the folder when it
+# ends. The commits copied are printed and recorded in the deploy ledger row.
 
 set -euo pipefail
+# The one-role route, stage 1: only bash builtins until the loader's variables are
+# refused; then one_role.py makes the copy, and the copy's preflight runs.
+_goat_route=0
+for _goat_a in "$@"; do
+  case "$_goat_a" in -*) ;; *)
+    case "${_goat_a##*/}" in [Oo][Nn][Ee]-[Rr][Oo][Ll][Ee].[Yy][Mm][Ll]) _goat_route=1 ;; esac ;;
+  esac
+done
+if [ "$_goat_route" = 1 ]; then
+  for _goat_n in $(compgen -e); do
+    case "$_goat_n" in LD_*|DYLD_*)
+      echo "ansible-preflight: GB-537 REFUSE — $_goat_n is set; on one-role.yml nothing in the environment may load code into the run; nothing was run." >&2
+      echo "  unset $_goat_n and re-run" >&2
+      exit 1 ;;
+    esac
+  done
+fi
+if [ "$_goat_route" = 1 ] && [ -z "${GOAT_ONE_ROLE_COPY+x}" ]; then
+  case "${BASH_SOURCE[0]}" in */*) _goat_here="${BASH_SOURCE[0]%/*}" ;; *) _goat_here=. ;; esac
+  _goat_here="$(cd "$_goat_here" && pwd -P)"
+  _goat_boot=()
+  while IFS= read -r -d '' _goat_kv; do _goat_boot+=("$_goat_kv"); done < <(
+    for _goat_n in $(compgen -e); do printf '%s=%s\0' "$_goat_n" "${!_goat_n}"; done \
+      | env -i PATH="$PATH" python3 -I "$_goat_here/lib/one_role.py" bootstrap --repo "$_goat_here/../.." -- "$@")
+  _goat_k=${#_goat_boot[@]}
+  # one_role.py printed its refusal; it prints --end-- last only when the copy is made.
+  if [ "$_goat_k" -lt 3 ] || [ "${_goat_boot[$((_goat_k - 1))]}" != --end-- ]; then exit 1; fi
+  _goat_folder="${_goat_boot[0]}"; _goat_tree="${_goat_boot[1]}"
+  trap 'rm -rf -- "$_goat_folder"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  _goat_rc=0
+  ( cd "$_goat_tree/ops/ansible" \
+      && exec env -i "${_goat_boot[@]:2:$((_goat_k - 3))}" GOAT_ONE_ROLE_COPY="$_goat_tree" \
+         bash "$_goat_tree/ops/scripts/ansible-preflight.sh" "$@" ) || _goat_rc=$?
+  exit "$_goat_rc"
+fi
 # The step's start-up trace (docs/design/goatbuilder-speed.md, "Where a step's
 # start-up goes"): this layer's name and the time, appended to the file the run
 # named in GOAT_STARTUP_TRACE. Never an argument, a variable or a value.
@@ -345,6 +394,11 @@ EOF
 # Resolve repo root from this script's own location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# On the one-role route this is the copy stage 1 made; GOAT_ONE_ROLE_COPY set
+# anywhere else is refused.
+if [ "$_goat_route" = 1 ] || [ -n "${GOAT_ONE_ROLE_COPY+x}" ]; then
+  python3 -I "$SCRIPT_DIR/lib/one_role.py" copy --repo "$REPO_ROOT" || exit 1
+fi
 
 # An ASSEMBLED tree (ops/scripts/lib/source_of_record.py): goatcore at the commit
 # in goatcore.ref with an environment overlay copied over it, marked by
@@ -496,11 +550,60 @@ if [ -z "${GOAT_SECRETS_RESOLVED:-}" ]; then
   esac
 fi
 
+# The one-role route (ops/ansible/one-role.yml, ops/scripts/lib/one_role.py): a
+# role listed in ops/ansible/one-role-roles.txt, on hosts named on the command
+# line by plain name and never all, extra vars only as -e key=value, else
+# GB-537. Checked before the argument guards and the bypass, and the route
+# refuses the bypass switch: it exists so that a one-role fix runs with every
+# check. It runs here only in the copy stage 1 made (one_role.py copy, above);
+# the fresh-source check below judges the copy offline against the commit copied.
+ONE_ROLE=""
+if [ -f "$SCRIPT_DIR/lib/one_role.py" ]; then
+  # -I: no PYTHON* setting reaches the checker, which refuses them by name.
+  ONE_ROLE_OUT="$(python3 -I "$SCRIPT_DIR/lib/one_role.py" check --repo "$REPO_ROOT" -- "$@")" || exit 1
+  ONE_ROLE="$(printf '%s\n' "$ONE_ROLE_OUT" | sed -n 1p)"
+  # On the route: Ansible's module and plugin paths pinned to this tree, facts
+  # cached in memory only, Python bytecode from a fresh folder only (one_role.py).
+  if [ "$ONE_ROLE" = one-role ] && [ -z "${GOAT_ONE_ROLE_COPY:-}" ]; then
+    echo "ansible-preflight: GB-537 REFUSE — one-role.yml runs only from the copy of the reviewed commit this script makes; nothing was run." >&2
+    exit 1
+  fi
+  if [ "$ONE_ROLE" = one-role ]; then
+    while IFS= read -r line; do
+      case "$line" in ANSIBLE_*=*|PYTHONPYCACHEPREFIX=*|PYTHONDONTWRITEBYTECODE=*) export "${line%%=*}=${line#*=}" ;; esac
+    done <<< "$ONE_ROLE_OUT"
+  fi
+else
+  for a in "$@"; do
+    case "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" in -*) ;; *one-role.yml)
+      echo "ansible-preflight: GB-537 REFUSE — ops/scripts/lib/one_role.py is missing, so the one-role route cannot be checked; nothing was run." >&2
+      exit 1 ;;
+    esac
+  done
+fi
+
 goat_arg_guards "$@"
 goat_unresolved_reference_guard
 goat_ladder_gate "$@"
 goat_rehearsal_gate "$@"
 goat_lock_gate "$@"
+
+# Every ansible-playbook start goes through here. On the one-role route it starts
+# with only the environment the copy names (one_role.py env: a fixed base, LC_*,
+# secret-store settings and references, the route's own settings, and the names
+# the copy's route files read), so no other variable reaches the run.
+goat_exec_ansible() {
+  if [ "$ONE_ROLE" = one-role ]; then
+    local keep=() kv
+    while IFS= read -r -d '' kv; do keep+=("$kv"); done < <(python3 -I "$SCRIPT_DIR/lib/one_role.py" env --repo "$REPO_ROOT")
+    if [ "${#keep[@]}" -eq 0 ]; then
+      echo "ansible-preflight: GB-537 REFUSE — the one-role route could not build its environment (ops/scripts/lib/one_role.py env); nothing was run." >&2
+      exit 1
+    fi
+    exec env -i "${keep[@]}" ansible-playbook "$@"
+  fi
+  exec ansible-playbook "$@"
+}
 
 # The source of record this play renders from, for the deploy ledger row
 # (rollback-ledger records it as `source_tree`): {"commit": HEAD} from a clone,
@@ -516,7 +619,7 @@ fi
 # The override bypasses staleness checks, not credential loading or argument guards.
 if [ "${GOAT_SKIP_ANSIBLE_PREFLIGHT:-}" = "1" ]; then
   echo "ansible-preflight: BYPASS (GOAT_SKIP_ANSIBLE_PREFLIGHT=1) — running ansible-playbook from possibly-stale tree." >&2
-  { goat_startup_mark ansible; exec ansible-playbook "$@"; }
+  { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 fi
 
 # Current branch on the cwd's worktree. (cwd determines what
@@ -590,10 +693,15 @@ fi
 FS_ARGS=(--repo "$REPO_ROOT")
 [ "$ASSEMBLED" = 1 ] || FS_ARGS+=(--remote "$TRUNK_REMOTE")
 [ -n "${GOAT_FRESH_SOURCE_TRUNK:-}" ] && FS_ARGS+=(--quiet)
+if [ "$ONE_ROLE" = one-role ]; then FS_ARGS+=(--offline); fi
 if ! trunk_sha="$("$SCRIPT_DIR/fresh-source.sh" "${FS_ARGS[@]}")"; then
   # Not "ansible-preflight: REFUSE": that prefix reads as X-ANSIBLE-005 (pull
   # main), and fresh-source's own refusal above carries the code that names the fix.
-  echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+  if [ "$ONE_ROLE" = one-role ]; then
+    echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. The one-role route has no bypass: fix what it names and re-run." >&2
+  else
+    echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+  fi
   exit 1
 fi
 TRUNK_CMP="${trunk_sha:-$TRUNK_REMOTE/$TRUNK_BRANCH}"
@@ -835,10 +943,10 @@ goat_release_checkout() { # <repo> <trunk remote> <trunk commit>
 # above is what covers them.
 # An assembled tree has no trunk branch of its own: fresh-source.sh above judged
 # it against goatcore.ref and the overlay's main, which is the whole-tree check.
-[ "$ASSEMBLED" = 1 ] && { goat_startup_mark ansible; exec ansible-playbook "$@"; }
+[ "$ASSEMBLED" = 1 ] && { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 case "$BRANCH" in
   main|master) ;;
-  *) { goat_startup_mark ansible; exec ansible-playbook "$@"; } ;;
+  *) { goat_startup_mark ansible; goat_exec_ansible "$@"; } ;;
 esac
 
 # Fetch <trunk-remote>/<branch>. Soft-fail: airgap / network blip shouldn't
@@ -862,12 +970,12 @@ if [ "$BRANCH" = main ] && [ -n "$trunk_sha" ]; then
   ORIGIN_SHA="$trunk_sha"; ORIGIN_REF="$trunk_sha"
 elif ! ORIGIN_SHA="$(git -C "$REPO_ROOT" rev-parse "$ORIGIN_REF" 2>/dev/null)"; then
   echo "ansible-preflight: WARN — no $ORIGIN_REF ref locally (never fetched?). Proceeding without check." >&2
-  { goat_startup_mark ansible; exec ansible-playbook "$@"; }
+  { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 fi
 
 # Happy path.
 if [ "$HEAD_SHA" = "$ORIGIN_SHA" ]; then
-  { goat_startup_mark ansible; exec ansible-playbook "$@"; }
+  { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 fi
 
 # HEAD is ancestor of the trunk remote → cleanly behind, can fast-forward.
@@ -907,10 +1015,14 @@ REL_TAG="$(goat_release_checkout "$REPO_ROOT" "$TRUNK_REMOTE" "$trunk_sha")" || 
 case "$rel_rc" in
   0)
     echo "ansible-preflight: local $BRANCH is on top of the release tag $REL_TAG; fresh-source judged it against the tag, so the trunk-branch check does not apply." >&2
-    { goat_startup_mark ansible; exec ansible-playbook "$@"; } ;;
+    { goat_startup_mark ansible; goat_exec_ansible "$@"; } ;;
   3) ;;
   *)
-    echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+    if [ "$ONE_ROLE" = one-role ]; then
+      echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. The one-role route has no bypass: fix what it names and re-run." >&2
+    else
+      echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+    fi
     exit 1 ;;
 esac
 

@@ -1890,6 +1890,9 @@ export GOAT_OFFBOARD_GITHUB_ENTERPRISES=""
 # ops/scripts/offboard_transition.py
 export GOAT_OFFBOARD_GITHUB_ORGS=""
 
+# ops/scripts/ansible-preflight.sh, ops/scripts/lib/one_role.py
+export GOAT_ONE_ROLE_COPY=""
+
 # ops/ansible/roles/onboard-runner/defaults/main.yml, ops/ansible/roles/warrant-membership/defaults/main.yml
 export GOAT_OPERATOR_AGE_RECIPIENTS=""
 
@@ -1983,7 +1986,7 @@ export GOAT_ROWS_SSH_OPTS=""
 # ops/validation/probes.py, ops/validation/run-acceptance.py
 export GOAT_ROWS_VANTAGE=""
 
-# ops/scripts/ansible-preflight.sh
+# ops/scripts/ansible-preflight.sh, ops/scripts/lib/one_role.py
 export GOAT_SKIP_ANSIBLE_PREFLIGHT=""
 
 # ops/scripts/ansible-preflight.sh

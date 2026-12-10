@@ -1,0 +1,52 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Run one role on the hosts the command names: the route for putting one role's
+# fix onto a goatnet without writing a play file into the tree.
+#
+#   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES \
+#     ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini one-role.yml \
+#       -e goat_one_role=<role> -e goat_one_role_hosts=<group or host>
+#
+# Only a role listed in one-role-roles.txt runs here. A role is listed when its
+# own play is that role and nothing more, so this play does what the role's own
+# play does, on the hosts named. ansible-preflight.sh never runs this play from
+# the checkout it is started in: it copies the reviewed commit (the trunk, or the
+# overlay's main and the tree its assemble.sh builds) into a fresh folder and
+# runs from there, with only the environment the copy names. It refuses (GB-537)
+# a role not on the list, hosts that are missing, `all`, localhost, a pattern or
+# not in the named inventories, extra vars in any form but -e key=value with a
+# plain value or not listed for the role, options that could skip part of the
+# role, load code from elsewhere or run a program on the controller, and
+# variables that load code, pick the trunk or turn a check off
+# (ops/scripts/lib/one_role.py). Every other preflight check runs as for any
+# play, the release ladder included, which judges this play as the role's own
+# play.
+
+- name: One listed role on the named hosts
+  hosts: "{{ goat_one_role_hosts }}"
+  become: true
+  gather_facts: true
+  pre_tasks:
+    - name: The role is listed in one-role-roles.txt and the hosts are named
+      ansible.builtin.assert:
+        that:
+          - goat_one_role is defined
+          - goat_one_role in _listed
+          - goat_one_role_hosts is defined
+          - goat_one_role_hosts is match('^[A-Za-z0-9_][A-Za-z0-9_.-]*([:,][A-Za-z0-9_][A-Za-z0-9_.-]*)*$')
+          - "'all' not in (goat_one_role_hosts | split(':') | map('split', ',') | flatten)"
+        fail_msg: >-
+          GB-537: one-role.yml runs only a role listed in one-role-roles.txt, on the
+          groups or hosts named in goat_one_role_hosts (plain names, never all). Run
+          it through ops/scripts/ansible-preflight.sh.
+      vars:
+        _listed: >-
+          {{ lookup('ansible.builtin.file', playbook_dir ~ '/one-role-roles.txt').splitlines()
+             | map('regex_replace', '#.*$', '') | map('trim') | select
+             | map('split') | map('first') | list }}
+      run_once: true
+  tasks:
+    - name: The role
+      ansible.builtin.import_role:
+        name: "{{ goat_one_role }}"
