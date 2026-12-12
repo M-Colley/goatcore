@@ -3,9 +3,9 @@
 
 ci.yml's `changes` job asks this on a push to main. The queue merges an entry
 when the `ci-result` job of its merge_group run succeeds, and the run itself
-can still be in progress then: jobs outside ci-result (fail-fast, and any job
-ci-result does not need) finish later. So the answer is the conclusion of that
-run's `ci-result` job, not the run's status.
+can still be in progress then: a job ci-result does not need can finish
+later. So the answer is the conclusion of that run's `ci-result` job, not the
+run's status.
 
 Usage:
   REPO=owner/name SHA=<commit> GH_TOKEN=... ops/ci/queue-built-green.py

@@ -45,7 +45,7 @@ A job that follows this rule passes with outbound network access limited to
 the registries its pinned inputs come from.
 
 **The Ansible collections.** Built: the jobs that install
-`ops/ansible/requirements.yml` (`ci.yml` python-and-ansible and python-tests,
+`ops/ansible/requirements.yml` (`ci.yml` python-and-ansible and python-tests-shards,
 `deploy-e2e.yml` hermetic, `vm-types.yml`, `goatlite-vm-image.yml` build,
 `postgres-encoding-migrate.yml`, and the four jobs of `ansible-syntax-check.yml`
 that install collections)

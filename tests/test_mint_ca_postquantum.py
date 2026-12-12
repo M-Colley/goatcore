@@ -27,7 +27,7 @@ if shutil.which("go"):
 def build_tools(dest, env):
     """Build ca-init and cert-sign into dest (mint-site-certs.sh takes them from PATH).
     None when both build; otherwise why not. Both import piv-go, which compiles only
-    with cgo and the PC/SC headers (libpcsclite-dev); CI's python-tests job installs them."""
+    with cgo and the PC/SC headers (libpcsclite-dev); CI's python-tests-shards job installs them."""
     for tool in ("ca-init", "cert-sign"):
         p = subprocess.run(["go", "build", "-o", os.path.join(dest, tool), f"./cmd/{tool}"], cwd=ENROLL,
                            capture_output=True, text=True, env=env)

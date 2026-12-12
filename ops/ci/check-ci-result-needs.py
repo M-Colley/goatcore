@@ -19,11 +19,8 @@ CI_YML = ROOT / ".github/workflows/ci.yml"
 
 OUTSIDE = {
     "ci-result": "the result job itself",
-    "fail-fast": "cancels a merge-group run at the first failed need; ci-result reports it",
     "rust": "runs only on a push to main, compiling without testing, to save the cache "
             "rust-build restores (docs/design/ci-discipline.md, \"The rust job in shards\")",
-    "python-tests": "runs beside python-tests-shards, which ci-result needs "
-                    "(docs/design/ci-discipline.md, \"python-tests in shards\")",
 }
 
 
@@ -41,7 +38,7 @@ def problems(ci: dict) -> list[str]:
 
 
 def self_test() -> int:
-    base = {"jobs": {"changes": {}, "rust": {}, "fail-fast": {}, "python-tests": {},
+    base = {"jobs": {"changes": {}, "rust": {},
                      "python-tests-shards": {"strategy": {"matrix": {"shard": [1, 2, 3]}}},
                      "ci-result": {"if": "always()", "needs": ["changes", "python-tests-shards"]}}}
     cases = [

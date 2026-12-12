@@ -536,8 +536,6 @@ jobs:
         run: |
           python3 ops/ci/check-joiner-roles-follow-distribution.py --self-test
           python3 ops/ci/check-joiner-roles-follow-distribution.py
-      - name: The merge-queue fail-fast watches exactly ci-result's needs
-        run: python3 ops/ci/ci-fail-fast.py --self-test
       - name: Every ci.yml job is a need of ci-result, or named with its reason
         run: |
           python3 ops/ci/check-ci-result-needs.py --self-test
@@ -612,94 +610,8 @@ jobs:
         timeout-minutes: 20
         run: bash ops/ci/test-rpi-dracut-tang-linux.sh
 
-  # The repository's pytest run, apart from python-and-ansible: it was 22 to 23
-  # of that job's minutes, and the job reached its 30-minute cap on slower
-  # runners (measured 2026-12-01: 25 min on main, 27.5 and 30+ on pull requests,
-  # cancelled in the playbook parse after the tests). Same deps. Its cap is 45:
-  # on its own it took 26 min 47 s on its first run (deps 4 min 10 s, pytest
-  # 22 min 28 s), too near 30 on a slow runner.
-  python-tests:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    # ephemeral pool for every event but a pull request, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
-    runs-on: ${{ vars.GOAT_CI_POOL != '' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
-    permissions:
-      contents: read
-      packages: read
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/apt-failover
-      - name: tool cache at the path setup-python's builds are made for
-        # The Python builds setup-python installs find libpython by the path they
-        # were built for, /opt/hostedtoolcache. Installed elsewhere (a self-hosted
-        # runner's own tool cache), a subprocess a test starts without
-        # LD_LIBRARY_PATH loads the system's libpython and loses the job's
-        # packages, or starts not at all. On a GitHub-hosted runner this is
-        # already the tool cache, and the step changes nothing.
-        run: |
-          [ -w /opt/hostedtoolcache ] || sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/hostedtoolcache
-          echo "AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache" >> "$GITHUB_ENV"
-          # The machine the job ran on, for comparing runners' job times.
-          echo "machine: $(nproc) vCPU, $(awk '/MemTotal/ {printf "%.0f", $2 / 1048576}' /proc/meminfo) GiB, $(awk -F': ' '/model name/ {print $2; exit}' /proc/cpuinfo)"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      # tests/test_mint_ca_postquantum.py builds ca-init and cert-sign (ops/enrollment),
-      # which import piv-go: cgo, with libpcsclite-dev from deps below.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26.12'
-          cache: false
-      - name: deps
-        # The collections come from the image this repository publishes
-        # (ops/ci/ansible-collections.sh); Galaxy only when their inputs changed, bounded
-        # (three attempts of at most 90 s), so the step's bound covers it. Each command
-        # names itself in an annotation when it fails.
-        timeout-minutes: 8
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          dep() { what="$1"; shift; "$@" || { rc=$?; echo "::error title=deps::$what failed (exit $rc)"; exit "$rc"; }; }
-          dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest pytest-xdist ansible-core yamllint
-          dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
-          dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server libpcsclite-dev
-          dep "ansible collections" ops/ci/ansible-collections.sh install
-          dep "yq" bash ops/ci/install-yq.sh "$RUNNER_TEMP/yq"
-          echo "$RUNNER_TEMP/yq" >> "$GITHUB_PATH"
-      # The CA mint end to end, a classic and a post-quantum age key through
-      # mint-site-certs.sh, on its own so each result is named in the log (the run
-      # below prints only its last lines). A tool that does not build fails it.
-      - name: CA mint with a classic and a post-quantum age key
-        run: python3 -m pytest -rA -q tests/test_mint_ca_postquantum.py
-      - name: Python tests
-        # openssh-server (deps) lets tests reach a host over a real loopback sshd,
-        # as the edge role's core-on-another-host tests do; with
-        # GOAT_TEST_REQUIRE_SSHD=1 a test that needs sshd, and with
-        # GOAT_TEST_REQUIRE_ANSIBLE=1 one that needs ansible-playbook (installed in
-        # deps), fails instead of skipping.
-        env:
-          GOAT_TEST_REQUIRE_SSHD: "1"
-          GOAT_TEST_REQUIRE_ANSIBLE: "1"
-        run: |
-          set -o pipefail
-          export PYTHONPATH="$PWD/ops/consistency/python"
-          # -n auto: one worker per runner core. A test that fails only here shares a
-          # port, a path or a file with another test.
-          # The named files sit outside these roots, beside the code they test.
-          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py --ignore=tests/test_vm_tap_farend.py ops/ci ops/consistency/python ops/goatbuilder tests \
-            ops/ansible/roles/goat-get/tests/test_installers.py ops/ansible/roles/ory/tests/test_admins_import_render.py ops/identity/test_backfill_authz_traits.py ops/node-net-health/test_attribution.py ops/node-net-health/test_inventory.py ops/node-net-health/test_undeclared.py ops/scripts/test_deployed_vs_declared.py ops/scripts/test_goatnet_lock.py ops/scripts/test_lifecycle_sweep_ledger.py ops/scripts/test_pr_readiness_checks.py ops/scripts/test_pr_readiness_ci.py ops/scripts/test_repo_policy_token_coverage.py ops/scripts/test_standup_images_role_coverage.py ops/scripts/test_sync_slot_anchors.py ops/scripts/test_traefik_compression_metrics.py ops/scripts/test_vm_harness_join_node_from.py ops/warrant/test_reconcile_network.py 2>&1 | tail -40
-          # The two far-end files run in one process, after the rest. test_vm_tap_farend_base.py
-          # takes far-end bases from the one host-wide lock directory and holds them for
-          # seconds; on parallel workers a test that picks twice is handed the next base.
-          # test_vm_tap_farend.py binds UDP ports a fixed offset below a port the kernel
-          # handed out, where other workers' sockets can sit (Address already in use).
-          python3 -m pytest -q tests/test_vm_tap_farend_base.py tests/test_vm_tap_farend.py 2>&1 | tail -20
-
-  # python-tests in three shards, beside python-tests: a need of ci-result, so a
-  # failing shard fails ci-result as a failing python-tests does. A later change
-  # removes the single job (docs/design/ci-discipline.md, "python-tests in shards").
+  # The Python tests, in three shards, each a need of ci-result
+  # (docs/design/ci-discipline.md, "python-tests in shards").
   python-tests-shards:
     needs: changes
     strategy:
@@ -708,9 +620,8 @@ jobs:
         shard: [1, 2, 3]
     name: python-tests (shard ${{ matrix.shard }} of 3)
     if: needs.changes.outputs.code == 'true'
-    # GitHub-hosted: the pool takes one python-tests job per merge group, not four
-    # (docs/design/ci-discipline.md, "Ephemeral self-hosted runners").
-    runs-on: ubuntu-24.04
+    # ephemeral pool for every event but a pull request, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
+    runs-on: ${{ vars.GOAT_CI_POOL != '' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
     permissions:
       contents: read
       packages: read
@@ -760,7 +671,7 @@ jobs:
         if: matrix.shard == 1
         run: python3 -m pytest -rA -q tests/test_mint_ca_postquantum.py
       - name: Python tests, this shard
-        # The same tests as python-tests, split by test file: ops/ci/pytest-shard.py
+        # The tests split by test file: ops/ci/pytest-shard.py
         # deals whole files, largest first, to the shard holding the fewest tests,
         # so each shard runs about a third. Every collected file is in one shard.
         env:
@@ -775,7 +686,7 @@ jobs:
           python3 ops/ci/pytest-shard.py 3 "$SHARD" < "$RUNNER_TEMP/ids" > "$RUNNER_TEMP/files"
           xargs -a "$RUNNER_TEMP/files" -d '\n' python3 -m pytest -q -n auto 2>&1 | tail -40
       - name: the far-end files, in one process
-        # As in python-tests: they bind host-wide ports and locks, so no other test runs beside them.
+        # They bind host-wide ports and locks, so no other test runs beside them.
         if: matrix.shard == 2
         run: |
           set -o pipefail
@@ -1208,35 +1119,6 @@ jobs:
   # queue with a single name. It fails when any job above failed or was
   # cancelled; a job skipped by its `if:` counts as passed. A new job joins
   # `needs`. docs/design/ci-discipline.md, "Merge queue".
-  # In a merge group, a job ci-result needs that fails early is otherwise
-  # reported only when ci-result runs, after the slowest need: measured on
-  # 2026-12-10, python-tests failed 2 to 5 min in and ci-result said so 30 min
-  # later, and the queue rebuilt every group behind it then. This job watches
-  # the run and, at the first failure of a need, cancels the run, so ci-result
-  # (if: always()) reports it within about a minute. It watches only
-  # ci-result's needs (ops/ci/ci-fail-fast.py reads them from this file), so it
-  # fails nothing ci-result would pass. Pull requests keep every job's result.
-  fail-fast:
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      actions: write  # to cancel this run; the job runs only ops/ci/ci-fail-fast.py
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/workflows/ci.yml
-            ops/ci/ci-fail-fast.py
-          sparse-checkout-cone-mode: false
-      - name: cancel the run at the first failed need of ci-result
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # Installs nothing: the script reads ci.yml as text.
-        run: python3 ops/ci/ci-fail-fast.py
-
   ci-result:
     if: always()
     needs: [changes, rust-build, rust-test, go, python-and-ansible, rpi-dracut-tang, python-tests-shards, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]

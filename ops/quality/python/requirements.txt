@@ -1,4 +1,4 @@
-# Pinned tools for ops/quality/python. The test suites' own dependencies follow ci.yml's python-tests job.
+# Pinned tools for ops/quality/python. The test suites' own dependencies follow ci.yml's python-tests-shards job.
 cosmic-ray==8.9.0
 coverage==7.18.0
 pytest==9.2.0

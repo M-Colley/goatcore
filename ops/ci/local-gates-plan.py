@@ -502,7 +502,7 @@ def local_python_tests(files):
         return []
     t = " ".join(shlex.quote(x) for x in sorted(targets))
     xdist = "-n auto " if subprocess.run([sys.executable, "-c", "import xdist"], capture_output=True).returncode == 0 else ""
-    return [("python-tests", f"pytest over the touched directories ({len(targets)}); CI's python-tests runs the whole tree", True,
+    return [("python-tests", f"pytest over the touched directories ({len(targets)}); CI's python-tests shards run the whole tree", True,
              f'export PYTHONPATH="$PWD/ops/consistency/python"\npython3 -m pytest -q {xdist}{t}', ROOT)]
 
 
@@ -568,7 +568,6 @@ LOCAL = {
     "ci.yml/rust": local_rust,
     "ci.yml/rust-build": local_rust,
     "ci.yml/rust-test": local_rust,
-    "ci.yml/python-tests": local_python_tests,
     "ci.yml/python-tests-shards": local_python_tests,
     "ci.yml/bats-bash32": local_bats,
     "ci.yml/go": local_go,
