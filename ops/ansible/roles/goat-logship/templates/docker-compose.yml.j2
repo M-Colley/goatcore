@@ -35,8 +35,15 @@ services:
       # Vector merges with the first.
       - --config
       - /etc/vector/obs-sink.yaml
+    # Stops Vector when the helper rewrites the SVID, and the restart policy
+    # starts it with the new one: Vector reads TLS files only when it builds a
+    # component (vector-svid-restart.sh).
+    entrypoint: ["/bin/sh", "/etc/vector/vector-svid-restart.sh"]
 {% endif %}
     environment:
+{% if logship_obs_receivers | length > 0 %}
+      SVID_DIR: "{{ logship_obs_svid_mount }}"
+{% endif %}
 {% if logship_durable_sink_mode == 's3' %}
       AWS_ACCESS_KEY_ID: "${LOGSHIP_S3_ACCESS_KEY_ID}"
       AWS_SECRET_ACCESS_KEY: "${LOGSHIP_S3_SECRET_ACCESS_KEY}"
@@ -51,6 +58,7 @@ services:
       - {{ logship_data_root }}:/var/lib/vector
 {% if logship_obs_receivers | length > 0 %}
       - {{ logship_compose_dir }}/obs-sink.yaml:/etc/vector/obs-sink.yaml:ro
+      - {{ logship_compose_dir }}/vector-svid-restart.sh:/etc/vector/vector-svid-restart.sh:ro
       # The SVID, its key and the site bundle the spiffe-helper writes.
       - {{ logship_obs_svid_dir }}:{{ logship_obs_svid_mount }}:ro
 {% endif %}

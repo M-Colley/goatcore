@@ -137,6 +137,11 @@ if case == "obs-sink":
     check(helper is not None and "/run/spire/sockets:/run/spire/sockets:ro" in helper.get("volumes", [])
           and "/opt/goat-logship/svid:/svid" in helper.get("volumes", []),
           "the helper reads the agent socket and writes the SVID directory")
+    check(vec.get("entrypoint") == ["/bin/sh", "/etc/vector/vector-svid-restart.sh"]
+          and "/opt/goat-logship/vector-svid-restart.sh:/etc/vector/vector-svid-restart.sh:ro" in vec.get("volumes", [])
+          and vec.get("environment", {}).get("SVID_DIR") == "/svid"
+          and vec.get("restart") == "unless-stopped",
+          "Vector runs under vector-svid-restart.sh, which restarts it on a new SVID")
     with open(f"{d}/obs-sink.yaml") as sink_file:
         sinks = yaml.safe_load(sink_file)["sinks"]
     check(sorted(sinks) == ["obs_lan_1", "obs_lan_2"], f"one sink per receiver ({sorted(sinks)})")
@@ -159,6 +164,8 @@ else:
     check(vec.get("command") == ["--config", "/etc/vector/vector.yaml"], "no receivers: Vector loads vector.yaml alone")
     check(helper is None and "extra_hosts" not in vec, "no receivers: no spiffe-helper and no extra hosts")
     check(not any(":/svid" in v for v in vec.get("volumes", [])), "no receivers: no SVID mount")
+    check("entrypoint" not in vec and "SVID_DIR" not in vec.get("environment", {}),
+          "no receivers: Vector's own entrypoint")
 
 if case == "no-counter":
     with open(f"{d}/logship-expose-guard.nft") as guard_file:

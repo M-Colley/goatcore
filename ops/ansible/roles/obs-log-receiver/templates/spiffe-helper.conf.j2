@@ -1,6 +1,7 @@
 # {{ ansible_managed }}
 # Writes the receiver's SVID and the site bundle for Vector, and rewrites them
-# at each rotation. Vector reads the files at each new connection.
+# at each rotation. Vector reads them only at start; its entrypoint
+# (vector-svid-restart.sh) restarts it when they change.
 agent_address         = "/run/spire/sockets/agent.sock"
 cmd                   = ""
 cmd_args              = ""

@@ -9,7 +9,10 @@
 #   3. renders the sink file (templates/vector-obs-sink.yaml.j2), which the
 #      compose file passes to Vector as a second --config, and the helper's
 #      configuration; starts the helper and waits for its three files, so
-#      Vector never starts without the certificate its sinks name.
+#      Vector never starts without the certificate its sinks name;
+#   4. copies vector-svid-restart.sh, Vector's entrypoint here: it stops Vector
+#      when the helper rewrites the SVID, and the restart policy starts it with
+#      the new one (Vector reads TLS files only when it builds a component).
 # Empty: removes the sink file, the helper's configuration and the SVID; the
 # compose file then names neither, and `up --remove-orphans` removes the helper.
 
@@ -23,6 +26,7 @@
       loop:
         - "{{ logship_compose_dir }}/obs-sink.yaml"
         - "{{ logship_compose_dir }}/spiffe-helper.conf"
+        - "{{ logship_compose_dir }}/vector-svid-restart.sh"
         - "{{ logship_obs_svid_dir }}"
 
 - name: obs sink | on
@@ -81,6 +85,15 @@
         - {src: vector-obs-sink.yaml.j2, dest: obs-sink.yaml}
         - {src: spiffe-helper.conf.j2, dest: spiffe-helper.conf}
       notify: goat-logship config changed
+
+    - name: obs sink | the entrypoint that restarts Vector on a new SVID
+      ansible.builtin.copy:
+        src: vector-svid-restart.sh
+        dest: "{{ logship_compose_dir }}/vector-svid-restart.sh"
+        owner: root
+        group: root
+        mode: "0755"
+      notify: goat-logship compose changed
 
     - name: obs sink | the helper first
       ansible.builtin.command:

@@ -93,6 +93,15 @@
         - {src: docker-compose.yml.j2, dest: docker-compose.yml, mode: "0644"}
       register: _olr_conf
 
+    - name: obs-log-receiver | the entrypoint that restarts Vector on a new SVID
+      ansible.builtin.copy:
+        src: vector-svid-restart.sh
+        dest: "{{ obs_log_receiver_compose_dir }}/vector-svid-restart.sh"
+        owner: root
+        group: root
+        mode: "0755"
+      register: _olr_restart_script
+
     - name: obs-log-receiver | the OpenObserve account (.env, 0600)
       ansible.builtin.template:
         src: env.j2
@@ -123,7 +132,7 @@
       ansible.builtin.command:
         cmd: >-
           docker compose up -d
-          {{ '--force-recreate' if (_olr_conf is changed or _olr_env is changed) else '' }}
+          {{ '--force-recreate' if (_olr_conf is changed or _olr_env is changed or _olr_restart_script is changed) else '' }}
           obs-log-receiver
         chdir: "{{ obs_log_receiver_compose_dir }}"
       changed_when: true

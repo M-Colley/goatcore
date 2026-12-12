@@ -11,6 +11,10 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    # Stops Vector when the helper rewrites the SVID, and the restart policy
+    # starts it with the new one: Vector reads TLS files only when it builds a
+    # component (vector-svid-restart.sh).
+    entrypoint: ["/bin/sh", "/etc/vector/vector-svid-restart.sh"]
     command: ["--config", "/etc/vector/vector.yaml"]
     env_file: .env
     ports:
@@ -19,6 +23,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - "{{ obs_log_receiver_compose_dir }}/vector.yaml:/etc/vector/vector.yaml:ro"
+      - "{{ obs_log_receiver_compose_dir }}/vector-svid-restart.sh:/etc/vector/vector-svid-restart.sh:ro"
       - "{{ obs_log_receiver_svid_dir }}:/svid:ro"
       - "{{ obs_log_receiver_data_dir }}:/var/lib/vector"
     deploy:

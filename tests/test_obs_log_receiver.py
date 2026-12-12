@@ -21,7 +21,13 @@ Checked:
     remove the sink file, the helper's configuration and the SVID;
   - Vector, in the pinned image, loads goat-logship's rendered vector.yaml
     and the sink file together, as the compose file passes them (`vector
-    validate`).
+    validate`);
+  - vector-svid-restart.sh, both Vector containers' entrypoint, stops Vector
+    when the SVID files change and passes a stop on to it (a stand-in vector,
+    no docker); the two roles carry the same file;
+  - after both sides' SVIDs are replaced by ones from a new CA, the receiver
+    and a long-running sender restart under the script and the stream
+    continues (docker).
 
 Run: python3 -m pytest tests/test_obs_log_receiver.py (needs docker, openssl and
 ansible-playbook; skipped without them unless GOAT_TEST_REQUIRE_DOCKER=1).
@@ -142,6 +148,20 @@ class Render(unittest.TestCase):
         d = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
         self.assertFalse(d["obs_log_receiver_enabled"])
 
+    def test_the_receiver_runs_vector_under_the_restart_script(self):
+        out = self.tmp / "compose.yml"
+        r = ansible([{"hosts": "localhost", "gather_facts": False,
+                      "vars_files": [str(ROLE / "defaults/main.yml")],
+                      "tasks": [{"ansible.builtin.template": {
+                          "src": str(ROLE / "templates/docker-compose.yml.j2"), "dest": str(out)}}]}], self.tmp)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        svc = yaml.safe_load(out.read_text())["services"]["obs-log-receiver"]
+        self.assertEqual(svc["entrypoint"], ["/bin/sh", "/etc/vector/vector-svid-restart.sh"])
+        self.assertEqual(svc["command"], ["--config", "/etc/vector/vector.yaml"])
+        self.assertEqual(svc["restart"], "unless-stopped")
+        self.assertIn("/opt/obs-log-receiver/vector-svid-restart.sh:/etc/vector/vector-svid-restart.sh:ro",
+                      svc["volumes"])
+
     def sender(self, extra):
         # The role's defaults, then this case's values over them (a later
         # vars file wins).
@@ -177,6 +197,58 @@ class Render(unittest.TestCase):
         r = self.sender({"logship_obs_receivers": []})
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(sorted(p.name for p in d.iterdir()), [])
+
+
+RESTART = ROLE / "files/vector-svid-restart.sh"
+
+
+class Restart(unittest.TestCase):
+    """vector-svid-restart.sh with a stand-in `vector` that records its signals."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        (self.tmp / "bin").mkdir()
+        (self.tmp / "svid").mkdir()
+        (self.tmp / "svid/receiver.crt").write_text("one")
+        stand_in = self.tmp / "bin/vector"
+        stand_in.write_text("#!/bin/sh\n"
+                            f"echo \"$VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS\" > {self.tmp}/limit\n"
+                            f"echo \"$*\" > {self.tmp}/args\n"
+                            f"trap 'echo term > {self.tmp}/signal; exit 7' TERM\n"
+                            "while :; do sleep 0.1; done\n")
+        stand_in.chmod(0o755)
+        env = {**os.environ, "PATH": f"{self.tmp}/bin:{os.environ['PATH']}",
+               "SVID_DIR": str(self.tmp / "svid"), "SVID_POLL_SECONDS": "0.2"}
+        self.p = subprocess.Popen(["/bin/sh", str(RESTART), "--config", "/etc/vector/vector.yaml"], env=env)
+        self.addCleanup(self.p.kill)
+        for _ in range(50):
+            if (self.tmp / "args").exists():
+                break
+            time.sleep(0.1)
+
+    def test_vector_gets_the_arguments_and_runs_while_the_svid_is_unchanged(self):
+        time.sleep(1)
+        self.assertIsNone(self.p.poll())
+        self.assertEqual((self.tmp / "args").read_text().strip(), "--config /etc/vector/vector.yaml")
+
+    def test_a_new_svid_stops_vector_and_exits_zero_for_the_restart_policy(self):
+        (self.tmp / "svid/receiver.crt").write_text("two")
+        self.assertEqual(self.p.wait(timeout=10), 0)
+        self.assertEqual((self.tmp / "signal").read_text().strip(), "term")
+
+    def test_vector_gets_a_10_s_shutdown_limit_in_place_of_its_60_s_default(self):
+        # A sink that cannot drain to a peer already on the new bundle would
+        # otherwise hold the restart for 60 s.
+        self.assertEqual((self.tmp / "limit").read_text().strip(), "10")
+
+    def test_a_stop_reaches_vector_and_its_status_is_the_scripts(self):
+        self.p.terminate()
+        self.assertEqual(self.p.wait(timeout=10), 7)
+        self.assertEqual((self.tmp / "signal").read_text().strip(), "term")
+
+    def test_both_roles_carry_the_same_script(self):
+        self.assertEqual(RESTART.read_bytes(), (LOGSHIP / "files/vector-svid-restart.sh").read_bytes())
 
 
 class Stream(unittest.TestCase):
@@ -337,6 +409,79 @@ class Stream(unittest.TestCase):
                             IMAGE, "validate", "--no-environment", *files],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+
+    def test_the_stream_continues_after_both_svids_rotate_to_a_new_ca(self):
+        t = self.tmp
+        make_ca(t / "next-ca")
+        leaf(t / "next-recv", "next-recv", t / "next-ca", RECEIVER_NAME)
+        leaf(t / "next-send", "next-send", t / "next-ca", "goat-logship.core-a")
+        for side, crt, key in (("rot-recv", "receiver.crt", "receiver.key"), ("rot-send", "logship.crt", "logship.key")):
+            shutil.copytree(t / side.replace("rot-", ""), t / side)
+            os.chmod(t / side, 0o755)
+        shutil.copy(RESTART, t / "restart.sh")
+        recv = self.id + "-rot-recv"
+        send = self.id + "-rot-send"
+        m = "olr-rot-" + uuid.uuid4().hex
+        sink = yaml.safe_load(self.render_sink(m))
+        sink.pop("buffer", None)
+        conf = {"sources": {"demo": {"type": "demo_logs", "format": "shuffle", "lines": [m], "interval": 0.5}},
+                "sinks": {"obs_lan_1": sink}}
+        (t / "send-rot.yaml").write_text(yaml.safe_dump(conf))
+        common = ["--restart", "unless-stopped", "-e", "SVID_POLL_SECONDS=1",
+                  "-v", f"{t}/restart.sh:/etc/vector/vector-svid-restart.sh:ro",
+                  "--entrypoint", "/bin/sh"]
+        try:
+            subprocess.run(["docker", "rm", "-f", self.id + "-recv"], capture_output=True)
+            subprocess.run(["docker", "run", "-d", "--name", recv, "--network", self.net,
+                            "--network-alias", RECEIVER_NAME, *common,
+                            "-e", "OBS_LOG_OPENOBSERVE_USER=ingest", "-e", "OBS_LOG_OPENOBSERVE_PASSWORD=probe-pass",
+                            "-v", f"{t}/recv.yaml:/etc/vector/vector.yaml:ro", "-v", f"{t}/rot-recv:/svid:ro",
+                            IMAGE, "/etc/vector/vector-svid-restart.sh", "--config", "/etc/vector/vector.yaml"],
+                           check=True, capture_output=True)
+            subprocess.run(["docker", "run", "-d", "--name", send, "--network", self.net, *common,
+                            "-v", f"{t}/send-rot.yaml:/etc/vector/vector.yaml:ro", "-v", f"{t}/rot-send:/svid:ro",
+                            IMAGE, "/etc/vector/vector-svid-restart.sh", "--config", "/etc/vector/vector.yaml"],
+                           check=True, capture_output=True)
+            self.assertIn(m, self.received(m, wait=20))
+            # Both helpers write the next SVIDs, from a new CA, in place.
+            for side, src, crt, key in (("rot-recv", "next-recv", "receiver.crt", "receiver.key"),
+                                        ("rot-send", "next-send", "logship.crt", "logship.key")):
+                shutil.copy(t / src / "crt.pem", t / side / crt)
+                shutil.copy(t / src / "key.pem", t / side / key)
+                shutil.copy(t / src / "bundle.crt", t / side / "bundle.crt")
+            restarts = lambda n: int(subprocess.run(["docker", "inspect", "-f", "{{.RestartCount}}", n],
+                                                    capture_output=True, text=True).stdout.strip() or 0)
+            # One poll (1 s here) and Vector's shutdown, at most 10 s.
+            for _ in range(30):
+                if restarts(recv) >= 1 and restarts(send) >= 1:
+                    break
+                time.sleep(1)
+            tail = lambda n: subprocess.run(["docker", "logs", "--tail", "20", n],
+                                            capture_output=True, text=True).stderr[-2500:]
+            self.assertGreaterEqual(restarts(recv), 1, "the receiver did not restart on its new SVID:\n" + tail(recv))
+            self.assertGreaterEqual(restarts(send), 1, "the sender did not restart on its new SVID:\n" + tail(send))
+            before = self.received(m).count(m)
+            for _ in range(20):
+                if self.received(m).count(m) > before:
+                    break
+                time.sleep(1)
+            self.assertGreater(self.received(m).count(m), before,
+                               "no line reached OpenObserve after both SVIDs rotated to a new CA")
+        finally:
+            subprocess.run(["docker", "rm", "-f", recv, send], capture_output=True)
+            self.run_receiver("recv")
+
+    def render_sink(self, marker):
+        t = self.tmp
+        out = t / f"sink-{marker}.yaml"
+        r = ansible([{"hosts": "localhost", "gather_facts": False,
+                      "vars": {"logship_normalized_inputs": ["demo"],
+                               "logship_obs_receivers": [{"addr": "192.0.2.20", "dns_name": RECEIVER_NAME}],
+                               "logship_obs_svid_mount": "/svid", "logship_obs_buffer_max_bytes": 268435488},
+                      "tasks": [{"ansible.builtin.template": {
+                          "src": str(LOGSHIP / "templates/vector-obs-sink.yaml.j2"), "dest": str(out)}}]}], t)
+        assert r.returncode == 0, r.stdout
+        return yaml.safe_dump(yaml.safe_load(out.read_text())["sinks"]["obs_lan_1"])
 
     def test_the_sender_refuses_a_receiver_with_another_name(self):
         self.run_receiver("wrong")

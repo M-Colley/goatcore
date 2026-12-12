@@ -65,6 +65,10 @@ Vector configuration and takes its SVID from its own spiffe-helper, with a SPIRE
 entry under the host's agent, when a site sets `logship_obs_receivers`
 (`roles/goat-logship/tasks/obs-sink.yml`): built, measured by
 `roles/goat-logship/tests/render.sh` and `tests/test_obs_log_receiver.py`.
+Both Vectors read their SVID only at start, so each runs under
+`vector-svid-restart.sh`, which stops Vector when its spiffe-helper rewrites the
+SVID (every half hour for a one-hour SVID) and lets the restart policy start it
+with the new one: built, measured by `tests/test_obs_log_receiver.py`.
 
 ## Signals (all proven in F-263, not invented)
 
