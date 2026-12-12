@@ -5,6 +5,8 @@
   decoy.py serve                      the decoy responder (HTTP behind the goatnet's Traefik; Zenoh
                                       queries under one key prefix when DECOY_ZENOH_PREFIX is set)
   decoy.py render  --declaration F    what to plant on one host group, as JSON on stdout
+  decoy.py plan    --declaration F    this period's draw for one host: plant, retire, listeners
+  decoy.py host-facts                 what a drawn placement imitates on this host (run there)
   decoy.py lint    --declaration F    refuse a declaration that collides with real names
   decoy.py check   [TEXT | --file F]  which names in a text are this goatnet's decoys
   decoy.py respond-key                the responder's key, derived from the seed
@@ -52,6 +54,7 @@ RESPOND_KEY_ENV = "GOAT_DECOY_RESPOND_KEY"
 SEED_MIN_LEN = 32
 INFO_RECOGNIZE = b"goat-decoy-recognize-v1"
 INFO_RESPOND = b"goat-decoy-respond-v1"
+INFO_PLACE = b"goat-decoy-place-v1"
 TAG_LEN = 8
 TAGGED = re.compile(r"^(?P<body>[A-Za-z0-9][A-Za-z0-9_-]*)[-_](?P<tag>[a-z2-7]{8})$")
 LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -94,6 +97,10 @@ def respond_key(seed):
     return hkdf(seed, INFO_RESPOND)
 
 
+def place_key(seed):
+    return hkdf(seed, INFO_PLACE)
+
+
 def tag(key, body):
     return base64.b32encode(_mac(key, b"tag\0", body.encode())[:5]).decode().lower()
 
@@ -124,6 +131,33 @@ def issued_value(ep, env=None):
         raise Refused(f"{name} is not set: resolve the decoy {ep.get('credential')} from the goatnet's secret store "
                       "for this run")
     return value
+
+
+# A mark is the same 40-bit tag written in more than one shape, so a drawn name has no fixed
+# suffix to filter on: 8 base32 characters or 10 hex characters, after an optional separator.
+MARK_SEPARATORS = "-_.!@#"
+
+
+def mark_value(key, body, enc):
+    d = _mac(key, b"tag\0", body.encode())[:5]
+    return base64.b32encode(d).decode().lower() if enc == "b32" else d.hex()
+
+
+def marked(key, body, enc="b32", sep="-"):
+    return f"{body}{sep}{mark_value(key, body, enc)}"
+
+
+def is_marked(keys, token):
+    """True when token is <body><separator or nothing><mark> and one of the keys reproduces the mark."""
+    for n, enc in ((8, "b32"), (10, "hex")):
+        if len(token) <= n + 1:
+            continue
+        body, val = token[:-n], token[-n:]
+        cands = [body] + ([body[:-1]] if body[-1] in MARK_SEPARATORS else [])
+        for b in cands:
+            if b and any(hmac.compare_digest(mark_value(k, b, enc), val) for k in keys):
+                return True
+    return False
 
 
 def seed_from_env():
@@ -241,7 +275,8 @@ def plant_path(rkey, path):
     return "/".join(parts)
 
 
-def render(doc, seed, templates, host_group):
+def render(doc, seed, templates, host_group, ports=None, epoch_start=0):
+    """The entry points of one host group that name their path. Drawn entry points are in plan()."""
     rkey, pkey = recognition_key(seed), respond_key(seed)
     zone = doc.get("deception_service_zone") or ""
     if not zone:
@@ -249,11 +284,13 @@ def render(doc, seed, templates, host_group):
     issued = {str(d).lower() for d in doc.get("deception_issued") or []}
     out = []
     for ep in doc.get("deception_entry_points") or []:
-        if ep.get("hosts") != host_group:
+        if ep.get("hosts") != host_group or not ep.get("path"):
             continue
         path = plant_path(rkey, ep["path"])
-        f = fields(pkey, Stream(pkey, b"plant\0", path.encode()), zone, templates.words)
+        stream = Stream(pkey, b"plant\0", path.encode())
+        f = fields(pkey, stream, zone, templates.words)
         kind = ep.get("kind")
+        dirs = [(os.path.dirname(path), "0755")]
         if kind == "false-documentation":
             body = fill(templates.named("doc", ep["template"]), f)
             if ep.get("stop_notice"):
@@ -270,10 +307,394 @@ def render(doc, seed, templates, host_group):
                 raise Refused(f"credential kind {cred!r} is not built; responder-token and "
                               f"{', '.join(ISSUED_KINDS)} are")
             body = fill(templates.named("cred", ep.get("template", cred)), f)
+        elif kind == "bait-file" and ep.get("bait") in BAIT_KINDS and ep.get("bait") != "ssh-key":
+            f = bait_fields(pkey, stream, f, templates.words, ports or {}, epoch_start)
+            body = fill(choose(templates.named(f"bait-{ep['bait']}", ep.get("template", "1")), stream), f)
         else:
-            raise Refused(f"entry point kind {kind!r} is not one of false-documentation, decoy-credential")
-        out.append({"path": path, "dir": os.path.dirname(path), "mode": ep.get("mode", "0640"), "content": body,
+            raise Refused(f"entry point kind {kind!r} with a path is one of false-documentation, decoy-credential, "
+                          "bait-file (passwords, dotenv, db-dump); ssh-key bait is drawn")
+        mode = ep.get("mode", SECRET_MODES.get(ep.get("bait"), "0640"))
+        out.append({"path": path, "dir": os.path.dirname(path), "root": None,
+                    "dirs": [{"path": d, "mode": m} for d, m in dirs], "mode": mode, "content": body,
                     "sha256": hashlib.sha256(body.encode()).hexdigest()})
+    return out
+
+
+# ---- stochastic placement: the policy is public, the draw is not --------------------------------------
+# A drawn entry point names no path. Its directory, file name, wording and credentials are drawn
+# from the grammars below with the placement key (from the seed, never on a goatnet host), the
+# host's identity and the rotation period. Reading this file or a goatnet's declaration gives the
+# distribution; only the seed gives the draw. Names mimic the host's own directories, units and
+# ports, so no fixed decoy vocabulary exists to filter on.
+ROTATION_DAYS = 30
+RETIRE_EPOCHS = 6
+DIR_PARENTS = ["/srv", "/opt", "/var/backups", "/var/lib", "/home"]
+DIR_SUFFIXES = ["old", "bak", "backup", "archive", "prev", "legacy", "copy", "migration", "restore",
+                "snapshot", "export", "dump", "replica", "staging", "cutover", "rebuild", "tmp", "orig"]
+DIR_FORMS = ["{stem}-{sfx}", "{sfx}-{stem}", "{stem}.{sfx}", "{stem}_{sfx}"]
+DIR_MARK_SEPS = ["-", "_", "."]
+MARK_ENCODINGS = ["b32", "hex"]
+PASSWORD_SEPS = ["", "-", "_", ".", "!", "@", "#"]
+BAIT_NAMES = {
+    "passwords": ["passwords.txt", "passwords.old", "passwd.bak", "credentials.txt", "creds.txt", "logins.txt",
+                  "accounts.csv", "password-list.txt", "secrets.txt", "admin-passwords.txt", "pw.txt",
+                  "vault-export.txt"],
+    "dotenv": [".env", ".env.production", ".env.prod", ".env.local", ".env.backup", "env.bak", "app.env",
+               "prod.env", ".env.old"],
+    "db-dump": ["db-backup.sql", "dump.sql", "backup.sql", "pg_dumpall.sql", "{db}.sql", "{db}-{date}.sql",
+                "{db}_backup_{date}.sql", "full-{date}.sql"],
+    "ssh-key": ["id_rsa", "id_ed25519", "id_ecdsa", "deploy_key", "backup_key", "{user}_key"],
+    "doc": ["README.md", "HANDOVER.md", "NOTES.md", "TODO.md", "notes.txt", "README.txt", "runbook.md",
+            "migration-notes.md"],
+}
+BAIT_KINDS = ("passwords", "dotenv", "db-dump", "ssh-key")
+SECRET_MODES = {"dotenv": "0600", "ssh-key": "0600"}
+DB_USER_FORMS = ["{w}_rw", "{w}_app", "{w}", "replicator", "{w}_admin", "svc_{w}", "{w}_ro", "app_{w}"]
+SSH_USER_FORMS = ["svc-{w}", "{w}", "deploy", "backup", "{w}-ops", "ansible", "{w}adm", "sync-{w}"]
+LISTENER_KINDS = ("ssh", "postgres")
+LISTENER_PORTS = {
+    "ssh": [2222, 2200, 2022, 22022, 22222, 8022, 10022, 2223, 9022, 12222],
+    "postgres": [5433, 5434, 5435, 5440, 5442, 5532, 6432, 15432, 25432, 54320],
+}
+LISTENER_UNITS = {
+    "ssh": ["ssh-{w}", "sshd-{w}", "{w}-ssh", "openssh-{w}", "sftp-{w}", "{w}-sftp"],
+    "postgres": ["postgresql-{w}", "postgresql@{v}-{w}", "pg-{w}", "{w}-db", "postgres-{w}", "{w}-pg"],
+}
+LISTENER_REAL_UNITS = {"ssh": ("ssh", "sshd"), "postgres": ("postgresql", "postgres")}
+LISTENER_PROCESS = {
+    "ssh": ["sshd: /usr/sbin/sshd -D -f /etc/ssh/sshd_config.d/{w}.conf [listener] 0 of 10-100 startups",
+            "sshd: /usr/sbin/sshd -D -p {port} [listener] 0 of 10-100 startups",
+            "/usr/sbin/sshd -D -o ListenAddress=0.0.0.0:{port}"],
+    "postgres": ["/usr/lib/postgresql/{v}/bin/postgres -D /var/lib/postgresql/{v}/{w} -c config_file=/etc/postgresql/{v}/{w}/postgresql.conf",
+                 "/usr/lib/postgresql/{v}/bin/postgres -D /var/lib/postgresql/{v}/main -p {port}",
+                 "postgres -D /srv/{w}/pgdata -p {port}"],
+}
+LISTENER_EXE = {"ssh": "sshd", "postgres": "postgres"}
+LISTENER_DESCRIPTION = {
+    "ssh": ["OpenBSD Secure Shell server ({w})", "OpenSSH server for {w}", "SFTP endpoint ({w})"],
+    "postgres": ["PostgreSQL Cluster {v}-{w}", "PostgreSQL {v} {w} replica", "PostgreSQL database server ({w})"],
+}
+PG_VERSIONS = ["14", "15", "16", "17"]
+SSH_BANNERS = ["SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5", "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.8",
+               "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.11", "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10",
+               "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.13", "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3"]
+ALNUM = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+
+def epoch_of(now, rotation_days=ROTATION_DAYS):
+    return int(now // (int(rotation_days) * 86400))
+
+
+class Draw:
+    """Every choice for one host in one rotation period. The same seed, host and period give the
+    same draw; another host or another period gives another."""
+
+    def __init__(self, seed, host_id, epoch):
+        self.key, self.host, self.epoch = place_key(seed), host_id, int(epoch)
+
+    def stream(self, *slot):
+        return Stream(self.key, b"draw\0", self.host.encode(), b"\0", str(self.epoch).encode(), b"\0",
+                      "\0".join(slot).encode())
+
+
+def _alnum(stream, n):
+    return "".join(stream.pick(ALNUM) for _ in range(n))
+
+
+def _form(stream, forms, **kw):
+    return stream.pick(forms).format(**kw)
+
+
+def _stems(facts, parent, words):
+    """The real directory names under parent, unmarked, plus host words: what a drawn directory imitates."""
+    real = [n for n in (facts or {}).get("dirs", {}).get(parent, [])
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}", n) and not n.startswith(".")]
+    return sorted(set(real)) + list(words)
+
+
+def draw_dir(draw, rkey, slot, parents, facts, words):
+    st = draw.stream("dir", slot)
+    parent = st.pick(parents)
+    body = _form(st, DIR_FORMS, stem=st.pick(_stems(facts, parent, words)), sfx=st.pick(DIR_SUFFIXES))
+    return f"{parent.rstrip('/')}/{marked(rkey, body, st.pick(MARK_ENCODINGS), st.pick(DIR_MARK_SEPS))}"
+
+
+def choose(text, stream):
+    """[[a|b|c]] in a template is a choice: each placement draws one alternative."""
+    return re.sub(r"\[\[([^\[\]]*)\]\]", lambda m: stream.pick(m[1].split("|")), text)
+
+
+def password(pkey, stream):
+    body = _alnum(stream, 12 + int.from_bytes(stream.take(1), "big") % 7)
+    return marked(pkey, body, stream.pick(MARK_ENCODINGS), stream.pick(PASSWORD_SEPS))
+
+
+def bait_fields(pkey, stream, f, words, ports, epoch_start):
+    w = stream.pick(words)
+    f.update({
+        "password": password(pkey, stream), "password2": password(pkey, stream), "password3": password(pkey, stream),
+        "db_user": _form(stream, DB_USER_FORMS, w=w), "db_name": stream.pick(words),
+        "ssh_user": _form(stream, SSH_USER_FORMS, w=stream.pick(words)),
+        "ssh_port": str(ports.get("ssh", "")), "pg_port": str(ports.get("postgres", "")),
+        "date": time.strftime("%Y%m%d", time.gmtime(epoch_start - 86400 * (int.from_bytes(stream.take(2), "big") % 400))),
+    })
+    return f
+
+
+# ed25519 public key from a 32-byte seed (RFC 8032 section 5.1.5), so a planted private key and the
+# listener that recognizes it agree with no library on the control machine.
+_P = 2 ** 255 - 19
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+
+
+def _xrecover(y):
+    xx = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P)
+    x = pow(xx, (_P + 3) // 8, _P)
+    if (x * x - xx) % _P:
+        x = x * pow(2, (_P - 1) // 4, _P) % _P
+    return _P - x if x % 2 else x
+
+
+_GY = 4 * pow(5, _P - 2, _P) % _P
+_G = (_xrecover(_GY), _GY, 1, _xrecover(_GY) * _GY % _P)
+
+
+def _ed_add(a, b):
+    x1, y1, z1, t1 = a
+    x2, y2, z2, t2 = b
+    aa, bb = (y1 - x1) * (y2 - x2) % _P, (y1 + x1) * (y2 + x2) % _P
+    cc, dd = 2 * t1 * t2 * _D % _P, 2 * z1 * z2 % _P
+    e, f, g, h = bb - aa, dd - cc, dd + cc, bb + aa
+    return (e * f % _P, g * h % _P, f * g % _P, e * h % _P)
+
+
+def ed25519_public(seed32):
+    h = hashlib.sha512(seed32).digest()
+    a = (int.from_bytes(h[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
+    r, q = (0, 1, 1, 0), _G
+    while a:
+        if a & 1:
+            r = _ed_add(r, q)
+        q, a = _ed_add(q, q), a >> 1
+    zi = pow(r[2], _P - 2, _P)
+    x, y = r[0] * zi % _P, r[1] * zi % _P
+    return (y | ((x & 1) << 255)).to_bytes(32, "little")
+
+
+def _sshstr(b):
+    return len(b).to_bytes(4, "big") + b
+
+
+def planted_ssh_key(pkey, user, comment, checkint):
+    """The OpenSSH private key and authorized_keys line a bait file holds for user. The key's seed is
+    HMAC-SHA-256(responder key, "ssh-key\\0" || user): the SSH listener recomputes it and knows the key."""
+    seed = _mac(pkey, b"ssh-key\0", user.encode())
+    pub = ed25519_public(seed)
+    pubblob = _sshstr(b"ssh-ed25519") + _sshstr(pub)
+    priv = checkint * 2 + pubblob + _sshstr(seed + pub) + _sshstr(comment.encode())
+    priv += bytes(range(1, 1 + (-len(priv)) % 8))
+    blob = (b"openssh-key-v1\0" + _sshstr(b"none") + _sshstr(b"none") + _sshstr(b"") + (1).to_bytes(4, "big")
+            + _sshstr(pubblob) + _sshstr(priv))
+    b64 = base64.b64encode(blob).decode()
+    body = "\n".join(b64[i:i + 70] for i in range(0, len(b64), 70))
+    return (f"-----BEGIN OPENSSH PRIVATE KEY-----\n{body}\n-----END OPENSSH PRIVATE KEY-----\n",
+            f"ssh-ed25519 {base64.b64encode(pubblob).decode()} {comment}\n")
+
+
+def draw_listeners(seed, doc, facts, host_id, epoch):
+    """The decoy services on the responder host for one period: unit, process name, port, banner."""
+    out = []
+    used = {int(p) for p in (facts or {}).get("ports", [])}
+    words = (facts or {}).get("words") or DEFAULT_WORDS
+    for spec in doc.get("deception_listeners") or []:
+        kind = spec.get("kind")
+        st = Draw(seed, host_id, epoch).stream("listener", kind)
+        cands = [int(p) for p in spec.get("ports") or LISTENER_PORTS[kind]]
+        order = sorted(cands, key=lambda p: st.take(4))
+        free = [p for p in order if p not in used and 1024 <= p <= 65535]
+        if not free:
+            raise Refused(f"every candidate port for the {kind} listener is in use on the responder host")
+        w, v = st.pick(words), st.pick(PG_VERSIONS)
+        units = list(LISTENER_UNITS[kind])
+        real = [u for u in (facts or {}).get("units", []) if u in LISTENER_REAL_UNITS[kind]]
+        units += [r + "-{w}" for r in real]
+        unit = _form(st, units, w=w, v=v)
+        port = free[0]
+        banner = ""
+        if kind == "ssh":
+            banner = (facts or {}).get("ssh_banner") or st.pick(SSH_BANNERS)
+        out.append({"kind": kind, "unit": unit, "port": port, "banner": banner, "exe": LISTENER_EXE[kind],
+                    "argv0": _form(st, LISTENER_PROCESS[kind], w=w, v=v, port=port),
+                    "description": _form(st, LISTENER_DESCRIPTION[kind], w=w, v=v)})
+    return out
+
+
+def plan(doc, seed, templates, host_group, host, facts, epoch, responder=None):
+    """What one host carries this period: files to plant, earlier periods' files to retire, and,
+    on the responder host, the listeners. `facts` is decoy.py host-facts from this host;
+    `responder` is {"host": <inventory name>, "facts": ...} for the responder host."""
+    rkey, pkey = recognition_key(seed), respond_key(seed)
+    zone = doc.get("deception_service_zone") or ""
+    if not zone:
+        raise Refused("the declaration has no deception_service_zone")
+    days = int(doc.get("deception_rotation_days") or ROTATION_DAYS)
+    host_id = f"{host}/{(facts or {}).get('machine_id', '')}"
+    words = templates.words
+    resp = responder or {}
+    rid = f"{resp.get('host', '')}/{(resp.get('facts') or {}).get('machine_id', '')}"
+
+    def ports_at(e):
+        if not resp:
+            return {}
+        rf = dict(resp.get("facts") or {}, words=words)
+        return {lst["kind"]: lst["port"] for lst in draw_listeners(seed, doc, rf, rid, e)}
+
+    def files_at(e, ports):
+        files = []
+        for i, ep in enumerate(doc.get("deception_entry_points") or []):
+            if ep.get("hosts") != host_group or ep.get("path"):
+                continue
+            files += drawn_files(ep, i, Draw(seed, host_id, e), rkey, pkey, zone, templates, facts, ports, e * days * 86400)
+        return files
+
+    plant = render(doc, seed, templates, host_group, ports=ports_at(epoch), epoch_start=epoch * days * 86400)
+    plant += files_at(epoch, ports_at(epoch))
+    # A file with a fixed path is rewritten when a rotation changes a port or date in it. The
+    # content an earlier period planted is the expected content too, so that rewrite is not a touch.
+    earlier = {}
+    for back in range(1, RETIRE_EPOCHS + 1):
+        e = epoch - back
+        for f in render(doc, seed, templates, host_group, ports=ports_at(e), epoch_start=e * days * 86400):
+            earlier.setdefault(f["path"], set()).add(f["sha256"])
+    for f in plant:
+        f["accept"] = sorted({f["sha256"]} | earlier.get(f["path"], set()))
+    current = {f["path"] for f in plant}
+    current_roots = {f["root"] for f in plant if f.get("root")}
+    retire = []
+    for back in range(1, RETIRE_EPOCHS + 1):
+        for f in files_at(epoch - back, ports_at(epoch - back)):
+            if f["path"] not in current and f["root"] not in current_roots:
+                retire.append({k: f[k] for k in ("path", "root", "sha256")})
+    listeners = []
+    if resp and resp.get("host") == host and doc.get("deception_listeners"):
+        rf = dict(resp.get("facts") or {}, words=words)
+        now_l = draw_listeners(seed, doc, rf, rid, epoch)
+        prev = {lst["kind"]: lst["port"] for lst in draw_listeners(seed, doc, rf, rid, epoch - 1)}
+        for lst in now_l:
+            # The previous period's port keeps answering for one more period, so a rotation never
+            # closes a door an intruder is standing in.
+            lst["ports"] = sorted({lst["port"], prev.get(lst["kind"], lst["port"])})
+        listeners = now_l
+    retire_units = []
+    if listeners:
+        current_units = {lst["unit"] for lst in listeners}
+        for back in range(1, RETIRE_EPOCHS + 1):
+            for lst in draw_listeners(seed, doc, dict(resp.get("facts") or {}, words=words), rid, epoch - back):
+                if lst["unit"] not in current_units and lst["unit"] not in retire_units:
+                    retire_units.append(lst["unit"])
+    return {"epoch": epoch, "rotation_days": days, "plant": plant, "retire": retire, "listeners": listeners,
+            "retire_units": retire_units}
+
+
+def drawn_files(ep, index, draw, rkey, pkey, zone, templates, facts, ports, epoch_start):
+    """The files one drawn entry point plants on one host in one period."""
+    kind = ep.get("kind")
+    bait = ep.get("bait") if kind == "bait-file" else ("doc" if kind == "false-documentation" else None)
+    if bait is None:
+        raise Refused(f"entry point kind {kind!r} cannot be drawn; give it a path")
+    out = []
+    for copy in range(int(ep.get("count", 1))):
+        slot = f"{index}:{copy}"
+        parents = ep.get("parents") or (["/home", "/srv", "/opt", "/var/lib"] if bait == "ssh-key" else DIR_PARENTS)
+        root = draw_dir(draw, rkey, slot, parents, facts, templates.words)
+        st = draw.stream("file", slot)
+        f = bait_fields(pkey, st, fields(pkey, st, zone, templates.words), templates.words, ports, epoch_start)
+        name = _form(st, ep.get("names") or BAIT_NAMES[bait], db=f["db_name"], date=f["date"], user=f["ssh_user"])
+        if bait == "ssh-key":
+            key, authorized = planted_ssh_key(pkey, f["ssh_user"], f"{f['ssh_user']}@{f['host1'].split('.')[0]}", st.take(4))
+            sshdir = f"{root}/.ssh"
+            for path, body in ((f"{sshdir}/{name}", key), (f"{sshdir}/authorized_keys", authorized)):
+                out.append(_planted(path, body, "0600", root, [(root, "0755"), (sshdir, "0700")]))
+            continue
+        names = ep.get("template")
+        names = names if isinstance(names, list) else ([names] if names else [])
+        prefix = "doc" if bait == "doc" else f"bait-{bait}"
+        group = [(n, t) for n, t in templates.files.items()
+                 if (n[len(prefix) + 1:] in names if names else n.startswith(prefix + "-"))]
+        if not group:
+            raise Refused(f"no {prefix}-*.tmpl template in {templates.dir} for entry point {index}")
+        _, tmpl = st.pick(sorted(group))
+        body = fill(choose(tmpl, st), f)
+        if ep.get("stop_notice"):
+            body = body.rstrip("\n") + "\n\n" + STOP_NOTICE + "\n"
+        out.append(_planted(f"{root}/{name}", body, ep.get("mode", SECRET_MODES.get(bait, "0640")), root, [(root, "0755")]))
+    return out
+
+
+def _planted(path, body, mode, root, dirs):
+    return {"path": path, "dir": os.path.dirname(path), "root": root, "dirs": [{"path": d, "mode": m} for d, m in dirs],
+            "mode": mode, "content": body, "sha256": hashlib.sha256(body.encode()).hexdigest()}
+
+
+def space_sizes(real_stems=0, words=len(DEFAULT_WORDS)):
+    """How many distinct placements each grammar allows, before the 40-bit mark."""
+    stems = real_stems + words
+    dirs = len(DIR_PARENTS) * stems * len(DIR_SUFFIXES) * len(DIR_FORMS) * len(DIR_MARK_SEPS) * len(MARK_ENCODINGS)
+    return {
+        "directory": dirs,
+        "file_name": {k: len(v) for k, v in BAIT_NAMES.items()},
+        "password_shape": 7 * len(PASSWORD_SEPS) * len(MARK_ENCODINGS),
+        "listener_port": {k: len(v) for k, v in LISTENER_PORTS.items()},
+        "unit_name": {k: len(v) * words * (len(PG_VERSIONS) if k == "postgres" else 1) for k, v in LISTENER_UNITS.items()},
+        "process_name": {k: len(v) * words for k, v in LISTENER_PROCESS.items()},
+        "ssh_banner": len(SSH_BANNERS),
+    }
+
+
+def host_facts(parents, exclude_user):
+    """What a drawn placement imitates on this host, read by the role before it plans."""
+    import pwd
+    import subprocess
+    out = {"machine_id": "", "dirs": {}, "ports": [], "units": [], "ssh_banner": ""}
+    try:
+        with open("/etc/machine-id", encoding="utf-8") as fh:
+            out["machine_id"] = fh.read().strip()
+    except OSError:
+        pass
+    for p in parents:
+        try:
+            out["dirs"][p] = sorted(os.listdir(p))[:200]
+        except OSError:
+            out["dirs"][p] = []
+    try:
+        skip = pwd.getpwnam(exclude_user).pw_uid if exclude_user else None
+    except KeyError:
+        skip = None
+    ports = set()
+    for f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(f, encoding="ascii") as fh:
+                for line in fh.readlines()[1:]:
+                    c = line.split()
+                    if c[3] == "0A" and (skip is None or int(c[7]) != skip):
+                        ports.add(int(c[1].rsplit(":", 1)[1], 16))
+        except OSError:
+            pass
+    out["ports"] = sorted(ports)
+    try:
+        units = subprocess.run(["systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend"],
+                               capture_output=True, text=True, timeout=20, check=False).stdout
+        out["units"] = sorted({ln.split()[0].removesuffix(".service") for ln in units.splitlines() if ln.split()})[:400]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        ver = subprocess.run(["dpkg-query", "-W", "-f", "${Version}", "openssh-server"],
+                             capture_output=True, text=True, timeout=10, check=False).stdout.strip()
+        if ver:
+            up, _, rev = ver.split(":")[-1].partition("-")
+            out["ssh_banner"] = f"SSH-2.0-OpenSSH_{up} {'Ubuntu' if 'ubuntu' in rev else 'Debian'}-{rev}" if rev else f"SSH-2.0-OpenSSH_{up}"
+    except (OSError, subprocess.SubprocessError):
+        pass
     return out
 
 
@@ -295,8 +716,28 @@ def lint(doc, mesh_hosts_text):
             if rx.match(name.lower().rstrip(".")):
                 problems.append(f"real name {name} has the shape of a decoy name; DNS and Traefik would send it to the responder")
     seen = set()
-    for ep in doc.get("deception_entry_points") or []:
+    listeners = doc.get("deception_listeners") or []
+    for i, ep in enumerate(doc.get("deception_entry_points") or []):
         p = ep.get("path", "")
+        kind = ep.get("kind")
+        if kind == "bait-file":
+            if ep.get("bait") not in BAIT_KINDS:
+                problems.append(f"entry point {i}: bait {ep.get('bait')!r} is not one of {', '.join(BAIT_KINDS)}")
+            if ep.get("bait") == "ssh-key" and p:
+                problems.append(f"entry point {i}: ssh-key bait is drawn; remove its path")
+            if not listeners:
+                problems.append(f"entry point {i}: bait-file credentials lead to the decoy listeners; declare deception_listeners")
+        elif kind not in ("false-documentation", "decoy-credential"):
+            problems.append(f"entry point {i}: kind {kind!r} is not one of false-documentation, decoy-credential, bait-file")
+        if not p:
+            if kind == "decoy-credential":
+                problems.append(f"entry point {i}: a decoy-credential names its path")
+            for parent in ep.get("parents") or []:
+                if not os.path.isabs(parent):
+                    problems.append(f"entry point {i}: parent {parent!r} is not absolute")
+            if not 1 <= int(ep.get("count", 1)) <= 10:
+                problems.append(f"entry point {i}: count is 1 to 10")
+            continue
         if p.count("{tag}") != 1 or not os.path.isabs(p):
             problems.append(f"entry point path {p!r} must be absolute and carry {{tag}} once")
         if ep.get("credential") in ISSUED_KINDS and not ENV_NAME.match(ep.get("value_env") or ""):
@@ -304,6 +745,22 @@ def lint(doc, mesh_hosts_text):
         if (ep.get("hosts"), p) in seen:
             problems.append(f"entry point {p!r} is declared twice for {ep.get('hosts')}")
         seen.add((ep.get("hosts"), p))
+    kinds = [lst.get("kind") for lst in listeners]
+    for lst in listeners:
+        k = lst.get("kind")
+        if k not in LISTENER_KINDS:
+            problems.append(f"listener kind {k!r} is not one of {', '.join(LISTENER_KINDS)}")
+            continue
+        if kinds.count(k) > 1:
+            problems.append(f"listener kind {k} is declared more than once; one listener per kind answers on every drawn port")
+        for port in lst.get("ports") or []:
+            if not (isinstance(port, int) and 1024 <= port <= 65535):
+                problems.append(f"listener {k}: port {port!r} is not 1024 to 65535; listeners run unprivileged")
+        if lst.get("handoff"):
+            problems.append(f"listener {k}: handoff is designed, not built; a listener refuses every attempt")
+    days = doc.get("deception_rotation_days", ROTATION_DAYS)
+    if not (isinstance(days, int) and 1 <= days <= 365):
+        problems.append(f"deception_rotation_days {days!r} is not a whole number of days from 1 to 365")
     return problems
 
 
@@ -313,10 +770,11 @@ def check(seed, text, doc=None):
     keys = (recognition_key(seed), respond_key(seed))
     issued = {str(d).lower() for d in doc.get("deception_issued") or []}
     hits = {}
-    for tok in re.split(r"[^A-Za-z0-9_-]+", text):
+    toks = set(re.split(r"[^A-Za-z0-9_-]+", text)) | set(re.split(r"[^A-Za-z0-9_.!@#-]+", text))
+    for tok in sorted(toks):
         if not tok:
             continue
-        if is_tagged(keys, tok):
+        if is_tagged(keys, tok) or is_marked(keys, tok):
             hits[tok] = "carries a valid keyed tag"
         elif issued and issued_digest(keys[0], tok) in issued:
             hits[tok] = "an issued decoy identifier"
@@ -420,7 +878,7 @@ class State:
             active = sum(1 for s in self.sources.values() if s[0] and now - s[0] <= window)
             c = dict(self.counts)
             return (
-                "# HELP goat_decoy_touches_total Uses of a decoy seen by the responder, by kind.\n"
+                "# HELP goat_decoy_touches_total Uses of a decoy, by kind.\n"
                 "# TYPE goat_decoy_touches_total counter\n"
                 + "".join(f'goat_decoy_touches_total{{kind="{k}"}} {c[k]}\n' for k in ("responder-http", "responder-zenoh", "credential"))
                 + "# HELP goat_decoy_source_touches_total Uses of a decoy by requesting address and kind.\n"
@@ -970,12 +1428,19 @@ def main(argv=None):
     sub.add_parser("issued-exposure-check")
     dg = sub.add_parser("digest")
     dg.add_argument("--value-env", required=True)
-    for name in ("render", "lint", "check"):
+    hf = sub.add_parser("host-facts")
+    hf.add_argument("--parents", default=",".join(DIR_PARENTS))
+    hf.add_argument("--exclude-user", default="")
+    for name in ("render", "plan", "lint", "check"):
         p = sub.add_parser(name)
         p.add_argument("--declaration", required=name != "check")
-        if name == "render":
+        if name in ("render", "plan"):
             p.add_argument("--host-group", required=True)
             p.add_argument("--templates", required=True)
+        if name == "plan":
+            p.add_argument("--host", required=True)
+            p.add_argument("--facts", required=True, help='JSON: {"self": host-facts, "responder": {"host": ..., "facts": ...}}')
+            p.add_argument("--epoch", type=int)
         if name == "lint":
             p.add_argument("--mesh-hosts")
         if name == "check":
@@ -1009,6 +1474,18 @@ def main(argv=None):
         return 0
     if a.cmd == "digest":
         print(issued_digest(recognition_key(seed_from_env()), issued_value({"value_env": a.value_env, "credential": "value"})))
+        return 0
+    if a.cmd == "host-facts":
+        print(json.dumps(host_facts([x for x in a.parents.split(",") if x], a.exclude_user)))
+        return 0
+    if a.cmd == "plan":
+        doc = load_declaration(a.declaration)
+        with open(a.facts, encoding="utf-8") as fh:
+            facts = json.load(fh)
+        days = int(doc.get("deception_rotation_days") or ROTATION_DAYS)
+        epoch = a.epoch if a.epoch is not None else epoch_of(time.time(), days)
+        print(json.dumps(plan(doc, seed_from_env(), Templates(a.templates), a.host_group, a.host,
+                              facts.get("self") or {}, epoch, facts.get("responder") or None)))
         return 0
     if a.cmd == "respond-key":
         print(respond_key(seed_from_env()).hex())

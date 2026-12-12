@@ -36,7 +36,7 @@ tests:
               instance: core
             exp_annotations:
               summary: "A decoy was used on core"
-              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the responder's journal (journalctl -u goat-decoy-responder) for the source, the names and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the decoy records on the host (journalctl --since -2h -o cat | grep decoy_touch) for the source, the names, the credentials tried and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
       - eval_time: 75m
         alertname: DecoyTouched
         exp_alerts: []
@@ -83,8 +83,8 @@ tests:
               kind: setup-key
               test: "false"
             exp_annotations:
-              summary: "A decoy was used on mgmt"
-              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the responder's journal (journalctl -u goat-decoy-responder) for the source, the names and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
+              summary: "A decoy was used on mgmt (kind setup-key)"
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the decoy records on the host (journalctl --since -2h -o cat | grep decoy_touch) for the source, the names, the credentials tried and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
       - eval_time: 75m
         alertname: DecoyTouched
         exp_alerts: []
@@ -129,8 +129,8 @@ tests:
               kind: setup-key
               test: "true"
             exp_annotations:
-              summary: "TEST, a declared test key: A decoy was used on mgmt"
-              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the responder's journal (journalctl -u goat-decoy-responder) for the source, the names and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
+              summary: "TEST, a declared test key: A decoy was used on mgmt (kind setup-key)"
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the decoy records on the host (journalctl --since -2h -o cat | grep decoy_touch) for the source, the names, the credentials tried and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
 
   # An access rule names All at minute 5: DecoyIssuedKeyExposed fires at once.
   - interval: 1m
@@ -192,3 +192,57 @@ tests:
             exp_annotations:
               summary: "Decoy setup key krevoked on mgmt is invalid or expires within 30 days"
               description: "NetBird refuses an expired, revoked or used-up key without an event, so a use of it pages nobody. Mint a new decoy key, plant it and record its digest, then retire this one. Runbook: docs/operations/decoy-layer-runbook.md."
+
+  # An SSH listener touch at minute 10 and a changed planted file at minute 20, while the
+  # responder saw nothing: each pages with its kind.
+  - interval: 1m
+    input_series:
+      - series: 'goat_decoy_last_touch_timestamp_seconds{instance="core"}'
+        values: '0x120'
+      - series: 'goat_decoy_kind_last_touch_timestamp_seconds{instance="core", kind="ssh"}'
+        values: '0x9 600x110'
+      - series: 'goat_decoy_kind_last_touch_timestamp_seconds{instance="app", kind="file"}'
+        values: '0x19 1200x100'
+      - series: 'goat_decoy_kind_last_touch_timestamp_seconds{instance="core", kind="postgres"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: DecoyTouched
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: core
+              kind: ssh
+            exp_annotations:
+              summary: "A decoy was used on core (kind ssh)"
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the decoy records on the host (journalctl --since -2h -o cat | grep decoy_touch) for the source, the names, the credentials tried and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
+          - exp_labels:
+              severity: critical
+              instance: app
+              kind: file
+            exp_annotations:
+              summary: "A decoy was used on app (kind file)"
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the decoy records on the host (journalctl --since -2h -o cat | grep decoy_touch) for the source, the names, the credentials tried and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
+      - eval_time: 85m
+        alertname: DecoyTouched
+        exp_alerts: []
+
+  # A listener's metrics file stops changing at minute 5.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{instance="core", file="/textfile/goat_decoy_listen_ssh.prom"}'
+        values: '0 60 120 180 240 300x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: DecoyListenerStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: core
+              file: /textfile/goat_decoy_listen_ssh.prom
+            exp_annotations:
+              summary: "A decoy listener on core stopped reporting"
+              description: "Its metrics file (/textfile/goat_decoy_listen_ssh.prom) has not changed for five minutes. The decoy role's last run names the listener units."
+      - eval_time: 25m
+        alertname: DecoyResponderStale
+        exp_alerts: []

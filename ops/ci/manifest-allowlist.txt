@@ -68,6 +68,7 @@ ops/grant-crypto/go.mod | @USAREUR-AF/goat-owners | Go module: grant-crypto serv
 ops/grant-crypto/sdk/bindings/go/go.mod | @USAREUR-AF/goat-owners | Go binding of the grant-crypto SDK (ADR 1106)
 ops/mgmt-host-bootstrap/go.mod | @USAREUR-AF/goat-owners | Go tool: sovereign NetBird account and setup-key creation
 ops/onboard-runner/go.mod | @USAREUR-AF/goat-owners | Go service: three-stage candidate onboarding executor (ADR 1062)
+ops/decoy/listen/go.mod | @USAREUR-AF/goat-owners | Go tool: decoy SSH and PostgreSQL listeners (ADR 1339)
 ops/relay-probe/go.mod | @USAREUR-AF/goat-owners | Go tool: relay health probe (ADR 1058)
 ops/signal-federation-probe/go.mod | @USAREUR-AF/goat-owners | Go tool: synthetic-traffic probe for the federated signal server
 ops/smoketest/go.mod | @USAREUR-AF/goat-owners | Go service: smoketest runner and its dashboard server

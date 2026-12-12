@@ -1,7 +1,7 @@
 name: decoy
 
-# The decoy layer (ADR 1247): the responder and planting tool in ops/decoy, the
-# role that deploys them, and its alert rule.
+# The decoy layer (ADR 1247, ADR 1339): the responder, listeners and planting tool
+# in ops/decoy, the role that deploys them, and its alert rule.
 
 on:
   pull_request:
@@ -37,6 +37,18 @@ jobs:
           python3 -m pip install -q --require-hashes --no-deps --only-binary=:all: -r ops/ansible/roles/decoy/files/zenoh-requirements.txt
       - name: responder and planting tests
         run: python3 -m pytest -q ops/decoy
+      - uses: ./.github/actions/setup-go-main-cache
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: ops/decoy/listen/go.sum
+      - name: listener vet, tests and linux builds
+        working-directory: ops/decoy/listen
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH=$arch CGO_ENABLED=0 GOFIPS140=v1.0.0-c2097c7c go build -trimpath -o /dev/null .
+          done
       - name: install promtool (version-pinned + checksum-verified)
         run: |
           set -euo pipefail

@@ -51,6 +51,7 @@
   loop:
     - { path: "{{ decoy_install_dir }}", group: root, mode: "0755" }
     - { path: "{{ decoy_install_dir }}/templates", group: root, mode: "0755" }
+    - { path: "{{ decoy_install_dir }}/bin", group: root, mode: "0755" }
     - { path: "{{ decoy_config_dir }}", group: "{{ decoy_user }}", mode: "0750" }
 
 - name: decoy | install the responder
@@ -129,6 +130,7 @@
 
 - name: decoy | listener facts
   ansible.builtin.set_fact:
+    _decoy_metrics_dir: "{{ decoy_metrics_file | dirname }}"
     _decoy_listen: "{{ decoy_listen_addr if decoy_listen_addr | length > 0 else _decoy_net.stdout.split()[0] }}"
     _decoy_proxy_net: "{{ _decoy_net.stdout.split()[1] }}"
 
@@ -219,6 +221,10 @@
       - "{{ _decoy_listen }}"
       - "{{ decoy_listen_port }}"
   changed_when: false
+
+- name: decoy | listeners
+  ansible.builtin.include_tasks: listeners.yml
+  when: _decoy_listeners | default([]) | length > 0
 
 - name: decoy | Traefik route for decoy names
   ansible.builtin.template:

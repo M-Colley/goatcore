@@ -19,6 +19,8 @@
     _decoy_account: { uid: 987 }
     _decoy_key: { stdout: "00" }
     _decoy_proxy_net: "172.18.0.0/16"
+    _decoy_metrics_dir: /var/lib/node_exporter/textfile
+    decoy_listener_address: "100.127.0.1"
     deception_reply_delay_ms: 3000
     deception_page_period_seconds: 3600
     decoy_rate_per_second: 2
@@ -40,6 +42,14 @@
     decoy_issued_setup_key_names: ["replica-enroll", "replica-enroll-2"]
     decoy_issued_test_setup_key_ids: ["cttestkey000000000003"]
     decoy_issued_watch_metrics_file: "{{ decoy_metrics_file | dirname }}/goat_decoy_issued.prom"
+    item:
+      kind: ssh
+      unit: sshd-ledger
+      exe: sshd
+      ports: [2222, 22022]
+      banner: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5"
+      argv0: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"
+      description: "OpenSSH server for ledger"
   tasks:
     - name: render
       ansible.builtin.set_fact:
@@ -55,6 +65,8 @@
         _wtimer: "{{ lookup('template', '../templates/goat-decoy-issued-watch.timer.j2') }}"
         _wenv: "{{ lookup('template', '../templates/issued-watch.env.j2') }}"
         _alerts: "{{ lookup('file', '../files/decoy-alerts.yml') | from_yaml }}"
+        _lunit: "{{ lookup('template', '../templates/goat-decoy-listener.service.j2') }}"
+        _lenv: "{{ lookup('template', '../templates/listen.env.j2') }}"
     - name: the rule's pattern
       ansible.builtin.set_fact:
         _rx: "{{ _route.http.routers['goat-decoy'].rule[12:-2] }}"
@@ -106,3 +118,9 @@
           - _wenv_map.DECOY_ISSUED_METRICS_FILE == '/var/lib/node_exporter/textfile/goat_decoy_issued.prom'
           - "'goat_decoy_issued_last_touch_timestamp_seconds' in _rules.DecoyTouched"
           - "'goat_decoy_issued' in _rules.DecoyIssuedWatchStale"
+          - "'Requires=goat-decoy-egress-deny.service' in _lunit"
+          - "'User=goat-decoy' in _lunit"
+          - "'CapabilityBoundingSet=\n' in _lunit"
+          - "'ExecStart=@/opt/goat-decoy/bin/sshd \"sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\"' in _lunit"
+          - "'DECOY_LISTEN=100.127.0.1:2222,100.127.0.1:22022' in _lenv"
+          - "'DECOY_METRICS_FILE=/var/lib/node_exporter/textfile/goat_decoy_listen_ssh.prom' in _lenv"

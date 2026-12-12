@@ -1,0 +1,23 @@
+--
+-- PostgreSQL database dump
+--
+
+-- Dumped from database version [[14.13|15.8|16.4|16.6]]
+-- Dumped by pg_dump version [[14.13|15.8|16.4|16.6]]
+
+SET statement_timeout = 0;
+SET client_encoding = 'UTF8';
+
+CREATE ROLE {{db_user}} WITH LOGIN PASSWORD '{{password}}';
+-- [[replica|standby|archive]] connection: host={{host2}} port={{pg_port}} dbname={{db_name}} user={{db_user}}
+
+CREATE TABLE public.service_accounts (
+    id integer NOT NULL,
+    name text NOT NULL,
+    secret text NOT NULL
+);
+
+COPY public.service_accounts (id, name, secret) FROM stdin;
+1	{{ssh_user}}	{{password2}}
+2	{{user}}	{{password3}}
+\.

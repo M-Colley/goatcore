@@ -6,24 +6,30 @@ groups:
   - name: decoy
     rules:
       - alert: DecoyTouched
-        # The responder's touches carry no kind label; the issued watch's carry
-        # kind="setup-key" and test="true" or "false", so `or` keeps both. A
-        # touch with a key minted only to prove the page carries test="true".
+        # The responder's touches carry no kind label. The issued watch's carry
+        # kind="setup-key" and test="true" or "false"; a touch with a key minted
+        # only to prove the page carries test="true". Each decoy listener (kind
+        # ssh, postgres) and a planted file found changed (kind file) report one
+        # newest-touch time per kind. `or` keeps every series, so the page
+        # carries the kind.
         expr: >-
           ((time() - goat_decoy_last_touch_timestamp_seconds) < 3600 and goat_decoy_last_touch_timestamp_seconds > 0)
           or
           ((time() - goat_decoy_issued_last_touch_timestamp_seconds) < 3600 and goat_decoy_issued_last_touch_timestamp_seconds > 0)
+          or
+          ((time() - goat_decoy_kind_last_touch_timestamp_seconds) < 3600 and goat_decoy_kind_last_touch_timestamp_seconds > 0)
         labels:
           severity: critical
         annotations:
-          summary: "{{ if eq $labels.test \"true\" }}TEST, a declared test key: {{ end }}A decoy was used on {{ $labels.instance }}"
+          summary: "{{ if eq $labels.test \"true\" }}TEST, a declared test key: {{ end }}A decoy was used on {{ $labels.instance }}{{ with $labels.kind }} (kind {{ . }}){{ end }}"
           description: >-
             Nothing legitimate uses a decoy. Treat this as an intrusion until
-            the source is explained: read the responder's journal
-            (journalctl -u goat-decoy-responder) for the source, the names and
-            the pace; with kind setup-key, a peer joined the mesh with a decoy
-            setup key: read journalctl -u goat-decoy-issued-watch for the peer.
-            Runbook: docs/operations/decoy-layer-runbook.md.
+            the source is explained: read the decoy records on the host
+            (journalctl --since -2h -o cat | grep decoy_touch) for the source,
+            the names, the credentials tried and the pace; with kind setup-key,
+            a peer joined the mesh with a decoy setup key: read
+            journalctl -u goat-decoy-issued-watch for the peer. Runbook:
+            docs/operations/decoy-layer-runbook.md.
       # The responder rewrites its metrics file every 15 seconds. A file that
       # stops changing means the responder stopped, and its last numbers stay
       # on disk looking healthy.
@@ -84,3 +90,14 @@ groups:
             event, so a use of it pages nobody. Mint a new decoy key, plant it
             and record its digest, then retire this one. Runbook:
             docs/operations/decoy-layer-runbook.md.
+      # Each decoy listener rewrites its metrics file every 15 seconds.
+      - alert: DecoyListenerStale
+        expr: (time() - node_textfile_mtime_seconds{file=~".*goat_decoy_listen_[a-z]+\\.prom"}) > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A decoy listener on {{ $labels.instance }} stopped reporting"
+          description: >-
+            Its metrics file ({{ $labels.file }}) has not changed for five
+            minutes. The decoy role's last run names the listener units.

@@ -614,3 +614,155 @@ def test_a_route_distributed_to_all_or_the_keys_group_without_access_control_is_
     assert "route r-all" in capsys.readouterr().err
     assert decoy.main(["issued-watch"]) == 2
     assert 'goat_decoy_issued_key_exposed{kind="setup-key"} 1' in (tmp / "goat_decoy_issued.prom").read_text()
+
+
+
+
+# ---- marks, bait files, listeners and stochastic placement -------------------------------------------
+PKEY_VECTORS = {  # shared with ops/decoy/listen/mark_test.go
+    "b32": "Qm7rT2xK9pLw4Z!igz3pk47",
+    "hex": "Qm7rT2xK9pLw4Z41b3b7ab9f",
+    "ssh": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEtSuP8ZCtETQgHL1Lyo3taV87AYDjAbvfhkB509bHD",  # opsec-allow: synthetic test vector from the test seed
+}
+RFACTS = {"machine_id": "0123456789abcdef0123456789abcdef", "ports": [22, 443, 5432, 2222],
+          "units": ["ssh", "postgresql", "docker"], "ssh_banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5",
+          "dirs": {"/opt": ["zagros-obs", "containerd"], "/srv": ["backups"]}}
+DRAWN_DOC = {
+    "deception_service_zone": ZONE,
+    "deception_listeners": [{"kind": "ssh"}, {"kind": "postgres"}],
+    "deception_entry_points": [
+        {"kind": "bait-file", "bait": "passwords", "hosts": "zagros_hosts"},
+        {"kind": "bait-file", "bait": "dotenv", "hosts": "zagros_hosts"},
+        {"kind": "bait-file", "bait": "db-dump", "hosts": "zagros_hosts"},
+        {"kind": "bait-file", "bait": "ssh-key", "hosts": "zagros_hosts"},
+        {"kind": "false-documentation", "template": "handover", "hosts": "zagros_hosts", "stop_notice": True},
+        {"kind": "bait-file", "bait": "passwords", "hosts": "zagros_hosts", "path": "/srv/ops-old-{tag}/passwords.txt"},
+    ],
+}
+
+
+def _plan(host="zagros-a", facts=RFACTS, epoch=700, responder_host="zagros-a"):
+    return decoy.plan(DRAWN_DOC, SEED, decoy.Templates(TDIR), "zagros_hosts", host, facts, epoch,
+                      {"host": responder_host, "facts": RFACTS})
+
+
+def test_ed25519_public_key_matches_rfc_8032_test_1():
+    seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    assert decoy.ed25519_public(seed).hex() == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+
+
+def test_marks_in_both_shapes_match_the_listener_vectors():
+    p = decoy.respond_key(SEED)
+    assert decoy.marked(p, "Qm7rT2xK9pLw4Z", "b32", "!") == PKEY_VECTORS["b32"]
+    assert decoy.marked(p, "Qm7rT2xK9pLw4Z", "hex", "") == PKEY_VECTORS["hex"]
+    assert decoy.planted_ssh_key(p, "svc-ledger", "c", b"\0" * 4)[1].startswith(PKEY_VECTORS["ssh"])
+    for tok in (PKEY_VECTORS["b32"], PKEY_VECTORS["hex"]):
+        assert decoy.is_marked((p,), tok)
+        assert not decoy.is_marked((decoy.recognition_key(SEED),), tok)
+    assert not decoy.is_marked((p,), "Qm7rT2xK9pLw4Z41b3b7ab9e")
+    # A tag in the original shape is a mark too, so `check` keeps recognizing every planted name.
+    assert decoy.is_marked((decoy.recognition_key(SEED),), "backup-old-apy53sy7")
+
+
+def test_the_same_seed_host_and_period_reproduce_the_same_draw():
+    assert _plan() == _plan()
+
+
+def test_two_hosts_draw_different_placements():
+    a = {f["path"] for f in _plan("zagros-a")["plant"]}
+    b = {f["path"] for f in _plan("zagros-b", dict(RFACTS, machine_id="f" * 32))["plant"]}
+    fixed = {f["path"] for f in _plan()["plant"] if f["root"] is None}
+    assert fixed and fixed <= a and fixed <= b      # a declared path is the same everywhere
+    assert (a - fixed).isdisjoint(b - fixed)
+
+
+def test_two_periods_draw_different_placements_listeners_and_wording():
+    one, two = _plan(epoch=700), _plan(epoch=701)
+    drawn = lambda p: {f["path"] for f in p["plant"] if f["root"]}  # noqa: E731
+    assert drawn(one).isdisjoint(drawn(two))
+    assert {(lst["unit"], lst["port"]) for lst in one["listeners"]} != {(lst["unit"], lst["port"]) for lst in two["listeners"]}
+
+
+def test_a_rotation_keeps_the_previous_port_and_retires_the_previous_files():
+    before, after = _plan(epoch=700), _plan(epoch=701)
+    for lst in after["listeners"]:
+        old = next(x for x in before["listeners"] if x["kind"] == lst["kind"])
+        assert old["port"] in lst["ports"] and lst["port"] in lst["ports"]
+        assert lst["port"] not in RFACTS["ports"]
+    retired = {r["path"]: r["sha256"] for r in after["retire"]}
+    for f in before["plant"]:
+        if f["root"]:
+            assert retired[f["path"]] == f["sha256"]
+
+
+def test_a_fixed_path_file_rewritten_by_a_rotation_is_not_a_touch():
+    before = next(f for f in _plan(epoch=700)["plant"] if f["root"] is None)
+    after = next(f for f in _plan(epoch=701)["plant"] if f["root"] is None)
+    assert before["path"] == after["path"] and before["sha256"] in after["accept"]
+
+
+def test_drawn_files_are_recognized_and_lead_to_the_listeners():
+    p = _plan()
+    ports = {lst["kind"]: lst["port"] for lst in p["listeners"]}
+    names = [f["path"] for f in p["plant"]]
+    assert len(names) == 7                      # four bait files (the key is two), a document, a fixed path
+    for f in p["plant"]:
+        assert decoy.check(SEED, f["path"]), f["path"]
+        assert f["path"].startswith(tuple(decoy.DIR_PARENTS))
+    pw = next(f for f in p["plant"] if f["path"].endswith(tuple(decoy.BAIT_NAMES["passwords"])) and f["root"])
+    assert str(ports["ssh"]) in pw["content"] and str(ports["postgres"]) in pw["content"]
+    assert "{{" not in pw["content"] and "[[" not in pw["content"]
+    assert any(decoy.is_marked((decoy.respond_key(SEED),), w) for w in pw["content"].split())
+    key = [f for f in p["plant"] if "/.ssh/" in f["path"]]
+    assert {f["mode"] for f in key} == {"0600"} and {d["mode"] for d in key[0]["dirs"]} == {"0755", "0700"}
+    doc = next(f for f in p["plant"] if decoy.STOP_NOTICE in f["content"])
+    assert doc["path"].rsplit("/", 1)[1] in decoy.BAIT_NAMES["doc"]
+
+
+def test_drawn_directories_imitate_the_hosts_own_names():
+    rkey, words = decoy.recognition_key(SEED), decoy.Templates(TDIR).words
+    roots = [decoy.draw_dir(decoy.Draw(SEED, "zagros-a/x", e), rkey, "0:0", ["/opt"], RFACTS, words) for e in range(200)]
+    assert any("zagros-obs" in r or "containerd" in r for r in roots)
+    assert len(set(roots)) > 190                 # one parent alone offers thousands of names
+
+
+def test_listeners_imitate_real_units_and_banner_and_avoid_used_ports():
+    seen_units = set()
+    rf = dict(RFACTS, words=decoy.Templates(TDIR).words)
+    for e in range(60):
+        for lst in decoy.draw_listeners(SEED, DRAWN_DOC, rf, "zagros-a/x", e):
+            assert lst["port"] not in RFACTS["ports"] and lst["port"] >= 1024
+            seen_units.add(lst["unit"])
+            if lst["kind"] == "ssh":
+                assert lst["banner"] == RFACTS["ssh_banner"]
+    assert len(seen_units) > 20
+    assert any(u.startswith(("ssh-", "postgresql-")) for u in seen_units)
+
+
+def test_only_the_responder_host_gets_listeners():
+    assert _plan("zagros-b", responder_host="zagros-a")["listeners"] == []
+
+
+def test_choices_in_a_template_are_drawn():
+    seen = {decoy.choose("[[a|b|c]]-[[x|y]]", decoy.Stream(b"k", bytes([i]))) for i in range(64)}
+    assert seen == {f"{a}-{b}" for a in "abc" for b in "xy"}
+
+
+def test_space_sizes_are_large_enough_to_offer_no_list():
+    s = decoy.space_sizes()
+    assert s["directory"] > 20000
+    assert all(n >= 6 for n in s["file_name"].values())
+
+
+def test_lint_refuses_bad_listeners_and_bait():
+    doc = {"deception_service_zone": ZONE, "deception_rotation_days": 0,
+           "deception_listeners": [{"kind": "ssh", "ports": [22]}, {"kind": "ssh"}, {"kind": "telnet"},
+                                   {"kind": "postgres", "handoff": "labyrinth"}],
+           "deception_entry_points": [{"kind": "bait-file", "bait": "ssh-key", "hosts": "h", "path": "/srv/x-{tag}/id_rsa"},
+                                      {"kind": "bait-file", "bait": "keys", "hosts": "h"},
+                                      {"kind": "decoy-credential", "hosts": "h"}]}
+    text = "\n".join(decoy.lint(doc, ""))
+    for want in ("port 22", "more than once", "telnet", "handoff is designed", "ssh-key bait is drawn",
+                 "'keys'", "names its path", "deception_rotation_days"):
+        assert want in text, want
+    assert decoy.lint(DRAWN_DOC, "") == []

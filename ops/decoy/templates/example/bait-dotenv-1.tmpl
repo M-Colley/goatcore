@@ -1,0 +1,7 @@
+# [[production|prod|live]] [[settings|environment|config]]
+DATABASE_URL=postgres://{{db_user}}:{{password}}@{{host2}}:{{pg_port}}/{{db_name}}
+[[PGHOST|DB_HOST]]={{host2}}
+[[PGPORT|DB_PORT]]={{pg_port}}
+[[PGPASSWORD|DB_PASSWORD]]={{password}}
+[[DEPLOY_SSH|SSH_TARGET]]={{ssh_user}}@{{host1}}:{{ssh_port}}
+[[API_TOKEN|SERVICE_TOKEN]]={{token}}

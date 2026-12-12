@@ -1,0 +1,31 @@
+[Unit]
+Description={{ item.description }}
+Requires=goat-decoy-egress-deny.service
+After=goat-decoy-egress-deny.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ decoy_user }}
+Group={{ decoy_user }}
+EnvironmentFile={{ decoy_config_dir }}/listen-{{ item.kind }}.env
+ExecStart=@{{ decoy_install_dir }}/bin/{{ item.exe }} "{{ item.argv0 }}"
+SyslogIdentifier={{ item.exe }}
+Restart=always
+RestartSec=5
+MemoryMax={{ decoy_memory_max }}
+TasksMax=256
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths={{ _decoy_metrics_dir }}/goat_decoy_listen_{{ item.kind }}.prom
+
+[Install]
+WantedBy=multi-user.target

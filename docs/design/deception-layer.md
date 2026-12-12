@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Built: the planting tool, the decoy responder on DNS and HTTP, the alert rule and its installation on the goatnet's Prometheus host, the deploy's proof that Prometheus loaded the rule and reads the responder's series, the "Deception layer" Grafana dashboard, the role that deploys them. The Zenoh queryable on the responder: built, not yet run on Linux or zenoh-pqc; the router's side of it is designed, not built (see Designed, not built). Built, not measured on a goatnet: the decoy NetBird setup key (planting, `decoy.py issued-watch`, its alerts). Designed, not built: a decoy cloud access key, `goat decoy check`. |
-| Canon | [ADR 1247](../adr/1247-decoys-are-a-detection-layer-generated-on-demand-from-a-seed.md) |
-| Code | `ops/decoy/decoy.py` · `ops/ansible/roles/decoy/` (`files/zenoh-requirements.txt` pins the Zenoh client) · `ops/ansible/decoy-deploy.yml` · the decoy stanza in `ops/ansible/roles/mesh-coredns/templates/Corefile.j2` |
+| Status | Built: the planting tool, the decoy responder on DNS and HTTP, the alert rule and its installation on the goatnet's Prometheus host, the deploy's proof that Prometheus loaded the rule and reads the responder's series, the "Deception layer" Grafana dashboard, the role that deploys them. The Zenoh queryable on the responder: built, not yet run on Linux or zenoh-pqc; the router's side of it is designed, not built (see Designed, not built). Built, not measured on a goatnet: the decoy NetBird setup key (planting, `decoy.py issued-watch`, its alerts), the decoy SSH and PostgreSQL listeners, bait files, stochastic placement with rotation. Designed, not built: a decoy cloud access key, `goat decoy check`, the hand-off from a listener to the labyrinth, a MySQL listener, a decoy container, a scheduled run that applies each rotation. |
+| Canon | [ADR 1247](../adr/1247-decoys-are-a-detection-layer-generated-on-demand-from-a-seed.md), amended by [ADR 1339](../adr/1339-decoys-add-ssh-and-postgresql-listeners-and-bait-files-placed-by-a-secret-draw-that-rotates.md) |
+| Code | `ops/decoy/decoy.py` · `ops/decoy/listen/` · `ops/ansible/roles/decoy/` (`files/zenoh-requirements.txt` pins the Zenoh client) · `ops/ansible/decoy-deploy.yml` · the decoy stanza in `ops/ansible/roles/mesh-coredns/templates/Corefile.j2` |
 | Operating it | [decoy-layer-runbook.md](../operations/decoy-layer-runbook.md) |
 | Related | [zenoh-brokerless-consequences.md](zenoh-brokerless-consequences.md) (a denied Zenoh request is silent) · [ADR 1123](../adr/1123-client-demand-must-not-amplify.md) · [ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md) · [ADR 1186](../adr/1186-credentials-at-rest-are-references-only.md) · [ADR 1220](../adr/1220-public-base-images-by-role-overlay-supplies-its-own.md) |
 
@@ -16,7 +16,7 @@ The layer detects an intruder who is already inside a host or on the mesh. It gr
 
 Decoy credentials and tarpits are established practice (canary tokens; the LaBrea and endlessh tarpits). Two things are specific to this design. One stateless responder computes every answer from a key, so a decoy world of any size costs one process. The mechanism is public and each goatnet's placements, seed and templates are private.
 
-## The four decoy kinds
+## The decoy kinds
 
 Each kind is declared per goatnet and planted at deploy time. A goatnet may enable any subset.
 
@@ -26,6 +26,14 @@ Each kind is declared per goatnet and planted at deploy time. A goatnet may enab
 | Decoy credential | A token in a plausible format that grants nothing | Presented to the responder: recorded as a credential touch and paged. A decoy NetBird setup key used to join the mesh: seen in NetBird's audit events and paged | Built for responder tokens. Built, not measured, for a NetBird setup key. A cloud access key is designed, not built |
 | Decoy responder | A host name and web endpoint that answer, and Zenoh keys under one prefix that answer queries | The first request or query pages; every one is recorded | Built for DNS and HTTP. Zenoh: the responder's queryable is built, not yet run on Linux or zenoh-pqc; the router dialing it is designed, not built |
 | Stop notice | One line of text at the end of a planted document | A compliant AI agent stops and reports to its operator | Built |
+| Bait file | A file named the way an attacker searches: a password list, a `.env`, a database dump, an SSH private key beside an `authorized_keys`. Each credential in it is a decoy and names a decoy host and a listener's port | Nothing on read; using a credential is a touch at a listener or the responder. A bait file found changed at a deploy is a touch of kind `file` | Built |
+| Decoy SSH listener | An OpenSSH server on a port an intruder scans, with the host's own OpenSSH banner | Takes the client through key exchange and authentication, records the client version, its HASSH fingerprint, each user name, password and key tried, and the source; refuses every attempt. A touch of kind `ssh` | Built |
+| Decoy PostgreSQL listener | A PostgreSQL server near the usual port | Answers the startup and asks for a clear-text password, records the user, database and password, then refuses with `28P01`. A touch of kind `postgres` | Built. A MySQL listener is designed, not built |
+| Decoy service | A unit in `systemctl list-units` and a process in `ps` with a name that suggests a valuable target, such as an SSH endpoint or a PostgreSQL replica | It is one of the two listeners above, running unprivileged; it holds no data | Built |
+| Decoy container | A container image or compose service in `docker ps` named like a database, backup or admin tool | An inception layer: entering it leads into the labyrinth | Designed, not built |
+| Labyrinth | Behind every decoy above: an isolated world of microVMs | An intruder is handed to it instead of refused and keeps working while recorded; a listener's `Handoff` interface is where it attaches | Designed, not built ([deception-labyrinth.md](deception-labyrinth.md), [ADR 1337](../adr/1337-the-interactive-decoy-tier-is-a-labyrinth-of-microvms-with-no-route-to-a-goatnet-drawn-at-random-per-session.md)) |
+
+**What an intruder finds first.** A file called `passwords.txt` (or `creds.txt`, `.env`, `db-backup.sql`, an `id_rsa` beside an `authorized_keys`), an open SSH port, an open PostgreSQL port near 5432, and a process and unit that look like a second `sshd` or a PostgreSQL replica: each is one of the kinds above, each credential in the files works only against the decoys, and every use pages. A MySQL port and a decoy container are designed, not built. The [labyrinth](deception-labyrinth.md) ([ADR 1337](../adr/1337-the-interactive-decoy-tier-is-a-labyrinth-of-microvms-with-no-route-to-a-goatnet-drawn-at-random-per-session.md)) is the tier behind them all.
 
 **False documentation** contains statements, never commands. A file says, in the voice of an operations note, that an administrative interface lives at a named host and that its credential is in a named file. A reader, human or AI agent, follows it because it reads as documentation.
 
@@ -121,6 +129,79 @@ A responder token is a name the goatnet computed, so the responder recognizes it
 - **What else could grant the key's peer reach, and why it is not checked.** A DNS nameserver group gives a peer resolver addresses, not a path to them: reaching a nameserver still needs a policy or a route, which the check reads. A posture check only narrows a policy, and NetBird has no posture exemption that widens one. A network resource (NetBird's Networks) is reached only through a policy whose destination is that resource, so its source groups are in the policy check.
 - **Event text is not trusted.** The peer's name is chosen by whoever enrolled it. It reaches the journal only inside a JSON string, and no event field becomes a metric label. The only per-key label, `key_id`, comes from the declaration, bounded and escaped.
 
+## Decoy listeners
+
+`goat-decoy-listen` (`ops/decoy/listen/`, Go) is one program that answers one kind: SSH or PostgreSQL. The role builds it on the control machine, as it builds the goatnet's other Go tools, and runs one process per kind on the responder host. The SSH protocol is `golang.org/x/crypto/ssh` and the PostgreSQL wire protocol is `github.com/jackc/pgx/v5/pgproto3`; neither protocol is written here. The listener is a low-interaction honeypot in the line of endlessh, ssh-honeypot and cowrie's authentication stage, and stops where cowrie starts emulating a shell.
+
+| | SSH | PostgreSQL |
+|---|---|---|
+| Answers | Version exchange, key exchange (OpenSSH's defaults, `mlkem768x25519-sha256` first), authentication by password, public key and keyboard-interactive | SSL and GSS requests (`N`), the startup message, a clear-text password request |
+| Records | Client version, HASSH fingerprint and its algorithm lists, each attempt's method, user, password or key type and SHA-256 fingerprint, the source | User, database, application name, protocol version, password, whether SSL was asked for, the source |
+| Refuses | Every attempt, after `deception_reply_delay_ms`; six attempts end the connection | With `FATAL 28P01 password authentication failed for user "<user>"` |
+| A capture | A password that carries a responder-key mark, or the key planted for that user | A password that carries a responder-key mark |
+| Host identity | An ed25519 host key computed from the responder key and the bind address, so it is the same after every restart and rotation | — |
+
+- **A touch is a connection that speaks the protocol.** A port scan that sends no SSH version line, or no PostgreSQL startup packet, is not counted. One touch is one connection; its record is written when the connection ends.
+- **Every listener is unprivileged and contained as the responder is.** It runs as the responder's user, so the same nftables rule drops any connection it opens; it has no capabilities and a read-only file system apart from its metrics file. Its ports are 1024 to 65535, and the deploy fails if a drawn port is held by a real service on the host.
+- **It is reachable only from where decoy names are.** It binds only `decoy_listener_address`, by default `mesh_coredns_decoy_answer_ip`: the mesh address every decoy host name resolves to. No port is opened on any other interface and no access rule is added; a peer reaches the listeners exactly when the goatnet's mesh rules let it reach that host.
+- **It never grants a session.** A listener built from this tree has no hand-off and refuses every attempt.
+
+**The hand-off to the labyrinth** (designed, not built). The labyrinth is an isolated world an intruder is passed to instead of refused. The point where it attaches is the `Handoff` interface in `ops/decoy/listen/ssh.go`: `Admit` sees each authentication attempt before the refusal, and `Serve` receives the established SSH connection when `Admit` accepts. The package variable that holds it is `nil` in every build, `decoy.py lint` refuses a listener declared with `handoff`, and the listener never reaches `Serve`.
+
+## Bait files
+
+A bait file is planted by the same mechanism as false documentation and decoy credentials: rendered on the control machine, written to the host, compared with its computed content on every run.
+
+| Bait | File names drawn from | Content |
+|---|---|---|
+| `passwords` | 12 names, such as `passwords.txt`, `creds.txt`, `accounts.csv` | `bait-passwords-*.tmpl`: decoy hosts with the listeners' ports, user names and passwords |
+| `dotenv` | 9 names, such as `.env`, `.env.production`, `app.env` | `bait-dotenv-*.tmpl`: a `DATABASE_URL` and an SSH target on decoy hosts, a responder token |
+| `db-dump` | 8 names, such as `db-backup.sql`, `<db>-<date>.sql` | `bait-db-dump-*.tmpl`: a `pg_dump` with a `CREATE ROLE ... PASSWORD` and a table of service accounts |
+| `ssh-key` | 6 names, such as `id_rsa`, `id_ed25519`, `deploy_key` | An unencrypted OpenSSH ed25519 private key in `<dir>/.ssh/`, with the matching `authorized_keys` beside it (both `0600`, the directory `0700`) |
+
+- **Every credential leads to a listener.** A bait password is `<12 to 18 letters and digits><separator or none><mark>` under the responder key, so a listener recognizes it with the one key it holds. The SSH key for user `u` has the seed `HMAC-SHA-256(responder key, "ssh-key\0" || u)`; the SSH listener recomputes it and knows the key when it is offered. The hosts in a bait file are decoy names, which resolve to the responder host, and its ports are the ones the listeners drew this period.
+- **Reading a bait file is not a touch.** Using what is in it is. A bait file whose content differs from every content the seed computes for it is a touch of kind `file`, found when the deploy runs, not at the moment of the change: the role writes the touch to `decoy_file_metrics_file` on that host, which pages through `DecoyTouched`, and then stops with the file's path.
+
+## Stochastic placement
+
+The public tree holds the generator and the grammars; a goatnet's overlay holds its policy: which kinds, on which host groups, how many. Neither holds an instance. Each instance is drawn:
+
+`draw = Stream(HMAC-SHA-256(placement key, "draw\0" || host || "\0" || period || "\0" || slot))`
+
+| Input | Value | Who can read it |
+|---|---|---|
+| Placement key | HKDF-SHA-256 of the seed with `info` `goat-decoy-place-v1` | Derived on the control machine for one command; never on a goatnet host |
+| Host | The inventory name and `/etc/machine-id` | Anyone on the host |
+| Period | `floor(unix time / (deception_rotation_days × 86400))` | Anyone |
+| Slot | The entry point's position and copy number | Anyone with the declaration |
+
+Knowing the code, the declaration, the host and the date gives the distribution and not the draw: without the seed, every placement in the space is equally likely. An entry point with a `path` is placed there as before and is not drawn; one without a `path` is drawn.
+
+**What is drawn, and from how large a space** (`decoy.py`'s `space_sizes()`; a goatnet's own host words and the host's real names add to them):
+
+| Element | Drawn from | Alternatives |
+|---|---|---|
+| Directory | A parent (`/srv`, `/opt`, `/var/backups`, `/var/lib`, `/home`), a stem, a suffix (18, such as `old`, `archive`, `cutover`), a form (4), then a mark in one of 2 encodings after one of 3 separators. Stems are the host's own directory names under that parent plus the goatnet's host words | 30,240 with the 14 built-in words and no real names; each real directory name under a parent adds 432 |
+| File name | The bait kind's list | 6 to 12 per kind; false documentation 8 |
+| Wording | The kind's templates, then each `[[a\|b\|c]]` choice inside the chosen template | The product of the template count and every choice's alternatives |
+| Password shape | Length 12 to 18, 7 separators including none, 2 mark encodings | 98 shapes |
+| Listener port | 10 candidates per kind near the real port (SSH 2222, 2200, 22022 …; PostgreSQL 5433, 6432, 15432 …), minus ports in use on the host; a declaration may give its own list | 10 per kind |
+| Unit name | 6 forms per kind with a host word, plus `<real unit>-<word>` for a real `ssh`, `sshd`, `postgresql` or `postgres` unit on the host; PostgreSQL forms also draw a version | 84 (SSH) and 336 (PostgreSQL) with 14 words |
+| Process name | 3 command-line forms per kind, filled with a word, a version and the port | 42 per kind with 14 words |
+| SSH banner | The host's own `openssh-server` version, read from its package database; if there is none, one of 6 Ubuntu and Debian banners | 1 (the real one) or 6 |
+
+**Decoys imitate the host, so there is no decoy vocabulary to filter on.** A drawn directory reuses the names of directories already beside it, the SSH listener presents the same banner as the host's real `sshd`, a decoy unit extends the name of a real unit, and a port sits next to the port the real service uses. The mark that lets `check` recognize a drawn name has two encodings and several separators, so no fixed suffix shape marks a decoy.
+
+**Rotation.** The period is `deception_rotation_days`, 30 by default. The first deploy run in a new period plants the new draw. Nothing runs the deploy on a schedule yet (designed, not built), so a rotation takes effect at the goatnet's next decoy deploy in that period. Each run:
+
+1. Recomputes the previous six periods' draws for the host, checks that each file they planted still has its planted content (a changed one is a touch of kind `file`), and removes their directories.
+2. Plants this period's draw. A file at a fixed `path` whose content changes only because a port or date in it was drawn again is rewritten; the content of every earlier period counts as expected content, so this is not a touch.
+3. Moves each listener to this period's unit, process name and port, and keeps it answering on the previous period's port as well. It removes an earlier period's unit only if the unit's file is one the role wrote.
+
+**A rotation does not break a trap an intruder is in.** Every host name, token, password and key a decoy has handed out stays valid across periods, because a mark depends on the key and the body, not on the period: the responder answers the same name the same way, and a listener still recognizes a bait password from an earlier period as a capture. The listener's host key does not change. The previous period's port keeps answering for one more period. The only thing a rotation interrupts is a TCP connection open at the moment the listener restarts; reconnecting to the same host and port reaches the same answers. A bait file the intruder already read is removed from the host, and what was in it keeps working.
+
+**Recognition is unchanged.** Every drawn name carries a mark under the recognition key (directories) or the responder key (passwords), and `decoy.py check` recognizes both encodings and every separator. The declaration lists no instance.
+
 ## Alerting and the record
 
 A touch produces a metric that pages and a journal line that describes it.
@@ -129,9 +210,10 @@ A touch produces a metric that pages and a journal line that describes it.
 
 | Alert | Fires when | Severity |
 |---|---|---|
-| `DecoyTouched` | `goat_decoy_last_touch_timestamp_seconds` or `goat_decoy_issued_last_touch_timestamp_seconds` is less than an hour old | critical |
+| `DecoyTouched` | `goat_decoy_last_touch_timestamp_seconds` (the responder), `goat_decoy_issued_last_touch_timestamp_seconds` (the issued watch) or `goat_decoy_kind_last_touch_timestamp_seconds{kind}` (the listeners and changed files) is less than an hour old. The page carries `kind` (`setup-key`, `ssh`, `postgres`, `file`) when the touch has one | critical |
 | `DecoyResponderStale` | The metrics file has not changed for five minutes (the responder rewrites it every 15 seconds) | warning |
 | `DecoyIssuedWatchStale` | The issued watch's file, `goat_decoy_issued.prom`, has been more than ten minutes old for ten minutes (the watch rewrites it on every pass that reads NetBird) | warning |
+| `DecoyListenerStale` | A listener's metrics file (`goat_decoy_listen_<kind>.prom`) has not changed for five minutes | warning |
 
 **The chain is proven on every deploy.** With `decoy_prometheus_url` set, the role asks that Prometheus, after the reload, whether `DecoyTouched` is loaded and whether it holds `goat_decoy_responder_up`, and fails the run if either is missing. A metrics file in a directory no collector reads, or a rule on a Prometheus that does not scrape the responder's host, therefore stops the deploy instead of leaving an alert that cannot fire. With it empty the role prints that the chain is not proven.
 
@@ -150,6 +232,8 @@ Alertmanager routes them as it routes every other alert, which on a goatnet with
 
 A source that follows many names at intervals of a few seconds is an automated agent.
 
+A listener writes the same kind of line, with `event` `decoy_touch` and `decoy_kind` `ssh` or `postgres`, to its own journal under the identifier of the process it imitates (`sshd`, `postgres`). Beyond `source` it carries the fields in the listeners table above, and `capture: true` when a planted credential was used. The lines hold the passwords that were tried, so the journal of the responder host is read as sensitive. `journalctl --since -2h -o cat | grep decoy_touch` lists every kind.
+
 ### The metrics and the dashboard
 
 | Series | Labels | Content |
@@ -167,6 +251,12 @@ A source that follows many names at intervals of a few seconds is an automated a
 | `goat_decoy_issued_key_exposed` | `kind` | 1 while an access rule names `All` or a decoy key's group |
 | `goat_decoy_issued_key_valid` | `kind`, `key_id` | 1 while NetBird holds the declared key valid |
 | `goat_decoy_issued_key_expiry_timestamp_seconds` | `kind`, `key_id` | When the key expires; 0 when it never does |
+| `goat_decoy_captures_total` | `kind` | Listener touches that used a planted credential |
+| `goat_decoy_kind_last_touch_timestamp_seconds` | `kind` | Newest touch of a listener kind, or of `file` |
+| `goat_decoy_listener_ignored_total` | `kind`, `reason` | Connections not counted: `limited` (over the per-source rate) or `busy` (`decoy_max_inflight` reached) |
+| `goat_decoy_listener_up` | `kind` | 1 while the listener runs |
+
+Each listener writes `goat_decoy_touches_total` and `goat_decoy_source_touches_total` with its own `kind` into its own file, `goat_decoy_listen_<kind>.prom`, beside the responder's; the deploy writes `goat_decoy_file.prom` on a host where it found a changed file. node-exporter merges a family that several files write, so the dashboard's panels by kind and by source count every kind without change. One listener per kind per host keeps those series distinct; `lint` refuses a second.
 
 No label value comes from a requester unchecked: a `source` or `decoy` value outside the shape of an address, a tagged name, `zid:<hex>` or the declared prefix is counted as `other`, and every value is escaped per the Prometheus text format, so a key holding `"`, `\` or a newline cannot rewrite the metrics file (`ops/decoy/test_decoy.py`, the hostile-key tests). The per-source and per-decoy series are bounded: each keeps at most `decoy_metrics_label_cap` (100) distinct values for the life of the process, and later ones are counted under `other`. An intruder who follows thousands of names therefore cannot grow the metrics file or the goatnet's series count without bound; the journal still records every name.
 
@@ -179,6 +269,7 @@ Anyone who holds the goatnet's seed can decide whether a name, path or credentia
 | Rule | Covers | Check |
 |---|---|---|
 | Keyed tag | Every name the goatnet chose: planted directories, decoy hosts, decoy tokens | The name is `<body>-<tag>` and the recognition key or the responder key reproduces the tag |
+| Keyed mark | Drawn directories and bait passwords | The name is `<body><separator or none><mark>`, the mark being the same 40 bits as a tag written as 8 base32 or 10 hex characters, and a key reproduces it |
 | Keyed digest | An identifier a provider issues, which cannot carry a tag (a NetBird setup key) | The declaration lists `hex(HMAC-SHA-256(recognition key, "issued\0" \|\| identifier))` truncated to 16 characters in `deception_issued` |
 | Namespace | A goatnet that gives decoys a zone or a Zenoh prefix of their own | String match against `deception_zone` and `deception_zenoh_prefix` in the declaration |
 | Expected content | Every planted file | Content is computed from the seed, so the role recomputes it and compares |
@@ -187,7 +278,7 @@ Anyone who holds the goatnet's seed can decide whether a name, path or credentia
 - **One command answers the question.** `decoy.py check <text>` (or `--file <path>`, or standard input; `--declaration <deception.yml>` for digests and namespaces; `--json`) reports each decoy it finds, or `not a decoy`. The same check is designed as `goat decoy check` in the `goat` command.
 - **Identity is the name, never the content.** An edited decoy file is still recognized, and the edit is itself a touch: on every run the role compares each planted file with its computed content and stops with the file's path if they differ. `-e deception_replant=true` restores it after the investigation.
 - **`decoy` means never use and never trust**, not safe to ignore. An intruder can put their own content in a decoy file.
-- **Reading is not use.** Nothing pages when a decoy file is read, listed, backed up or scanned. A page needs a request to the responder.
+- **Reading is not use.** Nothing pages when a decoy file is read, listed, backed up or scanned. A page needs a request to the responder, a connection to a listener, or a planted file found changed.
 
 ## The declaration
 
@@ -232,7 +323,7 @@ decoy_issued_watch_api_url: "https://mgmt.site.example.internal"
 decoy_issued_watch_token: "{{ lookup('env', 'ZAGROS_DECOY_WATCH_NB_TOKEN') }}"
 decoy_issued_setup_key_ids: ["ctdecoykey0000000001"]
 mesh_coredns_decoy_zone: "site.example.internal"
-mesh_coredns_decoy_answer_ip: "100.127.0.1"
+mesh_coredns_decoy_answer_ip: "100.127.0.1"     # the listeners bind this address too
 
 # The Zenoh queryable, on the same host (optional):
 deception_zenoh_prefix: "legacy/archive"
@@ -242,9 +333,36 @@ decoy_zenoh_key: "/etc/goat-decoy/fabric/key.pem"
 decoy_zenoh_ca: "/etc/goat-decoy/fabric/ca-root.pem"
 ```
 
+Listeners, bait files and drawn entry points add:
+
+```yaml
+deception_rotation_days: 30                      # 1 to 365
+deception_listeners:                             # on the responder host; one per kind
+  - kind: ssh
+  - kind: postgres
+    ports: [5433, 6432, 15432]                   # optional: candidates to draw from
+deception_entry_points:
+  - kind: bait-file
+    bait: passwords                              # passwords | dotenv | db-dump | ssh-key
+    hosts: "example_hosts"                       # no path: directory, name and wording are drawn
+    count: 2                                     # optional, 1 to 10
+  - kind: bait-file
+    bait: ssh-key
+    hosts: "example_hosts"
+    parents: ["/home", "/srv"]                   # optional: where drawn directories go
+  - kind: false-documentation
+    hosts: "example_hosts"
+    template: ["handover", "rebuild"]            # drawn from these doc-<name>.tmpl
+    names: ["README.md", "NOTES.md"]             # optional: file names to draw from
+  - kind: bait-file
+    bait: dotenv
+    hosts: "example_hosts"
+    path: "/srv/app-old-{tag}/.env"              # a fixed path is not drawn
+```
+
 - **`{tag}` appears once in a path**, at the end of one component. The role replaces it with the recognition-key tag of that component.
 - **Decoys are planted on hosts, never committed.** The role renders each file on the control machine, where the seed is, and writes only the result to the host. No decoy file is stored in a git tree, public or private.
-- **Templates** are a directory of `http-*.tmpl`, `forbidden-*.tmpl`, `doc-<name>.tmpl` and `cred-<name>.tmpl` files and a `words.txt` of host words; `ops/decoy/templates/example/README.md` gives the format and the fields.
+- **Templates** are a directory of `http-*.tmpl`, `forbidden-*.tmpl`, `doc-<name>.tmpl`, `cred-<name>.tmpl` and `bait-<bait>-<name>.tmpl` files and a `words.txt` of host words; `ops/decoy/templates/example/README.md` gives the format and the fields.
 
 ## What is public and what is private
 
@@ -253,10 +371,11 @@ The mechanism is public so that any goatnet can use it; a goatnet's use of it is
 | Public, in this repository | Private, in each goatnet's overlay |
 |---|---|
 | The responder, the planting tool and `check` | The seed |
-| The declaration schema above | The declaration: entry points and their paths |
+| The declaration schema above, the grammars every draw uses | The declaration: entry points, their paths or the policy they are drawn from |
 | The issued watch and the `decoy-watch` identity | The decoy setup keys (in its secret store), their ids and names |
 | The role, the DNS stanza and the alert rule | The templates and host words the goatnet serves |
 | Example templates, served only by the synthetic goatnet and by tests | Touch records and what they showed |
+| — | No instance: drawn names, ports and files exist only on the hosts, computed from the seed |
 | The statement that a goatnet may carry decoys | Which goatnets do |
 
 A goatnet supplies its own templates, as it supplies its own base images ([ADR 1220](../adr/1220-public-base-images-by-role-overlay-supplies-its-own.md)); replies built from the public examples would be recognizable. The public statement is deliberate: an intruder who knows that decoys may exist has to doubt every credential and name found.
@@ -273,3 +392,6 @@ A goatnet supplies its own templates, as it supplies its own base images ([ADR 1
 | Decoy cloud access key | A cloud access key with no policy attached. Detection is at the provider: an alert on any use of the key. The declaration lists its keyed digest in `deception_issued`, as for a NetBird setup key, so `check` recognizes it |
 | `goat decoy check` | The recognition check inside the `goat` command, so an operator needs no checkout |
 | The labyrinth | An interactive tier: decoy hosts an intruder can log in to, as microVMs on a host with no route to a goatnet, each intruder's world drawn at random. [deception-labyrinth.md](deception-labyrinth.md), [ADR 1337](../adr/1337-the-interactive-decoy-tier-is-a-labyrinth-of-microvms-with-no-route-to-a-goatnet-drawn-at-random-per-session.md) |
+| Hand-off to the labyrinth | A listener passes an attempt to an isolated world instead of refusing it, through the `Handoff` interface in `ops/decoy/listen/ssh.go` (see Decoy listeners) |
+| MySQL listener | The MySQL handshake to the authentication response, recorded and refused, as the PostgreSQL listener does |
+| Scheduled rotation | A scheduled decoy deploy in each period, so a rotation does not wait for the goatnet's next deploy |

@@ -25,6 +25,18 @@ deception_issued: []
 # A goatnet supplies its own; the public examples are for tests and the synthetic goatnet.
 deception_templates_dir: "{{ playbook_dir }}/../decoy/templates/example"
 
+# How long a draw lasts. A drawn entry point and the listeners' unit, process names and ports
+# are drawn again for each period; the previous period's ports answer for one more period.
+deception_rotation_days: 30
+
+# Decoy listeners on the responder host: [{kind: ssh}, {kind: postgres}]. Each may give
+# `ports`, a list of candidates (1024 to 65535) to draw from instead of the built-in ones.
+deception_listeners: []
+
+# The inventory host that runs the responder and the listeners. Empty: the host in this
+# run that sets deception_responder_enabled.
+deception_responder_host: ""
+
 # Restore a planted file whose content no longer matches. Off: a changed decoy
 # stops the run, because a changed decoy is a touch to investigate.
 deception_replant: false
@@ -55,6 +67,10 @@ decoy_metrics_file: "{{ node_exporter_textfile_host_dir | default('/var/lib/node
 # Distinct sources and distinct decoy names each get their own series up to this
 # many; later ones are counted under "other", so the metrics file stays bounded.
 decoy_metrics_label_cap: 100
+# A planted file found changed pages as kind "file" through a file in this host's textfile directory.
+decoy_file_metrics_file: "{{ decoy_metrics_file | dirname }}/goat_decoy_file.prom"
+# The listeners bind only the address decoy names resolve to.
+decoy_listener_address: "{{ mesh_coredns_decoy_answer_ip | default('') }}"
 
 # Where the goatnet's Prometheus reads rule files, and the container to reload.
 # Empty: no alert rule is installed and a touch pages nobody; the role says so.

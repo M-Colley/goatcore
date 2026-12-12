@@ -1,33 +1,80 @@
 ---
-# Render on the control machine, where the seed is; write only the results to the host.
+# Plan on the control machine, where the seed is; write only the results to the host.
+# A drawn entry point (one that names no path) is placed from this host's own names and
+# the rotation period, so the plan first reads what the host has (decoy.py host-facts).
 
 - name: decoy | which declared host groups this host is in
   ansible.builtin.set_fact:
     _decoy_groups: >-
       {{ deception_entry_points | map(attribute='hosts') | unique | intersect(group_names) | list }}
+    _decoy_parents: >-
+      {{ (deception_entry_points | selectattr('parents', 'defined') | map(attribute='parents') | flatten
+          + ['/srv', '/opt', '/var/backups', '/var/lib', '/home']) | unique | list }}
 
-- name: decoy | write the declaration the renderer reads
+- name: decoy | what a drawn placement imitates on this host
+  ansible.builtin.script:
+    cmd: "{{ (playbook_dir ~ '/../decoy/decoy.py') | quote }} host-facts --parents {{ _decoy_parents | join(',') | quote }} --exclude-user {{ decoy_user | quote }}"
+    executable: python3
+  register: _decoy_facts_raw
+  changed_when: false
+
+- name: decoy | this host's facts
+  ansible.builtin.set_fact:
+    _decoy_facts: "{{ _decoy_facts_raw.stdout | from_json }}"
+
+# The host the decoy names resolve to runs the listeners, so a bait file's ports are that
+# host's draw. It must be in this run.
+- name: decoy | the responder host of this run
+  ansible.builtin.set_fact:
+    _decoy_responder_host: >-
+      {{ deception_responder_host | default('', true)
+         or (ansible_play_hosts_all | select('in', hostvars)
+             | map('extract', hostvars) | selectattr('deception_responder_enabled', 'defined')
+             | selectattr('deception_responder_enabled') | map(attribute='inventory_hostname') | first | default('')) }}
+
+- name: decoy | bait files need the responder host in the run
+  ansible.builtin.assert:
+    that:
+      - (deception_listeners | default([]) | length == 0) or (_decoy_responder_host | length > 0 and hostvars[_decoy_responder_host]._decoy_facts is defined)
+    fail_msg: >-
+      deception_listeners is declared, so bait files name the listeners' drawn ports, which come
+      from the responder host. Include the responder host ({{ _decoy_responder_host or 'none found' }})
+      in this run.
+    quiet: true
+
+- name: decoy | write the declaration and facts the planner reads
   delegate_to: localhost
   become: false
   ansible.builtin.tempfile:
-    state: file
-    suffix: .decoy.json
-  register: _decoy_decl
+    state: directory
+    suffix: .decoy
+  register: _decoy_tmp
   changed_when: false
-  when: _decoy_groups | length > 0
 
-- name: decoy | fill the declaration file
+- name: decoy | fill the declaration and facts files
   delegate_to: localhost
   become: false
   ansible.builtin.copy:
-    dest: "{{ _decoy_decl.path }}"
+    dest: "{{ _decoy_tmp.path }}/{{ item.name }}"
     mode: "0600"
-    content: >-
-      {{ {'deception_service_zone': deception_service_zone,
-          'deception_issued': deception_issued | default([]),
-          'deception_entry_points': deception_entry_points} | to_json }}
+    content: "{{ item.content | to_json }}"
+  loop:
+    - name: declaration.json
+      content:
+        deception_service_zone: "{{ deception_service_zone }}"
+        deception_issued: "{{ deception_issued | default([]) }}"
+        deception_entry_points: "{{ deception_entry_points }}"
+        deception_listeners: "{{ deception_listeners | default([]) }}"
+        deception_rotation_days: "{{ deception_rotation_days | default(30) | int }}"
+    - name: facts.json
+      content:
+        self: "{{ _decoy_facts }}"
+        responder: >-
+          {{ {'host': _decoy_responder_host, 'facts': hostvars[_decoy_responder_host]._decoy_facts}
+             if _decoy_responder_host | length > 0 and hostvars[_decoy_responder_host]._decoy_facts is defined else {} }}
+  loop_control:
+    label: "{{ item.name }}"
   changed_when: false
-  when: _decoy_groups | length > 0
 
 # A provider-issued credential (netbird-setup-key) is read on the control
 # machine from the environment variable its entry names, like the seed, and
@@ -79,77 +126,125 @@
     - _decoy_exposure is not skipped
     - _decoy_exposure.rc | default(0) != 0
 
-- name: decoy | render this host's entry points
+- name: decoy | plan this host for this rotation period
   delegate_to: localhost
   become: false
   ansible.builtin.command:
     argv:
       - python3
       - "{{ playbook_dir }}/../decoy/decoy.py"
-      - render
+      - plan
       - --declaration
-      - "{{ _decoy_decl.path }}"
+      - "{{ _decoy_tmp.path }}/declaration.json"
+      - --facts
+      - "{{ _decoy_tmp.path }}/facts.json"
+      - --host
+      - "{{ inventory_hostname }}"
       - --host-group
       - "{{ item }}"
       - --templates
       - "{{ deception_templates_dir }}"
   environment: "{{ {'GOAT_DECOY_SEED': deception_seed} | combine(_decoy_value_env) }}"
   vars:
-    # An unset variable reads as empty here, and the renderer refuses it by name.
+    # An unset variable reads as empty here, and the planner refuses it by name.
     _decoy_value_env: "{{ dict(_decoy_value_envs | zip(query('env', *_decoy_value_envs))) if _decoy_value_envs else {} }}"
-  loop: "{{ _decoy_groups }}"
-  register: _decoy_rendered
+  loop: "{{ _decoy_groups if _decoy_groups | length > 0 else ['-'] }}"
+  register: _decoy_planned
   changed_when: false
   no_log: true
 
-- name: decoy | remove the declaration file
+- name: decoy | remove the planner's files
   delegate_to: localhost
   become: false
   ansible.builtin.file:
-    path: "{{ _decoy_decl.path }}"
+    path: "{{ _decoy_tmp.path }}"
     state: absent
   changed_when: false
-  when: _decoy_groups | length > 0
 
-- name: decoy | the files to plant
+- name: decoy | the plan
   ansible.builtin.set_fact:
-    _decoy_files: >-
-      {{ _decoy_rendered.results | default([]) | map(attribute='stdout') | map('from_json') | flatten }}
+    _decoy_files: "{{ _decoy_planned.results | map(attribute='stdout') | map('from_json') | map(attribute='plant') | flatten }}"
+    _decoy_retire: "{{ _decoy_planned.results | map(attribute='stdout') | map('from_json') | map(attribute='retire') | flatten }}"
+    _decoy_listeners: "{{ (_decoy_planned.results | map(attribute='stdout') | map('from_json') | map(attribute='listeners') | flatten | unique) }}"
+    _decoy_retire_units: "{{ (_decoy_planned.results | map(attribute='stdout') | map('from_json') | map(attribute='retire_units') | flatten | unique) }}"
+    _decoy_epoch: "{{ (_decoy_planned.results[0].stdout | from_json).epoch }}"
   no_log: true
 
-- name: decoy | read what is planted now
+- name: decoy | read what is planted now, and what earlier periods planted
   ansible.builtin.stat:
     path: "{{ item.path }}"
     checksum_algorithm: sha256
-  loop: "{{ _decoy_files }}"
+  loop: "{{ _decoy_files + _decoy_retire }}"
   loop_control:
     label: "{{ item.path }}"
   register: _decoy_present
 
-# A planted file whose content differs from the content computed from the seed
-# was changed by somebody. That is a touch: stop and say so.
+# A planted file whose content is none the seed computes was changed by somebody. That is a
+# touch of kind "file": it pages through DecoyTouched, and the run stops and says where.
+- name: decoy | planted files whose content changed
+  ansible.builtin.set_fact:
+    _decoy_changed: >-
+      {%- set bad = [] -%}
+      {%- for r in _decoy_present.results if r.stat.exists and not r.stat.isdir -%}
+      {%-   if r.stat.checksum not in (r.item.accept | default([r.item.sha256])) -%}
+      {%-     set _ = bad.append(r.item.path) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ bad }}
+
+- name: decoy | where this host's node-exporter reads metrics
+  ansible.builtin.stat:
+    path: "{{ decoy_file_metrics_file | dirname }}"
+  register: _decoy_textfile_dir
+
+- name: decoy | a changed decoy file pages (kind file)
+  ansible.builtin.copy:
+    dest: "{{ decoy_file_metrics_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # HELP goat_decoy_touches_total Uses of a decoy, by kind.
+      # TYPE goat_decoy_touches_total counter
+      goat_decoy_touches_total{kind="file"} {{ _decoy_changed | length }}
+      # HELP goat_decoy_kind_last_touch_timestamp_seconds Unix time of the newest touch of one kind; 0 when none.
+      # TYPE goat_decoy_kind_last_touch_timestamp_seconds gauge
+      goat_decoy_kind_last_touch_timestamp_seconds{kind="file"} {{ now(utc=true).strftime('%s') }}
+  when:
+    - _decoy_changed | length > 0
+    - not (deception_replant | bool)
+    - _decoy_textfile_dir.stat.isdir | default(false)
+
 - name: decoy | a changed decoy is a touch
-  ansible.builtin.assert:
-    that:
-      - (not item.stat.exists) or item.stat.checksum == item.item.sha256 or (deception_replant | bool)
-    fail_msg: >-
-      {{ item.item.path }} on {{ inventory_hostname }} no longer has the content
-      this goatnet planted. Treat it as a decoy touch
-      (docs/operations/decoy-layer-runbook.md). After the investigation, rerun
-      with -e deception_replant=true to restore it.
-    quiet: true
-  loop: "{{ _decoy_present.results }}"
-  loop_control:
-    label: "{{ item.item.path }}"
+  ansible.builtin.fail:
+    msg: >-
+      {{ _decoy_changed | join(', ') }} on {{ inventory_hostname }} no longer
+      {{ 'has' if _decoy_changed | length == 1 else 'have' }} the content this goatnet planted.
+      Treat it as a decoy touch (docs/operations/decoy-layer-runbook.md); it paged as kind "file"
+      {{ '' if _decoy_textfile_dir.stat.isdir | default(false) else '(it did not page: ' ~ (decoy_file_metrics_file | dirname) ~ ' does not exist here)' }}.
+      After the investigation, rerun with -e deception_replant=true to restore it.
+  when:
+    - _decoy_changed | length > 0
+    - not (deception_replant | bool)
+
+- name: decoy | retire what earlier periods planted
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ _decoy_retire | map(attribute='root') | unique
+       | reject('in', _decoy_files | map(attribute='root') | select('string') | list) | list }}
 
 - name: decoy | directories
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ item.path }}"
     state: directory
     owner: root
     group: root
-    mode: "0755"
-  loop: "{{ _decoy_files | map(attribute='dir') | unique | list }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ _decoy_files | map(attribute='dirs') | flatten | unique | list }}"
+  loop_control:
+    label: "{{ item.path }}"
 
 - name: decoy | plant
   diff: false

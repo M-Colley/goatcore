@@ -1,0 +1,168 @@
+---
+# Decoy listeners: one process per kind (SSH, PostgreSQL) on the responder host, under the unit
+# and process names the plan drew for this rotation period, on this period's and the previous
+# period's ports. They run as the responder's user, so the same nftables rule drops any connection
+# they open, and they bind only the address the decoy names resolve to.
+
+- name: decoy | listeners bind the address decoy names resolve to
+  ansible.builtin.assert:
+    that:
+      - decoy_listener_address | length > 0
+      - decoy_listener_address is match('^[0-9A-Fa-f:.]+$')
+    fail_msg: >-
+      deception_listeners is declared but decoy_listener_address is empty or not an address.
+      It defaults to mesh_coredns_decoy_answer_ip, the mesh address decoy names resolve to.
+    quiet: true
+
+- name: decoy | a drawn listener port is free on this host
+  ansible.builtin.assert:
+    that:
+      - item.1 not in (_decoy_facts.ports | map('int') | list)
+    fail_msg: "Port {{ item.1 }} drawn for the {{ item.0.kind }} listener is in use by a real service on {{ inventory_hostname }}."
+    quiet: true
+  loop: "{{ _decoy_listeners | subelements('ports') }}"
+  loop_control:
+    label: "{{ item.0.kind }}:{{ item.1 }}"
+
+- name: decoy | the host's architecture
+  ansible.builtin.command: uname -m
+  register: _decoy_uname
+  changed_when: false
+
+- name: decoy | build the listener on the control machine
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    cmd: go build -trimpath -o "{{ _decoy_listen_bin }}" .
+    chdir: "{{ playbook_dir }}/../decoy/listen"
+  environment:
+    GOOS: linux
+    GOARCH: "{{ _decoy_goarch }}"
+    CGO_ENABLED: "0"
+    # The Go Cryptographic Module v1.0.0, as the goatnet's other Go binaries.
+    GOFIPS140: v1.0.0-c2097c7c
+  vars:
+    _decoy_goarch: "{{ 'arm64' if _decoy_uname.stdout in ['aarch64', 'arm64'] else 'amd64' }}"
+    _decoy_listen_bin: "{{ playbook_dir }}/.cache/goat-decoy-listen.linux-{{ _decoy_goarch }}"
+  register: _decoy_build
+  changed_when: false
+
+- name: decoy | listener binaries, named as the process they imitate
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/.cache/goat-decoy-listen.linux-{{ 'arm64' if _decoy_uname.stdout in ['aarch64', 'arm64'] else 'amd64' }}"
+    dest: "{{ decoy_install_dir }}/bin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ _decoy_listeners | map(attribute='exe') | unique | list }}"
+  register: _decoy_bins
+
+- name: decoy | a drawn unit name belongs to no real service
+  ansible.builtin.command:
+    argv: ["grep", "-qs", "EnvironmentFile={{ decoy_config_dir }}/listen-", "/etc/systemd/system/{{ item.unit }}.service"]
+  loop: "{{ _decoy_listeners }}"
+  loop_control:
+    label: "{{ item.unit }}"
+  register: _decoy_unit_owner
+  changed_when: false
+  failed_when: >-
+    _decoy_unit_owner.rc != 0 and (item.unit in _decoy_facts.units)
+
+- name: decoy | listener environment
+  diff: false
+  ansible.builtin.template:
+    src: listen.env.j2
+    dest: "{{ decoy_config_dir }}/listen-{{ item.kind }}.env"
+    owner: root
+    group: "{{ decoy_user }}"
+    mode: "0640"
+  loop: "{{ _decoy_listeners }}"
+  loop_control:
+    label: "{{ item.kind }}"
+  no_log: true
+  register: _decoy_listen_env
+
+- name: decoy | listener metrics files
+  ansible.builtin.copy:
+    dest: "{{ _decoy_metrics_dir }}/goat_decoy_listen_{{ item.kind }}.prom"
+    content: ""
+    force: false
+    owner: "{{ decoy_user }}"
+    group: "{{ decoy_user }}"
+    mode: "0644"
+  loop: "{{ _decoy_listeners }}"
+  loop_control:
+    label: "{{ item.kind }}"
+
+- name: decoy | listener units
+  ansible.builtin.template:
+    src: goat-decoy-listener.service.j2
+    dest: "/etc/systemd/system/{{ item.unit }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _decoy_listeners }}"
+  loop_control:
+    label: "{{ item.unit }}"
+  register: _decoy_units
+
+# Earlier periods' units: only a unit whose file is ours (it reads a listener environment file)
+# is stopped and removed.
+- name: decoy | earlier periods' units that are ours
+  ansible.builtin.command:
+    argv: ["grep", "-qs", "EnvironmentFile={{ decoy_config_dir }}/listen-", "/etc/systemd/system/{{ item }}.service"]
+  loop: "{{ _decoy_retire_units }}"
+  register: _decoy_old_units
+  changed_when: false
+  failed_when: false
+
+- name: decoy | stop earlier periods' units
+  ansible.builtin.systemd:
+    name: "{{ item.item }}.service"
+    state: stopped
+    enabled: false
+  loop: "{{ _decoy_old_units.results | selectattr('rc', 'equalto', 0) | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: decoy | remove earlier periods' units
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item.item }}.service"
+    state: absent
+  loop: "{{ _decoy_old_units.results | selectattr('rc', 'equalto', 0) | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: decoy | start the listeners
+  ansible.builtin.systemd:
+    name: "{{ item.unit }}.service"
+    enabled: true
+    state: >-
+      {{ 'restarted' if (_decoy_bins.changed or _decoy_listen_env.changed or _decoy_units.changed) else 'started' }}
+    daemon_reload: true
+  loop: "{{ _decoy_listeners }}"
+  loop_control:
+    label: "{{ item.unit }}"
+
+# Proven from the socket table, not by connecting: a connection would be a touch and page.
+- name: decoy | each drawn port is held by the listener's user
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    ss -Hltne 'sport = :{{ item.1 }}' | grep -q 'uid:{{ _decoy_account.uid }} '
+  args:
+    executable: /bin/bash
+  loop: "{{ _decoy_listeners | subelements('ports') }}"
+  loop_control:
+    label: "{{ item.0.unit }}:{{ item.1 }}"
+  register: _decoy_held
+  retries: 10
+  delay: 2
+  until: _decoy_held.rc == 0
+  changed_when: false
+
+- name: decoy | listeners
+  ansible.builtin.debug:
+    msg: >-
+      {{ _decoy_listeners | map(attribute='kind') | zip(_decoy_listeners | map(attribute='unit'),
+         _decoy_listeners | map(attribute='ports')) | map('join', ' ') | join('; ') }}
+      on {{ decoy_listener_address }} for rotation period {{ _decoy_epoch }}.

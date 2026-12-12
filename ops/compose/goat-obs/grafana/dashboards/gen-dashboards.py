@@ -1075,9 +1075,10 @@ def d_home():
 # ==========================================================================
 # 12. Deception layer  (ADR 1247; docs/design/deception-layer.md)
 # ==========================================================================
-# Every series comes from the decoy responder's metrics file, served by the
-# node-exporter textfile collector on the host that runs the responder. On a
-# goatnet without the responder every panel reads "No data", which is correct.
+# Every series comes from the decoy responder's and the decoy listeners' metrics
+# files, served by the node-exporter textfile collector on the host that runs
+# them, and from the file a deploy writes when it finds a planted file changed.
+# On a goatnet without the layer every panel reads "No data", which is correct.
 def touches(metric, by, window):
     """Touches per label set in a window, counting a series that first appeared inside it.
 
@@ -1094,10 +1095,11 @@ def d_deception():
     L = Layout()
     L.text("", (
         "### Deception layer\n"
-        "A **touch** is a request to a decoy name the goatnet's key reproduces; nothing "
+        "A **touch** is a request to a decoy name the goatnet's key reproduces, a connection to "
+        "a decoy SSH or PostgreSQL listener, or a planted file found changed; nothing "
         "legitimate makes one, and the first one pages (`DecoyTouched`). A **capture** is a "
-        "touch that presented a planted decoy credential (`kind=\"credential\"`). "
-        "Each touch is also one `decoy_touch` line in `journalctl -u goat-decoy-responder`. "
+        "touch that presented a planted decoy credential. "
+        "Each touch is also one `decoy_touch` line in the host's journal. "
         "Runbook: `docs/operations/decoy-layer-runbook.md`."), h=3)
 
     L.stat("Touches in range",
@@ -1105,9 +1107,11 @@ def d_deception():
            w=4, h=4, decimals=0, text_mode="value",
            thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}])
     L.stat("Captures in range",
-           [(touches('goat_decoy_touches_total{kind="credential"}', '', '$__range') + ' or vector(0)', "")],
+           [('(' + touches('goat_decoy_touches_total{kind="credential"}', '', '$__range') + ' or vector(0)) + ('
+             + touches('goat_decoy_captures_total', '', '$__range') + ' or vector(0))', "")],
            w=4, h=4, decimals=0, text_mode="value",
-           desc="Touches that presented a planted decoy credential",
+           desc="Touches that presented a planted decoy credential: a token at the responder, "
+                "a password or key at a listener",
            thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}])
     L.stat("Sources in the last hour",
            [('max(goat_decoy_sources_active)', "")], w=4, h=4, decimals=0, text_mode="value",
@@ -1117,8 +1121,8 @@ def d_deception():
            desc="1 = a name taken from a planted file; each answer followed adds 1. "
                 "Since the responder last started")
     L.stat("Since the last touch",
-           [('time() - max(goat_decoy_last_touch_timestamp_seconds > 0)', "")],
-           unit="s", w=4, h=4, text_mode="value", desc="Empty: no touch since the responder started")
+           [('time() - max((goat_decoy_last_touch_timestamp_seconds > 0) or (goat_decoy_kind_last_touch_timestamp_seconds > 0))', "")],
+           unit="s", w=4, h=4, text_mode="value", desc="Empty: no touch since the responder and listeners started")
     L.stat("Responder reporting",
            [('time() - max(node_textfile_mtime_seconds{file=~".*goat_decoy\\\\.prom"})', "")],
            unit="s", w=4, h=4, text_mode="value",
@@ -1129,7 +1133,8 @@ def d_deception():
     L.ts("Touches by kind",
          [(touches('goat_decoy_touches_total', 'kind', '$__rate_interval'), "{{kind}}")],
          w=24, h=8, draw="bars", fill=80, stack=True, minz=0, decimals=0,
-         desc="responder-http: a decoy name requested. credential: a decoy credential presented (a capture)")
+         desc="responder-http: a decoy name requested. credential: a decoy credential presented (a capture). "
+              "ssh, postgres: a connection to a decoy listener. file: a planted file found changed")
     L.ts("Touches by source",
          [(touches('goat_decoy_source_touches_total', 'source', '$__rate_interval'), "{{source}}")],
          w=12, h=9, draw="bars", fill=80, stack=True, minz=0, decimals=0, legend_table=True,
@@ -1156,7 +1161,7 @@ def d_deception():
          desc="untagged: a name with the shape of a decoy and a wrong tag (404). limited: over the per-source rate (429)")
     L.table("Decoy alerts firing", [
         ('ALERTS{alertname=~"Decoy.*", alertstate="firing"}', ""),
-    ], w=12, h=7, desc="DecoyTouched (critical) and DecoyResponderStale (warning)",
+    ], w=12, h=7, desc="DecoyTouched (critical), DecoyResponderStale and DecoyListenerStale (warning)",
        transformations=[{"id": "organize", "options": {"excludeByName": {
            "Time": True, "Value": True, "alertstate": True, "__name__": True}}}])
 

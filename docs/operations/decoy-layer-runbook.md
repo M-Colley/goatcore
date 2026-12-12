@@ -6,13 +6,13 @@ How to turn the decoy layer on for a goatnet, check a name, and act on a decoy a
 
 A decoy was used. Nothing legitimate uses one, so treat the alert as an intrusion until the source is explained.
 
-1. **Read the record** on the host that runs the responder:
+1. **Read the record** on the host the page names. The page's `kind` says where to look: none or `credential` is the responder, `ssh` and `postgres` are the decoy listeners on the responder host, `file` is a planted file found changed by the last deploy on that host.
 
    ```bash
-   sudo journalctl -u goat-decoy-responder --since "-2h" -o cat | grep decoy_touch
+   sudo journalctl --since "-2h" -o cat | grep decoy_touch
    ```
 
-   Each line gives `source` (the requester's mesh address), `decoy_name`, `decoy_kind`, `depth`, `interval_ms` and `names_seen`. The goatnet's Grafana dashboard "Deception layer" shows the same touches over time by source, by decoy and by kind, and the captures (touches that presented a decoy credential). For `decoy_kind: responder-zenoh` the source is the querier's session (`zid:<id>`) or `fabric`, because the query arrives through the router; the responder cannot name the querier's mesh address.
+   A listener's line gives `source`, the user names, passwords and keys tried (`attempts`, or `user`, `database` and `password` for PostgreSQL), the client version and HASSH fingerprint for SSH, and `capture: true` when a planted credential was used. These lines can hold a real password typed into the wrong host: handle the journal as sensitive. For `file`, the failed deploy run names the file. A responder line gives `source` (the requester's mesh address), `decoy_name`, `decoy_kind`, `depth`, `interval_ms` and `names_seen`. The goatnet's Grafana dashboard "Deception layer" shows the same touches over time by source, by decoy and by kind, and the captures (touches that presented a decoy credential). For `decoy_kind: responder-zenoh` the source is the querier's session (`zid:<id>`) or `fabric`, because the query arrives through the router; the responder cannot name the querier's mesh address.
 
 2. **Identify the source.** `goat who <mesh address>` names the peer and its owner.
 3. **Decide what the pattern is.**
@@ -24,6 +24,9 @@ A decoy was used. Nothing legitimate uses one, so treat the alert as an intrusio
    | `decoy_kind: credential` | Someone read a planted credential file and used the token in it |
    | `decoy_kind: responder-zenoh` | Someone on the fabric queried a key under the decoy prefix, usually one a decoy file or an earlier answer named |
    | The alert has `kind="setup-key"` | A peer joined the mesh with a planted decoy NetBird setup key; see below |
+   | `capture: true` on `ssh` or `postgres` | Someone read a bait file and used the password or key in it |
+   | `ssh` or `postgres` with common user names and passwords | A scanner or a person guessing; nothing planted was read |
+   | `file` | Someone with write access on that host changed or replaced a planted file |
    | One request from a goatnet service's address | The goatnet's own tooling; see "A touch from our own tooling" |
 
 4. **Contain the source** as the goatnet's incident procedure says. The decoy layer changes no access; isolating the peer is done with the mesh access tools.
@@ -143,12 +146,20 @@ A setup key planted in a file, which grants nothing and pages when a peer joins 
 6. **Deploy** as in step 5 of turning the layer on, with `ZAGROS_DECOY_NB_SETUP_KEY` and `ZAGROS_DECOY_WATCH_NB_TOKEN` resolved in the same environment as the seed. Every later run of the decoy play needs the key resolved the same way; without it the run stops and names the variable. The play runs the watch once and fails if it cannot read NetBird's audit events, and with `decoy_prometheus_url` set it fails unless Prometheus holds `goat_decoy_issued_touches_total`.
 7. **Prove the page** with a second key minted the same way (step 3) and declared in `decoy_issued_test_setup_key_ids`, then deploy. Enroll a throwaway peer with it from a container, expect a `decoy_touch` line with `"test": true` from `goat-decoy-issued-watch` and a `DecoyTouched` page with `kind="setup-key"`, `test="true"` and a summary that starts `TEST`, and check the peer is in the empty group only. Then delete the peer and the test key and remove its id. The test pages the on-call operator; tell them first.
 
+## Listeners, bait files and rotation
+
+The decoy listeners run on the responder host under drawn unit names; the deploy's last task prints them with their ports. `deception_listeners` turns them on, and `bait-file` entry points plant the files whose credentials lead to them (design: [Decoy listeners](../design/deception-layer.md#decoy-listeners), [Bait files](../design/deception-layer.md#bait-files)). The control machine needs the Go toolchain: the deploy builds the listener there.
+
+Drawn placements change every `deception_rotation_days` at the first deploy of a new period ([Stochastic placement](../design/deception-layer.md#stochastic-placement)). Run the decoy deploy once in each period; nothing runs it on a schedule. The run removes earlier periods' files and units, and the listeners keep the previous period's port.
+
+To prove a kind from a mesh peer, tell the on-call operator first, then use a credential from a planted bait file: `ssh -p <port> <user>@<decoy host>` for `ssh`, `psql "host=<decoy host> port=<port> user=<user> dbname=<db>"` for `postgres`. Expected: a refusal, one `decoy_touch` line with `capture: true`, a `DecoyTouched` page with that kind, and the count on the "Deception layer" dashboard.
+
 ## Turning it off
 
 Set `deception_enabled: false` and stop the responder:
 
 ```bash
-sudo systemctl disable --now goat-decoy-responder goat-decoy-egress-deny
+sudo systemctl disable --now goat-decoy-responder goat-decoy-egress-deny <the listener units the last deploy printed>
 sudo rm /etc/traefik/dynamic/goat-decoy.yml
 ```
 

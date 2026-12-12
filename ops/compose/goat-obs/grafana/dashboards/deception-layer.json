@@ -56,7 +56,7 @@
       "title": "",
       "options": {
         "mode": "markdown",
-        "content": "### Deception layer\nA **touch** is a request to a decoy name the goatnet's key reproduces; nothing legitimate makes one, and the first one pages (`DecoyTouched`). A **capture** is a touch that presented a planted decoy credential (`kind=\"credential\"`). Each touch is also one `decoy_touch` line in `journalctl -u goat-decoy-responder`. Runbook: `docs/operations/decoy-layer-runbook.md`."
+        "content": "### Deception layer\nA **touch** is a request to a decoy name the goatnet's key reproduces, a connection to a decoy SSH or PostgreSQL listener, or a planted file found changed; nothing legitimate makes one, and the first one pages (`DecoyTouched`). A **capture** is a touch that presented a planted decoy credential. Each touch is also one `decoy_touch` line in the host's journal. Runbook: `docs/operations/decoy-layer-runbook.md`."
       },
       "transparent": true,
       "gridPos": {
@@ -134,7 +134,7 @@
       "id": 3,
       "type": "stat",
       "title": "Captures in range",
-      "description": "Touches that presented a planted decoy credential",
+      "description": "Touches that presented a planted decoy credential: a token at the responder, a password or key at a listener",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -182,7 +182,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum ((goat_decoy_touches_total{kind=\"credential\"} unless goat_decoy_touches_total{kind=\"credential\"} offset $__range) or increase(goat_decoy_touches_total{kind=\"credential\"}[$__range])) or vector(0)",
+          "expr": "(sum ((goat_decoy_touches_total{kind=\"credential\"} unless goat_decoy_touches_total{kind=\"credential\"} offset $__range) or increase(goat_decoy_touches_total{kind=\"credential\"}[$__range])) or vector(0)) + (sum ((goat_decoy_captures_total unless goat_decoy_captures_total offset $__range) or increase(goat_decoy_captures_total[$__range])) or vector(0))",
           "refId": "A",
           "legendFormat": ""
         }
@@ -318,7 +318,7 @@
       "id": 6,
       "type": "stat",
       "title": "Since the last touch",
-      "description": "Empty: no touch since the responder started",
+      "description": "Empty: no touch since the responder and listeners started",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -361,7 +361,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - max(goat_decoy_last_touch_timestamp_seconds > 0)",
+          "expr": "time() - max((goat_decoy_last_touch_timestamp_seconds > 0) or (goat_decoy_kind_last_touch_timestamp_seconds > 0))",
           "refId": "A",
           "legendFormat": ""
         }
@@ -440,7 +440,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Touches by kind",
-      "description": "responder-http: a decoy name requested. credential: a decoy credential presented (a capture)",
+      "description": "responder-http: a decoy name requested. credential: a decoy credential presented (a capture). ssh, postgres: a connection to a decoy listener. file: a planted file found changed",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -790,7 +790,7 @@
       "id": 14,
       "type": "table",
       "title": "Decoy alerts firing",
-      "description": "DecoyTouched (critical) and DecoyResponderStale (warning)",
+      "description": "DecoyTouched (critical), DecoyResponderStale and DecoyListenerStale (warning)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
