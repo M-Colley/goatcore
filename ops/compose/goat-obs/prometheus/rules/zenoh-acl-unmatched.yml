@@ -1,0 +1,66 @@
+# Zenoh sessions that match no ACL subject (docs/design/intrusion-and-probing-observability.md, I1).
+#
+# The router's access control is default-deny. When a session opens whose
+# identity matches no configured subject, the router writes ONE INFO line:
+#
+#   access_control: <zid> did not match any configured ACL subject. Default
+#   permission `Deny` will be applied on all messages
+#
+# and then drops every message on that session without another line. The peer
+# stays connected, its container is healthy, and no data moves. This is how a
+# peer router can be denied for weeks with every health surface green.
+#
+# Metrics, from ops/relay/health/zenoh-router-signals.py via zenoh-health-probe
+# (textfile zenoh-router-probe.prom):
+#   goat_zenoh_acl_unmatched_sessions_total{router}  counter of such lines
+#   goat_zenoh_acl_unmatched_peers_24h{router}       distinct ZIDs seen in 24h
+#
+# Two rules for the two shapes. A link that connects once and stays up while
+# denied writes one line: the 24h distinct-peer gauge keeps it visible for a
+# day. A peer reconnecting in a loop writes many: the storm rule pages.
+#
+# Safe on a goatnet without the probe: both expressions are positive
+# conditions over series that do not exist there; no absent(). Asserted by
+# tests/zenoh-acl-unmatched.test.yml case 5.
+groups:
+  - name: zenoh-acl-unmatched
+    rules:
+      - alert: ZenohAclUnmatchedSession
+        expr: goat_zenoh_acl_unmatched_peers_24h > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: zenoh-router
+          category: anomaly
+        annotations:
+          summary: 'router {{ $labels.router }}: {{ $value }} peer(s) connected in the last 24h matching no ACL subject'
+          description: >-
+            A session opened whose identity matches no subject in the router's
+            access_control policy, so every message on it is denied without a
+            further log line. Either a peer the goatnet relies on is not in the
+            ACL (a peer router or client is connected and moves no data), or
+            something presented a certificate the goatnet never granted. Find
+            the ZID: docker logs <router> 2>&1 | grep 'did not match any configured ACL subject'.
+            Then compare the session's certificate name with the ACL subjects
+            (goat acl assert, or the rendered config.json5). The alert clears
+            24h after the last such session.
+
+      - alert: ZenohAclUnmatchedStorm
+        # 30 sessions in 15m is two a minute: a peer retrying in a loop, or
+        # many identities trying. A single misconfigured peer that connects
+        # once never reaches it.
+        expr: increase(goat_zenoh_acl_unmatched_sessions_total[15m]) > 30
+        for: 15m
+        labels:
+          severity: critical
+          component: zenoh-router
+          category: anomaly
+        annotations:
+          summary: 'router {{ $labels.router }}: {{ $value | printf "%.0f" }} sessions in 15m matched no ACL subject'
+          description: >-
+            Sessions matching no ACL subject are opening repeatedly and have
+            for 15 minutes. Every message on them is denied silently. A peer
+            router or federation link in a reconnect loop moves no data, or
+            many identities are trying the fabric. Read the ZIDs from the
+            router log (grep 'did not match any configured ACL subject' | sort | uniq -c)
+            and check each against the ACL subjects.

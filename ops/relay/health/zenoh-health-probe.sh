@@ -440,6 +440,12 @@ for zid, ts in sorted((d.get("recent_close_zids") or {}).items()):
       help_text="last time the router closed this subscriber as a slow consumer (last hour, top 5)")
 m("goat_zenoh_orphan_replies_total", d.get("orphan_replies_total"), mtype="counter",
   help_text="query replies the router could not route back (orphaned by timeouts)")
+# Sessions the ACL matched to no subject: connected, and every message denied
+# without another log line (docs/design/intrusion-and-probing-observability.md I1).
+m("goat_zenoh_acl_unmatched_sessions_total", d.get("acl_unmatched_sessions_total"), mtype="counter",
+  help_text="router sessions that matched no configured ACL subject (default deny applied to all their messages)")
+m("goat_zenoh_acl_unmatched_peers_24h", d.get("acl_unmatched_peers_24h"),
+  help_text="distinct ZIDs whose session matched no configured ACL subject in the last 24h")
 for kind, n in sorted((d.get("sessions_by_whatami") or {}).items()):
     m("goat_zenoh_sessions", n, {"whatami": kind}, help_text="router sessions by mode")
 # The session table and its limit (#1922). Teardown that never finishes leaves

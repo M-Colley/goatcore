@@ -318,6 +318,11 @@ obs_rule_files:
   # collection is broken" fleet-wide, which is the same statement made once
   # instead of once per rule file.
   - signal-notfound-storm.yml
+  # Zenoh sessions matching no ACL subject (intrusion-and-probing-observability.md
+  # I1). Passes the fitness test above: positive conditions over goat_zenoh_acl_*
+  # series only, no absent(); tests/zenoh-acl-unmatched.test.yml case 5 feeds no
+  # input and requires silence.
+  - zenoh-acl-unmatched.yml
 
 # -- Blackbox probing (active HTTPS probes + TLS certificate observability) ---
 #

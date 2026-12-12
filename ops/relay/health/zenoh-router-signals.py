@@ -16,6 +16,17 @@ place the mechanism is visible is the router log:
 and the orphaned query replies that pile up behind it. No exported metric
 counted either, so nothing alerted.
 
+It also counts sessions the router's access control matched to no ACL subject:
+
+  access_control: <zid> did not match any configured ACL subject. Default
+  permission `Deny` will be applied on all messages
+
+The router writes this once, at INFO, when such a session opens, and then drops
+every message on it without another line. A peer router or client can therefore
+stay connected, report healthy and move no data. The cumulative count catches a
+peer reconnecting in a loop; the set of distinct ZIDs seen in the last 24 hours
+keeps a single unmatched connect visible for a day.
+
 What it reads:
 
   * the router container's json-file log, TAILED BY BYTE OFFSET. `docker logs
@@ -53,6 +64,11 @@ ORPHAN_RE = re.compile(
     r"Route reply: Query not found|Received ReplyData for unknown Query"
     r"|Received ResponseFinal for unknown Request"
 )
+ACL_UNMATCHED_RE = re.compile(r"([0-9a-f]{8,}) did not match any configured ACL subject")
+# How long a ZID seen unmatched stays in the distinct-peer gauge, and how many
+# are kept (state size bound; a flood of fresh ZIDs saturates, never grows).
+ACL_UNMATCHED_WINDOW_S = 86400
+MAX_ACL_UNMATCHED_ZIDS = 1000
 # Bound one run's work. A burst larger than this is still counted next run.
 MAX_READ_BYTES = 64 * 1024 * 1024
 # How many recently-closed ZIDs to surface per run (a label, so keep it small).
@@ -129,6 +145,27 @@ def scan(lines):
         if ORPHAN_RE.search(text):
             orphans += 1
     return closes, orphans, zids
+
+
+def scan_acl_unmatched(lines):
+    """(sessions, {zid: count}) for the ACL unmatched-subject lines in `lines`."""
+    n, zids = 0, {}
+    for line in lines:
+        m = ACL_UNMATCHED_RE.search(log_text(line))
+        if m:
+            n += 1
+            zids[m.group(1)] = zids.get(m.group(1), 0) + 1
+    return n, zids
+
+
+def remember_unmatched(seen, zids, now):
+    """Add this run's unmatched ZIDs to `seen` ({zid: last_seen}), age out and cap."""
+    for z in zids:
+        seen[z] = now
+    seen = {z: t for z, t in seen.items() if now - t < ACL_UNMATCHED_WINDOW_S}
+    if len(seen) > MAX_ACL_UNMATCHED_ZIDS:
+        seen = dict(sorted(seen.items(), key=lambda kv: -kv[1])[:MAX_ACL_UNMATCHED_ZIDS])
+    return seen
 
 
 def parse_allow(raw):
@@ -266,7 +303,8 @@ def main(argv=None):
            "sessions_by_whatami": None, "remote_router_sessions": None,
            "linkless_sessions": None,
            "remote_router_zids": None, "fabric_wide_subscribers": None,
-           "fabric_wide_shapes": None}
+           "fabric_wide_shapes": None,
+           "acl_unmatched_sessions_total": None, "acl_unmatched_peers_24h": None}
 
     if a.log_path:
         lines, ok = tail_log(a.log_path, state)
@@ -282,10 +320,16 @@ def main(argv=None):
             recent = {z: t for z, t in recent.items() if now - t < 3600}
             recent = dict(sorted(recent.items(), key=lambda kv: -kv[1])[:MAX_RECENT_ZIDS])
             state["recent_zids"] = recent
+            unmatched, unmatched_zids = scan_acl_unmatched(lines)
+            state["acl_unmatched_total"] = state.get("acl_unmatched_total", 0) + unmatched
+            seen = remember_unmatched(state.get("acl_unmatched_seen", {}), unmatched_zids, now)
+            state["acl_unmatched_seen"] = seen
             out.update(log_tail_ok=True,
                        slow_consumer_closes_total=state["closes_total"],
                        orphan_replies_total=state["orphans_total"],
-                       recent_close_zids=recent)
+                       recent_close_zids=recent,
+                       acl_unmatched_sessions_total=state["acl_unmatched_total"],
+                       acl_unmatched_peers_24h=len(seen))
 
     admin = None
     raw = sys.stdin.read() if not sys.stdin.isatty() else ""

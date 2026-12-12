@@ -19,6 +19,11 @@ CLOSE = ("[2m2026-09-17T15:59:12Z[0m ERROR rx-2750 zenoh_transport::unicast::u
          "Unable to push non droppable network message to 640ff4cb623a3aea8b6b09404a013963. Closing transport!\n")
 ORPHAN = "2026-09-17T16:05:06Z WARN zenoh::api::session: Received ReplyData for unknown Query: 18410\n"
 NOISE = "2026-09-17T16:05:06Z WARN zenoh_plugin_rest: Encoding is JSON but data is not JSON\n"
+# The two shapes the router writes for a session matching no ACL subject.
+UNMATCHED = ("2026-11-08T00:00:00Z INFO access_control: 9f3c2a1b7d4e5f60 did not match any configured "
+             "ACL subject. Default permission `Deny` will be applied on all messages\n")
+UNMATCHED_ACL_PEER = ("2026-11-08T00:00:01Z INFO access_control: ACL: peer 0a1b2c3d4e5f6071 did not "
+                      "match any configured ACL subject\n")
 
 
 def jline(text):
@@ -204,6 +209,28 @@ class WholeKeyspaceTests(unittest.TestCase):
         self.assertEqual(signals.fabric_wide_subscribers(census), {})
 
 
+class AclUnmatchedTests(unittest.TestCase):
+    def test_counts_both_line_shapes_by_zid(self):
+        lines = [jline(UNMATCHED), jline(UNMATCHED), jline(UNMATCHED_ACL_PEER), jline(CLOSE), jline(NOISE)]
+        n, zids = signals.scan_acl_unmatched(lines)
+        self.assertEqual(n, 3)
+        self.assertEqual(zids, {"9f3c2a1b7d4e5f60": 2, "0a1b2c3d4e5f6071": 1})
+
+    def test_other_lines_do_not_count(self):
+        self.assertEqual(signals.scan_acl_unmatched([jline(CLOSE), jline(ORPHAN), jline(NOISE)]), (0, {}))
+
+    def test_seen_zids_age_out_after_a_day(self):
+        seen = signals.remember_unmatched({}, {"aaaaaaaa": 1}, now=1000)
+        seen = signals.remember_unmatched(seen, {"bbbbbbbb": 1}, now=1000 + 86399)
+        self.assertEqual(sorted(seen), ["aaaaaaaa", "bbbbbbbb"])
+        seen = signals.remember_unmatched(seen, {}, now=1000 + 86400)
+        self.assertEqual(sorted(seen), ["bbbbbbbb"])
+
+    def test_seen_zids_are_capped(self):
+        many = {f"{i:016x}": 1 for i in range(signals.MAX_ACL_UNMATCHED_ZIDS + 50)}
+        self.assertEqual(len(signals.remember_unmatched({}, many, now=5)), signals.MAX_ACL_UNMATCHED_ZIDS)
+
+
 class MainTests(unittest.TestCase):
     def test_counters_accumulate_across_runs(self):
         with tempfile.TemporaryDirectory() as d:
@@ -235,6 +262,17 @@ class MainTests(unittest.TestCase):
             self.assertIn("640ff4cb623a3aea8b6b09404a013963", out["recent_close_zids"])
             self.assertEqual(out["remote_router_sessions"], 2)
             self.assertTrue(out["log_tail_ok"])
+            self.assertEqual(out["acl_unmatched_sessions_total"], 0)
+            self.assertEqual(out["acl_unmatched_peers_24h"], 0)
+            # One unmatched connect stays visible as a peer; reconnects add sessions.
+            with open(log, "a") as f:
+                f.write(jline(UNMATCHED) * 3 + jline(UNMATCHED_ACL_PEER))
+            out = run()
+            self.assertEqual(out["acl_unmatched_sessions_total"], 4)
+            self.assertEqual(out["acl_unmatched_peers_24h"], 2)
+            out = run()
+            self.assertEqual(out["acl_unmatched_sessions_total"], 4)
+            self.assertEqual(out["acl_unmatched_peers_24h"], 2)
 
     def test_unreadable_log_reports_null_not_zero(self):
         with tempfile.TemporaryDirectory() as d:
@@ -250,6 +288,8 @@ class MainTests(unittest.TestCase):
             self.assertFalse(out["log_tail_ok"])
             self.assertIsNone(out["slow_consumer_closes_total"])
             self.assertIsNone(out["remote_router_sessions"])
+            self.assertIsNone(out["acl_unmatched_sessions_total"])
+            self.assertIsNone(out["acl_unmatched_peers_24h"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,103 @@
+# promtool unit tests for rules/zenoh-acl-unmatched.yml.
+#
+# Run by .github/workflows/goat-obs-checks.yml; locally with
+#   promtool test rules ops/compose/goat-obs/prometheus/tests/zenoh-acl-unmatched.test.yml
+#
+# Cases 1 and 5 must not fire: a healthy router, and a goatnet without the probe.
+
+rule_files:
+  - ../rules/zenoh-acl-unmatched.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Case 1: healthy. The counter exists and stays flat, no unmatched peers.
+  - interval: 1m
+    input_series:
+      - series: 'goat_zenoh_acl_unmatched_sessions_total{router="zagros-zenoh-router"}'
+        values: '0x60'
+      - series: 'goat_zenoh_acl_unmatched_peers_24h{router="zagros-zenoh-router"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ZenohAclUnmatchedSession
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ZenohAclUnmatchedStorm
+        exp_alerts: []
+
+  # Case 2: one peer router connects once and stays up, denied. One line, then
+  # nothing. The warning fires and holds; the storm rule does not.
+  - interval: 1m
+    input_series:
+      - series: 'goat_zenoh_acl_unmatched_sessions_total{router="zagros-zenoh-router"}'
+        values: '0x5 1x55'
+      - series: 'goat_zenoh_acl_unmatched_peers_24h{router="zagros-zenoh-router"}'
+        values: '0x5 1x55'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ZenohAclUnmatchedSession
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ZenohAclUnmatchedSession
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: zenoh-router
+              category: anomaly
+              router: zagros-zenoh-router
+            exp_annotations:
+              summary: 'router zagros-zenoh-router: 1 peer(s) connected in the last 24h matching no ACL subject'
+              description: >-
+                A session opened whose identity matches no subject in the router's access_control policy, so every message on it is denied without a further log line. Either a peer the goatnet relies on is not in the ACL (a peer router or client is connected and moves no data), or something presented a certificate the goatnet never granted. Find the ZID: docker logs <router> 2>&1 | grep 'did not match any configured ACL subject'. Then compare the session's certificate name with the ACL subjects (goat acl assert, or the rendered config.json5). The alert clears 24h after the last such session.
+      - eval_time: 60m
+        alertname: ZenohAclUnmatchedStorm
+        exp_alerts: []
+
+  # Case 3: a peer in a reconnect loop, 4 unmatched sessions a minute for 40m.
+  # Both fire; the storm pages.
+  - interval: 1m
+    input_series:
+      - series: 'goat_zenoh_acl_unmatched_sessions_total{router="zagros-zenoh-router"}'
+        values: '0+4x40'
+      - series: 'goat_zenoh_acl_unmatched_peers_24h{router="zagros-zenoh-router"}'
+        values: '0 1x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ZenohAclUnmatchedStorm
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: zenoh-router
+              category: anomaly
+              router: zagros-zenoh-router
+            exp_annotations:
+              summary: 'router zagros-zenoh-router: 60 sessions in 15m matched no ACL subject'
+              description: >-
+                Sessions matching no ACL subject are opening repeatedly and have for 15 minutes. Every message on them is denied silently. A peer router or federation link in a reconnect loop moves no data, or many identities are trying the fabric. Read the ZIDs from the router log (grep 'did not match any configured ACL subject' | sort | uniq -c) and check each against the ACL subjects.
+
+  # Case 4: a short burst (20 sessions in 5m) then quiet. Under the storm
+  # threshold: warning only.
+  - interval: 1m
+    input_series:
+      - series: 'goat_zenoh_acl_unmatched_sessions_total{router="zagros-zenoh-router"}'
+        values: '0 4 8 12 16 20x55'
+      - series: 'goat_zenoh_acl_unmatched_peers_24h{router="zagros-zenoh-router"}'
+        values: '0 3x59'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: ZenohAclUnmatchedStorm
+        exp_alerts: []
+
+  # Case 5: no probe on this goatnet, so no series. Nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="prometheus"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ZenohAclUnmatchedSession
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ZenohAclUnmatchedStorm
+        exp_alerts: []
