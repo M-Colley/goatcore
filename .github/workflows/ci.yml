@@ -24,7 +24,7 @@ jobs:
   #
   # Documents: a Markdown file anywhere, or an image under docs/. Not
   # documents, because a test or a build reads them: docs/reference/,
-  # docs/operators/, docs/tutorials/ (the rust job runs their rehearsals, and
+  # docs/operators/, docs/tutorials/ (rust-build runs their rehearsals, and
   # Rust and Python tests read them), ops/federation/ (the conformance
   # bundle's digest covers its vectors' notes), anything under a tests/,
   # testdata/, fixtures/, templates/ or files/ directory,
@@ -215,14 +215,14 @@ jobs:
 
   rust:
     needs: changes
-    # full: build and test both workspaces, then the tutorials' rehearsals.
-    # cache: build and compile the tests of both workspaces and run none, so
-    # the cache this job saves on main holds what a full run needs.
-    if: needs.changes.outputs.rust != 'none'
+    # The Rust cache on main, and nothing else: on a push to main it builds both
+    # workspaces and compiles their tests, running none, so the cache it saves
+    # holds what rust-build restores. rust-build and rust-test, which ci-result
+    # needs, build and test pull requests, queue entries and a push the queue
+    # did not build (docs/design/ci-discipline.md, "The rust job in shards").
+    if: github.event_name == 'push' && needs.changes.outputs.rust != 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      MODE: ${{ needs.changes.outputs.rust }}
     steps:
       # A shallow checkout: crates/goatbuilder/tests/pins_compat.rs (ADR 1315,
       # gate 3) skips without the release tags; contract-gates.yml's pin-table
@@ -233,7 +233,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.0
-          components: rustfmt, clippy
       # Saved from main only: a pull request's or the queue's copy (1.07 GB)
       # is visible to that ref alone and pushes main's out of the 10 GB
       # budget. actions-cache.yml rebuilds main's copy nightly when it is
@@ -244,47 +243,22 @@ jobs:
             .
             crates
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: tools workspace formatting
-        working-directory: crates
-        run: cargo fmt --check
       - name: relay workspace
         run: |
-          # formatting is checked per component by its own workflow
           cargo build --workspace --locked
-          if [ "$MODE" = cache ]; then
-            cargo test --workspace --locked --no-run
-          else
-            # the source-IP steering test needs kernel features GitHub-hosted runners lack; goat-relay.yml skips it the same way
-            cargo test --workspace --locked -- --skip end_to_end_steering_pins_same_src_to_same_socket
-          fi
+          cargo test --workspace --locked --no-run
       - name: tools workspace (goat, goatbuilder, goat-errors, panoscope-core)
         working-directory: crates
         run: |
           cargo build --workspace --locked
-          if [ "$MODE" = cache ]; then
-            cargo test --workspace --locked --no-run
-          else
-            cargo test --workspace --locked
-          fi
-      # i18n-embed-fl below 0.10 emits fl! arguments in hash-map order, so the
-      # released binaries would differ between builds (ADR 1316).
-      - name: No released binary is built with i18n-embed-fl below 0.10
-        run: bash ops/ci/check-i18n-embed-fl-floor.sh
-      # With the goatbuilder the step above built (docs/design/goatnet-tutorials.md).
-      # Here, so ci-result carries it on every pull request and on the merge
-      # queue's commit (docs/design/ci-discipline.md, "Merge queue").
-      - name: The goatnet tutorials' rehearsals run as written and match the worked example's checkpoints
-        if: env.MODE != 'cache'
-        run: ops/tutorials/check.sh crates/target/debug/goatbuilder
+          cargo test --workspace --locked --no-run
 
-  # The rust job's tests, built once and run in three shards (docs/design/ci-discipline.md,
-  # "The rust job in shards"). Not required: it runs beside `rust`, which ci-result
-  # carries, and stays out of every required context until it has run green on main for
-  # a day; ci-result moves to it in a later change.
-  # rust-build compiles both workspaces and their tests once, runs the doctests (nextest
-  # runs none), the i18n floor check and the tutorials' rehearsals, and archives the test
-  # binaries with cargo-nextest; each rust-test shard runs a third of the tests from the
-  # archive and compiles nothing.
+  # The Rust build and tests, built once and run in three shards (docs/design/ci-discipline.md,
+  # "The rust job in shards"); ci-result needs both.
+  # rust-build checks the tools workspace's formatting, compiles both workspaces and their
+  # tests once, runs the doctests (nextest runs none), the i18n floor check and the
+  # tutorials' rehearsals, and archives the test binaries with cargo-nextest; each
+  # rust-test shard runs a third of the tests from the archive and compiles nothing.
   rust-build:
     needs: changes
     if: needs.changes.outputs.rust == 'full'
@@ -295,6 +269,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.0
+          components: rustfmt
       # The cache the rust job saves on main: the same key (shared-key: rust), saved by
       # nothing here.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -309,6 +284,10 @@ jobs:
           NEXTEST_VERSION: 0.9.152
           NEXTEST_SHA256: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
         run: bash ops/ci/install-cargo-nextest.sh
+      # The relay workspace's formatting is checked per component by its own workflow.
+      - name: tools workspace formatting
+        working-directory: crates
+        run: cargo fmt --check
       - name: relay workspace
         run: |
           cargo build --workspace --locked
@@ -320,8 +299,12 @@ jobs:
           cargo build --workspace --locked
           cargo test --workspace --locked --doc
           cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/tools.tar.zst"
+      # i18n-embed-fl below 0.10 emits fl! arguments in hash-map order, so the
+      # released binaries would differ between builds (ADR 1316).
       - name: No released binary is built with i18n-embed-fl below 0.10
         run: bash ops/ci/check-i18n-embed-fl-floor.sh
+      # With the goatbuilder the step above built (docs/design/goatnet-tutorials.md),
+      # so ci-result carries it on every pull request and on the merge queue's commit.
       - name: The goatnet tutorials' rehearsals run as written and match the worked example's checkpoints
         run: ops/tutorials/check.sh crates/target/debug/goatbuilder
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -422,7 +405,7 @@ jobs:
           for gm in $(git ls-files '*go.mod' | sed 's|/go.mod||'); do
             echo "== $gm"
             ( cd "$gm" && go build ./... && go vet ./... && go mod verify ) || rc=1
-            # These tests link the Rust library; its own crate is tested in the rust job.
+            # These tests link the Rust library; its own crate is tested in rust-test.
             [ "$gm" = ops/grant-crypto/sdk/bindings/go ] && continue
             ( cd "$gm" && go test ./... ) || rc=1
           done

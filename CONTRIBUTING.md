@@ -66,7 +66,7 @@ A pull request added to the merge queue is built on top of `main` and every entr
 
 ### A red pull request
 
-- **Read the result job.** A check named `<workflow>-result` or `ci-result` only collects its workflow's jobs; its log lists their results. Open the job it names as `failure` in the same run (`rust`, `python-tests`, `docs`) and read that job's failed step: that is the error.
+- **Read the result job.** A check named `<workflow>-result` or `ci-result` only collects its workflow's jobs; its log lists their results. Open the job it names as `failure` in the same run (`rust-test`, `python-tests-shards`, `docs`) and read that job's failed step: that is the error.
 - **Red twice in a row: stop pushing.** Run `ops/ci/local-gates.sh` on the exact head you pushed (`git status` clean, `git log -1` the commit CI reported on), fix every failure it reports, rerun it until it exits 0, and push once.
 - **Polling, for people and automation alike.** CI on a pull request takes tens of minutes. Check results at most every 5 to 10 minutes, prefer one GraphQL query for every check of a pull request (`gh pr checks`, or `gh api graphql` on `statusCheckRollup`), and never run `gh run watch` or a polling loop on a shared account: its API budget is shared with everyone using that account.
 

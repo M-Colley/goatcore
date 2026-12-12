@@ -5,7 +5,7 @@
 # Pull requests and the merge queue restore the caches main saves and save
 # none of their own. GitHub evicts the least recently used entries past
 # 10 GB, and any entry not read for seven days. The `rust` job here is
-# ci.yml's `rust` job with MODE=cache: same job id, toolchain and workspaces,
+# ci.yml's `rust` job: same job id, toolchain, workspaces and steps,
 # so the same Swatinem/rust-cache key. It restores main's cache, which keeps
 # the cache in use, and when the cache is gone it builds and saves it again.
 # The `budget` job fails when usage reaches 8 GB or main holds no Rust cache.
@@ -39,7 +39,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.0
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         id: cache
         with:
@@ -47,7 +46,7 @@ jobs:
             .
             crates
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # What ci.yml's rust job compiles in cache mode; skipped when main's
+      # What ci.yml's rust job compiles on a push to main; skipped when main's
       # cache was there.
       - name: relay workspace
         if: steps.cache.outputs.cache-hit != 'true'

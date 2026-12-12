@@ -477,7 +477,7 @@ def local_rust(files):
              "CI tests both whole workspaces", True, rust_test_cmd(ws, pkgs, sel), wd),
         ]
     if not steps:
-        steps.append(("rust-test", "CI's rust job builds and tests both workspaces on any code change; "
+        steps.append(("rust-test", "CI's rust-build and rust-test jobs build and test both workspaces on any code change; "
                       "this change touches no crate, so no cargo gate runs here", False, None, ROOT))
     steps.append(("rust-i18n-floor", "no released binary is built with i18n-embed-fl below 0.10", False,
                   "bash ops/ci/check-i18n-embed-fl-floor.sh", ROOT))

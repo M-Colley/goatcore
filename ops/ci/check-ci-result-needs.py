@@ -20,8 +20,8 @@ CI_YML = ROOT / ".github/workflows/ci.yml"
 OUTSIDE = {
     "ci-result": "the result job itself",
     "fail-fast": "cancels a merge-group run at the first failed need; ci-result reports it",
-    "rust": "its full mode runs beside rust-build and rust-test, which ci-result needs "
-            "(docs/design/ci-discipline.md, \"The rust job in shards\")",
+    "rust": "runs only on a push to main, compiling without testing, to save the cache "
+            "rust-build restores (docs/design/ci-discipline.md, \"The rust job in shards\")",
     "python-tests": "runs beside python-tests-shards, which ci-result needs "
                     "(docs/design/ci-discipline.md, \"python-tests in shards\")",
 }
