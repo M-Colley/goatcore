@@ -20,3 +20,7 @@ Fields: `{{host1}}` `{{host2}}` `{{host3}}` (decoy host names), `{{path1}}` `{{p
 `{{token}}` (a decoy credential), `{{user}}`, `{{role}}`, `{{self}}` (the host that was asked, or the key a Zenoh reply carries),
 `{{key1}}` `{{key2}}` `{{key3}}` (further keys under the decoy Zenoh prefix; Zenoh replies only),
 `{{zone}}`, `{{stop_notice}}`.
+
+A `cred-<name>.tmpl` for a provider-issued credential (`credential: netbird-setup-key`) also has
+`{{setup_key}}`, the issued value read at plant time from the entry's `value_env`, and
+`{{management_url}}`, the entry's `management_url`.

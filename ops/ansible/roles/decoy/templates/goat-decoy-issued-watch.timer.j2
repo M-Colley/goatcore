@@ -1,0 +1,14 @@
+# Rendered by ops/ansible/roles/decoy — do not edit on the host.
+#   systemctl list-timers goat-decoy-issued-watch.timer
+#   journalctl -u goat-decoy-issued-watch -o cat | grep decoy_touch
+[Unit]
+Description=goat decoy issued watch every {{ decoy_issued_watch_interval_sec }} seconds
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec={{ decoy_issued_watch_interval_sec }}
+AccuracySec=5s
+Unit=goat-decoy-issued-watch.service
+
+[Install]
+WantedBy=timers.target

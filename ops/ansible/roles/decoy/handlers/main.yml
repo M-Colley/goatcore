@@ -16,3 +16,9 @@
   delegate_to: "{{ decoy_prometheus_host if decoy_prometheus_host | length > 0 else inventory_hostname }}"
   changed_when: true
   when: decoy_prometheus_container | length > 0
+
+- name: restart goat-decoy-issued-watch timer
+  ansible.builtin.systemd:
+    name: goat-decoy-issued-watch.timer
+    state: restarted
+    daemon_reload: true

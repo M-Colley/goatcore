@@ -1,20 +1,29 @@
 # Decoy layer (ADR 1247, docs/design/deception-layer.md). Installed by
-# ops/ansible/roles/decoy on the host that runs the responder. The responder
-# writes these series through the node-exporter textfile collector.
+# ops/ansible/roles/decoy on the goatnet's Prometheus. The responder
+# (goat_decoy.prom) and the issued watch (goat_decoy_issued.prom) write these
+# series through the node-exporter textfile collector.
 groups:
   - name: decoy
     rules:
       - alert: DecoyTouched
-        expr: (time() - goat_decoy_last_touch_timestamp_seconds) < 3600 and goat_decoy_last_touch_timestamp_seconds > 0
+        # The responder's touches carry no kind label; the issued watch's carry
+        # kind="setup-key" and test="true" or "false", so `or` keeps both. A
+        # touch with a key minted only to prove the page carries test="true".
+        expr: >-
+          ((time() - goat_decoy_last_touch_timestamp_seconds) < 3600 and goat_decoy_last_touch_timestamp_seconds > 0)
+          or
+          ((time() - goat_decoy_issued_last_touch_timestamp_seconds) < 3600 and goat_decoy_issued_last_touch_timestamp_seconds > 0)
         labels:
           severity: critical
         annotations:
-          summary: "A decoy was used on {{ $labels.instance }}"
+          summary: "{{ if eq $labels.test \"true\" }}TEST, a declared test key: {{ end }}A decoy was used on {{ $labels.instance }}"
           description: >-
             Nothing legitimate uses a decoy. Treat this as an intrusion until
             the source is explained: read the responder's journal
             (journalctl -u goat-decoy-responder) for the source, the names and
-            the pace. Runbook: docs/operations/decoy-layer-runbook.md.
+            the pace; with kind setup-key, a peer joined the mesh with a decoy
+            setup key: read journalctl -u goat-decoy-issued-watch for the peer.
+            Runbook: docs/operations/decoy-layer-runbook.md.
       # The responder rewrites its metrics file every 15 seconds. A file that
       # stops changing means the responder stopped, and its last numbers stay
       # on disk looking healthy.
@@ -28,3 +37,50 @@ groups:
           description: >-
             Its metrics file has not changed for five minutes. Check
             systemctl status goat-decoy-responder on the host.
+      # The issued watch rewrites its file on every pass (every minute by
+      # default) and skips the write when it cannot read NetBird. A file that
+      # stops changing means a decoy setup key could be used unseen.
+      - alert: DecoyIssuedWatchStale
+        expr: (time() - node_textfile_mtime_seconds{file=~".*goat_decoy_issued\\.prom"}) > 600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The decoy issued watch on {{ $labels.instance }} stopped reporting"
+          description: >-
+            Its metrics file has not changed for ten minutes, so a use of a
+            decoy setup key would not page. Check
+            journalctl -u goat-decoy-issued-watch on the host for
+            decoy_issued_watch_error (the NetBird URL or token).
+      # A decoy setup key grants nothing only while no access rule names the
+      # All group (every peer is in it) or the key's own group. The watch
+      # checks the policies on every pass; the plant run refuses the same way.
+      - alert: DecoyIssuedKeyExposed
+        expr: goat_decoy_issued_key_exposed == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "A decoy setup key on {{ $labels.instance }} would grant access"
+          description: >-
+            An access rule names the All group or a decoy key's own group, so a
+            peer joining with the decoy key would get that rule's access. Read
+            journalctl -u goat-decoy-issued-watch for X-DECOY-001, which names
+            the policy and rule; remove the group from the rule, or revoke the
+            decoy key. goat explain X-DECOY-001.
+      # A key that NetBird no longer holds valid (revoked, expired, used up) is
+      # refused with no event, so its use would go unseen. A key with an expiry
+      # warns 30 days ahead so a new key is minted and planted first.
+      - alert: DecoyIssuedKeyExpiring
+        expr: >-
+          goat_decoy_issued_key_valid == 0
+          or
+          (goat_decoy_issued_key_expiry_timestamp_seconds > 0 and (goat_decoy_issued_key_expiry_timestamp_seconds - time()) < 30 * 86400)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Decoy setup key {{ $labels.key_id }} on {{ $labels.instance }} is invalid or expires within 30 days"
+          description: >-
+            NetBird refuses an expired, revoked or used-up key without an
+            event, so a use of it pages nobody. Mint a new decoy key, plant it
+            and record its digest, then retire this one. Runbook:
+            docs/operations/decoy-layer-runbook.md.

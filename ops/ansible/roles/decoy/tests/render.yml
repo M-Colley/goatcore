@@ -1,7 +1,8 @@
 ---
 # Renders the role's templates with synthetic values and checks what matters in
-# each: the Traefik rule matches a tagged name and no real one, and the egress
-# rule names the account's uid.
+# each: the Traefik rule matches a tagged name and no real one, the egress
+# rule names the account's uid, and the issued watch runs as its own user with
+# its own metrics file beside the responder's.
 - name: decoy templates render
   hosts: localhost
   gather_facts: false
@@ -31,6 +32,14 @@
       decoy_zenoh_cert: /etc/goat-decoy/fabric/cert.pem
       decoy_zenoh_key: /etc/goat-decoy/fabric/key.pem
       decoy_zenoh_ca: /etc/goat-decoy/fabric/ca-root.pem
+    decoy_issued_watch_user: goat-decoy-watch
+    decoy_issued_watch_interval_sec: 60
+    decoy_issued_watch_api_url: "https://mgmt.zagros.example.org"
+    decoy_issued_watch_token: "synthetic-token"
+    decoy_issued_setup_key_ids: ["ctdecoykey0000000001"]
+    decoy_issued_setup_key_names: ["replica-enroll", "replica-enroll-2"]
+    decoy_issued_test_setup_key_ids: ["cttestkey000000000003"]
+    decoy_issued_watch_metrics_file: "{{ decoy_metrics_file | dirname }}/goat_decoy_issued.prom"
   tasks:
     - name: render
       ansible.builtin.set_fact:
@@ -42,6 +51,10 @@
       ansible.builtin.set_fact:
         _unit_z: "{{ lookup('template', '../templates/goat-decoy-responder.service.j2', template_vars=_zenoh_on) }}"
         _env_z: "{{ lookup('template', '../templates/responder.env.j2', template_vars=_zenoh_on) }}"
+        _wunit: "{{ lookup('template', '../templates/goat-decoy-issued-watch.service.j2') }}"
+        _wtimer: "{{ lookup('template', '../templates/goat-decoy-issued-watch.timer.j2') }}"
+        _wenv: "{{ lookup('template', '../templates/issued-watch.env.j2') }}"
+        _alerts: "{{ lookup('file', '../files/decoy-alerts.yml') | from_yaml }}"
     - name: the rule's pattern
       ansible.builtin.set_fact:
         _rx: "{{ _route.http.routers['goat-decoy'].rule[12:-2] }}"
@@ -66,3 +79,30 @@
           - "'DECOY_ZENOH_PREFIX=legacy/archive' in _env_z"
           - "'DECOY_ZENOH_LISTEN=tls/100.127.0.5:7449' in _env_z"
           - "'DECOY_ZENOH_CA=/etc/goat-decoy/fabric/ca-root.pem' in _env_z"
+    - name: the issued watch's environment, as systemd reads it
+      ansible.builtin.set_fact:
+        _wenv_map: "{{ dict(_wenv.splitlines() | reject('match', '^(#|$)') | map('split', '=', 1)) }}"
+        _rules: "{{ _alerts.groups[0].rules | items2dict(key_name='alert', value_name='expr') }}"
+    - name: issued watch checks
+      ansible.builtin.assert:
+        that:
+          - "'User=goat-decoy-watch' in _wunit"
+          - "'User=goat-decoy\n' not in _wunit"
+          - "'ExecStart=/usr/bin/python3 /opt/goat-decoy/decoy.py issued-watch' in _wunit"
+          - "'EnvironmentFile=/etc/goat-decoy/issued-watch.env' in _wunit"
+          - "'Environment=DECOY_ISSUED_STATE_FILE=%S/goat-decoy-watch/state.json' in _wunit"
+          - "'StateDirectory=goat-decoy-watch' in _wunit"
+          - "'ProtectSystem=strict' in _wunit and 'CapabilityBoundingSet=\n' in _wunit"
+          - "'ReadWritePaths=/var/lib/node_exporter/textfile/goat_decoy_issued.prom' in _wunit"
+          - "'Requires=goat-decoy-egress-deny.service' not in _wunit"
+          - "'OnUnitActiveSec=60' in _wtimer and 'Unit=goat-decoy-issued-watch.service' in _wtimer"
+          - _wenv_map.NB_API_URL == 'https://mgmt.zagros.example.org'
+          - _wenv_map.NB_API_TOKEN == 'synthetic-token'
+          - _wenv_map.DECOY_ISSUED_SETUP_KEY_IDS == 'ctdecoykey0000000001'
+          - _wenv_map.DECOY_ISSUED_SETUP_KEY_NAMES == 'replica-enroll,replica-enroll-2'
+          - _wenv_map.DECOY_ISSUED_TEST_SETUP_KEY_IDS == 'cttestkey000000000003'
+          - "'goat_decoy_issued_key_exposed' in _rules.DecoyIssuedKeyExposed"
+          - "'goat_decoy_issued_key_expiry_timestamp_seconds' in _rules.DecoyIssuedKeyExpiring"
+          - _wenv_map.DECOY_ISSUED_METRICS_FILE == '/var/lib/node_exporter/textfile/goat_decoy_issued.prom'
+          - "'goat_decoy_issued_last_touch_timestamp_seconds' in _rules.DecoyTouched"
+          - "'goat_decoy_issued' in _rules.DecoyIssuedWatchStale"

@@ -22,3 +22,7 @@
 - name: decoy | responder
   ansible.builtin.import_tasks: responder.yml
   when: deception_responder_enabled | default(false) | bool
+
+- name: decoy | issued watch
+  ansible.builtin.import_tasks: issued-watch.yml
+  when: decoy_issued_watch_enabled | default(false) | bool

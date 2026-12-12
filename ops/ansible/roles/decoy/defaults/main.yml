@@ -17,6 +17,10 @@ deception_service_zone: ""
 # Entry points to plant; see the design doc for the shape.
 deception_entry_points: []
 
+# Keyed digests of provider-issued decoy credentials (decoy.py digest). A
+# netbird-setup-key entry is refused unless its key's digest is listed here.
+deception_issued: []
+
 # Templates on the control machine (relative to the playbook directory, or absolute).
 # A goatnet supplies its own; the public examples are for tests and the synthetic goatnet.
 deception_templates_dir: "{{ playbook_dir }}/../decoy/templates/example"
@@ -88,3 +92,27 @@ decoy_zenoh_ca: ""
 # section 4): the venv the pinned Zenoh client is installed into.
 decoy_packages_zenoh:
   - python3-venv
+
+# ---- issued watch: a decoy NetBird setup key, seen at NetBird ----------------
+# A systemd timer that reads the NetBird management API's audit events and
+# counts each peer that joined with a decoy setup key. Off by default; turn it
+# on for one host per goatnet that can reach the management API.
+decoy_issued_watch_enabled: false
+# The management API, e.g. https://mgmt.<zone>. No default: a wrong value
+# watches the wrong mesh.
+decoy_issued_watch_api_url: ""
+# The decoy-watch NetBird service identity (ops/netbird/service-identities.yaml),
+# from group_vars: "{{ lookup('env', '<SITE>_DECOY_WATCH_NB_TOKEN') }}".
+decoy_issued_watch_token: ""
+# Which setup keys are decoys: their NetBird ids (GET /api/setup-keys, `id`)
+# and/or names. Not secret. An id cannot be reused by another key; prefer it.
+decoy_issued_setup_key_ids: []
+decoy_issued_setup_key_names: []
+# Keys minted only to prove the page (the runbook's last step): their touches
+# page with test="true" and the summary says TEST. Remove the id, the key and
+# the peer after the test.
+decoy_issued_test_setup_key_ids: []
+decoy_issued_watch_user: goat-decoy-watch
+decoy_issued_watch_interval_sec: 60
+# Beside the responder's file, in the directory node-exporter reads.
+decoy_issued_watch_metrics_file: "{{ decoy_metrics_file | dirname }}/goat_decoy_issued.prom"

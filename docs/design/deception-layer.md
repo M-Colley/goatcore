@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Built: the planting tool, the decoy responder on DNS and HTTP, the alert rule and its installation on the goatnet's Prometheus host, the deploy's proof that Prometheus loaded the rule and reads the responder's series, the "Deception layer" Grafana dashboard, the role that deploys them. The Zenoh queryable on the responder: built, not yet run on Linux or zenoh-pqc; the router's side of it is designed, not built (see Designed, not built). Designed, not built: decoy credentials that a provider issues, `goat decoy check`. |
+| Status | Built: the planting tool, the decoy responder on DNS and HTTP, the alert rule and its installation on the goatnet's Prometheus host, the deploy's proof that Prometheus loaded the rule and reads the responder's series, the "Deception layer" Grafana dashboard, the role that deploys them. The Zenoh queryable on the responder: built, not yet run on Linux or zenoh-pqc; the router's side of it is designed, not built (see Designed, not built). Built, not measured on a goatnet: the decoy NetBird setup key (planting, `decoy.py issued-watch`, its alerts). Designed, not built: a decoy cloud access key, `goat decoy check`. |
 | Canon | [ADR 1247](../adr/1247-decoys-are-a-detection-layer-generated-on-demand-from-a-seed.md) |
 | Code | `ops/decoy/decoy.py` · `ops/ansible/roles/decoy/` (`files/zenoh-requirements.txt` pins the Zenoh client) · `ops/ansible/decoy-deploy.yml` · the decoy stanza in `ops/ansible/roles/mesh-coredns/templates/Corefile.j2` |
 | Operating it | [decoy-layer-runbook.md](../operations/decoy-layer-runbook.md) |
@@ -23,7 +23,7 @@ Each kind is declared per goatnet and planted at deploy time. A goatnet may enab
 | Kind | What an intruder finds | What happens on use | Status |
 |---|---|---|---|
 | False documentation | A file that reads as real operating notes and names hosts, paths and credentials that are all decoys | Nothing on read; each reference leads to the responder | Built |
-| Decoy credential | A token in a plausible format that grants nothing | Presented to the responder: recorded as a credential touch and paged | Built for responder tokens. A cloud access key or a mesh setup key is designed, not built |
+| Decoy credential | A token in a plausible format that grants nothing | Presented to the responder: recorded as a credential touch and paged. A decoy NetBird setup key used to join the mesh: seen in NetBird's audit events and paged | Built for responder tokens. Built, not measured, for a NetBird setup key. A cloud access key is designed, not built |
 | Decoy responder | A host name and web endpoint that answer, and Zenoh keys under one prefix that answer queries | The first request or query pages; every one is recorded | Built for DNS and HTTP. Zenoh: the responder's queryable is built, not yet run on Linux or zenoh-pqc; the router dialing it is designed, not built |
 | Stop notice | One line of text at the end of a planted document | A compliant AI agent stops and reports to its operator | Built |
 
@@ -101,6 +101,26 @@ Requests are limited per source (`decoy_rate_per_second`, `decoy_rate_burst`) an
 
 The responder runs on a host the goatnet chooses: a dedicated host, or a host that already runs Traefik, confined as above.
 
+## A provider-issued decoy credential: a NetBird setup key
+
+A responder token is a name the goatnet computed, so the responder recognizes it. A NetBird setup key is issued by the goatnet's NetBird management server and used there, not at the responder, so it is planted as issued and its use is read from NetBird's audit events. Status: built, not measured on a goatnet.
+
+| Part | What it is | Where |
+|---|---|---|
+| The key | A reusable setup key whose auto-group is one group with no members and named in no access rule, with no usage limit and no expiry, so every use is an event: NetBird refuses a used-up or expired key without recording one. NetBird also puts every peer in its built-in `All` group, so the key grants nothing only where no access rule names `All` | Minted by an operator through the NetBird management API ([runbook](../operations/decoy-layer-runbook.md#a-decoy-netbird-setup-key)) |
+| The value | Read at plant time on the control machine from the environment variable the entry names (`value_env`), as the seed is, and written only into the planted file through the goatnet's `cred-<name>.tmpl` | `decoy.py render`; never in the declaration, a tree or a host variable |
+| Recognition | The entry is refused unless the key's keyed digest is in `deception_issued`, so `check` recognizes every planted key | `decoy.py digest --value-env <VAR>` prints the digest |
+| Detection | `decoy.py issued-watch`, run by the `goat-decoy-issued-watch` timer every `decoy_issued_watch_interval_sec` (60), reads `GET /api/events/audit` (or `/api/events` on a server without it) and counts each event with `activity_code` `peer.setupkey.add` whose `initiator_id` is a declared key id or whose `meta.setup_key_name` is a declared key name | The decoy role, with `decoy_issued_watch_enabled` |
+| Grants nothing, checked | Before a setup key is planted, the plant run reads `GET /api/policies`, `GET /api/routes`, `GET /api/groups` and each declared key (`GET /api/setup-keys/<id>`), and stops with `X-DECOY-001` when any rule names `All` or the key's own group, or a network route is distributed to either with no access-control group (such a route gives every peer it reaches the routed network with no policy involved). The watch makes the same check on every pass, writes `goat_decoy_issued_key_exposed`, and exits non-zero while it holds | `decoy.py issued-exposure-check`, `tasks/plant.yml`; `decoy.py issued-watch` |
+| The page | `goat_decoy_issued_last_touch_timestamp_seconds{kind="setup-key"}` fires `DecoyTouched`; a key declared in `decoy_issued_test_setup_key_ids` pages with `test="true"` and a summary that starts `TEST`. `DecoyIssuedKeyExposed` pages on an exposure; `DecoyIssuedKeyExpiring` warns when NetBird holds a key invalid or 30 days before an expiry; `DecoyIssuedWatchStale` warns when the watch's file stops changing | `files/decoy-alerts.yml` |
+
+- **The watch is not the responder.** It opens a connection to the management API, and the responder's user may open none, so it runs as its own user (`decoy_issued_watch_user`) under its own sandboxed oneshot unit. It writes only its state file (`/var/lib/goat-decoy-watch/state.json`) and its metrics file, `goat_decoy_issued.prom`, beside the responder's.
+- **Its token is the `decoy-watch` NetBird service identity** (`ops/netbird/service-identities.yaml`, `<SITE>_DECOY_WATCH_NB_TOKEN`), a service user of its own so that it is revoked and audited apart from every other token, in a root-only environment file that systemd reads before it starts the unit. The goatnet records the person who owns it when it is minted. The role refuses to install the watch without it.
+- **Each event counts once.** The watch records the ids of the events it has counted; NetBird returns at most the newest 10,000 events, so a pass every minute sees every new one. The last-touch time is when the watch first saw the event, so an event found late still pages; the event's own time is in the journal line.
+- **A pass that cannot read NetBird writes nothing** and logs `decoy_issued_watch_error`. Its file stops changing, and `DecoyIssuedWatchStale` fires once the file has been more than ten minutes old for ten minutes.
+- **What else could grant the key's peer reach, and why it is not checked.** A DNS nameserver group gives a peer resolver addresses, not a path to them: reaching a nameserver still needs a policy or a route, which the check reads. A posture check only narrows a policy, and NetBird has no posture exemption that widens one. A network resource (NetBird's Networks) is reached only through a policy whose destination is that resource, so its source groups are in the policy check.
+- **Event text is not trusted.** The peer's name is chosen by whoever enrolled it. It reaches the journal only inside a JSON string, and no event field becomes a metric label. The only per-key label, `key_id`, comes from the declaration, bounded and escaped.
+
 ## Alerting and the record
 
 A touch produces a metric that pages and a journal line that describes it.
@@ -109,14 +129,15 @@ A touch produces a metric that pages and a journal line that describes it.
 
 | Alert | Fires when | Severity |
 |---|---|---|
-| `DecoyTouched` | `goat_decoy_last_touch_timestamp_seconds` is less than an hour old | critical |
+| `DecoyTouched` | `goat_decoy_last_touch_timestamp_seconds` or `goat_decoy_issued_last_touch_timestamp_seconds` is less than an hour old | critical |
 | `DecoyResponderStale` | The metrics file has not changed for five minutes (the responder rewrites it every 15 seconds) | warning |
+| `DecoyIssuedWatchStale` | The issued watch's file, `goat_decoy_issued.prom`, has been more than ten minutes old for ten minutes (the watch rewrites it on every pass that reads NetBird) | warning |
 
 **The chain is proven on every deploy.** With `decoy_prometheus_url` set, the role asks that Prometheus, after the reload, whether `DecoyTouched` is loaded and whether it holds `goat_decoy_responder_up`, and fails the run if either is missing. A metrics file in a directory no collector reads, or a rule on a Prometheus that does not scrape the responder's host, therefore stops the deploy instead of leaving an alert that cannot fire. With it empty the role prints that the chain is not proven.
 
 Alertmanager routes them as it routes every other alert, which on a goatnet with paging is the ntfy pager ([ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md)). The alert stays firing while touches continue; Alertmanager's repeat interval decides when it pages again.
 
-**The record.** Each touch is one JSON line on the responder's standard output, kept by the journal (`journalctl -u goat-decoy-responder`):
+**The record.** Each touch is one JSON line on the responder's standard output, kept by the journal (`journalctl -u goat-decoy-responder`). A use of a decoy setup key is one line in `journalctl -u goat-decoy-issued-watch` with `decoy_kind` `setup-key`, `decoy_name` (the key's name), `setup_key_id`, `peer_name`, `peer_ip`, `peer_id`, `event_id` and `event_time`. The responder's line:
 
 | Field | Content |
 |---|---|
@@ -141,6 +162,11 @@ A source that follows many names at intervals of a few seconds is an automated a
 | `goat_decoy_sources_active` | | Sources with a touch inside the page period |
 | `goat_decoy_max_depth` | | Deepest name followed |
 | `goat_decoy_responder_up` | | 1 while the responder runs |
+| `goat_decoy_issued_touches_total` | `kind` (`setup-key`), `test` | Uses of a decoy setup key seen by the issued watch, kept across restarts; `test="true"` for a declared test key |
+| `goat_decoy_issued_last_touch_timestamp_seconds` | `kind` (`setup-key`), `test` | When the issued watch first saw the newest use; 0 when none |
+| `goat_decoy_issued_key_exposed` | `kind` | 1 while an access rule names `All` or a decoy key's group |
+| `goat_decoy_issued_key_valid` | `kind`, `key_id` | 1 while NetBird holds the declared key valid |
+| `goat_decoy_issued_key_expiry_timestamp_seconds` | `kind`, `key_id` | When the key expires; 0 when it never does |
 
 No label value comes from a requester unchecked: a `source` or `decoy` value outside the shape of an address, a tagged name, `zid:<hex>` or the declared prefix is counted as `other`, and every value is escaped per the Prometheus text format, so a key holding `"`, `\` or a newline cannot rewrite the metrics file (`ops/decoy/test_decoy.py`, the hostile-key tests). The per-source and per-decoy series are bounded: each keeps at most `decoy_metrics_label_cap` (100) distinct values for the life of the process, and later ones are counted under `other`. An intruder who follows thousands of names therefore cannot grow the metrics file or the goatnet's series count without bound; the journal still records every name.
 
@@ -153,7 +179,7 @@ Anyone who holds the goatnet's seed can decide whether a name, path or credentia
 | Rule | Covers | Check |
 |---|---|---|
 | Keyed tag | Every name the goatnet chose: planted directories, decoy hosts, decoy tokens | The name is `<body>-<tag>` and the recognition key or the responder key reproduces the tag |
-| Keyed digest | An identifier a provider issues, which cannot carry a tag (designed kinds) | The declaration lists `hex(HMAC-SHA-256(recognition key, "issued\0" \|\| identifier))` truncated to 16 characters in `deception_issued` |
+| Keyed digest | An identifier a provider issues, which cannot carry a tag (a NetBird setup key) | The declaration lists `hex(HMAC-SHA-256(recognition key, "issued\0" \|\| identifier))` truncated to 16 characters in `deception_issued` |
 | Namespace | A goatnet that gives decoys a zone or a Zenoh prefix of their own | String match against `deception_zone` and `deception_zenoh_prefix` in the declaration |
 | Expected content | Every planted file | Content is computed from the seed, so the role recomputes it and compares |
 
@@ -183,6 +209,14 @@ deception_entry_points:
     hosts: "example_hosts"
     path: "/srv/backup-old-{tag}/credentials.env"
     credential: "responder-token"                # cred-responder-token.tmpl
+  - kind: decoy-credential
+    hosts: "example_hosts"
+    path: "/srv/replica-old-{tag}/mesh.env"
+    credential: "netbird-setup-key"              # cred-netbird-setup-key.tmpl
+    value_env: "ZAGROS_DECOY_NB_SETUP_KEY"       # resolved per run, never stored
+    management_url: "https://mgmt.site.example.internal"
+deception_issued:
+  - "f23dc2b1555ab917"                           # decoy.py digest --value-env ZAGROS_DECOY_NB_SETUP_KEY
 
 # On the one host that runs the responder:
 deception_responder_enabled: true
@@ -191,6 +225,12 @@ decoy_prometheus_rules_dir: "/opt/example-obs/prometheus/rules"
 decoy_prometheus_container: "example-obs-prometheus"
 decoy_prometheus_url: "http://127.0.0.1:9192"
 # decoy_prometheus_host: "example-obs-01"   # when Prometheus runs on a separate obs host
+
+# On the one host that runs the issued watch:
+decoy_issued_watch_enabled: true
+decoy_issued_watch_api_url: "https://mgmt.site.example.internal"
+decoy_issued_watch_token: "{{ lookup('env', 'ZAGROS_DECOY_WATCH_NB_TOKEN') }}"
+decoy_issued_setup_key_ids: ["ctdecoykey0000000001"]
 mesh_coredns_decoy_zone: "site.example.internal"
 mesh_coredns_decoy_answer_ip: "100.127.0.1"
 
@@ -214,6 +254,7 @@ The mechanism is public so that any goatnet can use it; a goatnet's use of it is
 |---|---|
 | The responder, the planting tool and `check` | The seed |
 | The declaration schema above | The declaration: entry points and their paths |
+| The issued watch and the `decoy-watch` identity | The decoy setup keys (in its secret store), their ids and names |
 | The role, the DNS stanza and the alert rule | The templates and host words the goatnet serves |
 | Example templates, served only by the synthetic goatnet and by tests | Touch records and what they showed |
 | The statement that a goatnet may carry decoys | Which goatnets do |
@@ -229,6 +270,6 @@ A goatnet supplies its own templates, as it supplies its own base images ([ADR 1
 | Zenoh queryable: the querier's address | The query arrives on the router's session, so the record names the querier as `zid:<id>` when the querier set source information and `fabric` otherwise, and anonymous queriers share one rate-limit bucket. Naming the querier's mesh address needs the router to pass it |
 | Zenoh queryable: offline site bundle | The role installs the pinned `eclipse-zenoh` wheel from PyPI with `--require-hashes`. The site bundle carries apt packages, not wheels, so an offline stand-up cannot enable the queryable until the bundle carries the wheel |
 | Zenoh queryable: run on Linux and against zenoh-pqc | Measured so far only on macOS with zenoh-python 1.10.2 standing in for the router. Not yet run under the role's systemd unit on Linux (which also tests the netlink address family and the 128M memory ceiling the unit assumes) or against the goatnet's zenoh-pqc router |
-| Provider-issued decoy credentials | A cloud access key with no policy attached, and a mesh setup key for a group with no access rules. Detection is at the provider: an alert on any use of the key. The declaration lists a keyed digest of each so `check` recognizes it |
+| Decoy cloud access key | A cloud access key with no policy attached. Detection is at the provider: an alert on any use of the key. The declaration lists its keyed digest in `deception_issued`, as for a NetBird setup key, so `check` recognizes it |
 | `goat decoy check` | The recognition check inside the `goat` command, so an operator needs no checkout |
 | The labyrinth | An interactive tier: decoy hosts an intruder can log in to, as microVMs on a host with no route to a goatnet, each intruder's world drawn at random. [deception-labyrinth.md](deception-labyrinth.md), [ADR 1337](../adr/1337-the-interactive-decoy-tier-is-a-labyrinth-of-microvms-with-no-route-to-a-goatnet-drawn-at-random-per-session.md) |

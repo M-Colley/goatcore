@@ -22,13 +22,34 @@ A decoy was used. Nothing legitimate uses one, so treat the alert as an intrusio
    | Many names, seconds apart, rising `depth` | An automated agent following the answers |
    | One or two names, minutes apart | A person exploring by hand |
    | `decoy_kind: credential` | Someone read a planted credential file and used the token in it |
-| `decoy_kind: responder-zenoh` | Someone on the fabric queried a key under the decoy prefix, usually one a decoy file or an earlier answer named |
+   | `decoy_kind: responder-zenoh` | Someone on the fabric queried a key under the decoy prefix, usually one a decoy file or an earlier answer named |
+   | The alert has `kind="setup-key"` | A peer joined the mesh with a planted decoy NetBird setup key; see below |
    | One request from a goatnet service's address | The goatnet's own tooling; see "A touch from our own tooling" |
 
 4. **Contain the source** as the goatnet's incident procedure says. The decoy layer changes no access; isolating the peer is done with the mesh access tools.
 5. **Find the entry point.** A touch on the responder began at a planted file. Run the deploy play (below) with no changes: it stops and names any planted file whose content was edited.
 
 The alert clears one hour after the last touch.
+
+### When the alert has `kind="setup-key"`
+
+The touch was at NetBird, not at the responder. On the host that runs the issued watch:
+
+```bash
+sudo journalctl -u goat-decoy-issued-watch --since "-2h" -o cat | grep decoy_touch
+```
+
+Each line gives `peer_name`, `peer_ip`, `peer_id`, `decoy_name` (the key's name), `setup_key_id`, `event_id` and `event_time`. The peer is on the mesh, in the key's empty group and NetBird's `All` group. Contain it as above; removing it is `DELETE /api/peers/<peer_id>` on the management API. The planted file it came from is the one that holds that key. After the investigation, mint a new key and plant it ([A decoy NetBird setup key](#a-decoy-netbird-setup-key)).
+
+## A `DecoyIssuedWatchStale` warning
+
+The issued watch has not read NetBird for more than ten minutes, so a use of a decoy setup key would not page. Read why:
+
+```bash
+sudo journalctl -u goat-decoy-issued-watch -n 20 -o cat
+```
+
+`decoy_issued_watch_error` names the failure: a refused token (the `decoy-watch` identity was revoked or rotated; mint it again and redeploy) or an unreachable management API (`decoy_issued_watch_api_url`).
 
 ## A touch from our own tooling
 
@@ -78,6 +99,50 @@ python3 ops/decoy/decoy.py check --file notes.txt --json
 6. **Apply the DNS stanza** by running the goatnet's mesh DNS play, which re-renders the CoreDNS configuration.
 7. **Prove it from a mesh peer.** Take a host name from a planted document and request it. Expected: an answer after the configured delay, one `decoy_touch` line in the journal, a `DecoyTouched` page, and the touch counted under the peer's address on the "Deception layer" dashboard. This test pages the on-call operator; tell them first.
 
+## A decoy NetBird setup key
+
+A setup key planted in a file, which grants nothing and pages when a peer joins with it. The goat command has no verb that mints one; it is minted through the NetBird management API with the goatnet's `netbird-infra` token (`<SITE>_NB_API_TOKEN`). The commands use the example goatnet zagros.
+
+1. **Check that `All` grants nothing.** NetBird puts every peer in its `All` group. No access rule may name `All`, and no network route may be distributed to `All` without an access-control group. The deploy checks both on every run and the issued watch on every pass (`X-DECOY-001`, `DecoyIssuedKeyExposed`); look first, so the key is not minted for nothing:
+
+   ```bash
+   curl -sS -H "Authorization: Token $ZAGROS_NB_API_TOKEN" https://mgmt.zagros.example.org/api/policies
+   curl -sS -H "Authorization: Token $ZAGROS_NB_API_TOKEN" https://mgmt.zagros.example.org/api/routes
+   ```
+
+   If a rule names `All`, or a route lists the `All` group's id in `groups` with an empty `access_control_groups`, the key would grant that access: change the rule or route first.
+2. **Create a group with no members and no rule** under a plausible name, and keep its `id`:
+
+   ```bash
+   curl -sS -X POST -H "Authorization: Token $ZAGROS_NB_API_TOKEN" -H "Content-Type: application/json" \
+     -d '{"name": "replica-sync"}' https://mgmt.zagros.example.org/api/groups
+   ```
+
+3. **Mint the key** with that group as its only auto-group, reusable, with no usage limit and no expiry (`usage_limit: 0`, `expires_in: 0`): NetBird refuses a used-up or expired key without recording an event, so a limit or an expiry would let a use go unseen. NetBird returns the key's value once, in `key`: write the response straight into the goatnet's secret store and keep the `id` (the key's NetBird id, not secret):
+
+   ```bash
+   curl -sS -X POST -H "Authorization: Token $ZAGROS_NB_API_TOKEN" -H "Content-Type: application/json" \
+     -d '{"name": "replica-enroll", "type": "reusable", "expires_in": 0, "auto_groups": ["<group id>"], "usage_limit": 0, "ephemeral": false}' \
+     https://mgmt.zagros.example.org/api/setup-keys
+   ```
+
+   The watch reports each declared key's validity and expiry (`goat_decoy_issued_key_valid`, `goat_decoy_issued_key_expiry_timestamp_seconds`). `DecoyIssuedKeyExpiring` warns when NetBird no longer holds a key valid, or 30 days before an expiry, if a key was minted with one: mint a new key, plant it and record its digest, then retire the old one.
+4. **Record its digest.** With the seed and the key resolved from the secret store for the one command (`ops/scripts/with-secrets` on a goatnet that keeps them in 1Password):
+
+   ```bash
+   python3 ops/decoy/decoy.py digest --value-env ZAGROS_DECOY_NB_SETUP_KEY
+   ```
+
+   Add the printed digest to `deception_issued` in the goatnet's `deception.yml`, and add the entry (`credential: netbird-setup-key`, `value_env: ZAGROS_DECOY_NB_SETUP_KEY`, `management_url`) as in the design doc's declaration section. The deploy refuses an entry whose key's digest is not listed.
+5. **Turn on the issued watch** on one host that reaches the management API: `decoy_issued_watch_enabled: true`, `decoy_issued_watch_api_url`, `decoy_issued_setup_key_ids: ["<key id>"]` and `decoy_issued_watch_token: "{{ lookup('env', 'ZAGROS_DECOY_WATCH_NB_TOKEN') }}"`. The token belongs to the `decoy-watch` identity, a service user of its own, so it is revoked and audited apart from every other token; record the person who owns it in the goatnet's records when it is minted:
+
+   ```bash
+   ops/scripts/netbird-service-identities.py zagros --mint
+   ```
+
+6. **Deploy** as in step 5 of turning the layer on, with `ZAGROS_DECOY_NB_SETUP_KEY` and `ZAGROS_DECOY_WATCH_NB_TOKEN` resolved in the same environment as the seed. Every later run of the decoy play needs the key resolved the same way; without it the run stops and names the variable. The play runs the watch once and fails if it cannot read NetBird's audit events, and with `decoy_prometheus_url` set it fails unless Prometheus holds `goat_decoy_issued_touches_total`.
+7. **Prove the page** with a second key minted the same way (step 3) and declared in `decoy_issued_test_setup_key_ids`, then deploy. Enroll a throwaway peer with it from a container, expect a `decoy_touch` line with `"test": true` from `goat-decoy-issued-watch` and a `DecoyTouched` page with `kind="setup-key"`, `test="true"` and a summary that starts `TEST`, and check the peer is in the empty group only. Then delete the peer and the test key and remove its id. The test pages the on-call operator; tell them first.
+
 ## Turning it off
 
 Set `deception_enabled: false` and stop the responder:
@@ -87,8 +152,15 @@ sudo systemctl disable --now goat-decoy-responder goat-decoy-egress-deny
 sudo rm /etc/traefik/dynamic/goat-decoy.yml
 ```
 
+Stop the issued watch the same way where it runs, and revoke the decoy setup keys (`PUT /api/setup-keys/<id>` with `"revoked": true`):
+
+```bash
+sudo systemctl disable --now goat-decoy-issued-watch.timer
+sudo rm /etc/systemd/system/goat-decoy-issued-watch.service /etc/systemd/system/goat-decoy-issued-watch.timer
+```
+
 Remove the two `mesh_coredns_decoy_*` values and run the mesh DNS play. Planted files stay until they are deleted by hand; `decoy.py check` still recognizes them.
 
 ## Rotating the seed
 
-A new seed changes every tag, so every planted path and every decoy host name changes. Remove the old planted directories (find them with `decoy.py check` under the old seed), store the new seed, and deploy again.
+A new seed changes every tag, so every planted path and every decoy host name changes. Remove the old planted directories (find them with `decoy.py check` under the old seed), store the new seed, replace each digest in `deception_issued` with `decoy.py digest` under the new seed, and deploy again.

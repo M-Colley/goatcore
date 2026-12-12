@@ -1,0 +1,137 @@
+---
+# The issued watch: a decoy NetBird setup key is used at NetBird, not at the
+# responder, so the touch is read from NetBird's audit events. It runs as its
+# own user under its own unit: the responder's user may open no connection.
+
+- name: decoy | require the NetBird service identity (decoy-watch)
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/require-netbird-service-identity.yml"
+  vars:
+    nsi_identity: decoy-watch
+    nsi_token: "{{ decoy_issued_watch_token }}"
+
+- name: decoy | the issued watch is configured
+  ansible.builtin.assert:
+    that:
+      - decoy_issued_watch_api_url is match('^https?://')
+      - (decoy_issued_setup_key_ids | length + decoy_issued_setup_key_names | length) > 0
+      - (decoy_issued_setup_key_ids + decoy_issued_setup_key_names) | reject('match', '^[A-Za-z0-9._-]+$') | list | length == 0
+      - decoy_issued_watch_user != decoy_user
+      - decoy_issued_watch_interval_sec | int <= 300
+    fail_msg: >-
+      decoy_issued_watch_enabled is true, so set decoy_issued_watch_api_url
+      (the NetBird management API) and at least one decoy setup key id or name
+      (decoy_issued_setup_key_ids, decoy_issued_setup_key_names; letters,
+      digits, '.', '_' and '-'). The watch runs as its own user, never as
+      {{ decoy_user }}, and at most every 300 seconds, so that
+      DecoyIssuedWatchStale means it stopped.
+    quiet: true
+
+- name: decoy | issued watch account
+  ansible.builtin.user:
+    name: "{{ decoy_issued_watch_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: decoy | issued watch directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+  loop:
+    - "{{ decoy_install_dir }}"
+    - "{{ decoy_config_dir }}"
+
+- name: decoy | install decoy.py for the issued watch
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../decoy/decoy.py"
+    dest: "{{ decoy_install_dir }}/decoy.py"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: restart goat-decoy-issued-watch timer
+
+- name: decoy | issued watch environment
+  diff: false
+  ansible.builtin.template:
+    src: issued-watch.env.j2
+    dest: "{{ decoy_config_dir }}/issued-watch.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: restart goat-decoy-issued-watch timer
+
+- name: decoy | metrics file the issued watch may rewrite
+  ansible.builtin.file:
+    path: "{{ decoy_issued_watch_metrics_file }}"
+    state: touch
+    owner: "{{ decoy_issued_watch_user }}"
+    group: "{{ decoy_issued_watch_user }}"
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve
+
+- name: decoy | issued watch units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - goat-decoy-issued-watch.service
+    - goat-decoy-issued-watch.timer
+  notify: restart goat-decoy-issued-watch timer
+
+- name: decoy | flush handlers before the first pass
+  ansible.builtin.meta: flush_handlers
+
+- name: decoy | enable the issued watch
+  ansible.builtin.systemd:
+    name: goat-decoy-issued-watch.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# One pass now, while an operator watches: a wrong URL or token fails the run
+# here instead of leaving a timer that never reads NetBird.
+- name: decoy | the issued watch reads NetBird's audit events
+  ansible.builtin.command:
+    argv: [systemctl, start, --wait, goat-decoy-issued-watch.service]
+  changed_when: false
+
+- name: decoy | alert rule, on the host that runs the goatnet's Prometheus
+  ansible.builtin.copy:
+    src: decoy-alerts.yml
+    dest: "{{ decoy_prometheus_rules_dir }}/decoy.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  delegate_to: "{{ decoy_prometheus_host if decoy_prometheus_host | length > 0 else inventory_hostname }}"
+  when: decoy_prometheus_rules_dir | length > 0
+  notify: reload prometheus rules
+
+- name: decoy | reload Prometheus before proving the issued watch's series
+  ansible.builtin.meta: flush_handlers
+
+- name: decoy | Prometheus holds the issued watch's series
+  ansible.builtin.uri:
+    url: "{{ decoy_prometheus_url }}/api/v1/query?query=goat_decoy_issued_touches_total"
+    return_content: true
+  delegate_to: "{{ decoy_prometheus_host if decoy_prometheus_host | length > 0 else inventory_hostname }}"
+  register: _decoy_issued_series
+  retries: 18
+  delay: 10
+  until: (_decoy_issued_series.json.data.result | default([]) | length) > 0
+  changed_when: false
+  when: decoy_prometheus_url | length > 0
+
+- name: decoy | warn when an issued touch cannot page
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: decoy_prometheus_rules_dir is empty, so the DecoyTouched alert
+      rule is not installed and a use of a decoy setup key is recorded in the
+      journal of goat-decoy-issued-watch on {{ inventory_hostname }} but pages
+      nobody.
+  when: decoy_prometheus_rules_dir | length == 0

@@ -42,9 +42,9 @@ Each identity declares:
 | `external_consumers` | services that read the token but whose roles live in another repository (goatstuff); where the role is present, as in an assembled tree, the check refuses it unless it includes the require task, and refuses a role listed under both `consumers` and `external_consumers` |
 | `bootstrap` | exactly one identity (`netbird-infra`) is minted by hand; it mints the rest |
 
-Six identities are declared: `netbird-infra`, `portal-mint`,
+Seven identities are declared: `netbird-infra`, `portal-mint`,
 `console-enrollwatch`, `provenance-guard`, `membership-reconcile`,
-`warrant-membership`.
+`warrant-membership`, `decoy-watch`.
 
 **Adding a consumer or an identity is one registry edit plus one include in the
 role.** CI refuses the role until both exist.

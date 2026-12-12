@@ -524,6 +524,9 @@ export ZAGROS_B_KRATOS_ADMIN_TOKEN=""  # SECRET
 # crates/goatbuilder/src/joinnode/converge.rs
 export ZAGROS_B_MINIO_ROOT_PASSWORD=""  # SECRET
 
+# docs/design/deception-layer.md, docs/operations/decoy-layer-runbook.md
+export ZAGROS_DECOY_WATCH_NB_TOKEN=""  # SECRET
+
 # ops/ci/check-netbird-service-identities.py
 export ZAGROS_NB_API_TOKEN=""  # SECRET
 

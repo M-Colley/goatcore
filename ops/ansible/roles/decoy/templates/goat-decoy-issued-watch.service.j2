@@ -1,0 +1,39 @@
+# Rendered by ops/ansible/roles/decoy — do not edit on the host.
+# One pass over NetBird's audit events for a peer that joined with a decoy
+# setup key. Read-only against NetBird. Runs as its own user: the responder's
+# user may open no connection, and this unit must.
+[Unit]
+Description=goat decoy issued watch: a decoy NetBird setup key used (ADR 1247)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ decoy_issued_watch_user }}
+Group={{ decoy_issued_watch_user }}
+EnvironmentFile={{ decoy_config_dir }}/issued-watch.env
+Environment=DECOY_ISSUED_STATE_FILE=%S/goat-decoy-watch/state.json
+ExecStart=/usr/bin/python3 {{ decoy_install_dir }}/decoy.py issued-watch
+TimeoutStartSec=60
+StateDirectory=goat-decoy-watch
+StateDirectoryMode=0700
+MemoryMax=64M
+TasksMax=16
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths={{ decoy_issued_watch_metrics_file }}
+Nice=10

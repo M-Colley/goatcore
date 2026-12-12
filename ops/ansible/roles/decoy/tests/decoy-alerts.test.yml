@@ -6,10 +6,12 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
-  # No touch: the responder reports 0 and nothing fires.
+  # No touch: the responder and the issued watch report 0 and nothing fires.
   - interval: 1m
     input_series:
       - series: 'goat_decoy_last_touch_timestamp_seconds{instance="core"}'
+        values: '0x120'
+      - series: 'goat_decoy_issued_last_touch_timestamp_seconds{instance="mgmt", kind="setup-key"}'
         values: '0x120'
       - series: 'goat_decoy_responder_up{instance="core"}'
         values: '1x120'
@@ -34,7 +36,7 @@ tests:
               instance: core
             exp_annotations:
               summary: "A decoy was used on core"
-              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the responder's journal (journalctl -u goat-decoy-responder) for the source, the names and the pace. Runbook: docs/operations/decoy-layer-runbook.md."
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the responder's journal (journalctl -u goat-decoy-responder) for the source, the names and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
       - eval_time: 75m
         alertname: DecoyTouched
         exp_alerts: []
@@ -59,3 +61,134 @@ tests:
             exp_annotations:
               summary: "The decoy responder on core stopped reporting"
               description: "Its metrics file has not changed for five minutes. Check systemctl status goat-decoy-responder on the host."
+
+  # A peer joins with the decoy setup key; the issued watch sees it at minute
+  # 10 (t=600s). DecoyTouched fires with kind="setup-key" and clears an hour later.
+  - interval: 1m
+    input_series:
+      - series: 'goat_decoy_issued_last_touch_timestamp_seconds{instance="mgmt", kind="setup-key", test="false"}'
+        values: '0x9 600x200'
+      - series: 'goat_decoy_last_touch_timestamp_seconds{instance="core"}'
+        values: '0x210'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: DecoyTouched
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: DecoyTouched
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: mgmt
+              kind: setup-key
+              test: "false"
+            exp_annotations:
+              summary: "A decoy was used on mgmt"
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the responder's journal (journalctl -u goat-decoy-responder) for the source, the names and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
+      - eval_time: 75m
+        alertname: DecoyTouched
+        exp_alerts: []
+
+  # The issued watch's file stops changing at minute 5 (t=300s): stale past
+  # ten minutes from minute 15, firing after ten more. The responder's stale
+  # rule does not match the issued watch's file.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{instance="mgmt", file="/textfile/goat_decoy_issued.prom"}'
+        values: '0 60 120 180 240 300x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DecoyIssuedWatchStale
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: DecoyIssuedWatchStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: mgmt
+              file: /textfile/goat_decoy_issued.prom
+            exp_annotations:
+              summary: "The decoy issued watch on mgmt stopped reporting"
+              description: "Its metrics file has not changed for ten minutes, so a use of a decoy setup key would not page. Check journalctl -u goat-decoy-issued-watch on the host for decoy_issued_watch_error (the NetBird URL or token)."
+      - eval_time: 30m
+        alertname: DecoyResponderStale
+        exp_alerts: []
+
+  # A peer joins with a declared test key: the page fires and says TEST.
+  - interval: 1m
+    input_series:
+      - series: 'goat_decoy_issued_last_touch_timestamp_seconds{instance="mgmt", kind="setup-key", test="true"}'
+        values: '0x9 600x200'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DecoyTouched
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: mgmt
+              kind: setup-key
+              test: "true"
+            exp_annotations:
+              summary: "TEST, a declared test key: A decoy was used on mgmt"
+              description: "Nothing legitimate uses a decoy. Treat this as an intrusion until the source is explained: read the responder's journal (journalctl -u goat-decoy-responder) for the source, the names and the pace; with kind setup-key, a peer joined the mesh with a decoy setup key: read journalctl -u goat-decoy-issued-watch for the peer. Runbook: docs/operations/decoy-layer-runbook.md."
+
+  # An access rule names All at minute 5: DecoyIssuedKeyExposed fires at once.
+  - interval: 1m
+    input_series:
+      - series: 'goat_decoy_issued_key_exposed{instance="mgmt", kind="setup-key"}'
+        values: '0x4 1x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DecoyIssuedKeyExposed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DecoyIssuedKeyExposed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: mgmt
+              kind: setup-key
+            exp_annotations:
+              summary: "A decoy setup key on mgmt would grant access"
+              description: "An access rule names the All group or a decoy key's own group, so a peer joining with the decoy key would get that rule's access. Read journalctl -u goat-decoy-issued-watch for X-DECOY-001, which names the policy and rule; remove the group from the rule, or revoke the decoy key. goat explain X-DECOY-001."
+
+  # A key valid and expiring in 40 days is quiet; one expiring in 20 days
+  # warns; a key NetBird holds invalid warns; a key with no expiry is quiet.
+  - interval: 1m
+    input_series:
+      - series: 'goat_decoy_issued_key_expiry_timestamp_seconds{instance="mgmt", kind="setup-key", key_id="k40"}'
+        values: '3456000x10'
+      - series: 'goat_decoy_issued_key_valid{instance="mgmt", kind="setup-key", key_id="k40"}'
+        values: '1x10'
+      - series: 'goat_decoy_issued_key_expiry_timestamp_seconds{instance="mgmt", kind="setup-key", key_id="k20"}'
+        values: '1728000x10'
+      - series: 'goat_decoy_issued_key_valid{instance="mgmt", kind="setup-key", key_id="k20"}'
+        values: '1x10'
+      - series: 'goat_decoy_issued_key_expiry_timestamp_seconds{instance="mgmt", kind="setup-key", key_id="knever"}'
+        values: '0x10'
+      - series: 'goat_decoy_issued_key_valid{instance="mgmt", kind="setup-key", key_id="knever"}'
+        values: '1x10'
+      - series: 'goat_decoy_issued_key_expiry_timestamp_seconds{instance="mgmt", kind="setup-key", key_id="krevoked"}'
+        values: '0x10'
+      - series: 'goat_decoy_issued_key_valid{instance="mgmt", kind="setup-key", key_id="krevoked"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DecoyIssuedKeyExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: mgmt
+              kind: setup-key
+              key_id: k20
+            exp_annotations:
+              summary: "Decoy setup key k20 on mgmt is invalid or expires within 30 days"
+              description: "NetBird refuses an expired, revoked or used-up key without an event, so a use of it pages nobody. Mint a new decoy key, plant it and record its digest, then retire this one. Runbook: docs/operations/decoy-layer-runbook.md."
+          - exp_labels:
+              severity: warning
+              instance: mgmt
+              kind: setup-key
+              key_id: krevoked
+            exp_annotations:
+              summary: "Decoy setup key krevoked on mgmt is invalid or expires within 30 days"
+              description: "NetBird refuses an expired, revoked or used-up key without an event, so a use of it pages nobody. Mint a new decoy key, plant it and record its digest, then retire this one. Runbook: docs/operations/decoy-layer-runbook.md."
