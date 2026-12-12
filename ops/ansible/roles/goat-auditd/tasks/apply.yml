@@ -1,0 +1,104 @@
+---
+# ops/ansible/roles/goat-auditd, on a kernel that audits system calls (tasks/main.yml).
+
+- name: goat-auditd | install auditd
+  ansible.builtin.apt:
+    name: "{{ goat_auditd_packages }}"
+    state: present
+
+- name: goat-auditd | auditd starts at boot and runs
+  ansible.builtin.systemd:
+    name: auditd
+    enabled: true
+    state: started
+
+# The rules must name only syscalls this kernel has: auditctl stops loading a
+# rule file at the first unknown name, which would leave every later rule out.
+- name: goat-auditd | read the syscall table of each architecture
+  ansible.builtin.command:
+    cmd: "ausyscall {{ item }} --dump"
+  loop: "{{ ['b64', 'b32'] if ansible_architecture == 'x86_64' else ['b64'] }}"
+  register: _goat_auditd_tables
+  changed_when: false
+
+- name: goat-auditd | find which watched and privileged paths exist here
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    get_checksum: false
+  loop: "{{ goat_auditd_watches + goat_auditd_privileged_commands }}"
+  register: _goat_auditd_paths
+
+- name: goat-auditd | build the rule set for this host
+  ansible.builtin.include_tasks: rules.yml
+
+- name: goat-auditd | install the STIG audit rules
+  ansible.builtin.template:
+    src: goat-stig.rules.j2
+    dest: "{{ goat_auditd_rules_path }}"
+    owner: root
+    group: root
+    mode: "0640"
+    backup: true
+  register: _goat_auditd_rules_file
+
+- name: goat-auditd | lock the rule set until reboot
+  ansible.builtin.copy:
+    content: "# Rendered by ops/ansible/roles/goat-auditd (goat_auditd_immutable).\n-e 2\n"
+    dest: "{{ goat_auditd_finalize_path }}"
+    owner: root
+    group: root
+    mode: "0640"
+  when: goat_auditd_immutable | bool
+  register: _goat_auditd_lock_on
+
+- name: goat-auditd | no lock when it is off
+  ansible.builtin.file:
+    path: "{{ goat_auditd_finalize_path }}"
+    state: absent
+  when: not (goat_auditd_immutable | bool)
+  register: _goat_auditd_lock_off
+
+- name: goat-auditd | node-exporter textfile directory
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ goat_auditd_textfile_dir }}"
+
+- name: goat-auditd | health script
+  ansible.builtin.template:
+    src: goat-auditd-health.sh.j2
+    dest: "{{ goat_auditd_health_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: goat-auditd | health units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - goat-auditd-health.service
+    - goat-auditd-health.timer
+  notify: goat-auditd health timer
+
+- name: goat-auditd | read the kernel audit state
+  ansible.builtin.command:
+    cmd: auditctl -s
+  register: _goat_auditd_state
+  changed_when: false
+
+# enabled 2: the running rule set is locked until reboot. A new file loads at
+# the next boot; loading now would be refused, so the play says so and moves on.
+- name: goat-auditd | the running rule set is locked
+  ansible.builtin.debug:
+    msg: >-
+      goat-auditd: {{ inventory_hostname }} has its audit rules locked until
+      reboot (auditctl -s: enabled 2). {{ goat_auditd_rules_path }} is written
+      and loads at the next boot; the kernel keeps its current rules until then.
+  when: "'enabled 2' in _goat_auditd_state.stdout"
+
+- name: goat-auditd | load the rule set, or put the previous one back
+  ansible.builtin.include_tasks: load.yml
+  when: "'enabled 2' not in _goat_auditd_state.stdout"

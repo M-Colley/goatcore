@@ -1,0 +1,99 @@
+---
+- name: "{{ case.name }} | clean directory"
+  ansible.builtin.file:
+    path: "{{ base }}/{{ case.name }}"
+    state: "{{ item }}"
+    mode: "0755"
+  loop: [absent, directory]
+
+- name: "{{ case.name }} | rules the stub kernel holds"
+  ansible.builtin.copy:
+    dest: "{{ base }}/{{ case.name }}/held"
+    content: |
+      {% for i in range(case.held) %}
+      -a always,exit -F arch=b64 -S execve -F key=execpriv
+      {% endfor %}
+    mode: "0644"
+
+- name: "{{ case.name }} | the stub refuses the first load"
+  ansible.builtin.file:
+    path: "{{ base }}/{{ case.name }}/refuse"
+    state: touch
+    mode: "0644"
+  when: case.refuse
+
+- name: "{{ case.name }} | the previous rule file"
+  ansible.builtin.copy:
+    dest: "{{ base }}/{{ case.name }}/30.rules"
+    content: |
+      OLD
+    mode: "0640"
+  when: case.previous
+
+- name: "{{ case.name }} | write the new rule file, as main.yml does"
+  ansible.builtin.copy:
+    dest: "{{ base }}/{{ case.name }}/30.rules"
+    content: "NEW\n"
+    mode: "0640"
+    backup: true
+  register: _goat_auditd_rules_file
+
+- name: "{{ case.name }} | a lock file this run wrote"
+  ansible.builtin.copy:
+    dest: "{{ base }}/{{ case.name }}/99.rules"
+    content: "-e 2\n"
+    mode: "0640"
+  register: _lock_written
+  when: case.lock | default('') == 'written'
+
+- name: "{{ case.name }} | load"
+  vars:
+    goat_auditd_rules_path: "{{ base }}/{{ case.name }}/30.rules"
+    goat_auditd_files_owned: false
+    goat_auditd_finalize_path: "{{ base }}/{{ case.name }}/99.rules"
+    _goat_auditd_lock_on: "{{ _lock_written if case.lock | default('') == 'written' else {'changed': false, 'skipped': true} }}"
+    _goat_auditd_lock_off: {changed: false, skipped: true}
+    _goat_auditd_keys: [execpriv]
+    _goat_auditd_rule_count: 3
+  environment:
+    PATH: "{{ role_dir }}/tests/stubs:{{ lookup('env', 'PATH') }}"
+    GOAT_AUDITD_STUB_DIR: "{{ base }}/{{ case.name }}"
+  block:
+    - name: "{{ case.name }} | run tasks/load.yml"
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/load.yml"
+    - name: "{{ case.name }} | no failure"
+      ansible.builtin.set_fact:
+        _failed_msg: ""
+  rescue:
+    - name: "{{ case.name }} | the failure"
+      ansible.builtin.set_fact:
+        _failed_msg: "{{ ansible_failed_result.msg }}"
+
+- name: "{{ case.name }} | the rule file afterwards"
+  ansible.builtin.stat:
+    path: "{{ base }}/{{ case.name }}/30.rules"
+  register: _after
+
+- name: "{{ case.name }} | the lock file afterwards"
+  ansible.builtin.stat:
+    path: "{{ base }}/{{ case.name }}/99.rules"
+  register: _lock_after
+
+- name: "{{ case.name }} | no backup left behind"
+  ansible.builtin.find:
+    paths: "{{ base }}/{{ case.name }}"
+    patterns: "30.rules.*~"
+  register: _backups
+
+- name: "{{ case.name }} | check"
+  vars:
+    _content: "{{ (lookup('file', base ~ '/' ~ case.name ~ '/30.rules') | trim) if _after.stat.exists else 'ABSENT' }}"
+  ansible.builtin.assert:
+    that:
+      - (_failed_msg | length > 0) == case.fails
+      - (not case.fails) or ('REFUSED' in _failed_msg)
+      - (not case.refuse) or ('error in line 12' in _failed_msg)
+      - _content == case.after
+      - _backups.matched == 0
+      - not (case.lock | default('') == 'written') or not (_lock_after.stat.exists)
+    fail_msg: "{{ case.name }}: failed_msg={{ _failed_msg }} file={{ _content }}"

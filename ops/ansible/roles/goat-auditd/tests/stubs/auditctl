@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stub for tests/refusal.yml: prints the rules in $GOAT_AUDITD_STUB_DIR/held.
+[ "$1" = "-l" ] && cat "$GOAT_AUDITD_STUB_DIR/held"

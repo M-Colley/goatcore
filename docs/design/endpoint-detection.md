@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Built: goat-logship's auditd source, and its default-off `runtime:falco` and `host:drift` sources with their OCSF transforms. Designed, not built: the sensor roles, the three contracts, the goat layer, the response ladder's commands, the scenario library, the SPIFFE-tagging component, and the Rust sensor. The [Sequence](#sequence) orders the work |
+| Status | Built: auditd with the STIG audit rules on every host (`goat-auditd`), the per-host capability measurement that sets each host's tier, goat-logship's auditd source, and its default-off `runtime:falco` and `host:drift` sources with their OCSF transforms. Designed, not built: the sensor roles, the three contracts, the goat layer, the response ladder's commands, the scenario library, the SPIFFE-tagging component, and the Rust sensor. The [Sequence](#sequence) orders the work |
 | Canon | [ADR 1338](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md), amending [ADR 0800](../adr/0800-open-source-edr.md) |
 | Code | Built: `ops/ansible/roles/goat-logship/` (`defaults/main.yml`, `templates/vector.yaml.j2`). Designed homes: `crates/goat-edr/`, `crates/goat-edr-sensor/`, `ops/edr/rules/`, `tests/edr-scenarios/`, and one Ansible role each for Falco, auditd with Laurel, and osquery |
 | Related | [deception-layer.md](deception-layer.md) · [observability-wide-events.md](observability-wide-events.md) · [operator-action-audit.md](operator-action-audit.md) · [ADR 1091](../adr/1091-quarantine-isolation-lane.md) · [ADR 1031](../adr/1031-credential-revocation-mesh-first-offboarding.md) · [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md) · [ADR 1331](../adr/1331-logs-reach-the-monitoring-hosts-over-the-site-lan-vector-to-vector-with-mutual-tls-on-spiffe-certificates.md) |
@@ -333,7 +333,20 @@ What goat's detection does that a host-only tool does not: it works in full with
 | TSI V3 blades (x86) | Ubuntu 22.04 or 24.04, FIPS flavor; Secure Boot | Secure Boot refuses unsigned kernel modules, which the eBPF-only design never needs. Containers run under Podman |
 | Cloud VMs | Debian 13, x86 and arm64 | Falco and the Rust sensor both build for arm64 |
 
-The Jetson family is being retired and is not a target. A phone peer runs no host sensor; it is covered at the mesh by the same isolate and revoke.
+A phone peer runs no host sensor; it is covered at the mesh by the same isolate and revoke.
+
+### Capability tiers
+
+A host's tier comes from its kernel, measured on the host at every deploy by `ops/ansible/tasks/host-detection-capability.yml`, never from a list of hardware or host names. The task reads whether kernel BTF is readable (`/sys/kernel/btf/vmlinux`) and whether the kernel audits system calls (`CONFIG_AUDITSYSCALL`, from `/proc/config.gz` or `/boot/config-<release>`), and writes `goat_host_btf`, `goat_host_audit` and `goat_host_detection_tier` for node-exporter. A host whose kernel changes, or a Jetson replaced by a Karbon under the same name, moves tier on its next deploy.
+
+| Tier | Kernel | Sensors | Hosts measured on the development goatnet |
+|---|---|---|---|
+| eBPF | BTF readable, syscall auditing | auditd, osquery, Falco with its modern eBPF probe, and later the Rust sensor | The four Karbons (Ubuntu 24.04, 6.8 generic) and a Debian 13 cloud-kernel VM (6.12): BTF and audit present |
+| No BTF | Syscall auditing, no BTF | auditd and osquery. No Falco: its modern probe needs BTF, and its other drivers are a kernel module or a probe compiled per kernel, which this design does not ship | The Jetson AGX Thor (Ubuntu for Tegra, 6.8.12-tegra): `CONFIG_AUDIT=y`, `CONFIG_AUDITSYSCALL=y`, no `CONFIG_DEBUG_INFO_BTF` |
+
+The no-BTF tier is an interim state. It exists for the Jetsons until they are replaced, and gains no work of its own beyond the two sensors above.
+
+Built: the measurement and its metrics, and auditd on both tiers (`goat-auditd` reads the host's own syscall table, so its rules render for aarch64 Tegra as for x86). Designed, not built: the Falco role skips a host with no BTF, prints that it did and why, and writes `goat_falco_skipped{reason="no-btf"} 1`, so the dashboard lists every host without runtime detection. osquery on the no-BTF tier is measured to run: osquery 5.24.1's official aarch64 build (checksum verified against the release) ran on the Thor from a temporary path, with no install, and answered `os_version` and `kernel_info`. Its scheduled queries and file events there are not measured.
 
 ## Sequence
 

@@ -1,0 +1,32 @@
+---
+# The shared capability measurement runs, sets its facts and writes its metrics.
+#   ansible-playbook ops/ansible/roles/goat-auditd/tests/capability.yml
+# On a host without /sys/kernel/btf/vmlinux it must report tier no-btf.
+- name: host detection capability is measured, not assumed
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-host-capability"
+  tasks:
+    - name: measure
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../../../tasks/host-detection-capability.yml"
+      vars:
+        host_capability_textfile_dir: "{{ out_dir }}"
+        textfile_dir_owned: false
+
+    - name: read the metrics
+      ansible.builtin.set_fact:
+        _prom: "{{ lookup('file', out_dir ~ '/goat_host_detection.prom').splitlines() | reject('match', '^#') | list }}"
+        _btf_here: "{{ lookup('ansible.builtin.fileglob', '/sys/kernel/btf/vmlinux') | length > 0 }}"
+
+    - name: check
+      ansible.builtin.assert:
+        that:
+          - goat_host_has_btf | type_debug == 'bool'
+          - goat_host_has_audit | type_debug == 'bool'
+          - goat_host_detection_tier == ('ebpf' if _btf_here else 'no-btf')
+          - _prom | select('match', '^goat_host_btf [01]$') | list | length == 1
+          - _prom | select('match', '^goat_host_audit [01]$') | list | length == 1
+          - _prom | select('match', '^goat_host_detection_tier\\{tier="(ebpf|no-btf)"\\} 1$') | list | length == 1
+        fail_msg: "{{ _prom }}"

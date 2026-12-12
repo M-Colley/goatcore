@@ -1,0 +1,80 @@
+---
+# What a host's kernel can do for endpoint detection, measured on the host at
+# deploy time. Never inferred from the hardware or host name: a host whose
+# kernel changes (a different kernel build, or different hardware under the
+# same name) moves tier on its next deploy. docs/design/endpoint-detection.md,
+# section Hosts.
+#
+#   - name: <role> | measure the kernel's detection capabilities
+#     ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/host-detection-capability.yml"
+#     vars:
+#       host_capability_textfile_dir: "{{ <role>_textfile_dir }}"
+#
+# Sets:
+#   goat_host_has_btf    kernel BTF is readable (/sys/kernel/btf/vmlinux): an
+#                        eBPF sensor that needs CO-RE (Falco modern_ebpf) can run
+#   goat_host_has_audit  the kernel audits system calls (CONFIG_AUDITSYSCALL):
+#                        auditd rules can load
+#   goat_host_detection_tier  "ebpf" with BTF, "no-btf" without
+# Writes goat_host_detection.prom for node-exporter, so the dashboard shows
+# which hosts can carry runtime detection and which cannot.
+
+- name: "host capability | kernel BTF"
+  ansible.builtin.stat:
+    path: /sys/kernel/btf/vmlinux
+    get_checksum: false
+  register: _host_cap_btf
+
+# The kernel's own build config: /proc/config.gz where the kernel exposes it
+# (Ubuntu for Tegra does), else the distribution's /boot/config-<release>.
+# Neither readable: /proc/self/loginuid exists only on a kernel built with audit.
+- name: "host capability | syscall auditing in the kernel config"
+  ansible.builtin.shell:
+    cmd: |
+      set -u
+      if [ -r /proc/config.gz ]; then cfg=$(zcat /proc/config.gz)
+      elif [ -r "/boot/config-$(uname -r)" ]; then cfg=$(cat "/boot/config-$(uname -r)")
+      else
+        [ -e /proc/self/loginuid ] && echo "audit=1 source=loginuid" || echo "audit=0 source=loginuid"
+        exit 0
+      fi
+      if printf '%s\n' "$cfg" | grep -qx 'CONFIG_AUDITSYSCALL=y'; then echo "audit=1 source=config"
+      else echo "audit=0 source=config"; fi
+    executable: /bin/sh
+  register: _host_cap_audit
+  changed_when: false
+
+- name: "host capability | record the result"
+  ansible.builtin.set_fact:
+    goat_host_has_btf: "{{ _host_cap_btf.stat.exists }}"
+    goat_host_has_audit: "{{ 'audit=1' in _host_cap_audit.stdout }}"
+    goat_host_detection_tier: "{{ 'ebpf' if _host_cap_btf.stat.exists else 'no-btf' }}"
+
+- name: "host capability | {{ inventory_hostname }}"
+  ansible.builtin.debug:
+    msg: >-
+      tier {{ goat_host_detection_tier }}: BTF {{ 'yes' if goat_host_has_btf else 'no' }},
+      syscall auditing {{ 'yes' if goat_host_has_audit else 'no' }}
+      ({{ _host_cap_audit.stdout | regex_replace('^.*source=', 'from ') }}).
+
+- name: "host capability | node-exporter textfile directory"
+  ansible.builtin.include_tasks: node-exporter-textfile-dir.yml
+  vars:
+    textfile_dir_path: "{{ host_capability_textfile_dir }}"
+
+- name: "host capability | metrics"
+  ansible.builtin.copy:
+    dest: "{{ host_capability_textfile_dir }}/goat_host_detection.prom"
+    owner: "{{ 'root' if (textfile_dir_owned | default(true) | bool) else omit }}"
+    group: "{{ 'root' if (textfile_dir_owned | default(true) | bool) else omit }}"
+    mode: "0644"
+    content: |
+      # HELP goat_host_btf 1 when the kernel's BTF is readable, so an eBPF sensor that needs CO-RE can run.
+      # TYPE goat_host_btf gauge
+      goat_host_btf {{ 1 if goat_host_has_btf else 0 }}
+      # HELP goat_host_audit 1 when the kernel audits system calls, so auditd rules can load.
+      # TYPE goat_host_audit gauge
+      goat_host_audit {{ 1 if goat_host_has_audit else 0 }}
+      # HELP goat_host_detection_tier The host's endpoint detection tier, measured at deploy.
+      # TYPE goat_host_detection_tier gauge
+      goat_host_detection_tier{tier="{{ goat_host_detection_tier }}"} 1

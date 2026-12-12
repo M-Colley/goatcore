@@ -2,105 +2,25 @@
 # ops/ansible/roles/goat-auditd — auditd with the DISA Ubuntu STIG audit rules
 # (ADR 0800, docs/design/host-audit-and-runtime-detection.md).
 
-- name: goat-auditd | install auditd
-  ansible.builtin.apt:
-    name: "{{ goat_auditd_packages }}"
-    state: present
-
-- name: goat-auditd | auditd starts at boot and runs
-  ansible.builtin.systemd:
-    name: auditd
-    enabled: true
-    state: started
-
-# The rules must name only syscalls this kernel has: auditctl stops loading a
-# rule file at the first unknown name, which would leave every later rule out.
-- name: goat-auditd | read the syscall table of each architecture
-  ansible.builtin.command:
-    cmd: "ausyscall {{ item }} --dump"
-  loop: "{{ ['b64', 'b32'] if ansible_architecture == 'x86_64' else ['b64'] }}"
-  register: _goat_auditd_tables
-  changed_when: false
-
-- name: goat-auditd | find which watched and privileged paths exist here
-  ansible.builtin.stat:
-    path: "{{ item.path }}"
-    get_checksum: false
-  loop: "{{ goat_auditd_watches + goat_auditd_privileged_commands }}"
-  register: _goat_auditd_paths
-
-- name: goat-auditd | build the rule set for this host
-  ansible.builtin.include_tasks: rules.yml
-
-- name: goat-auditd | install the STIG audit rules
-  ansible.builtin.template:
-    src: goat-stig.rules.j2
-    dest: "{{ goat_auditd_rules_path }}"
-    owner: root
-    group: root
-    mode: "0640"
-  notify: goat-auditd load rules
-
-- name: goat-auditd | lock the rule set until reboot
-  ansible.builtin.copy:
-    content: "# Rendered by ops/ansible/roles/goat-auditd (goat_auditd_immutable).\n-e 2\n"
-    dest: "{{ goat_auditd_finalize_path }}"
-    owner: root
-    group: root
-    mode: "0640"
-  when: goat_auditd_immutable | bool
-  notify: goat-auditd load rules
-
-- name: goat-auditd | no lock when it is off
-  ansible.builtin.file:
-    path: "{{ goat_auditd_finalize_path }}"
-    state: absent
-  when: not (goat_auditd_immutable | bool)
-  notify: goat-auditd load rules
-
-- name: goat-auditd | node-exporter textfile directory
-  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/node-exporter-textfile-dir.yml"
+# What this kernel can do, measured here rather than assumed from the hardware
+# name (docs/design/endpoint-detection.md, Hosts). Sets goat_host_has_audit and
+# goat_host_has_btf, and writes them for node-exporter.
+- name: goat-auditd | measure the kernel's detection capabilities
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/host-detection-capability.yml"
   vars:
-    textfile_dir_path: "{{ goat_auditd_textfile_dir }}"
+    host_capability_textfile_dir: "{{ goat_auditd_textfile_dir }}"
 
-- name: goat-auditd | health script
-  ansible.builtin.template:
-    src: goat-auditd-health.sh.j2
-    dest: "{{ goat_auditd_health_script }}"
-    owner: root
-    group: root
-    mode: "0755"
+- name: goat-auditd | a kernel without syscall auditing gets no rules
+  ansible.builtin.debug:
+    msg: >-
+      goat-auditd: SKIP on {{ inventory_hostname }}: the kernel has no syscall
+      auditing (CONFIG_AUDITSYSCALL), so no audit rule can load. The host's
+      goat_host_audit metric reads 0, and the dashboard lists it.
+  when: not goat_host_has_audit | bool
 
-- name: goat-auditd | health units
-  ansible.builtin.template:
-    src: "{{ item }}.j2"
-    dest: "/etc/systemd/system/{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop:
-    - goat-auditd-health.service
-    - goat-auditd-health.timer
-  notify: goat-auditd health timer
-
-- name: goat-auditd | load the rules now, not at the end of the play
-  ansible.builtin.meta: flush_handlers
-
-- name: goat-auditd | read what the kernel holds
-  ansible.builtin.command:
-    cmd: auditctl -l
-  register: _goat_auditd_loaded
-  changed_when: false
-
-- name: goat-auditd | the kernel holds every rule rendered
-  vars:
-    _held: "{{ _goat_auditd_loaded.stdout_lines | select('search', '(-k |key=)(' ~ (_goat_auditd_keys | join('|')) ~ ')$') | list | length }}"
-  ansible.builtin.assert:
-    that:
-      - (_held | int) >= (_goat_auditd_rule_count | int)
-    fail_msg: >-
-      auditd holds {{ _held }} of the {{ _goat_auditd_rule_count }} rules in
-      {{ goat_auditd_rules_path }}. If the rule set is locked (auditctl -s shows
-      enabled 2), the new rules take effect at the next reboot. Otherwise read
-      `augenrules --check` and `journalctl -u auditd` for the line auditctl refused.
-    quiet: true
+# The rest of the role, only where the kernel can audit system calls. An
+# include, not end_host: end_host would also skip every later role and play
+# for this host when the role runs inside standup or join-node.
+- name: goat-auditd | apply
+  ansible.builtin.include_tasks: apply.yml
+  when: goat_host_has_audit | bool

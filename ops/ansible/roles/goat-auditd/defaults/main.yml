@@ -12,6 +12,8 @@ goat_auditd_packages:
   - auditd
 
 goat_auditd_rules_path: /etc/audit/rules.d/30-goat-stig.rules
+# false only in tests/refusal.yml, which runs without root.
+goat_auditd_files_owned: true
 goat_auditd_finalize_path: /etc/audit/rules.d/99-goat-finalize.rules
 
 # Lock the rule set until the next boot (auditctl -e 2), as the STIG asks.

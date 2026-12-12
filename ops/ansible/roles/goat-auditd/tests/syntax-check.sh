@@ -11,3 +11,7 @@ echo "[goat-auditd/syntax-check] ansible-playbook --syntax-check"
 ansible-playbook -i 'localhost,' -c local ../../../goat-auditd-deploy.yml -e target=localhost --syntax-check
 echo "[goat-auditd/syntax-check] render the rule set for x86_64 and aarch64"
 ansible-playbook -i 'localhost,' -c local render.yml
+echo "[goat-auditd/syntax-check] measure the kernel's detection capabilities"
+ansible-playbook -i 'localhost,' -c local capability.yml
+echo "[goat-auditd/syntax-check] a refused or short rule load is undone"
+ansible-playbook -i 'localhost,' -c local refusal.yml

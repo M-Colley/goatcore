@@ -1,10 +1,4 @@
 ---
-- name: goat-auditd load rules
-  # augenrules merges /etc/audit/rules.d/ into /etc/audit/audit.rules and loads it.
-  ansible.builtin.command:
-    cmd: augenrules --load
-  changed_when: true
-
 - name: goat-auditd health timer
   ansible.builtin.systemd:
     name: goat-auditd-health.timer

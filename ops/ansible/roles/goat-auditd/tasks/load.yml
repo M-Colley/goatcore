@@ -1,0 +1,118 @@
+---
+# Load the new set and prove the kernel holds every rule. auditctl stops at the
+# first line it refuses and keeps the lines before it, so a refused set would
+# stay half loaded. A refused line in any rules file fails the load, even when
+# goat's own rules all loaded: a line after them may be the -e 2 lock. On any
+# failure the rescue undoes this run's rule and lock files, reloads, and stops
+# the play with the line auditctl refused.
+- name: goat-auditd | load the rule set, or put the previous one back
+  block:
+    # Loaded on every run: it is cheap, and it also restores a rule set someone
+    # cleared with auditctl -D since the last run.
+    - name: goat-auditd | load the rules
+      ansible.builtin.command:
+        cmd: augenrules --load
+      register: _goat_auditd_load
+      changed_when: >-
+        (_goat_auditd_rules_file is changed)
+        or (_goat_auditd_lock_on is changed)
+        or (_goat_auditd_lock_off is changed)
+      failed_when: false
+
+    - name: goat-auditd | auditctl accepted every line
+      ansible.builtin.assert:
+        that:
+          - _goat_auditd_load.rc == 0
+        fail_msg: "augenrules --load exited {{ _goat_auditd_load.rc }}"
+        quiet: true
+
+    - name: goat-auditd | read what the kernel holds
+      ansible.builtin.command:
+        cmd: auditctl -l
+      register: _goat_auditd_loaded
+      changed_when: false
+
+    - name: goat-auditd | the kernel holds every rule rendered
+      vars:
+        _held: "{{ _goat_auditd_loaded.stdout_lines | select('search', '(-k |key=)(' ~ (_goat_auditd_keys | join('|')) ~ ')$') | list | length }}"
+      ansible.builtin.assert:
+        that:
+          - (_held | int) >= (_goat_auditd_rule_count | int)
+        fail_msg: "the kernel holds {{ _held }} of the {{ _goat_auditd_rule_count }} rules rendered"
+        quiet: true
+
+    - name: goat-auditd | drop the backup of the previous rule file
+      ansible.builtin.file:
+        path: "{{ _goat_auditd_rules_file.backup_file }}"
+        state: absent
+      when: _goat_auditd_rules_file.backup_file is defined
+
+  rescue:
+    - name: goat-auditd | put the previous rule file back
+      ansible.builtin.copy:
+        src: "{{ _goat_auditd_rules_file.backup_file }}"
+        dest: "{{ goat_auditd_rules_path }}"
+        remote_src: true
+        owner: "{{ 'root' if goat_auditd_files_owned | bool else omit }}"
+        group: "{{ 'root' if goat_auditd_files_owned | bool else omit }}"
+        mode: "0640"
+      when:
+        - _goat_auditd_rules_file is changed
+        - _goat_auditd_rules_file.backup_file is defined
+
+    - name: goat-auditd | remove the new rule file (there was none before)
+      ansible.builtin.file:
+        path: "{{ goat_auditd_rules_path }}"
+        state: absent
+      when:
+        - _goat_auditd_rules_file is changed
+        - _goat_auditd_rules_file.backup_file is not defined
+
+    - name: goat-auditd | drop the backup once it is restored
+      ansible.builtin.file:
+        path: "{{ _goat_auditd_rules_file.backup_file }}"
+        state: absent
+      when: _goat_auditd_rules_file.backup_file is defined
+
+    # The lock file goes back to how it was before this run, or the previous
+    # rules would reload locked until the next reboot (or lose their lock).
+    - name: goat-auditd | undo a lock file written this run
+      ansible.builtin.file:
+        path: "{{ goat_auditd_finalize_path }}"
+        state: absent
+      when: _goat_auditd_lock_on is changed
+
+    - name: goat-auditd | restore a lock file removed this run
+      ansible.builtin.copy:
+        content: "# Rendered by ops/ansible/roles/goat-auditd (goat_auditd_immutable).\n-e 2\n"
+        dest: "{{ goat_auditd_finalize_path }}"
+        owner: "{{ 'root' if goat_auditd_files_owned | bool else omit }}"
+        group: "{{ 'root' if goat_auditd_files_owned | bool else omit }}"
+        mode: "0640"
+      when: _goat_auditd_lock_off is changed
+
+    - name: goat-auditd | reload the previous rules
+      ansible.builtin.command:
+        cmd: augenrules --load
+      register: _goat_auditd_restore
+      changed_when: true
+      failed_when: false
+
+    - name: goat-auditd | stop, naming what auditctl refused
+      vars:
+        _said: >-
+          {{ ((_goat_auditd_load.stderr_lines | default([])) + (_goat_auditd_load.stdout_lines | default([])))
+             | select('search', '(?i)error|unknown|invalid|refus') | list | join(' / ') }}
+        _file: >-
+          {{ 'The previous rule file is back in place' if _goat_auditd_rules_file is changed
+             else 'The rule file did not change this run' }}
+        _reload: >-
+          {{ 'reload ok' if (_goat_auditd_restore.rc | default(1)) == 0
+             else 'reload FAILED: ' ~ (_goat_auditd_restore.stderr | default('')) }}
+      ansible.builtin.fail:
+        msg: >-
+          goat-auditd: REFUSED on {{ inventory_hostname }}.
+          {{ ansible_failed_result.msg | default('the rule load failed') }}.
+          auditctl said: {{ _said if _said | length > 0 else 'nothing' }}.
+          {{ _file }} and reloaded ({{ _reload }}), so none of the new set stays loaded.
+          Fix the line, then run the play again.
