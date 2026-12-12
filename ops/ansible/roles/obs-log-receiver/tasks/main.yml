@@ -50,6 +50,17 @@
           OPENOBSERVE_ROOT_PASSWORD in the environment). Nothing was changed.
         quiet: true
 
+    - name: obs-log-receiver | where OpenObserve answers (X-ANSIBLE-009)
+      ansible.builtin.assert:
+        that:
+          - (obs_log_receiver_openobserve_url | string) is match('^https?://[^/\\s]+$')
+        fail_msg: >-
+          X-ANSIBLE-009: obs-log-receiver on {{ inventory_hostname }} needs
+          obs_log_receiver_openobserve_url, the OpenObserve it writes to, such as
+          http://<this host's site LAN address>:5080, with no path (now
+          '{{ obs_log_receiver_openobserve_url }}'). Nothing was changed.
+        quiet: true
+
     - name: obs-log-receiver | the SPIRE agent's socket is on this host
       ansible.builtin.stat:
         path: "{{ obs_log_receiver_spire_socket_dir }}/agent.sock"

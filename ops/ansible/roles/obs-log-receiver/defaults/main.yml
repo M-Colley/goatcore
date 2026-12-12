@@ -34,8 +34,12 @@ obs_log_receiver_uid: 65532
 
 # OpenObserve on this host: the multi-line JSON ingest endpoint, organisation
 # and stream, and the account Vector posts as (from the environment, as the
-# otel-collector role takes it).
-obs_log_receiver_openobserve_url: "http://host.docker.internal:5080"
+# otel-collector role takes it). Where OpenObserve answers belongs to the
+# deployment: goatstuff's openobserve role publishes it on the host's site LAN
+# address and loopback only, so the receiver dials http://<that address>:5080
+# (obs-openobserve-deploy.yml sets it). No default; the role stops with
+# X-ANSIBLE-009 until it is set.
+obs_log_receiver_openobserve_url: ""
 obs_log_receiver_openobserve_org: default
 obs_log_receiver_openobserve_stream: site_logs
 obs_log_receiver_openobserve_user: "{{ lookup('env', 'OPENOBSERVE_ROOT_EMAIL') | default('', true) }}"

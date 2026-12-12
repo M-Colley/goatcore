@@ -6,6 +6,6 @@
   gather_facts: false
   vars:
     site_id: test-site
-    openobserve_endpoint: "http://openobserve.example.invalid:5080"
+    otel_openobserve_endpoint: "http://openobserve.example.invalid:5080/api/default"
   roles:
     - role: ../..

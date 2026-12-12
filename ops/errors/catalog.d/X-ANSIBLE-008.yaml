@@ -1,0 +1,12 @@
+code: X-ANSIBLE-008
+tool: ansible
+title: otel-collector has no OpenObserve endpoint to forward to
+what: "The otel-collector role forwards OTLP to OpenObserve at otel_openobserve_endpoint, and the variable has no default: where OpenObserve answers belongs to the deployment. goatstuff's openobserve role publishes it on the obs host's site LAN address and loopback only, never on Docker's bridge, so the collector's container reaches it at that LAN address. The role stopped before changing anything because the variable is unset or is not an http(s) URL."
+causes:
+  - "otel_openobserve_endpoint is not set in the obs host's group_vars or host_vars"
+  - "a value from a build before this check, http://host.docker.internal:5080/api/default, which OpenObserve no longer answers on"
+fixes:
+  - "set otel_openobserve_endpoint: \"http://<the obs host's site LAN address>:5080/api/default\" for the obs host, the address goatstuff's openobserve role takes as openobserve_listen_addr, and run the role again"
+read: docs/design/observability-wide-events.md
+matches:
+  - "X-ANSIBLE-008"

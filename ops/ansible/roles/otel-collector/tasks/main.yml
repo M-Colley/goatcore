@@ -10,6 +10,16 @@
 
 # 1. Pre-flight
 
+- name: Pre-flight — where OpenObserve answers (X-ANSIBLE-008)
+  ansible.builtin.assert:
+    that:
+      - (otel_openobserve_endpoint | string) is match('^https?://[^/\\s]+(/\\S*)?$')
+    fail_msg: >-
+      X-ANSIBLE-008: otel-collector on {{ inventory_hostname }} needs otel_openobserve_endpoint,
+      the OpenObserve OTLP endpoint it forwards to, such as http://<the obs host's site LAN
+      address>:5080/api/default (now '{{ otel_openobserve_endpoint }}'). Nothing was changed.
+    quiet: true
+
 - name: Pre-flight — OpenObserve creds for forward auth
   ansible.builtin.assert:
     that:
