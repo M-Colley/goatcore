@@ -109,6 +109,12 @@ class ResultJobsCoverEveryJob(unittest.TestCase):
             changes = jobs.get("changes", {})
             if "ops/ci/changed-paths.py" not in str(changes.get("steps", "")):
                 continue
+            # ci.yml's changes job runs changed-paths.py for the Rust jobs' input
+            # list, but ci.yml is not one of these families: some of its jobs stay
+            # outside ci-result on purpose, and ops/ci/check-ci-result-needs.py
+            # guards its result job, naming each such job with its reason.
+            if wf.name == "ci.yml":
+                continue
             results = [j for j in jobs if j.endswith("-result")]
             self.assertEqual(len(results), 1, f"{wf.name}: one result job")
             result_needs = jobs[results[0]].get("needs") or []
