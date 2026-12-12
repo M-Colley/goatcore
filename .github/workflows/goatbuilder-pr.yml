@@ -57,115 +57,122 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      # PATHS is every file the jobs below read, derived from their code by
+      # ops/ci/goatbuilder-pr-inputs.py (rewrite it with --write);
+      # tests/test_goatbuilder_pr_inputs.py checks that each starts this workflow.
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           PATHS: |
-            crates/goatbuilder/**
-            crates/goat-pull/**
-            crates/goat-pull-agent/**
-            crates/Cargo.toml
-            crates/Cargo.lock
-            ops/goatbuilder/schema/**
-            ops/goatbuilder/targets/**      # tests/target_types.rs, target_type_plans_unchanged.rs
-            ops/goatbuilder/families/**
-            ops/scripts/small-computer-endstate.py
-            tests/fixtures/small-computer/**
-            ops/rpi-base-image/**
-            docs/tutorials/00-goatlite.md   # tests/goatlite_budget.rs: the first-run budget (G2)
-            docs/**/*.md
-            ops/goatbuilder/goatbuilder.yaml
-            ops/goatbuilder/parity-*.sh
-            ops/pins/**
-            ops/release/graduate.py
-            ops/release/tests/**
-            ops/release/ladder_gate.py
-            ops/release/ladder.yaml
-            ops/consistency/python/**
-            ops/scripts/rc.sh
-            ops/scripts/fastlane.sh
-            ops/scripts/pr-land.sh
+            .claude/**
+            .github/actions/apt-failover/**
+            .github/dependabot.yml
+            .github/workflows/_release-binary.yml
+            .github/workflows/goat-id-console-image.yml
+            .github/workflows/goat-relay-image.yml
+            .github/workflows/goat-relay.yml
             .github/workflows/goatbuilder-pr.yml
-            ops/ci/goatbuilder-pr-scope.sh
+            .github/workflows/goatbuilder-release.yml
+            .gitignore
+            CLAUDE.md
+            Cargo.toml
+            crates/**/*.rs
+            crates/.cargo/config.toml
+            crates/Cargo.lock
+            crates/Cargo.toml
+            crates/clippy.toml
+            crates/goat-cli/**
             crates/goat-errors/**
             crates/goat-federation/**
-            crates/goat-cli/src/cmd/federate.rs
-            crates/goat-cli/src/main.rs
-            crates/goat-cli/src/profile.rs
-            ops/federation/vectors/**
             crates/goat-fun/**
+            crates/goat-pull-agent/**
+            crates/goat-pull/**
             crates/goat-selfupdate/**
-            docs/reference/goatbuilder/command-reference.md
-            ops/scripts/translate-ftl.py
-            ops/ci/check-goatbuilder-portable.py
-            ops/ci/check-goatbuilder-compat.sh
-            ops/errors/catalog.yaml
-            ops/errors/catalog.d/**
-            ops/errors/catalog_files.py
-            docs/reference/goatbuilder/**
-            ops/phases/catalog.yaml
-            ops/ci/check-one-door-allow-shrinks.py
-            ops/ci/check-goatbuilder-tests-leave-home.sh
-            ops/goatbuilder/**
-            ops/scripts/deploy-component.sh
-            ops/scripts/rollback.sh
-            ops/scripts/goat-standup.sh
-            ops/scripts/goat-teardown.sh
-            ops/scripts/goatnet-endstate.sh
-            ops/ci/check-role-honours-presence-flag.py
-            ops/ci/presence-flag-allowlist.txt
-            ops/scripts/envrc-var.sh
-            ops/scripts/standup-required-inputs.py
-            ops/scripts/test_standup_required_inputs.py
-            ops/scripts/standup-images.py
-            ops/scripts/standup-image-pull.sh
-            ops/scripts/test_standup_image_pull.py
-            ops/scripts/standup-mesh-record.py
-            ops/scripts/test_standup_mesh_record.py
-            ops/scripts/node-seed.py
-            ops/scripts/test_node_seed.py
-            ops/scripts/netbird-service-identities.py
-            ops/scripts/test_netbird_service_identity_storage.py
-            ops/scripts/external-service-finish.py
-            ops/scripts/test_external_service_finish.py
-            ops/scripts/lifecycle-sweep.py
-            ops/scripts/test_lifecycle_sweep.py
-            ops/scripts/join-readiness.py
-            ops/scripts/test_join_readiness.py
-            ops/warrant/membership.py
-            ops/scripts/mint-site-certs.sh
-            ops/goatnets/cross-env-apply.sh
-            ops/scripts/goatlite-render.py
-            ops/secrets/off-when-empty.txt
+            crates/goatbuilder/**
+            crates/panoscope-core/**
+            docs/**
+            ops/**/*.rs
             ops/ansible/**
-            ops/errors/**
-            ops/scripts/peering-standup.sh
-            ops/scripts/deploy-secrets-needed.py
-            ops/scripts/ansible-preflight.sh
-            ops/scripts/fresh-source.sh
-            ops/scripts/lib/source_of_record.py
-            ops/ci/test-source-of-record.sh
-            ops/scripts/env-door.sh
-            ops/scripts/generate-door-inventory.py
-            tests/test_door_inventory_records_its_write.py
-            ops/scripts/lib/standup_written.py
-            ops/ansible/relay-ingress-add-site.yml
-            ops/scripts/standup-phase-run
-            ops/secrets/posture.py
-            tests/test_standup_phase_run.py
-            ops/scripts/standup-timings-close.py
-            tests/test_standup_timings_close.py
-            tests/test_deploy_secrets_*.py
-            ops/scripts/goatlite-render.py
-            tests/test_goatlite_render_*.py
-            ops/ci/check-phase-numbering.sh
-            ops/release/**
-            ops/validation/**
-            docs/tutorials/**
-            ops/tutorials/**
-            ops/ansible/*.yml
+            ops/bootstrap/build-image-ec2.sh
+            ops/bootstrap/hardware-classes.yaml
+            ops/bootstrap/machine-names.yaml
+            ops/ci/*/*.md
             ops/ci/changed-paths.py
+            ops/ci/check-assay-probe-identity.py
+            ops/ci/check-error-catalog.py
+            ops/ci/check-goatbuilder-compat.sh
+            ops/ci/check-goatbuilder-portable.py
+            ops/ci/check-goatbuilder-tests-leave-home.sh
+            ops/ci/check-membership-reconcile.py
+            ops/ci/check-mesh-reach-overgrant.sh
+            ops/ci/check-name-snapshot-sig.sh
+            ops/ci/check-no-foreign-goatnet-config.py
+            ops/ci/check-no-live-secret.sh
+            ops/ci/check-one-door-allow-shrinks.py
+            ops/ci/check-phase-numbering.d/**
+            ops/ci/check-phase-numbering.sh
+            ops/ci/check-role-honours-presence-flag.py
+            ops/ci/goatbuilder-pr-scope.sh
+            ops/ci/island-g3-record.py
+            ops/ci/manifest-allowlist.txt
+            ops/ci/manifest-version-exceptions.txt
+            ops/ci/presence-flag-allowlist.txt
+            ops/ci/test-source-of-record.sh
+            ops/compose/mgmt-host/**
+            ops/consistency/**
+            ops/devices/**
+            ops/dns/**
+            ops/e2e/doc-as-test.py
+            ops/e2e/test_doc_as_test.py
+            ops/e2e/vm/founder.sh
+            ops/enrollment/**
+            ops/errors/**
+            ops/federation/**
+            ops/goat-id-console/web/e2e/**
+            ops/goatbuilder/**
+            ops/goatnets/cross-env-apply.sh
+            ops/goatnets/cross-env.yaml
+            ops/goatnets/render-cross-env.py
+            ops/grant-crypto/keyd/**
+            ops/grant-crypto/sdk/Cargo.toml
+            ops/grant-crypto/sdk/core/**
+            ops/identity/backfill-console-rows.py
+            ops/lifecycle/fixtures/hold-records-bad-lines.jsonl
+            ops/lifecycle/fixtures/hold-records.jsonl
+            ops/lifecycle/schema/hold-record.v1.schema.json
+            ops/lifecycle/validate-hold-records.py
+            ops/netbird/service-identities.yaml
+            ops/operators/**
+            ops/permissions/group-permissions.yml
+            ops/phases/catalog.yaml
+            ops/pins/**
+            ops/postgres/spock/cut-off/spock-cut-off.sh
+            ops/preflight-enrollment.sh
+            ops/provenance/Cargo.toml
+            ops/provenance/goat-provenance/**
+            ops/recipes/local-registry/**
+            ops/relay/health/**
+            ops/release/**
+            ops/rpi-base-image/**
+            ops/scripts/**
+            ops/secrets/**
+            ops/serve/services.yaml
+            ops/time-hygiene/**
+            ops/tutorials/**
+            ops/validation/**
+            ops/warrant/**
+            terraform/modules/goat-relay/**
+            tests/fixtures/small-computer/machine.sh
+            tests/test_deploy_secrets_role_defaults.py
+            tests/test_deploy_secrets_task_lookups.py
+            tests/test_door_inventory_records_its_write.py
+            tests/test_goat_standup_joiner_signal_federation.py
+            tests/test_goatlite_render_*.py
+            tests/test_standup_joiner_takes_the_founders_netbird_token.py
+            tests/test_standup_phase_run.py
+            tests/test_standup_timings_close.py
+            vendor/zenoh-link-tls/**
         run: python3 ops/ci/changed-paths.py
 
   # A pull request that changes only documents no gate here reads, beyond the
