@@ -1,0 +1,10 @@
+[Unit]
+Description=goat-auditd: write auditd health every {{ goat_auditd_health_interval }}
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec={{ goat_auditd_health_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

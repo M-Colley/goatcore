@@ -241,6 +241,9 @@ obs_rule_files:
   # server down, boot ordering cycle. Safe everywhere: series exist only on
   # hosts with a clevis volume; no absent().
   - luks-unlock.yml
+  # auditd stopped, rules missing, records lost (ADR 0800, role goat-auditd).
+  # Safe where the role has not run: no series, no absent(), silence.
+  - host-audit.yml
   - mesh-path-quality.yml
   # Watches the monitoring itself. F-289: 4 of 5 targets down for 24h+ and
   # nothing said so, because a broken collection makes its dependent alerts go

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Rendered by ops/ansible/roles/goat-auditd. Writes auditd's health for the
+# node-exporter textfile collector; read by goat-obs rules/host-audit.yml.
+set -u
+out="{{ goat_auditd_textfile_dir }}/goat_auditd.prom"
+tmp="$out.$$"
+
+up=0
+systemctl is-active --quiet auditd && up=1
+
+status=$(auditctl -s 2>/dev/null)
+field() { printf '%s\n' "$status" | awk -v k="$1" '$1 == k { print $2; exit }'; }
+enabled=$(field enabled); enabled=${enabled:-0}
+lost=$(field lost); lost=${lost:-0}
+backlog=$(field backlog); backlog=${backlog:-0}
+
+# Rules from this role that the kernel holds now, counted by key.
+loaded=$(auditctl -l 2>/dev/null | grep -cE -- '(-k |key=)({{ _goat_auditd_keys | join("|") }})$')
+
+cat > "$tmp" <<EOF
+# HELP goat_auditd_up 1 when the auditd service is active.
+# TYPE goat_auditd_up gauge
+goat_auditd_up $up
+# HELP goat_auditd_enabled The kernel audit state: 0 off, 1 on, 2 on and locked.
+# TYPE goat_auditd_enabled gauge
+goat_auditd_enabled $enabled
+# HELP goat_auditd_stig_rules_loaded Rules of the goat STIG set the kernel holds.
+# TYPE goat_auditd_stig_rules_loaded gauge
+goat_auditd_stig_rules_loaded $loaded
+# HELP goat_auditd_stig_rules_expected Rules of the goat STIG set the last deploy rendered.
+# TYPE goat_auditd_stig_rules_expected gauge
+goat_auditd_stig_rules_expected {{ _goat_auditd_rule_count }}
+# HELP goat_auditd_lost_total Audit records the kernel dropped since boot.
+# TYPE goat_auditd_lost_total counter
+goat_auditd_lost_total $lost
+# HELP goat_auditd_backlog Audit records waiting in the kernel queue.
+# TYPE goat_auditd_backlog gauge
+goat_auditd_backlog $backlog
+EOF
+chmod 0644 "$tmp"
+mv "$tmp" "$out"

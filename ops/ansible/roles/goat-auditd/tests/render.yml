@@ -1,0 +1,30 @@
+---
+# Renders the goat-auditd rule set from fixture syscall tables and checks it.
+#   ansible-playbook ops/ansible/roles/goat-auditd/tests/render.yml
+#
+# The fixtures are `ausyscall <arch> --dump` output: aarch64 from audit 3.1.2,
+# x86_64 built from the kernel's unistd_64.h / unistd_32.h in the same format.
+# auditctl stops at the first syscall name it does not know, so a name the
+# architecture lacks (aarch64 has no chown, open, unlink, rename, rmdir) must
+# never reach the file.
+- name: goat-auditd rule set renders per architecture
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_dir: "{{ playbook_dir }}/.."
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-auditd-render"
+  tasks:
+    - name: output directory
+      ansible.builtin.file:
+        path: "{{ out_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: render for each architecture
+      ansible.builtin.include_tasks: render-one.yml
+      loop:
+        - {arch: aarch64, tables: [b64]}
+        - {arch: x86_64, tables: [b64, b32]}
+      loop_control:
+        loop_var: case

@@ -1,0 +1,21 @@
+# Rendered by ops/ansible/roles/goat-auditd. Do not edit on the host: the next
+# deploy overwrites it.
+#
+# The audit rules of the DISA Ubuntu STIG (ADR 0800). Events from a logged-in
+# person carry auid >= {{ goat_auditd_min_auid }}; services and containers have none.
+-b {{ goat_auditd_backlog_limit }}
+
+## File watches
+{% for w in _goat_auditd_watches %}
+-w {{ w.path }} -p {{ w.perm }} -k {{ w.key }}
+{% endfor %}
+
+## Privileged commands
+{% for c in _goat_auditd_commands %}
+-a always,exit -F path={{ c.path }} -F perm=x -F auid>={{ goat_auditd_min_auid }} -F auid!=unset -k {{ c.key }}
+{% endfor %}
+
+## System calls
+{% for line in _goat_auditd_syscall_lines %}
+{{ line }}
+{% endfor %}

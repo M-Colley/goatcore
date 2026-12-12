@@ -23,7 +23,8 @@ unreached:
 # names the gate row that routes it; the change that gives it a component, a
 # phase or a type takes it off this list. --strict passes on them; gate row J28
 # is done when this list is empty.
-owed: {}
+owed:
+  goat-auditd-deploy.yml: "J28: auditd with the STIG audit rules belongs on every host, so standup and join-node (every type) should run the goat-auditd role in their baseline phase; until then it is run per host group by hand"
 
 # The other public repositories with deploy plays, each read at a full commit
 # (--fetch DIR, or --sibling NAME=DIR). A play there is reached by a component of

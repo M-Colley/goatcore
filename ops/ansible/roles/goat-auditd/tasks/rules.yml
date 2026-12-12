@@ -1,0 +1,37 @@
+---
+# Builds the rule set from the host's syscall tables and paths. Pure: no host
+# change, so tests/render.yml runs it against fixture tables.
+
+- name: goat-auditd | keep the watched and privileged paths this host has
+  vars:
+    _present: "{{ _goat_auditd_paths.results | selectattr('stat.exists') | map(attribute='item.path') | list }}"
+  ansible.builtin.set_fact:
+    _goat_auditd_watches: "{{ goat_auditd_watches | selectattr('path', 'in', _present) | list }}"
+    _goat_auditd_commands: "{{ goat_auditd_privileged_commands | selectattr('path', 'in', _present) | list }}"
+    _goat_auditd_keys: >-
+      {{ (goat_auditd_watches + goat_auditd_privileged_commands + goat_auditd_syscall_rules)
+         | map(attribute='key') | unique | sort | list }}
+    _goat_auditd_syscall_lines: []
+
+- name: goat-auditd | build one syscall rule per architecture, with the names it has
+  vars:
+    _table: "{{ item.0 }}"
+    _rule: "{{ item.1 }}"
+    _names: "{{ _table.stdout_lines | select('search', '\\t') | map('regex_replace', '^[0-9]+\\t', '') | list }}"
+    _sc: "{{ _rule.syscalls | select('in', _names) | list }}"
+    _fields: >-
+      {{ ([_rule.filter] if _rule.filter is defined else [])
+         + (['-F auid>=' ~ goat_auditd_min_auid ~ ' -F auid!=unset'] if (_rule.human | default(false)) else []) }}
+  ansible.builtin.set_fact:
+    _goat_auditd_syscall_lines: >-
+      {{ _goat_auditd_syscall_lines + ['-a always,exit -F arch=' ~ _table.item ~ ' -S ' ~ (_sc | join(','))
+         ~ ((' ' ~ (_fields | join(' '))) if (_fields | length > 0) else '') ~ ' -k ' ~ _rule.key] }}
+  loop: "{{ _goat_auditd_tables.results | product(goat_auditd_syscall_rules) | list }}"
+  loop_control:
+    label: "{{ item.0.item }} {{ item.1.key }} {{ item.1.syscalls | first }}"
+  when: _sc | length > 0
+
+- name: goat-auditd | count the rules
+  ansible.builtin.set_fact:
+    _goat_auditd_rule_count: "{{ (_goat_auditd_watches | length) + (_goat_auditd_commands | length) + (_goat_auditd_syscall_lines | length) }}"
+

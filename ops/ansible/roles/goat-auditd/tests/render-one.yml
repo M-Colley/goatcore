@@ -1,0 +1,69 @@
+---
+# One architecture of tests/render.yml.
+- name: "{{ case.arch }} | load role defaults"
+  ansible.builtin.include_vars:
+    file: "{{ role_dir }}/defaults/main.yml"
+
+- name: "{{ case.arch }} | start from no tables"
+  ansible.builtin.set_fact:
+    _goat_auditd_tables: {results: []}
+    _goat_auditd_syscall_lines: []
+
+- name: "{{ case.arch }} | fixture tables, in the shape the role registers"
+  ansible.builtin.set_fact:
+    _goat_auditd_tables:
+      results: >-
+        {{ _goat_auditd_tables.results + [{'item': item,
+           'stdout_lines': lookup('file', role_dir ~ '/tests/ausyscall-' ~ case.arch ~ '-' ~ item ~ '.txt').splitlines()}] }}
+  loop: "{{ case.tables }}"
+
+# Every path exists except /usr/bin/chacl and /var/log/faillog, which must be left out.
+- name: "{{ case.arch }} | fixture path checks"
+  ansible.builtin.set_fact:
+    _goat_auditd_paths:
+      results: >-
+        {{ (goat_auditd_watches + goat_auditd_privileged_commands)
+           | map('community.general.dict_kv', 'item')
+           | map('combine', {'stat': {'exists': true}}) | list
+           | rejectattr('item.path', 'in', ['/usr/bin/chacl', '/var/log/faillog'])
+           | list
+           + [{'item': {'path': '/usr/bin/chacl'}, 'stat': {'exists': false}},
+              {'item': {'path': '/var/log/faillog'}, 'stat': {'exists': false}}] }}
+
+- name: "{{ case.arch }} | build the rule set"
+  ansible.builtin.include_tasks: "{{ role_dir }}/tasks/rules.yml"
+
+- name: "{{ case.arch }} | render"
+  ansible.builtin.template:
+    src: "{{ role_dir }}/templates/goat-stig.rules.j2"
+    dest: "{{ out_dir }}/{{ case.arch }}.rules"
+    mode: "0644"
+
+- name: "{{ case.arch }} | render the health script"
+  ansible.builtin.template:
+    src: "{{ role_dir }}/templates/goat-auditd-health.sh.j2"
+    dest: "{{ out_dir }}/{{ case.arch }}-health.sh"
+    mode: "0755"
+
+- name: "{{ case.arch }} | read the rendered rules"
+  ansible.builtin.set_fact:
+    _rules: "{{ lookup('file', out_dir ~ '/' ~ case.arch ~ '.rules').splitlines() | select('match', '^-[wa] ') | list }}"
+    _known: >-
+      {{ _goat_auditd_tables.results | map(attribute='stdout_lines') | flatten
+         | select('search', '\t') | map('regex_replace', '^[0-9]+\t', '') | list }}
+
+- name: "{{ case.arch }} | check"
+  vars:
+    _syscalls: >-
+      {{ _rules | select('search', ' -S ') | map('regex_replace', '^.* -S ([^ ]+) .*$', '\1')
+         | map('split', ',') | flatten | unique | list }}
+  ansible.builtin.assert:
+    that:
+      - _rules | length == _goat_auditd_rule_count | int
+      - _syscalls | difference(_known) | length == 0
+      - _rules | select('search', '/usr/bin/chacl|/var/log/faillog') | list | length == 0
+      - _rules | select('search', '-F arch=b32') | list | length > 0 if 'b32' in case.tables else true
+      - (_rules | select('search', '-S [^ ]*\\bchown\\b') | list | length == 0) if case.arch == 'aarch64' else true
+      - _rules | select('search', 'fchownat') | list | length > 0
+      - _rules | select('search', '-k execpriv$') | list | length == (case.tables | length) * 2
+    fail_msg: "{{ case.arch }}: {{ _rules | length }} rules vs count {{ _goat_auditd_rule_count }}; unknown syscalls {{ _syscalls | difference(_known) }}"

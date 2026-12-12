@@ -1,0 +1,7 @@
+[Unit]
+Description=goat-auditd: write auditd health for node-exporter
+Documentation=file://{{ goat_auditd_health_script }}
+
+[Service]
+Type=oneshot
+ExecStart={{ goat_auditd_health_script }}

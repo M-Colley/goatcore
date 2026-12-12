@@ -1,0 +1,105 @@
+---
+# ops/ansible/roles/goat-auditd — auditd with the DISA Ubuntu STIG audit rules
+# on every host (ADR 0800, docs/design/host-audit-and-runtime-detection.md).
+#
+# The rules land in /etc/audit/rules.d/ and fire into /var/log/audit/audit.log,
+# which goat-logship already reads (logship_source_auditd). A health file for
+# the node-exporter textfile collector feeds rules/host-audit.yml in goat-obs.
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_auditd_packages:
+  - auditd
+
+goat_auditd_rules_path: /etc/audit/rules.d/30-goat-stig.rules
+goat_auditd_finalize_path: /etc/audit/rules.d/99-goat-finalize.rules
+
+# Lock the rule set until the next boot (auditctl -e 2), as the STIG asks.
+# Off by default: with the lock on, any later rule change (this role, the
+# goat-logship config-change watches) takes effect only after a reboot, and the
+# deploy reports a rule count that does not match. A goatnet turns it on once
+# its rule set is settled, and records the reboot in its change window.
+goat_auditd_immutable: false
+
+# Kernel audit backlog. The package default (8192) is kept unless a goatnet
+# measures lost events (goat_auditd_lost_total) and raises it.
+goat_auditd_backlog_limit: 8192
+
+# Only events from a logged-in person are recorded for the file and permission
+# rules (auid >= this, and set). Services and containers have no login uid.
+goat_auditd_min_auid: 1000
+
+# -- File watches --------------------------------------------------------------
+# A path that does not exist on the host is left out at render time.
+goat_auditd_watches:
+  - {path: /etc/passwd, perm: wa, key: usergroup_modification}
+  - {path: /etc/group, perm: wa, key: usergroup_modification}
+  - {path: /etc/shadow, perm: wa, key: usergroup_modification}
+  - {path: /etc/gshadow, perm: wa, key: usergroup_modification}
+  - {path: /etc/security/opasswd, perm: wa, key: usergroup_modification}
+  - {path: /etc/sudoers, perm: wa, key: privilege_modification}
+  - {path: /etc/sudoers.d, perm: wa, key: privilege_modification}
+  - {path: /var/log/sudo.log, perm: wa, key: maintenance}
+  - {path: /var/log/lastlog, perm: wa, key: logins}
+  - {path: /var/log/faillog, perm: wa, key: logins}
+  - {path: /var/run/faillock, perm: wa, key: logins}
+  - {path: /var/log/wtmp, perm: wa, key: logins}
+  - {path: /var/log/btmp, perm: wa, key: logins}
+  - {path: /var/run/utmp, perm: wa, key: logins}
+  - {path: /bin/kmod, perm: x, key: modules}
+
+# -- Privileged commands -------------------------------------------------------
+# Each run of one of these by a logged-in person is recorded. A path that does
+# not exist on the host is left out at render time.
+goat_auditd_privileged_commands:
+  - {path: /usr/bin/su, key: privileged-priv_change}
+  - {path: /usr/bin/sudo, key: privileged-priv_change}
+  - {path: /usr/bin/chfn, key: privileged-chfn}
+  - {path: /usr/bin/chsh, key: privileged-chsh}
+  - {path: /usr/bin/mount, key: privileged-mount}
+  - {path: /usr/bin/umount, key: privileged-umount}
+  - {path: /usr/bin/ssh-agent, key: privileged-ssh}
+  - {path: /usr/lib/openssh/ssh-keysign, key: privileged-ssh}
+  - {path: /usr/bin/chage, key: privileged-chage}
+  - {path: /usr/bin/passwd, key: privileged-passwd}
+  - {path: /usr/bin/gpasswd, key: privileged-gpasswd}
+  - {path: /usr/bin/newgrp, key: privileged-priv_change}
+  - {path: /usr/sbin/usermod, key: privileged-usermod}
+  - {path: /usr/bin/crontab, key: privileged-crontab}
+  - {path: /usr/sbin/pam_timestamp_check, key: privileged-pam_timestamp_check}
+  - {path: /usr/sbin/unix_update, key: privileged-unix-update}
+  - {path: /usr/sbin/apparmor_parser, key: perm_chng}
+  - {path: /usr/bin/setfacl, key: perm_chng}
+  - {path: /usr/bin/chacl, key: perm_chng}
+  - {path: /usr/bin/chcon, key: perm_chng}
+  - {path: /usr/sbin/fdisk, key: fdisk}
+  - {path: /usr/sbin/modprobe, key: modules}
+  - {path: /usr/sbin/insmod, key: modules}
+  - {path: /usr/sbin/rmmod, key: modules}
+
+# -- System calls --------------------------------------------------------------
+# Rendered once per architecture the host runs (b64, and b32 on x86_64). A
+# syscall the architecture does not have (aarch64 has no chown, open, unlink,
+# rename or rmdir, only their *at forms) is dropped, read from `ausyscall --dump`
+# on the host; a rule left with none is dropped.
+#   filter: extra -F/-C fields; `human: true` adds the logged-in-person filter.
+goat_auditd_syscall_rules:
+  - {syscalls: [execve], filter: "-C uid!=euid -F euid=0", key: execpriv}
+  - {syscalls: [execve], filter: "-C gid!=egid -F egid=0", key: execpriv}
+  - {syscalls: [chown, fchown, fchownat, lchown], human: true, key: perm_chng}
+  - {syscalls: [chmod, fchmod, fchmodat, fchmodat2], human: true, key: perm_chng}
+  - {syscalls: [setxattr, fsetxattr, lsetxattr, removexattr, fremovexattr, lremovexattr], human: true, key: perm_mod}
+  - {syscalls: [creat, open, openat, open_by_handle_at, truncate, ftruncate], filter: "-F exit=-EPERM", human: true, key: perm_access}
+  - {syscalls: [creat, open, openat, open_by_handle_at, truncate, ftruncate], filter: "-F exit=-EACCES", human: true, key: perm_access}
+  - {syscalls: [unlink, unlinkat, rename, renameat, renameat2, rmdir], human: true, key: delete}
+  - {syscalls: [init_module, finit_module], human: true, key: module_chng}
+  - {syscalls: [delete_module], human: true, key: module_chng}
+  - {syscalls: [mount], human: true, key: privileged-mount}
+
+# -- Health ---------------------------------------------------------------------
+# Written every goat_auditd_health_interval by goat-auditd-health.timer, for the
+# node-exporter textfile collector on this host. Point it where this host's
+# node-exporter reads.
+goat_auditd_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
+goat_auditd_health_interval: 60s
+goat_auditd_health_script: /usr/local/sbin/goat-auditd-health

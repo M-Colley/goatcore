@@ -1,0 +1,89 @@
+# promtool unit tests for rules/host-audit.yml.
+#   promtool test rules ops/compose/goat-obs/prometheus/tests/host-audit.test.yml
+
+rule_files:
+  - ../rules/host-audit.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A healthy host: nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'goat_auditd_up{instance="core-a"}'
+        values: '1x20'
+      - series: 'goat_auditd_enabled{instance="core-a"}'
+        values: '1x20'
+      - series: 'goat_auditd_stig_rules_loaded{instance="core-a"}'
+        values: '60x20'
+      - series: 'goat_auditd_stig_rules_expected{instance="core-a"}'
+        values: '60x20'
+      - series: 'goat_auditd_lost_total{instance="core-a"}'
+        values: '0x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: HostAuditDown, exp_alerts: []}
+      - {eval_time: 15m, alertname: HostAuditRulesMissing, exp_alerts: []}
+      - {eval_time: 15m, alertname: HostAuditEventsLost, exp_alerts: []}
+
+  # auditd stopped, then the kernel audit state turned off on another host.
+  - interval: 1m
+    input_series:
+      - series: 'goat_auditd_up{instance="core-a"}'
+        values: '1 1 0x18'
+      - series: 'goat_auditd_enabled{instance="core-a"}'
+        values: '1x20'
+      - series: 'goat_auditd_up{instance="obs-a"}'
+        values: '1x20'
+      - series: 'goat_auditd_enabled{instance="obs-a"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HostAuditDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: core-a}
+            exp_annotations:
+              summary: "core-a: auditd is not recording"
+              description: "auditd is stopped, or the kernel audit state is off. Nothing that happens on this host now reaches audit.log or goat-logship. Stopping audit is an intruder's first step, so treat it as an intrusion until explained: who ran it (journalctl -u auditd, last), then systemctl start auditd and augenrules --load. Runbook: docs/design/host-audit-and-runtime-detection.md."
+          - exp_labels: {severity: critical, instance: obs-a}
+            exp_annotations:
+              summary: "obs-a: auditd is not recording"
+              description: "auditd is stopped, or the kernel audit state is off. Nothing that happens on this host now reaches audit.log or goat-logship. Stopping audit is an intruder's first step, so treat it as an intrusion until explained: who ran it (journalctl -u auditd, last), then systemctl start auditd and augenrules --load. Runbook: docs/design/host-audit-and-runtime-detection.md."
+
+  # auditctl -D wiped the rules; records were lost.
+  - interval: 1m
+    input_series:
+      - series: 'goat_auditd_stig_rules_loaded{instance="core-a"}'
+        values: '60 60 0x18'
+      - series: 'goat_auditd_stig_rules_expected{instance="core-a"}'
+        values: '60x20'
+      - series: 'goat_auditd_lost_total{instance="core-a"}'
+        values: '0 0 0 0 5x16'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HostAuditRulesMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: core-a}
+            exp_annotations:
+              summary: "core-a: auditd holds 0 of its deployed STIG rules"
+              description: "The kernel holds fewer of the goat STIG audit rules than the last deploy rendered. Someone ran auditctl -D, or a rule line was refused. Compare auditctl -l with /etc/audit/rules.d/30-goat-stig.rules and re-run ops/ansible/goat-auditd-deploy.yml."
+      - eval_time: 6m
+        alertname: HostAuditEventsLost
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: core-a}
+            exp_annotations:
+              summary: "core-a: the kernel dropped audit records"
+              description: "The audit backlog overflowed and records were lost. Raise goat_auditd_backlog_limit for this host, or find the process producing the flood (aureport --summary -i)."
+
+  # The health file stopped changing.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{instance="core-a",file="/textfile/goat_auditd.prom"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: HostAuditReportStale
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: core-a, file: /textfile/goat_auditd.prom}
+            exp_annotations:
+              summary: "core-a: auditd health has not been written for 5 minutes"
+              description: "goat-auditd-health.timer stopped. Check systemctl status goat-auditd-health.timer on the host."

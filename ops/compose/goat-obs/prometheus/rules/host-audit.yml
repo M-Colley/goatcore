@@ -1,0 +1,59 @@
+# auditd on every host (ADR 0800, ops/ansible/roles/goat-auditd).
+#
+# Series come from goat-auditd-health, a node-exporter textfile the role writes
+# every minute on each host it deploys to. Where the role has not run the series
+# do not exist and every expr is an empty vector: nothing uses absent(), so
+# nothing false-fires. Routed by severity like every other rule (the decoy
+# rules included): critical pages, warning goes to the warning receiver.
+groups:
+  - name: host-audit
+    interval: 60s
+    rules:
+      - alert: HostAuditDown
+        expr: goat_auditd_up == 0 or goat_auditd_enabled == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }}: auditd is not recording"
+          description: >-
+            auditd is stopped, or the kernel audit state is off. Nothing that
+            happens on this host now reaches audit.log or goat-logship. Stopping
+            audit is an intruder's first step, so treat it as an intrusion until
+            explained: who ran it (journalctl -u auditd, last), then
+            systemctl start auditd and augenrules --load.
+            Runbook: docs/design/host-audit-and-runtime-detection.md.
+      - alert: HostAuditRulesMissing
+        expr: goat_auditd_stig_rules_loaded < goat_auditd_stig_rules_expected
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: auditd holds {{ $value }} of its deployed STIG rules"
+          description: >-
+            The kernel holds fewer of the goat STIG audit rules than the last
+            deploy rendered. Someone ran auditctl -D, or a rule line was refused.
+            Compare auditctl -l with /etc/audit/rules.d/30-goat-stig.rules and
+            re-run ops/ansible/goat-auditd-deploy.yml.
+      - alert: HostAuditEventsLost
+        expr: increase(goat_auditd_lost_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: the kernel dropped audit records"
+          description: >-
+            The audit backlog overflowed and records were lost. Raise
+            goat_auditd_backlog_limit for this host, or find the process
+            producing the flood (aureport --summary -i).
+      # The timer rewrites the file every minute. A file that stops changing
+      # means the timer stopped, and its last numbers stay on disk looking healthy.
+      - alert: HostAuditReportStale
+        expr: (time() - node_textfile_mtime_seconds{file=~".*goat_auditd\\.prom"}) > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: auditd health has not been written for 5 minutes"
+          description: >-
+            goat-auditd-health.timer stopped. Check systemctl status
+            goat-auditd-health.timer on the host.

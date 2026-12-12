@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# auditd with the DISA Ubuntu STIG audit rules (ADR 0800). Runs on every host
+# group of a goatnet: core, obs and mgmt hosts alike.
+#
+#   ansible-playbook -i <inventory> goat-auditd-deploy.yml -e target=<group>
+#
+# The play installs auditd, renders the rule set from this host's own syscall
+# table (ops/ansible/roles/goat-auditd), loads it with augenrules, and stops if
+# the kernel does not hold every rule it rendered. goat-logship's auditd source
+# already reads /var/log/audit/audit.log, so the events reach the existing
+# pipeline once goat-logship runs on the host.
+#
+# Verify after (on the host):
+#   sudo auditctl -s                      # enabled 1
+#   sudo auditctl -l | grep -c 'key='     # the rule count the play printed
+#   cat <textfile dir>/goat_auditd.prom   # goat_auditd_up 1
+#
+# Roll back: delete /etc/audit/rules.d/30-goat-stig.rules and run
+# `augenrules --load`; stop and disable goat-auditd-health.timer.
+
+- name: auditd with the STIG audit rules
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: true
+  roles:
+    - role: goat-auditd
