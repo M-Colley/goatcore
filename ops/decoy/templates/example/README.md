@@ -27,7 +27,7 @@ A `cred-<name>.tmpl` for a provider-issued credential (`credential: netbird-setu
 `{{management_url}}`, the entry's `management_url`.
 
 Bait templates also have `{{password}}` `{{password2}}` `{{password3}}` (decoy passwords the listeners
-recognize), `{{db_user}}`, `{{db_name}}`, `{{ssh_user}}`, `{{ssh_port}}` and `{{pg_port}}` (the ports the
+recognize; `{{password_url}}` `{{password2_url}}` `{{password3_url}}` are the same values percent-encoded for a URL), `{{db_user}}`, `{{db_name}}`, `{{ssh_user}}`, `{{ssh_port}}` and `{{pg_port}}` (the ports the
 decoy listeners drew this period) and `{{date}}`.
 
 `[[a|b|c]]` anywhere in a template is a choice: each placement draws one alternative, so two hosts

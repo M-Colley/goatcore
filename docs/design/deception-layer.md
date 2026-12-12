@@ -156,9 +156,10 @@ A bait file is planted by the same mechanism as false documentation and decoy cr
 |---|---|---|
 | `passwords` | 12 names, such as `passwords.txt`, `creds.txt`, `accounts.csv` | `bait-passwords-*.tmpl`: decoy hosts with the listeners' ports, user names and passwords |
 | `dotenv` | 9 names, such as `.env`, `.env.production`, `app.env` | `bait-dotenv-*.tmpl`: a `DATABASE_URL` and an SSH target on decoy hosts, a responder token |
-| `db-dump` | 8 names, such as `db-backup.sql`, `<db>-<date>.sql` | `bait-db-dump-*.tmpl`: a `pg_dump` with a `CREATE ROLE ... PASSWORD` and a table of service accounts |
+| `db-dump` | 8 names, such as `db-backup.sql`, `<db>-<date>.sql` | `bait-db-dump-*.tmpl`: a single-database `pg_dump` (its `pg_dump` never older than its server) whose application rows hold a connection URL and service-account secrets |
 | `ssh-key` | 6 names, such as `id_rsa`, `id_ed25519`, `deploy_key` | An unencrypted OpenSSH ed25519 private key in `<dir>/.ssh/`, with the matching `authorized_keys` beside it (both `0600`, the directory `0700`) |
 
+- **Every URL reaches the listener.** A password in a URL is written percent-encoded (`{{password_url}}`), so a drawn `@` or `#` cannot cut the URL short.
 - **Every credential leads to a listener.** A bait password is `<12 to 18 letters and digits><separator or none><mark>` under the responder key, so a listener recognizes it with the one key it holds. The SSH key for user `u` has the seed `HMAC-SHA-256(responder key, "ssh-key\0" || u)`; the SSH listener recomputes it and knows the key when it is offered. The hosts in a bait file are decoy names, which resolve to the responder host, and its ports are the ones the listeners drew this period.
 - **Reading a bait file is not a touch.** Using what is in it is. A bait file whose content differs from every content the seed computes for it is a touch of kind `file`, found when the deploy runs, not at the moment of the change: the role writes the touch to `decoy_file_metrics_file` on that host, which pages through `DecoyTouched`, and then stops with the file's path.
 

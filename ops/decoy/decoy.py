@@ -438,6 +438,10 @@ def bait_fields(pkey, stream, f, words, ports, epoch_start):
         "ssh_port": str(ports.get("ssh", "")), "pg_port": str(ports.get("postgres", "")),
         "date": time.strftime("%Y%m%d", time.gmtime(epoch_start - 86400 * (int.from_bytes(stream.take(2), "big") % 400))),
     })
+    # A password inside a URL is percent-encoded, as a client expects it: a drawn "@" or "#"
+    # would otherwise end the URL's user part early and the URL would never reach the listener.
+    for k in ("password", "password2", "password3"):
+        f[k + "_url"] = urllib.parse.quote(f[k], safe="")
     return f
 
 

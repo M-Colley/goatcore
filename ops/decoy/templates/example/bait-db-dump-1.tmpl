@@ -2,14 +2,19 @@
 -- PostgreSQL database dump
 --
 
--- Dumped from database version [[14.13|15.8|16.4|16.6]]
--- Dumped by pg_dump version [[14.13|15.8|16.4|16.6]]
+[[-- Dumped from database version 14.13
+-- Dumped by pg_dump version 14.13|-- Dumped from database version 15.8
+-- Dumped by pg_dump version 16.4|-- Dumped from database version 16.4
+-- Dumped by pg_dump version 16.4|-- Dumped from database version 16.4
+-- Dumped by pg_dump version 16.6]]
 
 SET statement_timeout = 0;
 SET client_encoding = 'UTF8';
 
-CREATE ROLE {{db_user}} WITH LOGIN PASSWORD '{{password}}';
--- [[replica|standby|archive]] connection: host={{host2}} port={{pg_port}} dbname={{db_name}} user={{db_user}}
+CREATE TABLE public.app_settings (
+    key text NOT NULL,
+    value text NOT NULL
+);
 
 CREATE TABLE public.service_accounts (
     id integer NOT NULL,
@@ -17,7 +22,15 @@ CREATE TABLE public.service_accounts (
     secret text NOT NULL
 );
 
+COPY public.app_settings (key, value) FROM stdin;
+[[database_url|replica.url|reporting.dsn]]	postgres://{{db_user}}:{{password_url}}@{{host2}}:{{pg_port}}/{{db_name}}
+\.
+
 COPY public.service_accounts (id, name, secret) FROM stdin;
 1	{{ssh_user}}	{{password2}}
 2	{{user}}	{{password3}}
 \.
+
+--
+-- PostgreSQL database dump complete
+--

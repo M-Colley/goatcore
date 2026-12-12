@@ -766,3 +766,25 @@ def test_lint_refuses_bad_listeners_and_bait():
                  "'keys'", "names its path", "deception_rotation_days"):
         assert want in text, want
     assert decoy.lint(DRAWN_DOC, "") == []
+
+
+def test_every_bait_url_parses_back_to_the_listener():
+    import urllib.parse
+    p = decoy.respond_key(SEED)
+    seen_at = False
+    for e in range(40):
+        plan = _plan(epoch=e) if e < 6 else decoy.plan(DRAWN_DOC, SEED, decoy.Templates(TDIR), "zagros_hosts", "zagros-a",
+                                                     RFACTS, e, {"host": "zagros-a", "facts": RFACTS})
+        pg = next(lst["port"] for lst in plan["listeners"] if lst["kind"] == "postgres")
+        for f in plan["plant"]:
+            for url in re.findall(r"postgres://\S+", f["content"]):
+                u = urllib.parse.urlsplit(url)
+                assert u.port == pg and decoy.TAGGED.match(u.hostname.split(".")[0]), url
+                pw = urllib.parse.unquote(u.password)
+                assert decoy.is_marked((p,), pw), url
+                seen_at = seen_at or "@" in pw
+            if "pg_dump version" in f["content"]:
+                assert "CREATE ROLE" not in f["content"]
+                v = [tuple(map(int, ln.split()[-1].split("."))) for ln in f["content"].splitlines() if "version" in ln]
+                assert v[0] <= v[1]
+    assert seen_at  # the draw does produce an "@" in a password, and the URL still parses
