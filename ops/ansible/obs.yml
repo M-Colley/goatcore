@@ -466,13 +466,32 @@
         msg: "{{ obs_bindmount_drift.stdout_lines }}"
       when: "'STALE' in (obs_bindmount_drift.stdout | default(''))"
 
-    - name: Tighten ownership on synced tree
-      ansible.builtin.file:
-        path: "{{ compose_dest_dir }}"
-        owner: root
-        group: root
-        recurse: true
-        state: directory
+    # The tree copied above carries no textfile directory (the repository holds
+    # only expected-vendors/README.md and generate.py), so it is made here, by
+    # the shared task that sets its owner and mode, before the ownership step
+    # below, the textfile script and the later textfile writers use it.
+    - name: obs textfile directory
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/node-exporter-textfile-dir.yml"
+      vars:
+        textfile_dir_path: "{{ compose_dest_dir }}/expected-vendors/textfile"
+
+    # Everything the tree copy wrote belongs to root. The textfile directory is
+    # left out: its owner and mode are set by tasks/node-exporter-textfile-dir.yml
+    # above, and its files belong to their writers. A writer that runs as its own
+    # user (the decoy responder rewrites goat_decoy.prom in place; a uid-65532
+    # writer replaces its file by tmp+rename under the sticky bit) cannot write
+    # a file this task has handed to root, so its metrics would stop until that
+    # writer's own play ran again.
+    - name: Tighten ownership on synced tree (the textfile directory's files keep their writers)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        find {{ compose_dest_dir | quote }} \
+          -path {{ (compose_dest_dir ~ '/expected-vendors/textfile') | quote }} -prune -o \
+          \( ! -user root -o ! -group root \) -print -exec chown -h root:root {} +
+      args:
+        executable: /bin/bash
+      register: _obs_tree_owner
+      changed_when: _obs_tree_owner.stdout | length > 0
 
     # Grafana runs as UID/GID 472 inside the container; the bind-mounted
     # provisioning + dashboards dirs need to be readable by that UID.
@@ -565,15 +584,6 @@
     # never-built minio-quota-scraper sidecar) and goat_container_info (the
     # id→name join for raw-cgroup cadvisor series) into the textfile dir
     # node-exporter already mounts. Script lives in the synced compose tree.
-    # The tree copied above carries no textfile directory (the repository holds
-    # only expected-vendors/README.md and generate.py), so it is made here, by
-    # the shared task that sets its owner and mode, before the script below and
-    # the later textfile writers use it.
-    - name: obs textfile directory
-      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/node-exporter-textfile-dir.yml"
-      vars:
-        textfile_dir_path: "{{ compose_dest_dir }}/expected-vendors/textfile"
-
     # node-exporter reads this one directory; a deployment's declared-topic
     # snapshot is copied into it (no second bind inside its read-only mount).
     - name: obs declared-topic snapshot into the textfile directory
