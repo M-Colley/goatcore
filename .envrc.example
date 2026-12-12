@@ -3345,7 +3345,7 @@ export RELAY_STATS_URL=""
 # ops/scripts/pr-readiness.sh
 export REMOTE=""
 
-# ops/scripts/check-ci-actually-ran.sh, ops/scripts/ci-run-volume.sh
+# ops/ci/queue-built-green.py, ops/scripts/check-ci-actually-ran.sh …
 export REPO=""
 
 # ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh, ops/ansible/roles/mesh-membership-reconcile/files/mesh-membership-reconcile.sh …
