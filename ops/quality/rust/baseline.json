@@ -114,6 +114,22 @@
           "federate::admit"
         ]
       },
+      "gb-federate-handoff": {
+        "files": [
+          "goatbuilder/src/federate/handoff.rs"
+        ],
+        "shards": 6,
+        "measured_at": "57b1d097c002c904f54218fe77136e9d28730858",
+        "total": 631,
+        "caught": 84,
+        "missed": 489,
+        "timeout": 0,
+        "unviable": 58,
+        "score": 0.1466,
+        "test_filter": [
+          "federate::handoff::"
+        ]
+      },
       "gb-pins": {
         "files": [
           "goatbuilder/src/pins.rs",
