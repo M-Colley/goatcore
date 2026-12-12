@@ -49,7 +49,10 @@ def _load_registry(text=None):
     data = yaml.safe_load(text if text is not None else REG.read_text())
     # `doors:` with no entries loads as None, not {} -- the shipped public
     # registry starts empty.
-    return (data or {}).get("doors") or {}
+    doors = (data or {}).get("doors") or {}
+    # Each door knows the name door-open.sh opens it by (a joiner resolves to
+    # its founder's door, and so to the founder's name).
+    return {k: (dict(v, _name=k) if isinstance(v, dict) else v) for k, v in doors.items()}
 
 
 def _resolve_door(env, doors):
@@ -67,11 +70,18 @@ def _resolve_door(env, doors):
     return None
 
 
-def _proxy_args(user, port):
+def _proxy_args(user, port, door_name=None):
     """ssh_common_args for a mgmt host that JUMPS through the landed door host.
     A ProxyCommand (not ProxyJump) so the inner ssh inherits the -o flags — a
-    ProxyJump spawns an ssh that does not, and its host-key check hangs."""
-    inner = f'ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -W %h:%p -p {port} {user}@127.0.0.1'
+    ProxyJump spawns an ssh that does not, and its host-key check hangs.
+    Through an ssm door the ProxyCommand is door-proxy.sh (relative to
+    ops/ansible, where every run that reads these inventories starts): it
+    reopens the door with door-open.sh when the port-forward has died, then
+    makes the same `ssh -W` hop."""
+    if door_name:
+        inner = f'../scripts/door-proxy.sh {door_name} {port} {user} %h %p'
+    else:
+        inner = f'ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -W %h:%p -p {port} {user}@127.0.0.1'
     return f'-o ProxyCommand=\\"{inner}\\" {SSH_TAIL}'
 
 
@@ -101,7 +111,7 @@ def _host_line(door, host, *, connection):
         args = SSH_TAIL
     else:  # jumps through the landed host
         transport = f'ansible_host={host["mesh_ip"]} {conn}ansible_user={user} {role_kv}'.rstrip()
-        args = _proxy_args(user, door["port"])
+        args = _proxy_args(user, door["port"], door.get("_name") if door["type"] == "ssm" else None)
     return f'{host["name"]} {transport} ansible_ssh_common_args="{args}"'
 
 
@@ -245,6 +255,8 @@ def self_test():
         problems.append("landed ssm port missing")
     if "ProxyCommand" not in out["doors_ini"]:
         problems.append("jump host proxycommand missing")
+    if 'ProxyCommand=\\"../scripts/door-proxy.sh demo 12250 ops %h %p\\"' not in out["doors_ini"]:
+        problems.append("ssm jump host does not go through door-proxy.sh, which reopens a dead door")
     if "[demo_hosts]" not in out["groupvars_ini"] or "[demo_obs_hosts]" not in out["groupvars_ini"]:
         problems.append("gv_group split not honored")
     if "ansible_connection=ssh" not in out["groupvars_ini"]:

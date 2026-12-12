@@ -36,15 +36,9 @@ AWS_PROFILE_NAME="${AWS_PROFILE_NAME:-default}"
 RUN_DIR="${TMPDIR:-/tmp}/goat-doors"
 mkdir -p "$RUN_DIR"
 
-# env-door.sh calls `aws-vault exec` itself. Wrapping it fails with "running in
-# an existing aws-vault subshell" — and because a door may already be listening
-# from an earlier run, the port check then looks like success while this
-# invocation did nothing at all. Refuse instead of half-working.
-if [ -n "${AWS_VAULT:-}" ]; then
-  echo "door-open: refusing to run inside an aws-vault subshell (AWS_VAULT=${AWS_VAULT})." >&2
-  echo "           env-door.sh calls aws-vault itself. Run this script bare." >&2
-  exit 1
-fi
+# Inside an aws-vault subshell (a run under ops/scripts/with-aws, whose ssh
+# connections reopen a dead door through door-proxy.sh) env-door.sh's with-aws
+# uses the credentials already in the environment instead of nesting aws-vault.
 
 # Read the door's facts from the script that owns them. --print also runs
 # env-door.sh's own assert that the two door inventories agree with it, so a

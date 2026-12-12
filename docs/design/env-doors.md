@@ -216,6 +216,27 @@ door whose inventories disagree — a mismatch otherwise surfaces as
   door is refused with GB-006 and closed. `--status` reports a listening door
   with no banner as stale and opens nothing. **Built**, tested by
   `tests/door-open-close.bats` with a stub door that accepts and never speaks.
+- **A door that dies mid-run is reopened by the next connection.** A host that
+  jumps through an ssm door has `ops/scripts/door-proxy.sh <env> <port> <user>
+  %h %p` as its ProxyCommand (`generate-door-inventory.py` writes it; the path
+  is relative to `ops/ansible`, where every run that reads the door inventories
+  starts). Before the `ssh -W` hop it reads the SSH identification line through
+  the door with a 5 s bound; when none comes back it runs `door-open.sh <env>`
+  (reuse or replace), detached and under one lock per door, so parallel
+  connections share one reopen and the reopen completes even when the ssh that
+  started it times out. A door that does not reopen within 120 s fails the
+  connection with exit 255, which Ansible's `[ssh_connection] retries` (3, with
+  `ConnectTimeout=10`, `ops/ansible/ansible.cfg`) retries. `door-open.sh` runs
+  inside an aws-vault subshell, where `with-aws` uses the credentials already
+  in the environment. **Built**, tested by `tests/door-proxy-reopen.bats`
+  against a stub door whose forward is killed between connections.
+- **The landed host reopens a dead door the same way.** The door host itself
+  (`ansible_host=127.0.0.1 ansible_port=<door port>`) is reached straight at
+  the forward's local port, with no ProxyCommand, so a forward that dies
+  mid-run still fails the connections to that one host. It gets the same
+  check-and-reopen before connecting: a ProxyCommand that checks the door the
+  way `door-proxy.sh` does and then connects to the local port itself.
+  **Designed, not built.**
 - AWS API is in the connect path. Island-mode or AWS-down means Tier 1 is
   down — same failure domain as enrollment, not worse.
 
