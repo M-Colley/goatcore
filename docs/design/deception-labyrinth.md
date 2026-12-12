@@ -99,7 +99,7 @@ The door is a byte copier on the host that runs the decoy responder. It accepts 
 
 - **Reaching it.** Decoy names already resolve to the responder's host (deception-layer.md §How a request reaches it). The planted document names the door port. One access rule admitting that port from the mesh is declared with the goatnet's other rules (ADR 1185); the HTTP responder needed none.
 - **Its confinement** is the decoy responder's, with one change: the unit's own user may open connections to the labyrinth host's address and door port and nowhere else. The rule is `meta skuid <uid> ip daddr <labyrinth> tcp dport <port> accept` ahead of the existing `meta skuid <uid> ct state new drop`, and the role's connection test covers both.
-- **The first connection is a touch.** The door increments `goat_decoy_touches_total{kind="labyrinth-entry"}` in the responder's metrics file, so `DecoyTouched` pages through the chain that already exists.
+- **The first connection is a touch.** The door writes a metrics file of its own in the textfile directory (`goat_decoy_labyrinth.prom`), never the responder's file, which the responder rewrites from its own state: `goat_decoy_touches_total{kind="labyrinth-entry"}`, its entry count kept across restarts, and `goat_decoy_kind_last_touch_timestamp_seconds{kind="labyrinth-entry"}`, the time of the newest entry. `DecoyTouched` already pages on any series of that timestamp, so an entry pages through the chain that already exists, with the kind.
 - **The link** is a cable or VLAN that holds the door host and the labyrinth host and nothing else, or, for a labyrinth in a cloud account, the internet with the labyrinth's firewall admitting the door's address only. ADR 1326 puts every connection between a goatnet's machines inside NetBird. The labyrinth host is a machine of no goatnet, so the door link runs outside NetBird, and ADR 1337 decision 3 sets its limits. It carries only what an intruder typed and what the labyrinth replied.
 
 An internet door (the labyrinth host's own public address, for decoy credentials planted where an outsider finds them) is designed for a later stage. It accepts the same decoy credentials and no others.
@@ -292,7 +292,8 @@ The collector is a second unit on the door host. It opens a connection to the la
 
 | Series | Labels | Content |
 |---|---|---|
-| `goat_decoy_touches_total` | `kind="labyrinth-entry"` | Entries, counted at the door |
+| `goat_decoy_touches_total` | `kind="labyrinth-entry"` | Entries, counted at the door, in the door's own metrics file |
+| `goat_decoy_kind_last_touch_timestamp_seconds` | `kind="labyrinth-entry"` | Unix time of the newest entry; 0 when none. `DecoyTouched` pages on it |
 | `goat_labyrinth_worlds_active` | | Worlds with a connection |
 | `goat_labyrinth_hosts_live` | | Host machines running |
 | `goat_labyrinth_moves_total` | `kind`: `scan`, `connect`, `login`, `share` | Moves since start, counted from frame headers and pool actions |
