@@ -247,6 +247,12 @@ func sourceOf(c net.Conn) string {
 func (s *server) handle(c net.Conn) {
 	defer c.Close()
 	src := sourceOf(c)
+	// One connection's fault ends that connection, never the listener serving every other.
+	defer func() {
+		if r := recover(); r != nil {
+			emit(map[string]any{"event": "decoy_connection_error", "decoy_kind": s.cfg.kind, "source": src, "error": fmt.Sprint(r)})
+		}
+	}()
 	if !s.st.admit(src, s.cfg.rate, s.cfg.burst, time.Now()) {
 		return
 	}

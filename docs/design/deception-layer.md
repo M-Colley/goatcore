@@ -233,7 +233,7 @@ Alertmanager routes them as it routes every other alert, which on a goatnet with
 
 A source that follows many names at intervals of a few seconds is an automated agent.
 
-A listener writes the same kind of line, with `event` `decoy_touch` and `decoy_kind` `ssh` or `postgres`, to its own journal under the identifier of the process it imitates (`sshd`, `postgres`). Beyond `source` it carries the fields in the listeners table above, and `capture: true` when a planted credential was used. The lines hold the passwords that were tried, so the journal of the responder host is read as sensitive. `journalctl --since -2h -o cat | grep decoy_touch` lists every kind.
+A listener writes the same kind of line, with `event` `decoy_touch` and `decoy_kind` `ssh` or `postgres`, to its own journal under the identifier of the process it imitates (`sshd`, `postgres`). Beyond `source` it carries the fields in the listeners table above, and `capture: true` when a planted credential was used. The lines hold the passwords that were tried, so the journal of the responder host is read as sensitive. `journalctl --since -2h -o cat | grep decoy_touch` lists every kind. A listener reads the client's first packet only within the lengths that packet declares, and a fault while serving one connection ends that connection alone: the listener writes a `decoy_connection_error` line with `decoy_kind`, `source` and `error` and keeps serving (built).
 
 ### The metrics and the dashboard
 

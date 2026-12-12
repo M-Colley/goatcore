@@ -190,7 +190,13 @@ func parseClientHello(b []byte) (string, *kexInit) {
 	if plen < 2 || int(plen)+4 > len(p) {
 		return version, nil
 	}
-	payload := p[5 : 4+int(plen)-int(p[4])]
+	// The padding length is the client's own byte: it must leave the payload at least one
+	// byte (RFC 4253 section 6) before it bounds a slice.
+	pad := int(p[4])
+	if pad+1 >= int(plen) {
+		return version, nil
+	}
+	payload := p[5 : 4+int(plen)-pad]
 	if len(payload) < 17 || payload[0] != 20 {
 		return version, nil
 	}
