@@ -65,6 +65,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           PATHS: |
+            .cargo/config
+            .cargo/config.toml
             .claude/**
             .github/actions/apt-failover/**
             .github/dependabot.yml
@@ -78,7 +80,9 @@ jobs:
             CLAUDE.md
             Cargo.toml
             crates/**/*.rs
+            crates/.cargo/config
             crates/.cargo/config.toml
+            crates/.clippy.toml
             crates/Cargo.lock
             crates/Cargo.toml
             crates/clippy.toml
@@ -91,10 +95,14 @@ jobs:
             crates/goat-selfupdate/**
             crates/goatbuilder/**
             crates/panoscope-core/**
+            crates/rust-toolchain
+            crates/rust-toolchain.toml
             docs/**
             ops/**/*.rs
             ops/ansible/**
             ops/bootstrap/build-image-ec2.sh
+            ops/bootstrap/build-image-karbon.sh
+            ops/bootstrap/build-image-orin.sh
             ops/bootstrap/hardware-classes.yaml
             ops/bootstrap/machine-names.yaml
             ops/ci/*/*.md
@@ -162,6 +170,8 @@ jobs:
             ops/tutorials/**
             ops/validation/**
             ops/warrant/**
+            rust-toolchain
+            rust-toolchain.toml
             terraform/modules/goat-relay/**
             tests/fixtures/small-computer/machine.sh
             tests/test_deploy_secrets_role_defaults.py

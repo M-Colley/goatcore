@@ -20,14 +20,20 @@ What it follows:
     only when the change touches `crates/*`, the workflow or the scope script
     (ops/ci/goatbuilder-pr-scope.sh --macos), and any of those that is an
     input is printed for the jobs below.
-  - Cargo. The crates the steps' `cargo` commands name (`-p`), and the
+  - Cargo. The crates the steps' `cargo` commands name (`-p`, or every
+    member of the workspace with `--workspace`; `cargo nextest archive`
+    builds the tests as `cargo test` does), in the workspace of the step's
+    directory or of a `cd DIR &&` before the command, and the
     binaries the steps run from `target/debug/`, with their path
     dependencies, dev-dependencies of the crates checked or tested, and the
     `[patch]` copies Cargo.lock uses: each crate directory whole. Then the
     workspace manifest and lock, each Cargo.toml above a package up to its
-    workspace root, the `.cargo/config.toml` files cargo reads
-    from the steps' directory upward, the `clippy.toml` clippy finds above
-    each crate it lints, and any `rust-toolchain` file.
+    workspace root. Configuration is listed whether or not the file exists
+    today, since adding one changes the build: `.cargo/config.toml` and
+    `rust-toolchain(.toml)` in each directory a cargo command runs in and
+    above it; `clippy.toml` and `rustfmt.toml` above each crate a
+    `cargo clippy` or `cargo fmt` reads, up to the first one present; and
+    `.config/nextest.toml` at a workspace `cargo nextest` builds.
   - Rust sources. In every crate of that closure: every `include_str!`,
     `include_bytes!` and `include!` target, every rust-embed `#[folder]`, and
     every repository path a string literal names in `src/` and `build.rs`
@@ -37,9 +43,19 @@ What it follows:
     test target names is followed; one only `src/` names is an input but is
     not followed: the steps run the binaries on plans, dry runs and the mock
     (`--plan`, `--dry-run`, `--mock`), which name the scripts a deploy runs
-    without running them. Literals in comments, in `create_dir` and
-    `create_dir_all` calls (a directory made, not read) and in `Regex::new`
-    (a pattern) are dropped; `#[cfg(test)]` blocks count only in crates whose unit tests run.
+    without running them. Literals in comments, in calls that make or
+    remove a directory or file (`create_dir_all`, `remove_file`), in
+    `Regex::new` (a pattern) and in prefix and suffix comparisons
+    (`starts_with`, `strip_prefix`) are dropped;
+    a `///` doc comment in `src/` is text clap prints as `--help`, so a
+    `docs/` path in one is an input (legibility.rs requires each docs/ path
+    the tool prints to exist); where a Rust file checks that a path joined
+    from a value exists (`root.join(path).exists()`), the values of the keys
+    it reads just before (`p.read`, `m.builder`) in the data files it names
+    are inputs (`ops/phases/catalog.yaml`, `ops/goatbuilder/families/*`);
+    a name joined onto a directory other than the root or the crate (a
+    temporary home) is not a repository path, and a path joined onto
+    `CARGO_MANIFEST_DIR` is under the crate; `#[cfg(test)]` blocks count only in crates whose unit tests run.
   - Ansible. A play on an `ansible-playbook` command (in shell, at a command
     position; in Python, a list whose element is "ansible-playbook") runs:
     it is followed from the root, the file's directory or a directory holding
@@ -51,9 +67,13 @@ What it follows:
     ansible-playbook runs the roles it names.
   - Walks and git pathspecs. A test target or script that walks directories
     (read_dir, os.walk, rglob) reads a top-level directory it joins onto the
-    root or lists for such a join, whole or as the one extension it keeps; a
-    `git grep`/`git ls-files` reads its pathspecs whole (`docs/**`,
-    `CLAUDE.md`).
+    root or that a loop takes in turn (`for root in ["crates", "ops"]`), whole
+    or as the one extension it keeps; one that walks the repository root
+    itself (`walk(&root, ..)` with root bound to `repo_root()`, the crate's
+    directory with its parents) reads every file of that extension
+    (`**/*.rs`). A root bound to the crate's own directory is under the
+    crate. A `git grep`/`git ls-files` reads its pathspecs whole
+    (`docs/**`, `CLAUDE.md`).
   - Scripts. In each shell or Python file reached, every repository path it
     names is an input, and a named shell or Python file is followed in turn,
     except where a Python line only reads it (`.read_text()`, `open(`).
@@ -121,6 +141,12 @@ NARROW = {
 CARGO_CONFIGS = (".cargo/config.toml", ".cargo/config")
 TOOLCHAIN_FILES = ("rust-toolchain.toml", "rust-toolchain")
 CLIPPY_FILES = ("clippy.toml", ".clippy.toml")
+RUSTFMT_FILES = ("rustfmt.toml", ".rustfmt.toml")
+DATA_EXT = (".yaml", ".yml", ".json", ".toml")
+EXISTS_VAR_RX = re.compile(r"\.join\(\s*&?\s*[a-z_][\w.]*\s*\)\s*\.(?:exists|is_file|is_dir)\(\)")
+# Printed paths a test requires to exist: crates/goatbuilder/tests/legibility.rs
+# (check_d) requires each docs/ path the tool prints, its --help included, to be a file.
+PRINTED_DOCS = ("docs/",)
 SCRIPT_EXT = (".sh", ".bash", ".py")
 SKIP_DIRS = {".git", "target", "node_modules", "__pycache__", ".venv"}
 
@@ -131,11 +157,14 @@ PATH_RX = re.compile(
     rf"((?:\.\.?/)*{SEG}+(?:/{SEG}+)*/?)"
 )
 MKDIR_SH = re.compile(r"\bmkdir\b[^;&|\n]*")
-CREATE_DIR_RS = re.compile(r"\b(?:create_dir(?:_all)?|Regex::new)\s*\(")
+# Calls whose string arguments name no file read: a directory made or a file
+# removed, a pattern, a prefix or suffix compared.
+NOT_READ_RS = re.compile(r"\b(?:create_dir(?:_all)?|remove_(?:file|dir(?:_all)?)|Regex::new)\s*\("
+                         r"|\.(?:starts_with|ends_with|strip_prefix|strip_suffix|trim_start_matches|trim_end_matches)\s*\(")
 CASE_ARM = re.compile(r"^\s*\(?[^\s()|]+(?:\s*\|\s*[^\s()|]+)*\)(?:\s|$)")
 SHELL_MESSAGE = re.compile(r"^\s*(?:echo|printf|die|warn|log|fail|info|note|usage|say|err)\b")
 DISCOVER_RX = re.compile(r"discover\s+-s\s+(\S+)\s+-p\s+['\"]?([^'\"\s]+)")
-CARGO_RX = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(test|check|clippy|build|run)\b([^\n;&|)]*)")
+CARGO_RX = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(test|check|clippy|build|run|nextest\s+archive)\b([^\n;&|)]*)")
 BIN_RX = re.compile(r"target/debug/([A-Za-z0-9_-]+)\b")
 PY_MESSAGE_CALLS = {"print", "error", "exit", "fail", "warn", "warning", "skipTest"}
 INCLUDE_RX = re.compile(r"\binclude(?:_str|_bytes)?!\s*\(\s*\"((?:[^\"\\]|\\.)*)\"")
@@ -149,12 +178,17 @@ WALK_EXT_RX = re.compile(r"""extension\(\)[^;{]{0,80}?["'](\w+)["']|\.suffix\s*=
 PLAY_RX = re.compile(r"""[\w.{}$/-]+\.ya?ml\b""")
 ANSIBLE_INCLUDE_RX = re.compile(r"""(?:include_tasks|import_tasks|import_playbook|include_vars|include|vars_files|file)\s*:\s*["']?([^"'\s]+\.ya?ml)|^\s*-\s*["']?([^"'\s:]+\.ya?ml)["']?\s*$""", re.M)
 ANSIBLE_ROLE_RX = re.compile(r"""(?:\brole|\bname)\s*:\s*["']?([A-Za-z0-9_.-]+)["']?\s*$|^\s*-\s+["']?([A-Za-z0-9_.-]+)["']?\s*$""", re.M)
-ROOT_LIST_RX = re.compile(r"""[\[(]\s*((?:["'][^"'\n]+["']\s*,\s*)*["'][^"'\n]+["'])\s*,?\s*[\])]""")
+# The directories a loop takes in turn: `for root in ["crates", "ops"]`.
+ROOT_LIST_RX = re.compile(r"""\bin\s+&?[\[(]\s*((?:["'][^"'\n]+["']\s*,\s*)*["'][^"'\n]+["'])\s*,?\s*[\])]""")
 REPO_NAME = r"(?:repo|root|repo_root|REPO|ROOT|REPO_ROOT)\b(?:\(\))?"
 # A top-level directory joined onto the repository root, ending the join.
 ROOT_JOIN_RX = re.compile(REPO_NAME + r"""\s*(?:\.join\(|/)\s*["']([^"'/\n]+)["'](?!\s*(?:/|\)\s*\.join\()\s*["'])""")
 # The root joined with a variable: `for root in ["crates", "ops"] { repo().join(root) }`.
 ROOT_VAR_JOIN_RX = re.compile(REPO_NAME + r"""\s*(?:\.join\(\s*&?|/\s*)[a-z_]\w*\b""")
+# A root bound to the crate's own directory: `let root = Path::new(env!("CARGO_MANIFEST_DIR"));`.
+CRATE_ROOT_RX = re.compile(r"\blet\s+" + REPO_NAME + r"[^=;]*=\s*([^;]*CARGO_MANIFEST_DIR[^;]*);")
+ROOT_ARG_RX = r"\(\s*&?\s*" + REPO_NAME + r"\s*[,)]"
+FN_RX = re.compile(r"\b(?:fn|def)\s+([a-z_]\w*)\s*\(")
 ANSIBLE_MESSAGE_RX = re.compile(r"^(\s*)(?:-\s+)?(?:name|msg|fail_msg|success_msg|description)\s*:\s*(.*)$")
 PY_READ = re.compile(r"\.read_(?:text|bytes)\(|\bopen\(|safe_load|json\.load")
 PY_RUN = re.compile(r"subprocess|check_output|Popen|\brun\(|spec_from_file_location|\bexec|[\"']bash[\"']|[\"']sh[\"']|python")
@@ -247,6 +281,23 @@ def strip_shell(text: str) -> str:
         line = re.sub(r"(^|\s)#[^'\"]*$", "", line)
         out.append(MKDIR_SH.sub(" ", line))
     return "\n".join(out)
+
+
+def is_root_expr(expr: str, root_fns: set[str]) -> bool:
+    """Whether an expression is the repository root: the crate's directory
+    with its parents (`Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")`),
+    a function returning that (`repo_root()`), the parent directories of a
+    Python file (`Path(__file__).resolve().parents[2]`) or `git rev-parse
+    --show-toplevel`, with nothing joined on after."""
+    up = r"(?:parent\(\)|\.\./|\.\.\"|parents\[\d\]|\.parent\b)"
+    for lit in re.findall(r"""\.join\(\s*"([^"]+)"|/\s*["']([^"']+)["']""", expr):
+        if any(seg not in ("..", ".", "") for seg in "".join(lit).split("/")):
+            return False  # a directory under the root
+    if ("CARGO_MANIFEST_DIR" in expr or "__file__" in expr) and re.search(up, expr):
+        return True
+    if "--show-toplevel" in expr:
+        return True
+    return any(re.search(r"(?<![\w.])" + re.escape(f) + r"\(\)", expr) for f in root_fns)
 
 
 def strip_ansible(text: str) -> str:
@@ -429,35 +480,55 @@ def rust_lex(text: str) -> tuple[str, list[tuple[int, str]]]:
     return "".join(out), lits
 
 
-def paren_end(src: str, i: int) -> int:
-    depth = 0
-    for j in range(i, len(src)):
-        if src[j] == "(":
+def _closing(src: str, i: int, opening: str, closing: str) -> int:
+    """The offset after the bracket that closes the one at i, skipping string
+    and character literals (a pattern's `\\(` is not a bracket)."""
+    depth, j, n = 0, i, len(src)
+    while j < n:
+        c = src[j]
+        m = re.match(r"b?r(#*)\"", src[j:j + 70]) if c in "br" and (j == 0 or not (src[j - 1].isalnum() or src[j - 1] == "_")) else None
+        if m:
+            k = src.find("\"" + m.group(1), j + m.end())
+            j = n if k < 0 else k + 1 + len(m.group(1))
+            continue
+        if c == "\"":
+            j += 1
+            while j < n and src[j] != "\"":
+                j += 2 if src[j] == "\\" else 1
+            j += 1
+            continue
+        if c == "'":
+            m = re.match(r"'(?:\\.|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|[^\\'])'", src[j:j + 12])
+            if m:
+                j += m.end()
+                continue
+        if c == opening:
             depth += 1
-        elif src[j] == ")":
+        elif c == closing:
             depth -= 1
             if depth == 0:
                 return j + 1
-    return len(src)
+        j += 1
+    return n
+
+
+def paren_end(src: str, i: int) -> int:
+    return _closing(src, i, "(", ")")
 
 
 def block_end(src: str, i: int) -> int:
-    depth = 0
-    for j in range(i, len(src)):
-        if src[j] == "{":
-            depth += 1
-        elif src[j] == "}":
-            depth -= 1
-            if depth == 0:
-                return j + 1
-    return len(src)
+    return _closing(src, i, "{", "}")
 
 
 # --- the walk ---------------------------------------------------------------
 
 class Inputs:
-    def __init__(self, tree: Tree):
+    def __init__(self, tree: Tree, not_run: dict | None = None, narrow: dict | None = None,
+                 holding: dict | None = None):
         self.tree = tree
+        self.not_run = NOT_RUN if not_run is None else not_run
+        self.narrow = NARROW if narrow is None else narrow
+        self.holding = holding or {}
         self.named: dict[str, set[str]] = {}  # input -> files naming it
         self.followed: set[str] = set()
         self.queue: list[str] = []
@@ -468,9 +539,15 @@ class Inputs:
         if not path:
             return
         key = (path, by)
-        if key in NOT_RUN:
+        if key in self.not_run:
             return
-        narrow = NARROW.get(key)
+        hold = self.holding.get(key)
+        if hold:
+            rx, kept = glob_rx(path), re.compile(hold[0])
+            for f in sorted(f for f in self.tree.files if rx.match(f) and kept.search(self.tree.text(f))):
+                self.named.setdefault(f, set()).add(by)
+            return
+        narrow = self.narrow.get(key)
         if narrow:
             for p in narrow[0]:
                 self.named.setdefault(p, set()).add(by)
@@ -554,7 +631,35 @@ class Inputs:
         `ROOT`) or listed where the root is joined with a variable."""
         if not WALK_RX.search(code):
             return
+        roots = [m.group(1) for m in CRATE_ROOT_RX.finditer(code)]
+        if roots and not any("parent" in r or ".." in r for r in roots):
+            return  # the root is the crate's directory, which is an input whole
         exts = {next(g for g in m.groups() if g) for m in WALK_EXT_RX.finditer(code)}
+        # A walk of the repository root itself: `walk(&root, ...)` where the
+        # function called walks and root is bound to the repository root.
+        walkers = {"read_dir", "walk", "WalkDir::new", "os.walk"}
+        root_fns = set()
+        for m in FN_RX.finditer(code):
+            if m.group(0).startswith("fn"):
+                o = code.find("{", m.end())
+                body = code[o:block_end(code, o)] if o >= 0 else ""
+                if is_root_expr(body.strip("{} \n"), set()):
+                    root_fns.add(m.group(1))
+            else:  # a Python def: its indented lines
+                body = re.split(r"\n(?=\S)", code[m.end():], maxsplit=1)[0]
+            if WALK_RX.search(body):
+                walkers.add(m.group(1))
+        call = re.compile(r"(?<![\w.])(?:" + "|".join(re.escape(w) for w in sorted(walkers)) + r")\(\s*&?\s*([A-Za-z_]\w*)(\(\))?\s*[,)]")
+        for m in call.finditer(code):
+            name, called = m.group(1), m.group(2)
+            if called:
+                hit = name in root_fns
+            else:
+                binds = list(re.finditer(r"(?:\blet\s+(?:mut\s+)?|^\s*)" + re.escape(name) + r"\s*(?::[^=\n]+)?=(?!=)\s*([^;\n]+)", code[:m.start()], re.M))
+                hit = bool(binds) and is_root_expr(binds[-1].group(1), root_fns)
+            if hit:
+                self.add(f"**/*.{next(iter(exts))}" if len(exts) == 1 else "**", by, follow=False, walk=True)
+                break
         literals = set(ROOT_JOIN_RX.findall(code))
         if ROOT_VAR_JOIN_RX.search(code):
             for m in ROOT_LIST_RX.finditer(code):
@@ -654,15 +759,15 @@ class Inputs:
 def cargo_closure(tree: Tree, cargo_dir: str, wanted: dict[str, dict]) -> tuple[dict[str, str], set[str]]:
     """Package name -> directory for every crate the build compiles, and the
     names of those whose dev-dependencies are compiled."""
-    ws = tomllib.loads(tree.text(f"{cargo_dir}/Cargo.toml") or "")
+    ws = tomllib.loads(tree.text(posixpath.join(cargo_dir, "Cargo.toml")) or "")
     members = {}
     for m in ws.get("workspace", {}).get("members", []):
-        d = posixpath.normpath(f"{cargo_dir}/{m}")
+        d = posixpath.normpath(posixpath.join(cargo_dir, m))
         man = tomllib.loads(tree.text(f"{d}/Cargo.toml") or "")
         if "package" in man:
             members[man["package"]["name"]] = d
     ws_deps = ws.get("workspace", {}).get("dependencies", {})
-    lock = tree.text(f"{cargo_dir}/Cargo.lock")
+    lock = tree.text(posixpath.join(cargo_dir, "Cargo.lock"))
     # A [patch] copy is built when the lock holds that package with no source.
     locked = {m.group(1) for m in re.finditer(r'(?ms)^\[\[package\]\]\nname = "([^"]+)"\n(.*?)(?=^\[\[|\Z)', lock)
               if "source = " not in m.group(2)}
@@ -670,7 +775,7 @@ def cargo_closure(tree: Tree, cargo_dir: str, wanted: dict[str, dict]) -> tuple[
     for table in ws.get("patch", {}).values():
         for name, spec in table.items():
             if isinstance(spec, dict) and "path" in spec and name in locked:
-                patches[name] = posixpath.normpath(f"{cargo_dir}/{spec['path']}")
+                patches[name] = posixpath.normpath(posixpath.join(cargo_dir, spec["path"]))
 
     def deps(d: str, dev: bool) -> dict[str, str]:
         man = tomllib.loads(tree.text(f"{d}/Cargo.toml") or "")
@@ -690,7 +795,7 @@ def cargo_closure(tree: Tree, cargo_dir: str, wanted: dict[str, dict]) -> tuple[
                 if spec.get("workspace"):
                     spec = ws_deps.get(name, {}) if isinstance(ws_deps.get(name), dict) else {}
                     if "path" in spec:
-                        out[pkg] = posixpath.normpath(f"{cargo_dir}/{spec['path']}")
+                        out[pkg] = posixpath.normpath(posixpath.join(cargo_dir, spec["path"]))
                 elif "path" in spec:
                     out[pkg] = posixpath.normpath(f"{d}/{spec['path']}")
         return out
@@ -758,7 +863,15 @@ def rust_file(inp: Inputs, f: str, crate_dir: str, literals: bool, cfg_test: boo
         inp.add(resolve(tree, m.group(1), [crate_dir]), f)
     if not literals:
         return
-    skip = [(m.start(), paren_end(src, m.end() - 1)) for m in CREATE_DIR_RS.finditer(src)]
+    if not follow:
+        # A `///` doc comment in src/ is text the tool prints: clap makes it
+        # the `--help` of the item it documents, and a test requires every
+        # docs/ path the tool prints to exist (PRINTED_DOCS).
+        for m in re.finditer(r"(?m)^[ \t]*///(?!/)(.*)$", text):
+            for pm in PATH_RX.finditer(m.group(1)):
+                if pm.group(2).startswith(PRINTED_DOCS):
+                    inp.add(resolve(tree, pm.group(2), [""]), f, follow=False)
+    skip = [(m.start(), paren_end(src, m.end() - 1)) for m in NOT_READ_RS.finditer(src)]
     if not cfg_test:
         for m in CFG_TEST_RX.finditer(src):
             skip.append((m.start(), block_end(src, m.end() - 1)))
@@ -778,7 +891,16 @@ def rust_file(inp: Inputs, f: str, crate_dir: str, literals: bool, cfg_test: boo
             continue
         parts = re.findall(r"\"((?:[^\"\\]|\\.)*)\"", m.group(1))
         joined = "/".join(p.strip("/") for p in parts)
-        r = resolve(tree, joined, [crate_dir, ""] if joined.startswith("..") else ["", crate_dir])
+        # The expression the chain joins onto, back to the statement's start.
+        base = re.split(r"[;{}]", src[max(0, m.start() - 300):m.start()])[-1]
+        up = re.search(r"parent\(\)|\.\.", base)
+        if "CARGO_MANIFEST_DIR" in base and not up and not joined.startswith(".."):
+            bases = [crate_dir]  # under the crate, which is an input whole
+        elif "/" not in joined and not (up or re.search(r"CARGO_MANIFEST_DIR|" + REPO_NAME, base)):
+            continue  # one name joined onto some other directory (a temporary home)
+        else:
+            bases = [crate_dir, ""] if joined.startswith("..") else ["", crate_dir]
+        r = resolve(tree, joined, bases)
         inp.add(r, f, follow)
         # A test that runs ansible-playbook runs the roles it names.
         rm = re.match(r"(.*)/roles/([^/]+)/\*\*$", r or "")
@@ -790,18 +912,60 @@ def rust_file(inp: Inputs, f: str, crate_dir: str, literals: bool, cfg_test: boo
         inp.ansible(*inp.plays.pop())
 
 
+def ancestors(d: str) -> list[str]:
+    """d and each directory above it, the root ("") last."""
+    out = []
+    d = "" if d in (".", "./") else d
+    while True:
+        out.append(d)
+        if not d:
+            return out
+        d = posixpath.dirname(d)
+
+
+def workspace_root(tree: Tree, d: str) -> str | None:
+    """The directory of the Cargo workspace a cargo command run in d uses."""
+    while True:
+        man = posixpath.join(d, "Cargo.toml")
+        if man in tree.files and re.search(r"(?m)^\[workspace\]", tree.text(man)):
+            return d
+        if not d:
+            return None
+        d = posixpath.dirname(d)
+
+
 def derive(repo: Path, why: dict | None = None) -> list[str]:
+    return derive_jobs(repo, WORKFLOW, lambda name: name not in SKIP_JOBS, why)
+
+
+def derive_jobs(repo: Path, workflow: str, keep, why: dict | None = None,
+                not_run: dict | None = None, narrow: dict | None = None,
+                holding: dict | None = None) -> list[str]:
+    """The inputs of the jobs of one workflow for which keep(job name) holds,
+    with NOT_RUN and NARROW tables of the caller's own (this file's by
+    default), and a HOLDING table: the files a walk reads only when their
+    text matches, by the walk's glob and the file walking, with the pattern."""
     tree = Tree(repo)
-    inp = Inputs(tree)
+    inp = Inputs(tree, not_run, narrow, holding)
+    WORKFLOW = workflow
     wf_text = tree.text(WORKFLOW)
     wf = yaml.safe_load(wf_text) or {}
     inp.add(WORKFLOW, WORKFLOW, follow=False)
     default_wd = (wf.get("defaults", {}) or {}).get("run", {}).get("working-directory", "") or ""
-    wanted: dict[str, dict] = {}
+    wanted: dict[str, dict] = {}  # package -> what is done with it
+    whole: dict[str, dict] = {}   # workspace directory -> what `--workspace` does with every member
+    workspaces: set[str] = set()
     run_bins: set[str] = set()
     step_dirs = {default_wd} if default_wd else set()
+
+    fmt_roots: set[str] = set()      # workspaces `cargo fmt` checks
+    nextest_roots: set[str] = set()  # workspaces `cargo nextest` builds or runs
+
+    def fresh() -> dict:
+        return {"dev": False, "tests": set(), "all_tests": False, "lib_tests": False, "clippy": False}
+
     for name, job in (wf.get("jobs") or {}).items():
-        if name in SKIP_JOBS:
+        if not keep(name):
             continue
         job_wd = (job.get("defaults", {}) or {}).get("run", {}).get("working-directory", default_wd) or ""
         for step in job.get("steps", []) or []:
@@ -834,6 +998,15 @@ def derive(repo: Path, why: dict | None = None) -> list[str]:
             inp.paths_in(body, WORKFLOW, bases)
             for m in CARGO_RX.finditer(body):
                 verb, args = m.group(1), m.group(2).split(" -- ")[0].split()
+                if verb.startswith("nextest"):
+                    verb = "test"  # `cargo nextest archive` builds every test it will run
+                # `(cd crates && cargo build ...)` runs in crates.
+                cds = re.findall(r"\bcd\s+([^\s;&|()$]+)\s*(?:&&|;)", body[body.rfind("\n", 0, m.start()) + 1:m.start()])
+                root = workspace_root(tree, re.sub(r"^\.$", "", posixpath.normpath(posixpath.join(wd, cds[-1]))) if cds else wd)
+                if root is not None:
+                    workspaces.add(root)
+                if verb == "test" and m.group(0).split()[1].startswith("nextest") and root is not None:
+                    nextest_roots.add(root)
                 pkgs, tests, sel, all_t = [], set(), False, False
                 for i, a in enumerate(args):
                     if a in ("-p", "--package") and i + 1 < len(args):
@@ -847,8 +1020,12 @@ def derive(repo: Path, why: dict | None = None) -> list[str]:
                         sel = True
                     elif a == "--all-targets":
                         all_t = True
+                if not pkgs and root is not None and ("--workspace" in args or "--all" in args):
+                    pkgs = [whole.setdefault(root, fresh())]
                 for p in pkgs:
-                    w = wanted.setdefault(p, {"dev": False, "tests": set(), "all_tests": False, "lib_tests": False})
+                    w = p if isinstance(p, dict) else wanted.setdefault(p, fresh())
+                    if verb == "clippy":
+                        w["clippy"] = True
                     if verb in ("test", "check", "clippy") and (verb == "test" or all_t):
                         w["dev"] = True
                     if verb == "test":
@@ -857,29 +1034,45 @@ def derive(repo: Path, why: dict | None = None) -> list[str]:
                         if not sel:
                             w["all_tests"] = True
             run_bins |= set(BIN_RX.findall(body))
+            for m in re.finditer(r"\bcargo\s+(?:\+\S+\s+)?(fmt|nextest)\b", body):
+                root = workspace_root(tree, wd)
+                if root is not None:
+                    (fmt_roots if m.group(1) == "fmt" else nextest_roots).add(root)
     inp.drain()
 
-    cargo_dir = default_wd or "crates"
-    ws = tomllib.loads(tree.text(f"{cargo_dir}/Cargo.toml") or "")
-    for m in ws.get("workspace", {}).get("members", []):
-        d = posixpath.normpath(f"{cargo_dir}/{m}")
-        man = tomllib.loads(tree.text(f"{d}/Cargo.toml") or "")
-        bins = {b.get("name") for b in man.get("bin", [])} | ({man["package"]["name"]} if "package" in man else set())
-        if bins & run_bins and "package" in man:
-            wanted.setdefault(man["package"]["name"], {"dev": False, "tests": set(), "all_tests": False, "lib_tests": False})
-    crates, _ = cargo_closure(tree, cargo_dir, wanted)
-    for f in (f"{cargo_dir}/Cargo.toml", f"{cargo_dir}/Cargo.lock"):
-        inp.add(resolve(tree, f, [""]), WORKFLOW, follow=False)
-    for wd in sorted(step_dirs):
-        d = wd
-        while True:
+    crates: dict[str, str] = {}
+    crate_sources: set[str] = set()
+    for cargo_dir in sorted(workspaces):
+        ws = tomllib.loads(tree.text(posixpath.join(cargo_dir, "Cargo.toml")) or "")
+        for m in ws.get("workspace", {}).get("members", []):
+            d = posixpath.normpath(posixpath.join(cargo_dir, m))
+            man = tomllib.loads(tree.text(f"{d}/Cargo.toml") or "")
+            if "package" not in man:
+                continue
+            pkg = man["package"]["name"]
+            if cargo_dir in whole:
+                w = wanted.setdefault(pkg, fresh())
+                for k, v in whole[cargo_dir].items():
+                    w[k] = w[k] | v if isinstance(v, set) else (w[k] or v)
+            bins = {b.get("name") for b in man.get("bin", [])} | {pkg}
+            if bins & run_bins:
+                wanted.setdefault(pkg, fresh())
+        found, _ = cargo_closure(tree, cargo_dir, wanted)
+        crates.update(found)
+        for f in ("Cargo.toml", "Cargo.lock"):
+            inp.add(resolve(tree, posixpath.join(cargo_dir, f), [""]), WORKFLOW, follow=False)
+    # Configuration is listed whether or not the file exists today: adding one
+    # changes what the jobs do. Cargo and rustup read theirs from each
+    # directory a command runs in, upward to the root; nextest reads
+    # .config/nextest.toml at the workspace root.
+    for wd in sorted(step_dirs | workspaces):
+        for d in ancestors(wd):
             for c in CARGO_CONFIGS + TOOLCHAIN_FILES:
-                inp.add(resolve(tree, posixpath.join(d, c) if d else c, [""]), "cargo", follow=False)
-            if not d:
-                break
-            d = posixpath.dirname(d)
+                inp.add(posixpath.join(d, c), "cargo", follow=False)
+    for root in sorted(nextest_roots):
+        inp.add(posixpath.join(root, ".config/nextest.toml"), "nextest", follow=False)
     for name, d in sorted(crates.items()):
-        inp.add(f"{d}/**" if f"{d}/Cargo.toml" in tree.files else None, f"{cargo_dir}/Cargo.toml", follow=False)
+        inp.add(f"{d}/**" if f"{d}/Cargo.toml" in tree.files else None, "cargo", follow=False, walk=True)
         # Cargo reads each Cargo.toml above a package up to its workspace root.
         up = d
         while True:
@@ -892,16 +1085,20 @@ def derive(repo: Path, why: dict | None = None) -> list[str]:
                 break
             up = posixpath.dirname(up)
         w = wanted.get(name)
-        if w and w["dev"]:
-            c = d
-            while True:
-                hit = [posixpath.join(c, x) if c else x for x in CLIPPY_FILES if (posixpath.join(c, x) if c else x) in tree.files]
-                if hit:
-                    inp.add(hit[0], "clippy", follow=False)
+        # clippy uses the first clippy.toml above the crate and rustfmt the
+        # first rustfmt.toml above each file: every place one could be added
+        # up to that one (the crate directory itself is listed whole).
+        for tool, names, runs in (("clippy", CLIPPY_FILES, bool(w and w["clippy"])),
+                                  ("rustfmt", RUSTFMT_FILES, workspace_root(tree, d) in fmt_roots)):
+            if not runs:
+                continue
+            for c in ancestors(posixpath.dirname(d)):
+                found = False
+                for x in names:
+                    inp.add(posixpath.join(c, x), tool, follow=False)
+                    found |= posixpath.join(c, x) in tree.files
+                if found:
                     break
-                if not c:
-                    break
-                c = posixpath.dirname(c)
         lib_tests = bool(w and w["lib_tests"])
         runtime = [f for f in tree.under(d) if f.endswith(".rs") and (f.startswith(f"{d}/src/") or f == f"{d}/build.rs")]
         tests = rust_test_files(tree, d, None if (w and w["all_tests"]) else (w["tests"] if w else set())) if w else []
@@ -912,7 +1109,36 @@ def derive(repo: Path, why: dict | None = None) -> list[str]:
             rust_file(inp, f, d, literals=True, cfg_test=lib_tests)
         for f in tests:
             rust_file(inp, f, d, literals=True, cfg_test=True, follow=True)
+        crate_sources |= set(runtime) | set(tests)
     inp.drain()
+    # A data file the Rust code reads names paths it may require to exist:
+    # where a Rust file checks a path joined from a value
+    # (`root.join(path).exists()`), the values of the keys it reads just
+    # before (`p.read`, `m.builder`, `m.directions`) in the data files it
+    # names are inputs, not followed (ops/phases/catalog.yaml's `read:`, a
+    # family's `builder:` and `directions:`).
+    for f in sorted(crate_sources):
+        src = rust_lex(tree.text(f))[0]
+        keys = set()
+        for m in EXISTS_VAR_RX.finditer(src):
+            before = src[max(0, src.rfind("\n", 0, max(0, m.start() - 1200))):m.start()]
+            keys |= set(re.findall(r"\.([a-z_][a-z0-9_]*)\b(?!\s*\()", before))
+        if not keys:
+            continue
+        data = set()
+        for p, bys in list(inp.named.items()):
+            if f not in bys:
+                continue
+            if p.endswith("/**"):
+                data |= {x for x in tree.under(p[:-3]) if x.endswith(DATA_EXT) and x.count("/") - p.count("/") <= 1}
+            elif p.endswith(DATA_EXT) and p in tree.files:
+                data.add(p)
+        key_rx = re.compile(r"(?m)^\s*-?\s*[\"']?(" + "|".join(sorted(keys)) + r")[\"']?\s*:\s*[\"']?([^\"'#\n]+)")
+        for df in sorted(data):
+            for m in key_rx.finditer(tree.text(df)):
+                for pm in PATH_RX.finditer(m.group(2)):
+                    if "/" in pm.group(2).rstrip("/") and "*" not in pm.group(2):
+                        inp.add(resolve(tree, pm.group(2), ["", posixpath.dirname(df)]), df, follow=False)
 
     if why is not None:
         why.update(inp.named)
@@ -920,12 +1146,18 @@ def derive(repo: Path, why: dict | None = None) -> list[str]:
 
 
 def collapse(paths: list[str]) -> list[str]:
-    """Leave out every path a printed `dir/**` covers."""
+    """Leave out every path a printed `dir/**` covers, and every `dir/**/*.x`
+    a printed `**/*.x` covers."""
     dirs = sorted({p[:-3] for p in paths if p.endswith("/**")}, key=len)
+    every = {p[3:] for p in paths if p.startswith("**/")}
     keep = []
     for p in paths:
         stem = p[:-3] if p.endswith("/**") else p
         if any(stem != d and (stem + "/").startswith(d + "/") for d in dirs):
+            continue
+        if not p.startswith("**/") and "/**/" in p and p.split("/**/", 1)[1] in every:
+            continue
+        if p.endswith(".rs") and "*.rs" in every and "*" not in p:
             continue
         keep.append(p)
     return keep

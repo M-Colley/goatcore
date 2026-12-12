@@ -85,6 +85,8 @@ class GoatbuilderPrInputs(unittest.TestCase):
             "ops/lifecycle/schema/hold-record.v1.schema.json",
             "ops/lifecycle/fixtures/hold-records-bad-lines.jsonl",
             "ops/e2e/vm/founder.sh",                          # test_goatlite_render_netbird.py, run by discover
+            "ops/bootstrap/build-image-karbon.sh",            # a family's builder:, which targets.rs checks exists
+            "crates/rust-toolchain.toml", "crates/.cargo/config.toml",  # absent today; would change the build
         ):
             self.assertTrue(starts(p), p)
         for p in (
