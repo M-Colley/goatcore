@@ -16,12 +16,32 @@
     decoy_metrics_file: /var/lib/node_exporter/textfile/goat_decoy.prom
     _decoy_listen: "172.18.0.1"
     _decoy_account: { uid: 987 }
+    _decoy_key: { stdout: "00" }
+    _decoy_proxy_net: "172.18.0.0/16"
+    deception_reply_delay_ms: 3000
+    deception_page_period_seconds: 3600
+    decoy_rate_per_second: 2
+    decoy_rate_burst: 20
+    decoy_max_inflight: 64
+    decoy_metrics_label_cap: 100
+    deception_zenoh_prefix: ""
+    _zenoh_on:
+      deception_zenoh_prefix: "legacy/archive"
+      decoy_zenoh_listen_endpoint: "tls/100.127.0.5:7449"
+      decoy_zenoh_cert: /etc/goat-decoy/fabric/cert.pem
+      decoy_zenoh_key: /etc/goat-decoy/fabric/key.pem
+      decoy_zenoh_ca: /etc/goat-decoy/fabric/ca-root.pem
   tasks:
     - name: render
       ansible.builtin.set_fact:
         _route: "{{ lookup('template', '../templates/traefik-decoy.yml.j2') | from_yaml }}"
         _nft: "{{ lookup('template', '../templates/goat-decoy-egress.nft.j2') }}"
         _unit: "{{ lookup('template', '../templates/goat-decoy-responder.service.j2') }}"
+        _env: "{{ lookup('template', '../templates/responder.env.j2') }}"
+    - name: render with the Zenoh queryable on
+      ansible.builtin.set_fact:
+        _unit_z: "{{ lookup('template', '../templates/goat-decoy-responder.service.j2', template_vars=_zenoh_on) }}"
+        _env_z: "{{ lookup('template', '../templates/responder.env.j2', template_vars=_zenoh_on) }}"
     - name: the rule's pattern
       ansible.builtin.set_fact:
         _rx: "{{ _route.http.routers['goat-decoy'].rule[12:-2] }}"
@@ -36,3 +56,13 @@
           - _route.http.services['goat-decoy'].loadBalancer.servers[0].url == 'http://172.18.0.1:8642'
           - "'meta skuid 987 ct state new counter drop' in _nft"
           - "'Requires=goat-decoy-egress-deny.service' in _unit"
+          # Off by default: no Zenoh setting, the system Python, IP only.
+          - "'DECOY_ZENOH' not in _env"
+          - "'ExecStart=/usr/bin/python3 /opt/goat-decoy/decoy.py serve' in _unit"
+          - "'RestrictAddressFamilies=AF_INET AF_INET6\n' in _unit"
+          # On: the venv's Python and the queryable's settings, still behind the egress rule.
+          - "'ExecStart=/opt/goat-decoy/venv/bin/python3 /opt/goat-decoy/decoy.py serve' in _unit_z"
+          - "'Requires=goat-decoy-egress-deny.service' in _unit_z"
+          - "'DECOY_ZENOH_PREFIX=legacy/archive' in _env_z"
+          - "'DECOY_ZENOH_LISTEN=tls/100.127.0.5:7449' in _env_z"
+          - "'DECOY_ZENOH_CA=/etc/goat-decoy/fabric/ca-root.pem' in _env_z"

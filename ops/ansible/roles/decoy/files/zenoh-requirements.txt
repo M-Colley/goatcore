@@ -1,0 +1,8 @@
+# The Zenoh client the decoy responder imports when its queryable is on
+# (deception_zenoh_prefix set). Installed with --require-hashes --no-deps into
+# the responder's own venv. The version is the routers' (zenohd 1.10.2, the
+# same pin as roles/simple-bn); the hashes are PyPI's for the Linux wheels.
+eclipse-zenoh==1.10.2 \
+    --hash=sha256:cd3c922c9f018568f9c7c8747f1aad81b646f5d8e98cc24bfa4aa160f35cdb96 \
+    --hash=sha256:d732e89381c1ad28ee587ad11da4ed2d8b12d985f32d0485658c81b125f4ef9b \
+    --hash=sha256:39ab8569449bd655ae8a4ae99422303b5c09a515df38d90135387854baccf796

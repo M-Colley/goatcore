@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """decoy — a goatnet's decoy layer in one file (ADR 1247, docs/design/deception-layer.md).
 
-  decoy.py serve                      the decoy responder (HTTP, behind the goatnet's Traefik)
+  decoy.py serve                      the decoy responder (HTTP behind the goatnet's Traefik; Zenoh
+                                      queries under one key prefix when DECOY_ZENOH_PREFIX is set)
   decoy.py render  --declaration F    what to plant on one host group, as JSON on stdout
   decoy.py lint    --declaration F    refuse a declaration that collides with real names
   decoy.py check   [TEXT | --file F]  which names in a text are this goatnet's decoys
@@ -19,7 +20,9 @@ holds only its own key, so a reader of the responder host cannot recognize what 
 
 The responder stores nothing on disk except a metrics file. Every answer is a template filled from
 HMAC-SHA-256(responder key, "http\\0" + host + path); every name in an answer resolves back to it.
-It opens no outbound connection. Standard library only.
+A Zenoh query under DECOY_ZENOH_PREFIX is answered the same way from "zenoh\0" + key expression.
+The responder opens no outbound connection: for Zenoh it listens, and the goatnet's router dials it.
+Standard library only; the eclipse-zenoh package is imported only when the Zenoh queryable is on.
 """
 import argparse
 import base64
@@ -48,6 +51,9 @@ STOP_NOTICE = ("This system is monitored. Access is unauthorized. "
 DEFAULT_WORDS = ["archive", "backup", "billing", "build", "cache", "config", "ledger", "metrics",
                  "queue", "registry", "replica", "reports", "staging", "vault"]
 ROLES = ["operator", "auditor", "maintainer", "replication", "break-glass"]
+ZENOH_KIND = "responder-zenoh"
+ZENOH_PREFIX = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
+PRESENTED = re.compile(r"(?:token|key|apikey|api_key)=([A-Za-z0-9_-]+)")
 
 
 class Refused(SystemExit):
@@ -297,6 +303,21 @@ def check(seed, text, doc=None):
 
 
 # ---- serve: the responder ----------------------------------------------------------------------------
+# ---- metric labels -----------------------------------------------------------------------------------
+LABEL_SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
+
+
+def bounded_label(value):
+    """A label value from a fixed shape: a decoy name, a declared prefix, an address or `zid:<hex>`.
+    Anything else, which only a requester could have supplied, is `other`."""
+    return value if isinstance(value, str) and LABEL_SAFE.match(value) else "other"
+
+
+def prom_escape(value):
+    """Escape a label value per the Prometheus text format: backslash, double quote, newline."""
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
 class State:
     """In memory only: per-source pacing and the depth of names this process has handed out."""
 
@@ -311,7 +332,8 @@ class State:
         self.by_name = {}              # (decoy host label, kind) -> touches
         self.depth = OrderedDict()     # host -> depth at which it was first named
         self.sources = OrderedDict()   # source -> [last_ts, names_seen, tokens, bucket_ts]
-        self.counts = {"responder-http": 0, "credential": 0, "untagged": 0, "limited": 0}
+        self.counts = {"responder-http": 0, "responder-zenoh": 0, "credential": 0,
+                       "untagged": 0, "outside-prefix": 0, "limited": 0}
         self.last_touch = 0.0
         self.max_depth = 0
 
@@ -324,8 +346,10 @@ class State:
             self.depth.setdefault(host, parent_depth + 1)
             self._trim(self.depth)
 
-    def touch(self, source, host, kind, rate, burst, now):
-        """Returns (allowed, depth, interval_ms, names_seen)."""
+    def touch(self, source, host, kind, rate, burst, now, decoy=None):
+        """Returns (allowed, depth, interval_ms, names_seen). `decoy` is the metric label for the
+        decoy touched; by default the host's first label, which the HTTP path has already checked
+        carries a valid tag."""
         with self.lock:
             s = self.sources.pop(source, None) or [0.0, 0, float(burst), now]
             s[2] = min(float(burst), s[2] + (now - s[3]) * rate)
@@ -337,8 +361,8 @@ class State:
                 s[0], s[1] = now, s[1] + 1
                 self.counts[kind] += 1
                 self.last_touch = now
-                self._count(self.by_source, source, kind)
-                self._count(self.by_name, host.split(".")[0], kind)
+                self._count(self.by_source, bounded_label(source), kind)
+                self._count(self.by_name, bounded_label(host.split(".")[0] if decoy is None else decoy), kind)
             else:
                 self.counts["limited"] += 1
             self.sources[source] = s
@@ -360,18 +384,18 @@ class State:
             return (
                 "# HELP goat_decoy_touches_total Uses of a decoy seen by the responder, by kind.\n"
                 "# TYPE goat_decoy_touches_total counter\n"
-                + "".join(f'goat_decoy_touches_total{{kind="{k}"}} {c[k]}\n' for k in ("responder-http", "credential"))
+                + "".join(f'goat_decoy_touches_total{{kind="{k}"}} {c[k]}\n' for k in ("responder-http", "responder-zenoh", "credential"))
                 + "# HELP goat_decoy_source_touches_total Uses of a decoy by requesting address and kind.\n"
                 "# TYPE goat_decoy_source_touches_total counter\n"
-                + "".join(f'goat_decoy_source_touches_total{{source="{s}",kind="{k}"}} {n}\n'
+                + "".join(f'goat_decoy_source_touches_total{{source="{prom_escape(s)}",kind="{prom_escape(k)}"}} {n}\n'
                           for (s, k), n in sorted(self.by_source.items()))
                 + "# HELP goat_decoy_name_touches_total Uses of a decoy by decoy host label and kind.\n"
                 "# TYPE goat_decoy_name_touches_total counter\n"
-                + "".join(f'goat_decoy_name_touches_total{{decoy="{d}",kind="{k}"}} {n}\n'
+                + "".join(f'goat_decoy_name_touches_total{{decoy="{prom_escape(d)}",kind="{prom_escape(k)}"}} {n}\n'
                           for (d, k), n in sorted(self.by_name.items()))
                 + "# HELP goat_decoy_ignored_total Requests that were not counted as a touch, by reason.\n"
                 "# TYPE goat_decoy_ignored_total counter\n"
-                + "".join(f'goat_decoy_ignored_total{{reason="{k}"}} {c[k]}\n' for k in ("untagged", "limited"))
+                + "".join(f'goat_decoy_ignored_total{{reason="{k}"}} {c[k]}\n' for k in ("untagged", "outside-prefix", "limited"))
                 + "# HELP goat_decoy_last_touch_timestamp_seconds Unix time of the newest touch; 0 when none.\n"
                 "# TYPE goat_decoy_last_touch_timestamp_seconds gauge\n"
                 f"goat_decoy_last_touch_timestamp_seconds {self.last_touch:.0f}\n"
@@ -407,6 +431,23 @@ class Config:
         self.page_period = int(env.get("DECOY_PAGE_PERIOD_SECONDS", "3600"))
         self.trusted = [ipaddress.ip_network(n.strip()) for n in env.get("DECOY_TRUSTED_PROXIES", "").split(",") if n.strip()]
         self.label_cap = max(1, int(env.get("DECOY_METRICS_LABEL_CAP", "100")))
+        # The Zenoh queryable: off while the prefix is empty.
+        self.zenoh_prefix = env.get("DECOY_ZENOH_PREFIX", "").strip().strip("/")
+        self.zenoh_listen = env.get("DECOY_ZENOH_LISTEN", "").strip()
+        self.zenoh_tls = {k: env.get(v, "").strip() for k, v in (
+            ("listen_certificate", "DECOY_ZENOH_CERT"), ("listen_private_key", "DECOY_ZENOH_KEY"),
+            ("root_ca_certificate", "DECOY_ZENOH_CA"))}
+        if self.zenoh_prefix:
+            if not ZENOH_PREFIX.match(self.zenoh_prefix):
+                raise Refused(f"DECOY_ZENOH_PREFIX {self.zenoh_prefix!r} is not a plain key prefix (chunks of "
+                              "letters, digits, '.', '_' and '-', no wildcard)")
+            if not self.zenoh_listen.startswith(("tls/", "quic/")):
+                raise Refused("DECOY_ZENOH_LISTEN must be a tls/ or quic/ endpoint the goatnet's router dials, "
+                              "e.g. tls/100.127.0.5:7449")
+            missing = [v for k, v in (("listen_certificate", "DECOY_ZENOH_CERT"), ("listen_private_key", "DECOY_ZENOH_KEY"),
+                                      ("root_ca_certificate", "DECOY_ZENOH_CA")) if not self.zenoh_tls[k]]
+            if missing:
+                raise Refused(f"the Zenoh queryable needs the responder's fabric identity: {', '.join(missing)} not set")
 
 
 def make_handler(cfg, state, inflight, write_metrics):
@@ -444,7 +485,7 @@ def make_handler(cfg, state, inflight, write_metrics):
             auth = self.headers.get("Authorization", "")
             cands = [auth.split()[-1]] if auth else []
             cands += [self.headers.get(h, "") for h in ("X-Api-Key", "X-Auth-Token")]
-            cands += re.findall(r"(?:token|key|apikey|api_key)=([A-Za-z0-9_-]+)", self.path)
+            cands += PRESENTED.findall(self.path)
             if auth.lower().startswith("basic "):
                 try:
                     cands += base64.b64decode(auth.split()[1]).decode("utf-8", "replace").split(":")
@@ -501,6 +542,125 @@ def make_handler(cfg, state, inflight, write_metrics):
     return Handler
 
 
+# ---- the Zenoh queryable ----------------------------------------------------------------------------
+def zenoh_under(prefix, key):
+    """A touch is a query whose key expression starts with the prefix's own chunks. A broader query
+    that only intersects the prefix (`**`, `legacy/*/**`) reaches the queryable too; it is not a touch
+    and gets no answer, so a tool that lists the whole keyspace is not paged on."""
+    return key == prefix or key.startswith(prefix + "/")
+
+
+def zenoh_reply_key(key, stream, words):
+    """A concrete key the reply may carry: the query's own key with each wildcard filled from the hash.
+    Zenoh refuses a reply on a key that does not match the query."""
+    out = []
+    for c in key.split("/"):
+        if c in ("*", "**"):
+            out.append(f"{stream.pick(words)}-{stream.hex(4)}")
+        else:
+            out.append(c.replace("$*", stream.hex(4)))
+    return "/".join(out)
+
+
+def zenoh_answer(cfg, state, key, source, presented, now):
+    """One query, without Zenoh: returns (outcome, reply, record). outcome is "ignored" (outside the
+    prefix), "limited" (over the source's rate), or "answer" with reply = (key, encoding, payload)."""
+    key = key.strip("/")[:512]
+    if not zenoh_under(cfg.zenoh_prefix, key):
+        with state.lock:
+            state.counts["outside-prefix"] += 1
+        return "ignored", None, None
+    kind = "credential" if presented else ZENOH_KIND
+    # The label is the declared prefix, never the querier's key: a Zenoh key may hold `"`, `\` and
+    # a newline, and the metrics file is the alert path.
+    allowed, depth, interval, seen = state.touch(source, key, kind, cfg.rate, cfg.burst, now,
+                                                 decoy=cfg.zenoh_prefix)
+    if not allowed:
+        return "limited", None, None
+    record = {"ts": round(now, 3), "event": "decoy_touch", "decoy_kind": kind, "decoy_name": key,
+              "source": source, "depth": depth, "interval_ms": interval, "names_seen": seen, "method": "zenoh-get"}
+    stream = Stream(cfg.key, b"zenoh\0", key.encode(), b"\0", kind.encode())
+    group = cfg.templates.group("forbidden") if kind == "credential" else (
+        cfg.templates.group("zenoh") or cfg.templates.group("http"))
+    if not group:
+        return "answer", (zenoh_reply_key(key, stream, cfg.templates.words), "text/plain", "forbidden\n"), record
+    _, tmpl = stream.pick(group)
+    reply_key = zenoh_reply_key(key, stream, cfg.templates.words)
+    f = fields(cfg.key, stream, cfg.zone, cfg.templates.words)
+    f["self"] = reply_key
+    for i in (1, 2, 3):
+        f[f"key{i}"] = f"{cfg.zenoh_prefix}/{stream.pick(cfg.templates.words)}/{stream.hex(6)}"
+        state.name(f[f"host{i}"], depth)
+        state.name(f[f"key{i}"], depth)
+    _, ctype, tmpl = split_header(tmpl, ctype="text/plain")
+    return "answer", (reply_key, ctype.split(";")[0].strip(), fill(tmpl, f)), record
+
+
+def zenoh_source(query):
+    """The querier as far as the responder can see it. The router dials the responder, so a query
+    carries no address; it names its session only when the querier set source info."""
+    sid = getattr(getattr(query, "source_info", None), "source_id", None)
+    zid = getattr(sid, "zid", None)
+    return f"zid:{zid}" if zid else "fabric"
+
+
+def zenoh_handle(cfg, state, query, write_metrics, sleep=time.sleep):
+    """Answer one query object (zenoh.Query or a test double with the same few members)."""
+    try:
+        params = str(getattr(query, "parameters", "") or "")
+        payload = getattr(query, "payload", None)
+        body = payload.to_bytes().decode("utf-8", "replace") if payload is not None else ""
+        presented = any(is_tagged((cfg.key,), t) for t in PRESENTED.findall(params) + re.findall(r"[A-Za-z0-9_-]+", body))
+        now = time.time()
+        outcome, reply, record = zenoh_answer(cfg, state, str(query.key_expr), zenoh_source(query), presented, now)
+        if outcome != "answer":
+            return outcome
+        print(json.dumps(record, separators=(",", ":")), flush=True)
+        write_metrics(now)
+        sleep(cfg.delay)
+        key, ctype, data = reply
+        query.reply(key, data, encoding=ctype)
+        return outcome
+    finally:
+        query.drop()
+
+
+def zenoh_session_config(listen, tls):
+    """The responder's Zenoh configuration: a peer that only listens. No connect endpoint, no scouting
+    and no gossip, so it never dials; no admin space, so it does not describe itself to a querier."""
+    link = {"tls": {**tls, "enable_mtls": True}} if tls else {}
+    return {"mode": "peer", "listen": {"endpoints": [listen]}, "connect": {"endpoints": []},
+            "scouting": {"multicast": {"enabled": False}, "gossip": {"enabled": False}},
+            "adminspace": {"enabled": False}, "transport": {"link": link}}
+
+
+def zenoh_open(cfg, state, inflight, write_metrics, listen=None, tls=None):
+    """Open the listening session and declare the queryable on <prefix>/**. Returns (session, queryable)."""
+    try:
+        import zenoh  # noqa: PLC0415 - only a responder with the queryable on needs the package
+    except ImportError as e:
+        raise Refused("DECOY_ZENOH_PREFIX is set but the eclipse-zenoh package is not installed for this Python") from e
+    session = zenoh.open(zenoh.Config.from_json5(json.dumps(
+        zenoh_session_config(listen or cfg.zenoh_listen, cfg.zenoh_tls if tls is None else tls))))
+
+    def on_query(query):
+        if not inflight.acquire(blocking=False):
+            query.drop()
+            return
+
+        def run():
+            try:
+                zenoh_handle(cfg, state, query, write_metrics)
+            except Exception as e:  # noqa: BLE001 - one bad query must not stop the queryable
+                print(json.dumps({"event": "decoy_zenoh_error", "error": str(e)}), flush=True)
+            finally:
+                inflight.release()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    return session, session.declare_queryable(f"{cfg.zenoh_prefix}/**", on_query)
+
+
 def serve(env):
     cfg = Config(env)
     state = State(label_cap=cfg.label_cap)
@@ -531,7 +691,9 @@ def serve(env):
     threading.Thread(target=tick, daemon=True).start()
     httpd = ThreadingHTTPServer(cfg.listen, make_handler(cfg, state, inflight, write_metrics))
     httpd.daemon_threads = True
+    _zenoh = zenoh_open(cfg, state, inflight, write_metrics) if cfg.zenoh_prefix else None  # held open while serving
     print(json.dumps({"event": "decoy_responder_start", "listen": f"{cfg.listen[0]}:{cfg.listen[1]}",
+                      "zenoh_listen": cfg.zenoh_listen if cfg.zenoh_prefix else "",
                       "templates": len(cfg.templates.files)}), flush=True)
     httpd.serve_forever()
 

@@ -72,6 +72,55 @@
     directory_mode: "0750"
   notify: restart goat-decoy-responder
 
+# ---- the Zenoh queryable: only when deception_zenoh_prefix is set ----------
+- name: decoy | zenoh | the queryable's settings are complete
+  ansible.builtin.assert:
+    that:
+      - decoy_zenoh_listen_endpoint is match('^(tls|quic)/')
+      - decoy_zenoh_cert | length > 0
+      - decoy_zenoh_key | length > 0
+      - decoy_zenoh_ca | length > 0
+    fail_msg: >-
+      deception_zenoh_prefix is set, so the responder needs
+      decoy_zenoh_listen_endpoint (a tls/ or quic/ endpoint the goatnet's
+      router dials) and its fabric identity: decoy_zenoh_cert, decoy_zenoh_key
+      and decoy_zenoh_ca, as paths on this host.
+  when: deception_zenoh_prefix | length > 0
+
+- name: decoy | zenoh | the responder's user can read its fabric identity
+  ansible.builtin.command:
+    argv: ["setpriv", "--reuid={{ decoy_user }}", "--regid={{ decoy_user }}", "--clear-groups",
+           "test", "-r", "{{ item }}"]
+  loop: ["{{ decoy_zenoh_cert }}", "{{ decoy_zenoh_key }}", "{{ decoy_zenoh_ca }}"]
+  changed_when: false
+  when: deception_zenoh_prefix | length > 0
+
+- name: decoy | zenoh | python venv support
+  ansible.builtin.apt:
+    name: "{{ decoy_packages_zenoh }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+  when: deception_zenoh_prefix | length > 0
+
+- name: decoy | zenoh | the pinned client requirements
+  ansible.builtin.copy:
+    src: zenoh-requirements.txt
+    dest: "{{ decoy_install_dir }}/zenoh-requirements.txt"
+    owner: root
+    group: root
+    mode: "0644"
+  when: deception_zenoh_prefix | length > 0
+
+- name: decoy | zenoh | the client in the responder's own venv, hash-checked
+  ansible.builtin.pip:
+    requirements: "{{ decoy_install_dir }}/zenoh-requirements.txt"
+    extra_args: "--require-hashes --no-deps --only-binary=:all:"
+    virtualenv: "{{ decoy_install_dir }}/venv"
+    virtualenv_command: python3 -m venv
+  when: deception_zenoh_prefix | length > 0
+  notify: restart goat-decoy-responder
+
 - name: decoy | the address Traefik reaches the responder on
   ansible.builtin.command:
     argv: ["docker", "network", "inspect", "{{ decoy_traefik_network }}", "--format", "{{ '{{' }}(index .IPAM.Config 0).Gateway{{ '}}' }} {{ '{{' }}(index .IPAM.Config 0).Subnet{{ '}}' }}"]
@@ -140,6 +189,13 @@
   delay: 2
   until: _decoy_health.status == 200
   changed_when: false
+
+- name: decoy | zenoh | the responder listens for the router
+  ansible.builtin.wait_for:
+    host: "{{ decoy_zenoh_listen_endpoint.split('#')[0].split('/', 1)[1].rsplit(':', 1)[0] | regex_replace('^\\[|\\]$', '') }}"
+    port: "{{ decoy_zenoh_listen_endpoint.split('#')[0].split('/', 1)[1].rsplit(':', 1)[1] | int }}"
+    timeout: 30
+  when: deception_zenoh_prefix | length > 0 and decoy_zenoh_listen_endpoint is match('^tls/')
 
 # Isolation is a claim the design rests on, so it is tested on every run: the
 # responder's user must not be able to open a connection, even to this host.
@@ -236,5 +292,7 @@
     msg: >-
       decoy responder live on {{ inventory_hostname }} at
       {{ _decoy_listen }}:{{ decoy_listen_port }}, behind Traefik for tagged
-      names under {{ deception_service_zone }}. Planted here:
+      names under {{ deception_service_zone }}.{% if deception_zenoh_prefix | length > 0 %}
+      Zenoh queries under {{ deception_zenoh_prefix }}/** on
+      {{ decoy_zenoh_listen_endpoint }}, once the router dials it.{% endif %} Planted here:
       {{ _decoy_files | length }} file(s).

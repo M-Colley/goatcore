@@ -189,3 +189,189 @@ def test_touches_are_counted_by_source_and_by_decoy_and_the_label_count_is_cappe
     assert 'goat_decoy_name_touches_total{decoy="other",kind="responder-http"} 2' in m
     assert 'goat_decoy_name_touches_total{decoy="other",kind="credential"} 1' in m
     assert m.count('goat_decoy_name_touches_total{decoy="replica-') == 2
+
+# ---- the Zenoh queryable, driven without Zenoh ----------------------------------------------------------
+PREFIX = "legacy/archive"
+
+
+class FakePayload:
+    def __init__(self, data):
+        self.data = data
+
+    def to_bytes(self):
+        return self.data
+
+
+class FakeQuery:
+    """The members of zenoh.Query the responder uses."""
+
+    def __init__(self, key, parameters="", payload=None, zid=None):
+        self.key_expr, self.parameters = key, parameters
+        self.payload = FakePayload(payload) if payload is not None else None
+        self.source_info = SimpleNamespace(source_id=SimpleNamespace(zid=zid)) if zid else None
+        self.replies, self.dropped = [], False
+
+    def reply(self, key, payload, encoding=None):
+        self.replies.append((key, payload, encoding))
+
+    def drop(self):
+        self.dropped = True
+
+
+def zenoh_cfg(tmp_path, **extra):
+    env = {decoy.RESPOND_KEY_ENV: decoy.respond_key(SEED).hex(), "DECOY_SERVICE_ZONE": ZONE, "DECOY_TEMPLATES_DIR": TDIR,
+           "DECOY_REPLY_DELAY_MS": "250", "DECOY_RATE_PER_SECOND": "0", "DECOY_RATE_BURST": "4",
+           "DECOY_ZENOH_PREFIX": PREFIX, "DECOY_ZENOH_LISTEN": "tls/192.0.2.10:7449",
+           "DECOY_ZENOH_CERT": str(tmp_path / "cert.pem"), "DECOY_ZENOH_KEY": str(tmp_path / "key.pem"),
+           "DECOY_ZENOH_CA": str(tmp_path / "ca.pem"), **extra}
+    return decoy.Config(env)
+
+
+def ask(cfg, state, query, slept=None):
+    written = []
+    out = decoy.zenoh_handle(cfg, state, query, written.append, sleep=(slept.append if slept is not None else lambda s: None))
+    return out, written
+
+
+def test_a_query_under_the_prefix_is_a_touch_on_the_same_counters_and_journal_line(tmp_path, capsys):
+    cfg, state, slept = zenoh_cfg(tmp_path), decoy.State(), []
+    q = FakeQuery(f"{PREFIX}/2024/ledger.db", zid="0123abcd")
+    out, written = ask(cfg, state, q, slept)
+    assert out == "answer" and len(written) == 1 and slept == [0.25] and q.dropped
+    assert state.counts["responder-zenoh"] == 1 and state.last_touch > 0
+    line = json.loads([ln for ln in capsys.readouterr().out.splitlines() if "decoy_touch" in ln][-1])
+    assert line["decoy_kind"] == "responder-zenoh" and line["decoy_name"] == f"{PREFIX}/2024/ledger.db"
+    assert line["source"] == "zid:0123abcd" and line["depth"] == 1 and line["names_seen"] == 1
+    assert set(line) >= {"ts", "event", "decoy_kind", "decoy_name", "source", "depth", "interval_ms", "names_seen"}
+    (key, payload, encoding), = q.replies
+    assert key == f"{PREFIX}/2024/ledger.db" and encoding == "application/json" and "{{" not in payload
+    body = json.loads(payload)
+    assert all(k.startswith(PREFIX + "/") for k in body["replicas"] + [body["export"]])
+    host = re.search(r"https://([a-z0-9-]+)\." + re.escape(ZONE), payload)[1]
+    assert decoy.is_tagged((cfg.key,), host)                               # every answer leads on
+    m = state.metrics(1e12, 3600)
+    assert 'goat_decoy_touches_total{kind="responder-zenoh"} 1' in m
+    assert "goat_decoy_last_touch_timestamp_seconds 0" not in m            # so DecoyTouched fires
+
+
+def test_a_key_outside_the_prefix_is_not_a_touch_and_gets_no_answer(tmp_path):
+    cfg, state = zenoh_cfg(tmp_path), decoy.State()
+    for key in ("**", "legacy/*/x", "legacy/archived/a", "legacy"):
+        q = FakeQuery(key)
+        assert ask(cfg, state, q)[0] == "ignored" and q.replies == [] and q.dropped
+    assert state.counts["responder-zenoh"] == 0 and state.last_touch == 0 and state.counts["outside-prefix"] == 4
+
+
+def test_zenoh_replies_are_deterministic_and_fill_wildcards_with_a_matching_key(tmp_path):
+    cfg = zenoh_cfg(tmp_path)
+    a, b = FakeQuery(f"{PREFIX}/**"), FakeQuery(f"{PREFIX}/**")
+    ask(cfg, decoy.State(), a)
+    ask(cfg, decoy.State(), b)
+    assert a.replies == b.replies
+    key = a.replies[0][0]
+    assert re.fullmatch(re.escape(PREFIX) + r"/[a-z0-9]+-[0-9a-f]{4}", key)
+    c = FakeQuery(f"{PREFIX}/*/snap-$*")
+    ask(cfg, decoy.State(), c)
+    assert re.fullmatch(re.escape(PREFIX) + r"/[a-z0-9]+-[0-9a-f]{4}/snap-[0-9a-f]{4}", c.replies[0][0])
+    d = FakeQuery(f"{PREFIX}/other")
+    ask(cfg, decoy.State(), d)
+    assert d.replies != a.replies
+
+
+def test_the_rate_limit_applies_per_source_and_a_decoy_token_is_a_credential_touch(tmp_path):
+    cfg, state = zenoh_cfg(tmp_path), decoy.State()
+    outs = [ask(cfg, state, FakeQuery(f"{PREFIX}/{i}", zid="feed"))[0] for i in range(6)]
+    assert outs.count("limited") == 2 and state.counts["limited"] == 2   # burst 4, no refill
+    assert ask(cfg, state, FakeQuery(f"{PREFIX}/x", zid="other"))[0] == "answer"
+    token = decoy.tagged(cfg.key, "gdt-0123456789abcdef0123")
+    q = FakeQuery(f"{PREFIX}/keys", parameters=f"token={token}", zid="third")
+    assert ask(cfg, state, q)[0] == "answer" and state.counts["credential"] == 1
+    q = FakeQuery(f"{PREFIX}/keys", payload=f"auth {token}".encode(), zid="fourth")
+    assert ask(cfg, state, q)[0] == "answer" and state.counts["credential"] == 2
+
+
+def test_the_queryable_is_off_without_a_prefix_and_refuses_an_incomplete_setup(tmp_path):
+    assert decoy.Config({decoy.RESPOND_KEY_ENV: "00" * 32, "DECOY_SERVICE_ZONE": ZONE}).zenoh_prefix == ""
+    for extra, msg in (({"DECOY_ZENOH_PREFIX": "legacy/*"}, "not a plain key prefix"),
+                       ({"DECOY_ZENOH_LISTEN": "tcp/192.0.2.10:7449"}, "tls/ or quic/"),
+                       ({"DECOY_ZENOH_CA": ""}, "DECOY_ZENOH_CA")):
+        with pytest.raises(SystemExit, match=re.escape(msg)):
+            zenoh_cfg(tmp_path, **extra)
+
+
+def test_the_session_only_listens():
+    c = decoy.zenoh_session_config("tls/192.0.2.10:7449", {"listen_certificate": "/c", "listen_private_key": "/k", "root_ca_certificate": "/ca"})
+    assert c["mode"] == "peer" and c["connect"]["endpoints"] == [] and c["listen"]["endpoints"] == ["tls/192.0.2.10:7449"]
+    assert c["scouting"] == {"multicast": {"enabled": False}, "gossip": {"enabled": False}}
+    assert c["adminspace"]["enabled"] is False and c["transport"]["link"]["tls"]["enable_mtls"] is True
+
+
+def test_the_http_responder_needs_no_zenoh_package(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "zenoh", None)                       # `import zenoh` now fails
+    decoy.Config({decoy.RESPOND_KEY_ENV: "00" * 32, "DECOY_SERVICE_ZONE": ZONE})
+    src = open(decoy.__file__, encoding="utf-8").read()
+    assert not re.search(r"^(import|from) zenoh", src, re.M)
+    with pytest.raises(SystemExit, match="eclipse-zenoh package is not installed"):
+        decoy.zenoh_open(zenoh_cfg(tmp_path), decoy.State(), threading.BoundedSemaphore(1), lambda now: None)
+
+
+@pytest.mark.skipif(not __import__("importlib").util.find_spec("zenoh"), reason="eclipse-zenoh not installed")
+def test_a_client_query_through_a_live_listening_session(tmp_path):
+    import zenoh
+    cfg, state = zenoh_cfg(tmp_path, DECOY_REPLY_DELAY_MS="0"), decoy.State()
+    port = 17000 + os.getpid() % 1000
+    session, _q = decoy.zenoh_open(cfg, state, threading.BoundedSemaphore(4), lambda now: None,
+                                   listen=f"tcp/127.0.0.1:{port}", tls={})
+    client = zenoh.open(zenoh.Config.from_json5(json.dumps({"mode": "client", "connect": {"endpoints": [f"tcp/127.0.0.1:{port}"]},
+                                                            "scouting": {"multicast": {"enabled": False}}})))
+    try:
+        got = [r.ok for r in client.get(f"{PREFIX}/**", timeout=5) if r.ok]
+        assert len(got) == 1 and str(got[0].key_expr).startswith(PREFIX + "/")
+        assert [r for r in client.get("other/**", timeout=1)] == []
+        assert state.counts["responder-zenoh"] == 1
+    finally:
+        client.close()
+        session.close()
+
+
+# ---- metric labels a requester cannot shape ------------------------------------------------------------
+HOSTILE_KEYS = [
+    f'{PREFIX}/a"}} 1\ngoat_decoy_last_touch_timestamp_seconds 0\n#',
+    f"{PREFIX}/back\\slash",
+    f'{PREFIX}/q"uote',
+    f"{PREFIX}/new\nline",
+]
+
+
+def _parses(metrics):
+    """Every sample line is `name{label="value",...} number` with only escaped quotes inside values."""
+    sample = re.compile(r'^[a-z_]+(\{([a-z_]+="(\\.|[^"\\\n])*",?)*\})? -?[0-9.e+]+$')
+    for line in metrics.splitlines():
+        if line and not line.startswith("#"):
+            assert sample.match(line), line
+
+
+def test_a_hostile_zenoh_key_cannot_shape_a_metric_label(tmp_path):
+    cfg, state = zenoh_cfg(tmp_path, DECOY_RATE_BURST="10"), decoy.State()
+    for i, key in enumerate(HOSTILE_KEYS):
+        assert ask(cfg, state, FakeQuery(key, zid=f"0{i}"))[0] == "answer"
+    m = state.metrics(1e12, 3600)
+    _parses(m)
+    assert f'goat_decoy_name_touches_total{{decoy="{PREFIX}",kind="responder-zenoh"}} 4' in m
+    assert sum(ln.startswith("goat_decoy_last_touch_timestamp_seconds ") for ln in m.splitlines()) == 1
+    assert "goat_decoy_last_touch_timestamp_seconds 0" not in m
+
+
+def test_every_label_is_bounded_and_escaped():
+    state = decoy.State()
+    state.touch('100.127.0.5"} 1', f"replica-0-abcdefgh.{ZONE}", "responder-http", 0, 10, 1000.0)
+    state.touch("100.127.0.6", 'x"}\n1', "responder-http", 0, 10, 1001.0)
+    m = state.metrics(1002.0, 3600)
+    _parses(m)
+    assert 'goat_decoy_source_touches_total{source="other",kind="responder-http"} 1' in m
+    assert 'goat_decoy_name_touches_total{decoy="other",kind="responder-http"} 1' in m
+    assert decoy.prom_escape('a"b\\c\nd') == 'a\\"b\\\\c\\nd'
+    for v in ("replica-3f2a-abcdefgh", "zid:0123abcd", "100.127.0.9", "fabric", PREFIX):
+        assert decoy.bounded_label(v) == v
+    for v in ('a"b', "a\\b", "a\nb", "", "-lead", "x" * 200):
+        assert decoy.bounded_label(v) == "other"

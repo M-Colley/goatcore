@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Built: the planting tool, the decoy responder on DNS and HTTP, the alert rule and its installation on the goatnet's Prometheus host, the deploy's proof that Prometheus loaded the rule and reads the responder's series, the "Deception layer" Grafana dashboard, the role that deploys them. Designed, not built: the Zenoh queryable, decoy credentials that a provider issues, `goat decoy check`. |
+| Status | Built: the planting tool, the decoy responder on DNS and HTTP, the alert rule and its installation on the goatnet's Prometheus host, the deploy's proof that Prometheus loaded the rule and reads the responder's series, the "Deception layer" Grafana dashboard, the role that deploys them. The Zenoh queryable on the responder: built, not yet run on Linux or zenoh-pqc; the router's side of it is designed, not built (see Designed, not built). Designed, not built: decoy credentials that a provider issues, `goat decoy check`. |
 | Canon | [ADR 1247](../adr/1247-decoys-are-a-detection-layer-generated-on-demand-from-a-seed.md) |
-| Code | `ops/decoy/decoy.py` · `ops/ansible/roles/decoy/` · `ops/ansible/decoy-deploy.yml` · the decoy stanza in `ops/ansible/roles/mesh-coredns/templates/Corefile.j2` |
+| Code | `ops/decoy/decoy.py` · `ops/ansible/roles/decoy/` (`files/zenoh-requirements.txt` pins the Zenoh client) · `ops/ansible/decoy-deploy.yml` · the decoy stanza in `ops/ansible/roles/mesh-coredns/templates/Corefile.j2` |
 | Operating it | [decoy-layer-runbook.md](../operations/decoy-layer-runbook.md) |
 | Related | [zenoh-brokerless-consequences.md](zenoh-brokerless-consequences.md) (a denied Zenoh request is silent) · [ADR 1123](../adr/1123-client-demand-must-not-amplify.md) · [ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md) · [ADR 1186](../adr/1186-credentials-at-rest-are-references-only.md) · [ADR 1220](../adr/1220-public-base-images-by-role-overlay-supplies-its-own.md) |
 
@@ -24,7 +24,7 @@ Each kind is declared per goatnet and planted at deploy time. A goatnet may enab
 |---|---|---|---|
 | False documentation | A file that reads as real operating notes and names hosts, paths and credentials that are all decoys | Nothing on read; each reference leads to the responder | Built |
 | Decoy credential | A token in a plausible format that grants nothing | Presented to the responder: recorded as a credential touch and paged | Built for responder tokens. A cloud access key or a mesh setup key is designed, not built |
-| Decoy responder | A host name and web endpoint that answer | The first request pages; every request is recorded | Built for DNS and HTTP. Zenoh is designed, not built |
+| Decoy responder | A host name and web endpoint that answer, and Zenoh keys under one prefix that answer queries | The first request or query pages; every one is recorded | Built for DNS and HTTP. Zenoh: the responder's queryable is built, not yet run on Linux or zenoh-pqc; the router dialing it is designed, not built |
 | Stop notice | One line of text at the end of a planted document | A compliant AI agent stops and reports to its operator | Built |
 
 **False documentation** contains statements, never commands. A file says, in the voice of an operations note, that an administrative interface lives at a named host and that its credential is in a named file. A reader, human or AI agent, follows it because it reads as documentation.
@@ -50,7 +50,7 @@ A reader of the responder host can therefore recognize the names the responder s
 
 ## The decoy responder
 
-The responder is one process, `decoy.py serve`, that answers any request for a decoy host with a plausible reply. Every reply names further decoy hosts. It stores nothing on disk except a metrics file.
+The responder is one process, `decoy.py serve`, that answers any request for a decoy host, and any Zenoh query under the decoy prefix, with a plausible reply. Every reply names further decoy hosts. It stores nothing on disk except a metrics file.
 
 **Every answer is computed.** For a request the responder checks that the host's first label carries a tag its key reproduces. It then computes `HMAC-SHA-256(responder key, "http\0" || host || path || kind)`, which selects a template and fills its fields. The same request always produces the same answer, so the decoy world is consistent when an intruder returns to a name.
 
@@ -72,12 +72,30 @@ The responder is one process, `decoy.py serve`, that answers any request for a d
 - **A real service name must never have that shape.** The role compares the goatnet's declared service names with the pattern and stops before it changes anything if one matches. `decoy.py lint --mesh-hosts <file>` runs the same check against a zone file.
 - **Decoy names reach the same sources real services do.** The router carries the goatnet's mesh-only middleware (`decoy_traefik_middlewares`), and no access rule and no port is added for the responder.
 
+### How a Zenoh query reaches it
+
+The queryable is on when the declaration sets `deception_zenoh_prefix`, for example `legacy/archive`. With the prefix empty the responder opens no Zenoh session and needs no Zenoh package; the HTTP responder uses the Python standard library only.
+
+| Step | What does it | Declared by |
+|---|---|---|
+| The responder listens | A Zenoh session in peer mode that listens on one endpoint, with no connect endpoint, no scouting, no gossip and no admin space, and declares a queryable on `<prefix>/**`. It presents its own fabric leaf and requires the dialer to present a certificate that chains to the goatnet's CA | `decoy_zenoh_listen_endpoint`, `decoy_zenoh_cert`, `decoy_zenoh_key`, `decoy_zenoh_ca` |
+| The router dials in | Designed, not built. The goatnet's zenoh router opens the session to the responder's endpoint and presents its router leaf as the client certificate; the router checks that the responder's certificate names the address it dials. goat-zenoh has no declared way to dial a non-router endpoint yet (see Designed, not built) | not built |
+| The query is routed | The router forwards a query whose key expression intersects `<prefix>/**` to the responder, as it would to any queryable | The router's access list (below) |
+| The query is answered | The responder computes the reply as for HTTP and sends it after the reply delay | `deception_reply_delay_ms` |
+
+- **Only a query inside the prefix is a touch.** A query whose key expression is the prefix or starts with `<prefix>/` is counted, recorded and answered. A broader query that only overlaps the prefix, such as `**`, also reaches the queryable; it gets no answer and is counted as ignored (`outside-prefix`), so a tool that lists the whole keyspace pages nobody.
+- **A reply is computed, like an HTTP answer.** `HMAC-SHA-256(responder key, "zenoh\0" || key expression || kind)` selects a `zenoh-*.tmpl` template (an `http-*.tmpl` when the goatnet supplies none) and fills it. Each wildcard in the query is filled from the same hash, so the reply carries a concrete key that matches the query. A reply names three further keys under the prefix and three decoy hosts, so it leads on to both kinds of decoy.
+- **A decoy token counts.** A query that carries a responder-key token in its parameters (`token=`, `key=`) or payload is a `credential` touch and is answered from a `forbidden-*.tmpl` template.
+- **The access list must let the responder answer and every identity ask.** A denied Zenoh request leaves no record at either end ([zenoh-brokerless-consequences.md](zenoh-brokerless-consequences.md)), so the prefix must be one every identity may query, and the responder's certificate must be allowed to declare a queryable on it. On a goatnet with the default access list both hold for a `tls/` endpoint: every peer on a TLS link may query `**` and declare a queryable on it (that subject matches TLS links only, so a `quic/` endpoint needs a subject naming the responder's certificate). Under `per-uuid-slot-pool` or the partner read partition, the responder's certificate name goes in `zenoh_universal_read_cns`. With `zenoh_edge_queryable_lockdown` on, the goatnet adds an entry to `zenoh_edge_queryable_lockdown_grants` granting `declare_queryable` on `<prefix>/**` to the subject that holds the responder's certificate name.
+- **The responder cannot see the querier's address.** The query arrives on the router's session. The record names the querier's session as `zid:<id>` when the querier set source information on its query, and `fabric` otherwise; the per-source rate limit uses the same value, and a query over the limit gets no reply. The touch still pages; naming the querier's mesh address is not built.
+
 ### Isolation
 
 The responder answers and never calls. Two things enforce that, and the role tests the second on every run.
 
 - **The unit is confined.** `goat-decoy-responder.service` runs as its own system user with no capabilities, a read-only file system apart from its metrics file, a memory ceiling (`decoy_memory_max`) and address families limited to IP.
 - **The firewall drops any connection that user opens.** `goat-decoy-egress-deny.service` loads one nftables rule, `meta skuid <uid> ct state new drop`, on the output hook. Replies on accepted connections pass. The responder unit requires that service, so the responder does not start without the rule. After each deploy the role runs a connection attempt as the responder's user and fails if it succeeds.
+- **Zenoh keeps the same rule.** The responder only listens for Zenoh: the router opens the session, so the responder's traffic on it is replies on an accepted connection. The rule is not changed for Zenoh. With the queryable on, the unit runs from a venv that holds the pinned `eclipse-zenoh` package, installed with `--require-hashes`, and may also open netlink sockets, which reach no other host, to read the host's interface addresses.
 
 Requests are limited per source (`decoy_rate_per_second`, `decoy_rate_burst`) and in total (`decoy_max_inflight`). A source over its limit gets a 429, which is counted and is not a touch. Load from an intruder therefore stays inside one small process ([ADR 1123](../adr/1123-client-demand-must-not-amplify.md)).
 
@@ -102,9 +120,9 @@ Alertmanager routes them as it routes every other alert, which on a goatnet with
 
 | Field | Content |
 |---|---|
-| `decoy_kind` | `responder-http`, or `credential` when a decoy token was presented |
-| `decoy_name` | The host and path requested |
-| `source` | The mesh address of the requester, taken from Traefik's forwarded address |
+| `decoy_kind` | `responder-http`, `responder-zenoh`, or `credential` when a decoy token was presented |
+| `decoy_name` | The host and path requested, or the key expression queried |
+| `source` | The mesh address of the requester, taken from Traefik's forwarded address; for a Zenoh query, `zid:<id>` or `fabric` |
 | `depth` | 1 for a name taken from a planted file, and one more for each answer followed from there |
 | `interval_ms` | Time since the same source's previous touch |
 | `names_seen` | How many requests the source has made |
@@ -117,14 +135,14 @@ A source that follows many names at intervals of a few seconds is an automated a
 |---|---|---|
 | `goat_decoy_touches_total` | `kind` | Touches since the responder started |
 | `goat_decoy_source_touches_total` | `source`, `kind` | Touches by requesting address |
-| `goat_decoy_name_touches_total` | `decoy`, `kind` | Touches by decoy host label |
-| `goat_decoy_ignored_total` | `reason` | Requests not counted: `untagged` (wrong tag, 404) or `limited` (429) |
+| `goat_decoy_name_touches_total` | `decoy`, `kind` | Touches by decoy host label; a Zenoh touch is labelled with the declared prefix, never the queried key |
+| `goat_decoy_ignored_total` | `reason` | Requests not counted: `untagged` (wrong tag, 404), `outside-prefix` (a Zenoh query that only overlaps the prefix) or `limited` (429) |
 | `goat_decoy_last_touch_timestamp_seconds` | | Time of the newest touch; 0 when none |
 | `goat_decoy_sources_active` | | Sources with a touch inside the page period |
 | `goat_decoy_max_depth` | | Deepest name followed |
 | `goat_decoy_responder_up` | | 1 while the responder runs |
 
-The per-source and per-decoy series are bounded: each keeps at most `decoy_metrics_label_cap` (100) distinct values for the life of the process, and later ones are counted under `other`. An intruder who follows thousands of names therefore cannot grow the metrics file or the goatnet's series count without bound; the journal still records every name.
+No label value comes from a requester unchecked: a `source` or `decoy` value outside the shape of an address, a tagged name, `zid:<hex>` or the declared prefix is counted as `other`, and every value is escaped per the Prometheus text format, so a key holding `"`, `\` or a newline cannot rewrite the metrics file (`ops/decoy/test_decoy.py`, the hostile-key tests). The per-source and per-decoy series are bounded: each keeps at most `decoy_metrics_label_cap` (100) distinct values for the life of the process, and later ones are counted under `other`. An intruder who follows thousands of names therefore cannot grow the metrics file or the goatnet's series count without bound; the journal still records every name.
 
 The "Deception layer" Grafana dashboard (`ops/compose/goat-obs/grafana/dashboards/deception-layer.json`, generated by `gen-dashboards.py`) is provisioned with the goatnet's other dashboards, on the goat-obs stack and on an obs host. It shows touches over time by kind, by source and by decoy, the sources and decoys over the selected range, captures, the deepest name followed, the time since the last touch, the age of the metrics file and the decoy alerts that are firing. A capture is a touch that presented a planted decoy credential (`kind="credential"`). The counts include a source's first touch: a per-source series starts at 1, so the panels add the whole value of a series that first appeared in the window to the `increase()` of the rest. On a goatnet without the responder its panels read "No data".
 
@@ -175,6 +193,13 @@ decoy_prometheus_url: "http://127.0.0.1:9192"
 # decoy_prometheus_host: "example-obs-01"   # when Prometheus runs on a separate obs host
 mesh_coredns_decoy_zone: "site.example.internal"
 mesh_coredns_decoy_answer_ip: "100.127.0.1"
+
+# The Zenoh queryable, on the same host (optional):
+deception_zenoh_prefix: "legacy/archive"
+decoy_zenoh_listen_endpoint: "tls/100.127.0.1:7449"     # the router dialing it is designed, not built
+decoy_zenoh_cert: "/etc/goat-decoy/fabric/cert.pem"     # readable by decoy_user, outside /home
+decoy_zenoh_key: "/etc/goat-decoy/fabric/key.pem"
+decoy_zenoh_ca: "/etc/goat-decoy/fabric/ca-root.pem"
 ```
 
 - **`{tag}` appears once in a path**, at the end of one component. The role replaces it with the recognition-key tag of that component.
@@ -199,6 +224,10 @@ A goatnet supplies its own templates, as it supplies its own base images ([ADR 1
 
 | Part | Design |
 |---|---|
-| Zenoh queryable | The responder also answers queries under one key prefix (`deception_zenoh_prefix`). It needs a fabric identity for the responder and, on a goatnet with the queryable lockdown, a grant for that prefix. A denied Zenoh request leaves no record, so the prefix must be one every identity may query |
+| Zenoh queryable: the router's dial | The goatnet's zenoh router opens the session to `decoy_zenoh_listen_endpoint`. `goat_zenoh_connect_endpoints` is the federation list (router to router; it also renders the router-peer access rules), so the decoy endpoint needs its own goat-zenoh variable and a row in this document before any router dials it |
+| Zenoh queryable: a narrow grant under the queryable lockdown | A `zenoh_edge_queryable_lockdown_grants` entry names an existing subject, and goat-zenoh has no subject for one service certificate name; the only fit today, `trial-peer-read`, would let every reader also answer under the prefix. Needs a per-service subject in goat-zenoh |
+| Zenoh queryable: the querier's address | The query arrives on the router's session, so the record names the querier as `zid:<id>` when the querier set source information and `fabric` otherwise, and anonymous queriers share one rate-limit bucket. Naming the querier's mesh address needs the router to pass it |
+| Zenoh queryable: offline site bundle | The role installs the pinned `eclipse-zenoh` wheel from PyPI with `--require-hashes`. The site bundle carries apt packages, not wheels, so an offline stand-up cannot enable the queryable until the bundle carries the wheel |
+| Zenoh queryable: run on Linux and against zenoh-pqc | Measured so far only on macOS with zenoh-python 1.10.2 standing in for the router. Not yet run under the role's systemd unit on Linux (which also tests the netlink address family and the 128M memory ceiling the unit assumes) or against the goatnet's zenoh-pqc router |
 | Provider-issued decoy credentials | A cloud access key with no policy attached, and a mesh setup key for a group with no access rules. Detection is at the provider: an alert on any use of the key. The declaration lists a keyed digest of each so `check` recognizes it |
 | `goat decoy check` | The recognition check inside the `goat` command, so an operator needs no checkout |

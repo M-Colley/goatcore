@@ -10,7 +10,12 @@ Type=simple
 User={{ decoy_user }}
 Group={{ decoy_user }}
 EnvironmentFile={{ decoy_config_dir }}/responder.env
+{% if deception_zenoh_prefix | default('') | length > 0 %}
+# The Zenoh queryable is on: the venv carries the pinned eclipse-zenoh.
+ExecStart={{ decoy_install_dir }}/venv/bin/python3 {{ decoy_install_dir }}/decoy.py serve
+{% else %}
 ExecStart=/usr/bin/python3 {{ decoy_install_dir }}/decoy.py serve
+{% endif %}
 Restart=always
 RestartSec=5
 MemoryMax={{ decoy_memory_max }}
@@ -22,7 +27,13 @@ ProtectSystem=strict
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
+{% if deception_zenoh_prefix | default('') | length > 0 %}
+# Zenoh reads the host's interface addresses over netlink, which reaches no
+# other host. The egress rule still drops every connection this user opens.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+{% else %}
 RestrictAddressFamilies=AF_INET AF_INET6
+{% endif %}
 CapabilityBoundingSet=
 ReadWritePaths={{ decoy_metrics_file }}
 

@@ -32,6 +32,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: install test tools
         run: python3 -m pip install -q pytest pyyaml ansible-core
+      - name: install the role's pinned Zenoh client (hash-checked), for the live queryable test
+        run: |
+          python3 -m pip install -q --require-hashes --no-deps --only-binary=:all: -r ops/ansible/roles/decoy/files/zenoh-requirements.txt
       - name: responder and planting tests
         run: python3 -m pytest -q ops/decoy
       - name: install promtool (version-pinned + checksum-verified)

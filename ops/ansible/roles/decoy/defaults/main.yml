@@ -66,3 +66,25 @@ decoy_prometheus_host: ""
 # so a metrics file no collector reads fails the run instead of paging nobody.
 # Empty: not proven, and the role says so.
 decoy_prometheus_url: ""
+
+# ---- Zenoh queryable (off while deception_zenoh_prefix is empty) -------------
+# The responder also answers Zenoh queries under this one key prefix, e.g.
+# "legacy/archive". Empty: no queryable, no Zenoh package, nothing changes.
+# It belongs in the goatnet's declaration (deception.yml), where `check` reads it.
+deception_zenoh_prefix: ""
+# The endpoint the responder LISTENS on, and the goatnet's zenoh router dials
+# (the router's side is designed, not built: docs/design/deception-layer.md;
+# goat_zenoh_connect_endpoints is the federation list, not for this). The
+# responder never dials: its user's new connections are dropped. tls/ or quic/,
+# on the host's mesh address, e.g. "tls/100.127.0.5:7449".
+decoy_zenoh_listen_endpoint: ""
+# The responder's fabric identity, as paths ON the host, readable by
+# decoy_user: its leaf certificate (naming the address the router dials), its
+# key, and the CA root that the router's client certificate chains to.
+decoy_zenoh_cert: ""
+decoy_zenoh_key: ""
+decoy_zenoh_ca: ""
+# The packages the queryable needs on the host (docs/design/site-bundle.md
+# section 4): the venv the pinned Zenoh client is installed into.
+decoy_packages_zenoh:
+  - python3-venv

@@ -12,7 +12,7 @@ A decoy was used. Nothing legitimate uses one, so treat the alert as an intrusio
    sudo journalctl -u goat-decoy-responder --since "-2h" -o cat | grep decoy_touch
    ```
 
-   Each line gives `source` (the requester's mesh address), `decoy_name`, `decoy_kind`, `depth`, `interval_ms` and `names_seen`. The goatnet's Grafana dashboard "Deception layer" shows the same touches over time by source, by decoy and by kind, and the captures (touches that presented a decoy credential).
+   Each line gives `source` (the requester's mesh address), `decoy_name`, `decoy_kind`, `depth`, `interval_ms` and `names_seen`. The goatnet's Grafana dashboard "Deception layer" shows the same touches over time by source, by decoy and by kind, and the captures (touches that presented a decoy credential). For `decoy_kind: responder-zenoh` the source is the querier's session (`zid:<id>`) or `fabric`, because the query arrives through the router; the responder cannot name the querier's mesh address.
 
 2. **Identify the source.** `goat who <mesh address>` names the peer and its owner.
 3. **Decide what the pattern is.**
@@ -22,6 +22,7 @@ A decoy was used. Nothing legitimate uses one, so treat the alert as an intrusio
    | Many names, seconds apart, rising `depth` | An automated agent following the answers |
    | One or two names, minutes apart | A person exploring by hand |
    | `decoy_kind: credential` | Someone read a planted credential file and used the token in it |
+| `decoy_kind: responder-zenoh` | Someone on the fabric queried a key under the decoy prefix, usually one a decoy file or an earlier answer named |
    | One request from a goatnet service's address | The goatnet's own tooling; see "A touch from our own tooling" |
 
 4. **Contain the source** as the goatnet's incident procedure says. The decoy layer changes no access; isolating the peer is done with the mesh access tools.
@@ -48,7 +49,7 @@ python3 ops/decoy/decoy.py check --file notes.txt --json
 
 1. **Create the seed**: 32 or more random characters, stored in the goatnet's secret store. Add its reference to the goatnet's secret references so the deploy environment carries it.
 2. **Write the goatnet's templates** in its overlay; start from `ops/decoy/templates/example/` and change every word. Do not serve the examples.
-3. **Write `group_vars/<site>_hosts/deception.yml`** as in the design doc's declaration section, with `deception_enabled: true`. On the host that will run the responder also set `deception_responder_enabled`, the `decoy_prometheus_*` values and the two `mesh_coredns_decoy_*` values:
+3. **Write `group_vars/<site>_hosts/deception.yml`** as in the design doc's declaration section, with `deception_enabled: true`. On the host that will run the responder also set `deception_responder_enabled`, the `decoy_prometheus_*` values and the two `mesh_coredns_decoy_*` values. For the Zenoh queryable also set `deception_zenoh_prefix`, `decoy_zenoh_listen_endpoint` and the responder's fabric identity (`decoy_zenoh_cert`, `decoy_zenoh_key`, `decoy_zenoh_ca`). The router dialing that endpoint is designed, not built: do not add it to `goat_zenoh_connect_endpoints`, which is the federation list. The design doc's Zenoh section names the access-list grant a goatnet with the queryable lockdown needs. The values below:
 
    | Value | goat-obs stack on the responder's host | Separate obs host |
    |---|---|---|
