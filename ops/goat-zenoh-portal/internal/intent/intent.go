@@ -120,16 +120,6 @@ type Signer struct {
 	Cert *x509.Certificate
 }
 
-// ParseSigner reads the intent signer from PEM bytes. The key must be ECDSA
-// P-256 and match the certificate, which must carry a common name.
-func ParseSigner(keyPEM, certPEM []byte) (*Signer, error) {
-	s, err := carriage.ParseSigner(keyPEM, certPEM)
-	if err != nil {
-		return nil, fmt.Errorf("intent signer: %w", err)
-	}
-	return &Signer{Key: s.Key, Cert: s.Cert}, nil
-}
-
 // Fingerprint is the SHA-256 of a certificate's DER bytes, lowercase hex: the
 // value each portal pins for the intent signer (design §3).
 func Fingerprint(c *x509.Certificate) string {

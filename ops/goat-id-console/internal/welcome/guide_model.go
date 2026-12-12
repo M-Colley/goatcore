@@ -113,15 +113,6 @@ var credentialStepEmailed = PathStep{
 		Recover: "ask an admin to re-send your welcome package — this does not invalidate anything you already hold"},
 }
 
-// CredentialStepFor returns the step that matches how THIS goatnet issues
-// credentials. Exported so the render path and its tests share one answer.
-func CredentialStepFor(mintOnCollect bool) PathStep {
-	if mintOnCollect {
-		return credentialStepMintOnCollect
-	}
-	return credentialStepEmailed
-}
-
 // stepVariants holds every step whose TRUTH depends on the goatnet's credential
 // flow, keyed by step ID: [0] is the mint-on-collect wording, [1] the emailed.
 //

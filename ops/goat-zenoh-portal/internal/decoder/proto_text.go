@@ -11,7 +11,6 @@ package decoder
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -237,15 +236,4 @@ func protoText(f protoreflect.FieldDescriptor) string {
 
 func pad(n int) string {
 	return strings.Repeat("  ", n)
-}
-
-// SortedFileNames returns the file paths in a stable, sorted order so
-// the UI presents them deterministically.
-func SortedFileNames(files map[string]string) []string {
-	out := make([]string, 0, len(files))
-	for k := range files {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

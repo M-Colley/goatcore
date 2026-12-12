@@ -68,10 +68,3 @@ func (h *intakeHints) tierRank(tier string) (int, bool) {
 }
 
 var handleSlugRe = regexp.MustCompile(`[^a-z0-9-]+`)
-
-// slug lowercases + collapses to a handle-safe slug. Used by trashgoat.go.
-func slug(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = handleSlugRe.ReplaceAllString(s, "-")
-	return strings.Trim(s, "-")
-}

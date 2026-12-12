@@ -426,24 +426,6 @@ func writeFile(path string, body []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// Read the existing MANIFEST.yaml if present. Returns (Manifest{}, nil) on
-// missing file so the caller can treat that as "fresh repo, no prior
-// state."
-func ReadManifest(rootDir string) (Manifest, error) {
-	var m Manifest
-	b, err := os.ReadFile(filepath.Join(rootDir, ManifestFile))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return m, nil
-		}
-		return m, err
-	}
-	if err := yaml.Unmarshal(b, &m); err != nil {
-		return m, err
-	}
-	return m, nil
-}
-
 // Discard for any reader; provided for symmetry. Not used in v1.
 var _ io.Reader = (*os.File)(nil)
 

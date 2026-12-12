@@ -153,23 +153,6 @@ func SchemaVersion(ctx context.Context, q sqlx.QueryerContext) (int, error) {
 	return v, nil
 }
 
-// AddColumnIfMissing applies ALTER TABLE ... ADD COLUMN when the column is not
-// already present in the current schema. It is the information_schema port of
-// the SQLite-era PRAGMA table_info check. table, column and decl are
-// compile-time constants from the store, never user input.
-func AddColumnIfMissing(ctx context.Context, db sqlx.ExtContext, table, column, decl string) error {
-	var n int
-	if err := sqlx.GetContext(ctx, db, &n, `SELECT COUNT(*) FROM information_schema.columns
-		WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2`, table, column); err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
-	_, err := db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, decl))
-	return err
-}
-
 // RequireTables fails when any named table is missing from the current schema.
 // Each store runs it after Migrate: schema_migrations is per database, so two
 // stores pointed at one database would see the other's version 1 as their own

@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -199,14 +198,3 @@ func (s *Server) deleteCodeExample(w http.ResponseWriter, r *http.Request) {
 	_ = s.reg.LogAuditEvent(r.Context(), actor, "code-example-delete", t.KeyPattern, string(details))
 	w.WriteHeader(http.StatusNoContent)
 }
-
-// drainAndClose is used by the writer functions to ensure request bodies
-// are drained when we abort early; keeps connection reuse healthy.
-func drainAndClose(r *http.Request) {
-	_, _ = io.Copy(io.Discard, r.Body)
-	_ = r.Body.Close()
-}
-
-// drainAndClose lives here so the compiler doesn't complain when other
-// PR-D files reference io without using it.
-var _ = drainAndClose
