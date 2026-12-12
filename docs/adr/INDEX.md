@@ -187,7 +187,7 @@ linked to its authoritative upstream source.
 
 | # | Title | Status | Repo scope | Diagram |
 |---|---|---|---|---|
-| 0800 | [Open-source EDR — Falco + osquery + auditd](0800-open-source-edr.md) | Accepted | |
+| 0800 | [Open-source EDR — Falco + osquery + auditd](0800-open-source-edr.md) | Accepted; amended by 1338 (the sensors run behind goat contracts, and a goat Rust sensor replaces them on measured parity) | |
 | 0801 | [PostgreSQL Spock multi-master per site](0801-postgresql-spock-multi-master.md) | Accepted | goat core | 📊 |
 | 0802 | [pgBackRest paired stanzas — per-site sovereign backup](0802-pgbackrest-paired-stanzas.md) | Accepted | |
 | 0803 | [No cross-site PITR; Spock for site-loss durability](0803-no-cross-site-pitr.md) | Accepted | goat core | — |
@@ -542,6 +542,7 @@ an ADR edits no shared file: write the ADR, then run
 | 1332 | [A Zenoh router applies a changed access list in place on SIGHUP; a second router per site is the fallback](1332-a-zenoh-router-applies-a-changed-access-list-in-place-on-sighup.md) | Proposed | — |
 | 1333 | [Threat indicators travel between goatnets as a released fabric topic, and a receiving goatnet treats them as advice](1333-threat-indicators-travel-between-goatnets-as-a-released-fabric-topic-and-a-receiving-goatnet-treats-them-as-advice.md) | Proposed | — |
 | 1336 | [Probing and intrusion indicators are metrics and alerts on the existing observability stack](1336-probing-and-intrusion-indicators-are-metrics-and-alerts-on-the-existing-observability-stack.md) | Proposed | — |
+| 1338 | [Endpoint detection runs existing sensors behind goat contracts, and a goat Rust sensor replaces them on measured parity](1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md) | Proposed. Built: goat-logship's default-off `runtime:falco` and `host:drift` sources and its auditd source. Designed, not built: everything else here; [endpoint-detection.md](../design/endpoint-detection.md) carries the status of each part | Amends 0800 |
 
 <!-- END generated: adr-index -->
 

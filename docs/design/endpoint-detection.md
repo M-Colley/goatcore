@@ -1,0 +1,352 @@
+# Endpoint detection and response
+
+| Field | Value |
+|---|---|
+| Status | Built: goat-logship's auditd source, and its default-off `runtime:falco` and `host:drift` sources with their OCSF transforms. Designed, not built: the sensor roles, the three contracts, the goat layer, the response ladder's commands, the scenario library, the SPIFFE-tagging component, and the Rust sensor. The [Sequence](#sequence) orders the work |
+| Canon | [ADR 1338](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md), amending [ADR 0800](../adr/0800-open-source-edr.md) |
+| Code | Built: `ops/ansible/roles/goat-logship/` (`defaults/main.yml`, `templates/vector.yaml.j2`). Designed homes: `crates/goat-edr/`, `crates/goat-edr-sensor/`, `ops/edr/rules/`, `tests/edr-scenarios/`, and one Ansible role each for Falco, auditd with Laurel, and osquery |
+| Related | [deception-layer.md](deception-layer.md) · [observability-wide-events.md](observability-wide-events.md) · [operator-action-audit.md](operator-action-audit.md) · [ADR 1091](../adr/1091-quarantine-isolation-lane.md) · [ADR 1031](../adr/1031-credential-revocation-mesh-first-offboarding.md) · [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md) · [ADR 1331](../adr/1331-logs-reach-the-monitoring-hosts-over-the-site-lan-vector-to-vector-with-mutual-tls-on-spiffe-certificates.md) |
+
+## What it is
+
+Every Linux host on a goatnet runs sensors that record what processes do, and a goat layer that turns those records into findings about goat workloads. A finding names the workload by SPIFFE ID and the host by mesh peer, pages the on-call operator, and can lead to the host being isolated from the mesh and then revoked.
+
+The sensors today are three existing open-source programs. The goat layer reads them only through three contracts that goat owns: an event schema, a rule format and a response interface. Because nothing above the contracts depends on a particular sensor, a goat sensor written in Rust can run beside the existing ones, be compared with them on the same host, and replace them one area at a time.
+
+Detection, alerting and response all complete inside one site. No part of it reaches a vendor or another site.
+
+## Parts and status
+
+| Part | Job | Runs on | Status |
+|---|---|---|---|
+| Falco, modern eBPF probe | Emits process, file and network events from system calls. No kernel module | every Linux host | Designed, not built. goat-logship source `runtime:falco`: built, default off |
+| auditd with Laurel | The kernel's audit record, independent of eBPF. Laurel writes one JSON line per event with the parent process attached | every Linux host | auditd source in goat-logship: built. Laurel and the role: designed, not built |
+| osquery, standalone | Host state on a schedule: listening ports, kernel modules, users, packages. No Fleet server | every Linux host | Designed, not built. goat-logship source `host:drift`: built, default off |
+| Adapters | One per sensor. Renders the sensor's configuration from the rule pack, and translates the sensor's output into goat events | every Linux host, inside `goat-edr` | Designed, not built |
+| `goat-edr` | The goat layer on the host: adapters, enrichment, the rule engine. Writes goat events and findings to a file goat-logship reads | every Linux host | Designed, not built |
+| goat rule pack | Rules for goat's own surfaces, in the goat rule format | `ops/edr/rules/`, delivered as signed intent | Designed, not built |
+| Correlation rules | Join findings with decoy hits and enrollment events for the same peer | the site's Prometheus and OpenObserve | Designed, not built |
+| Response ladder | Page, isolate, revoke, through the response interface | the site's management plane | Page path and revoke: built ([ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md), `goat admin onboard --revoke`). Isolation move: built as `goat admin members move`. The interface and its commands: designed, not built |
+| Scenario library and harness | Replayable attacks, run against each sensor set, with the detections compared | `tests/edr-scenarios/` | Designed, not built |
+| SPIFFE-tagging component | Stamps the SPIFFE ID on events inside the kernel | every Linux host, `crates/goat-edr-sensor/` | Designed, not built |
+| Tetragon | In-kernel enforcement on named services | named hosts | Not built; decided in its own ADR |
+
+Events leave the host on the path that already exists: goat-logship to the Vector receiver on each of the site's monitoring hosts over mutual TLS on SPIFFE certificates, into OpenObserve; counters to Prometheus; pages through Alertmanager; the audit copy to the tamper-evident store ([ADR 1331](../adr/1331-logs-reach-the-monitoring-hosts-over-the-site-lan-vector-to-vector-with-mutual-tls-on-spiffe-certificates.md), [ADR 0815](../adr/0815-observability-stack.md), [ADR 0811](../adr/0811-audit-log-integrity.md)).
+
+## How an event becomes a finding
+
+A sensor writes a record in its own format. Its adapter translates the record into one goat event. `goat-edr` adds identity, evaluates the rule pack against the event, and writes the event and any finding. Everything after that is the existing log and alert path.
+
+1. **Sensor to adapter.** Falco writes JSON lines to `/var/log/falco/events.json`. Laurel writes JSON lines to its audit log. osquery writes differential results to `/var/log/osquery/osqueryd.results.log`. Each adapter tails its file.
+2. **Translate.** The adapter emits a goat event (contract 1). A record it cannot translate is counted in `goat_edr_adapter_untranslated_total{sensor}` and kept in the `raw` field of a `kind: untranslated` event, so a sensor upgrade that changes a format shows as a number.
+3. **Enrich.** `goat-edr` fills `workload` from the event's container or systemd unit, using the resolver described under [Identity on every event](#identity-on-every-event), and fills `host` from the host's own configuration.
+4. **Evaluate.** The rule engine runs every active rule for the event's area (contract 2). A match produces a finding.
+5. **Ship.** Events and findings are written as JSON lines under `/var/log/goat-edr/`. goat-logship reads them and maps a finding to OCSF class 2004 (Detection Finding), as its `falco_ocsf` transform does today. `goat-edr` writes `goat_edr_findings_total{rule,severity,peer}` and one `goat_edr_sensor_last_event_timestamp_seconds{sensor}` per sensor to the node-exporter textfile directory.
+6. **Correlate and page.** Prometheus rules on the monitoring hosts page on a finding whose rule is active, and join findings with decoy and enrollment series (see [Correlation](#correlation)).
+7. **Respond.** An operator, paged, uses the response interface (contract 3).
+
+**When a part stops.** A sensor that stops writing makes its `last_event` series go stale, and `EdrSensorSilent` pages after five minutes. `goat-edr` stopping makes every series stale and fires the same alert for all sensors. A stopped `goat-edr` loses no sensor records: each adapter keeps a file offset and resumes from it. The sensors keep running without `goat-edr`, and goat-logship's direct auditd source continues to ship the audit record on its own.
+
+## Contract 1: the goat event schema
+
+One JSON object per event, identified as `goat.edr.event/v1`. Every sensor's output is translated into it, and nothing above an adapter reads a sensor's own format. Status: designed, not built.
+
+| Field | Type | Required | Content |
+|---|---|---|---|
+| `schema` | string | yes | `goat.edr.event/v1` |
+| `id` | string | yes | ULID assigned by the adapter |
+| `time` | string | yes | When the sensor observed the event; RFC 3339, UTC, nanoseconds where the sensor has them |
+| `area` | string | yes | `process`, `file`, `network`, `state` or `audit` |
+| `action` | string | yes | One of the actions listed for the area, below |
+| `sensor.name` | string | yes | `falco`, `auditd`, `osquery` or `goat-sensor` |
+| `sensor.version` | string | yes | The sensor's version |
+| `sensor.adapter` | string | yes | The adapter's version |
+| `host.id` | string | yes | The host's name in the deployment's configuration |
+| `host.site` | string | yes | The site's name |
+| `host.peer` | string | yes | The host's mesh peer name |
+| `host.mesh_address` | string | yes | The host's mesh address; the join key with decoy touches |
+| `host.kernel` | string | yes | `uname -r` |
+| `workload.spiffe_id` | string | no | The workload's SPIFFE ID; absent for a process outside every registered workload |
+| `workload.service` | string | no | The goat service name |
+| `workload.container_id` | string | no | Container ID |
+| `workload.unit` | string | no | systemd unit |
+| `workload.cgroup_id` | integer | no | cgroup v2 ID |
+| `workload.identity_source` | string | yes | `kernel` (stamped at the event), `resolver` (looked up afterwards) or `none` |
+| `process.pid`, `process.start_time` | integer, string | for `process`, `file`, `network` | Together they identify a process without ambiguity after PID reuse |
+| `process.exe`, `process.args` | string, array | for `process` | Executable path; arguments, truncated at 4096 bytes in total |
+| `process.uid`, `process.euid` | integer | for `process` | Real and effective user |
+| `process.parent.pid`, `process.parent.exe` | integer, string | for `process` | The parent |
+| `file.path`, `file.flags` | string, array | for `file` | Path; `read`, `write`, `create`, `truncate` |
+| `network.direction` | string | for `network` | `outbound`, `inbound` or `listen` |
+| `network.protocol` | string | for `network` | `tcp` or `udp` |
+| `network.local`, `network.remote` | object | for `network` | `{address, port}` each |
+| `state.table`, `state.change`, `state.row` | string, string, object | for `state` | osquery table, `added` or `removed`, the row |
+| `audit.type`, `audit.key` | string | for `audit` | Audit record type and the rule key that selected it |
+| `raw` | object | no | The sensor's record, at most 8 KiB; dropped when larger |
+
+Actions by area:
+
+| Area | Actions |
+|---|---|
+| `process` | `exec`, `exit`, `setuid`, `ptrace`, `module_load` |
+| `file` | `open`, `rename`, `unlink`, `chmod`, `chown` |
+| `network` | `connect`, `accept`, `listen` |
+| `state` | `changed` |
+| `audit` | `login`, `privilege`, `config_change`, `audit_config` |
+
+Rules for the schema:
+
+- A field added to `v1` is optional and a reader ignores fields it does not know. Removing or redefining a field makes `v2`, and an adapter may emit both during a change.
+- The same occurrence seen by two sensors is two events with different `sensor.name`. They are never merged, because the harness compares them.
+- The schema is a JSON Schema file in `crates/goat-edr/schema/`, and every adapter's output is validated against it in that adapter's tests.
+
+Example, as the Falco adapter would emit it on the synthetic goatnet `zagros`:
+
+```json
+{
+  "schema": "goat.edr.event/v1",
+  "id": "01JEXAMPLE0000000000000000",
+  "time": "2026-01-01T00:00:00.000000000Z",
+  "area": "file",
+  "action": "open",
+  "sensor": {"name": "falco", "version": "0.45.0", "adapter": "1"},
+  "host": {"id": "zagros-core-01", "site": "zagros-a", "peer": "zagros-core-01",
+           "mesh_address": "100.127.0.10", "kernel": "6.8.0-generic"},
+  "workload": {"spiffe_id": "spiffe://zagros.example.org/svc/portal",
+               "service": "portal", "container_id": "3f2a9c1d0b7e",
+               "identity_source": "resolver"},
+  "process": {"pid": 4211, "start_time": "2026-01-01T00:00:00Z"},
+  "file": {"path": "/run/spire/agent.sock", "flags": ["read", "write"]}
+}
+```
+
+## Contract 2: the goat rule format
+
+A rule is a YAML document, identified as `goat.edr.rule/v1`, that matches goat events and produces a finding. The goat layer runs it; no detection logic is written in a sensor's own language. Status: designed, not built.
+
+```yaml
+schema: goat.edr.rule/v1
+id: spire-socket-foreign-open
+title: A process outside the declared workloads opened the SPIRE agent socket
+area: file
+match:
+  all:
+    - action: {eq: open}
+    - file.path: {in: "@spire_agent_sockets"}
+unless:
+  any:
+    - workload.service: {in: "@spire_socket_clients"}
+severity: high
+response: page
+mode: detect-only
+references: [ADR-1302]
+tests:
+  fire: [events/spire-socket-foreign-open.fire.jsonl]
+  quiet: [events/spire-socket-foreign-open.quiet.jsonl]
+```
+
+| Key | Content |
+|---|---|
+| `id` | Stable, kebab-case, unique in the pack. It is the `rule` label on every series and the name a scenario expects |
+| `area` | The event area the rule reads. A rule reads one area |
+| `match`, `unless` | Trees of `all`, `any` and `not` over field conditions. A finding is produced when `match` holds and `unless` does not |
+| Condition operators | `eq`, `in`, `prefix`, `glob`, `cidr`, `exists`. No regular expressions and no scripting in `v1` |
+| `"@name"` | A list supplied by the deployment's configuration. The pack names roles; the deployment supplies paths, service names, decoy locations and a co-resident tool's process names. A rule that references a list the deployment has not supplied stops `goat-edr` at load with an error from `ops/errors/catalog.yaml` |
+| `count` | Optional `{at_least: N, within: 60s, by: [field, ...]}`: the rule fires when N matching events share the `by` fields inside the window |
+| `severity` | `low`, `medium`, `high` or `critical` |
+| `response` | The highest ladder rung the finding may be used to justify: `record`, `page` or `isolate`. It authorizes nothing by itself |
+| `mode` | `detect-only` (the finding is recorded and counted, and does not page) or `active`. Every new rule ships `detect-only` and is made `active` by a reviewed change |
+| `tests` | Recorded goat events that must fire the rule and recorded events that must not. A rule without both is refused by the pack's check |
+
+A finding is a goat event's identifying fields plus `rule`, `severity`, `response`, `mode` and the `id` of each event that matched.
+
+**What each adapter does with the pack.** A sensor emits only what it is configured to watch, so each adapter has a second half: it renders its sensor's configuration from the pack and the deployment's lists. The Falco adapter renders a Falco rules file that contains only emit rules (every `exec`, every `open` under the paths the pack names, every `connect` and `listen`) with a fixed JSON output. The auditd adapter renders `/etc/audit/rules.d/50-goat.rules`. The osquery adapter renders the query schedule. A person never edits those files, and a rule that needs an event no adapter can supply fails the pack's check.
+
+**Delivery.** The pack and the deployment's lists reach a host as signed, pulled intent ([ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md)). `goat-edr` loads a new pack only when every rule parses and every list resolves, and keeps the previous pack otherwise.
+
+**The first pack.** Rules for: a process outside the declared workloads opening the SPIRE agent socket; a read of the mesh private key or a service key by an undeclared process; a shell or package manager starting inside a data-router, identity or database container; a write under the deployed compose or Quadlet tree outside a deploy; an outbound connection from a service that declares none; an open of a planted decoy file; a kernel module load; a new listening port; a change to the audit configuration; the disappearance of a sensor or of a co-resident tool's process.
+
+## Contract 3: the response interface
+
+The response interface is the one way a finding leads to action on a peer. It has four operations, each recorded, and each executed by the site's own management plane so that it works with the site cut off. Status: the underlying page, group move and revoke are built; the interface, its record and its commands are designed, not built.
+
+| Operation | Effect | Reversible | Who may request it | Executed by |
+|---|---|---|---|---|
+| `page` | Pages the on-call operator with the finding | n/a | The alert rules, for an `active` rule | Alertmanager ([ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md)) |
+| `isolate` | Moves the peer into `<PREFIX>-QUARANTINED` and out of every other group. The peer keeps only the reach [ADR 1091](../adr/1091-quarantine-isolation-lane.md) leaves it | Yes | An operator | The membership transfer engine ([ADR 1088](../adr/1088-membership-transfer-engine.md)); today `goat admin members move --to QUARANTINED --strip-others --set-marker quarantine --apply` |
+| `release` | Restores the groups recorded at `isolate` | n/a | An operator | The same engine |
+| `revoke` | Removes the peer and its credentials | By re-onboarding | An operator | `goat admin onboard <handle> --revoke` ([ADR 1031](../adr/1031-credential-revocation-mesh-first-offboarding.md)) |
+
+The request and the result are one record, `goat.edr.response/v1`:
+
+| Field | Content |
+|---|---|
+| `id` | ULID of the response |
+| `operation` | `page`, `isolate`, `release` or `revoke` |
+| `peer` | The mesh peer acted on |
+| `finding` | The finding's `id`; required for `page`, `isolate` and `revoke` |
+| `rule` | The finding's rule |
+| `requested_by` | The operator's identity, or the alert rule's name for `page` |
+| `reason` | Free text; required for `isolate` and `revoke` |
+| `prior_groups` | Written at `isolate`; read by `release` |
+| `state` | `requested`, `done` or `failed`, with `error` when failed |
+| `time` | When the state was written |
+
+Rules for the interface:
+
+- `isolate` is refused when the finding's rule carries `response: record` or `response: page`, unless the operator passes an explicit override that is written into `reason`.
+- `isolate` and `release` are idempotent on `(peer, finding)`: a repeated request returns the existing record.
+- Every operation writes the record to the audit store and emits an `OperatorActionV1` ([operator-action-audit.md](operator-action-audit.md)).
+- An account with administrative rights is never isolated; it is revoked and rotated, as ADR 1091 requires.
+- Automatic isolation is not part of `v1`. ADR 1091 keeps quarantine operator-driven; a change to that is a new ADR.
+
+The commands, designed: `goat edr respond isolate <peer> --finding <id> --reason <text>`, `goat edr respond release <peer>`, `goat edr respond revoke <peer> --finding <id> --reason <text>`, and `goat edr responses [--peer <peer>] [--json]`. Each is a thin caller of the built commands in the table.
+
+## Identity on every event
+
+An event from a stock sensor names a process and a container. `goat-edr` adds the workload's SPIFFE ID, so a finding reads as "the portal workload at this site opened the SPIRE socket" and joins to fabric audit events for the same identity. Status: designed, not built.
+
+**The resolver.** One Rust module in `crates/goat-edr/` answers "which SPIFFE ID does this process run as". It asks the site's SPIRE agent, through the agent's Delegated Identity API on its admin socket, for the identities SPIRE's workload attestation gives a process ID. The agent applies the same attestors it uses for the Workload API (on goat hosts, the `docker` attestor matching compose-service labels, `ops/ansible/roles/spire/templates/agent.conf.j2`), so the answer is SPIRE's own and not a second copy of the registration entries. `goat-edr` is named in the agent's `authorized_delegates`. Results are cached by cgroup ID and dropped when the cgroup is removed.
+
+**Enrichment in user space (first).** For an event from Falco, auditd or osquery, `goat-edr` takes the event's process, finds its cgroup, and asks the resolver. The event gets `identity_source: resolver`. A process that exits before the lookup resolves through the cache when its cgroup has been seen, and is otherwise `identity_source: none`; `goat_edr_unresolved_total{sensor}` counts those.
+
+**Tagging in the kernel (later).** The SPIFFE-tagging component removes that race by stamping identity at the event. It is described next.
+
+## The SPIFFE-tagging component
+
+The first clean-room Rust code in the kernel path is a small sensor that emits process, network and file events already stamped with the workload's SPIFFE ID. It runs beside Falco, emits goat events through its own adapter, and replaces nothing when it is added. Status: designed, not built.
+
+**Two halves, in `crates/goat-edr-sensor/`.**
+
+| Half | What it does |
+|---|---|
+| User space (Rust, Apache-2.0) | Watches cgroup creation and removal under `/sys/fs/cgroup`. For a new cgroup it asks the resolver for the SPIFFE ID of a member process and writes `cgroup ID → SPIFFE ID` into a BPF map. It removes the entry when the cgroup is removed. It loads the eBPF programs, reads their ring buffer and writes goat events with `sensor.name: goat-sensor` and `identity_source: kernel` |
+| Kernel (Rust with Aya, GPL-compatible dual license) | On each hooked event, reads the current cgroup ID with `bpf_get_current_cgroup_id()`, looks it up in the map, and copies the SPIFFE ID into the event record before submitting it to the ring buffer |
+
+**The map.** `SPIFFE_BY_CGROUP` is a BPF hash map pinned under `/sys/fs/bpf/goat/`. Key: the 64-bit cgroup v2 ID. Value: a length and 254 bytes of SPIFFE ID. A SPIFFE ID longer than 254 bytes is refused at write time and counted. The map holds 16 384 entries; a full map is counted and alarms. Only the user-space half writes it.
+
+**Hooks, first version.** All are tracing attachments. None can block or change a call, and none uses fanotify or the LSM enforcement hooks.
+
+| Area | Attachment | Event |
+|---|---|---|
+| process | tracepoints `sched_process_exec` and `sched_process_exit` | `exec`, `exit` |
+| network | `fexit` on `tcp_connect` and `inet_csk_accept` | `connect`, `accept` |
+| file | `fentry` on `security_file_open`, filtered in the kernel by a second map of watched inodes that user space fills from the rule pack's paths | `open` |
+
+**Failure modes.**
+
+| Condition | Behavior |
+|---|---|
+| The event's cgroup has no map entry (a process outside every workload, or a cgroup created in the last moments) | The event is emitted with an empty identity; the adapter asks the resolver and marks it `resolver` or `none` |
+| The ring buffer is full | The kernel half increments a per-CPU drop counter; user space exports `goat_edr_sensor_dropped_total{area}`. A drop is never silent |
+| The user-space half exits | The programs detach with it. `EdrSensorSilent` fires for `goat-sensor`. Falco, auditd and osquery are unaffected |
+| The kernel refuses a program at load | The component exits with a catalog error naming the program and the kernel; the host keeps its other sensors |
+| The SPIRE agent is unreachable | New cgroups stay unmapped and are counted; existing entries stay valid |
+
+**Requirements on the host.** cgroup v2, BTF, and a kernel that allows `fentry` attachments: the kernels of Ubuntu 22.04 and 24.04, including the FIPS flavor, and Debian 13. Each supported kernel is in the harness's matrix before the component ships for it.
+
+**Clean-room.** The component is written from kernel and Aya documentation. No code is taken from another sensor.
+
+## Correlation
+
+Two weak signals about one peer inside a window become one page. Correlation runs on the site's monitoring hosts as alert rules over series that already exist or that `goat-edr` adds; it needs no new store. Status: designed, not built.
+
+| Joined signals | Join key | Result |
+|---|---|---|
+| A finding and a decoy touch (`goat_decoy_source_touches_total{source}`, [deception-layer.md](deception-layer.md)) | `host.mesh_address` equals the touch's `source` | One critical page naming the workload, the peer and the decoy |
+| A finding and an enrollment anomaly (the admit-audit series behind `ops/compose/mgmt-host/monitoring/rules/admit-ioc.yml`) | site, inside the alert window | One page naming both |
+| Two or more distinct rules firing for one peer inside ten minutes | `peer` | One page at the highest severity among them |
+
+Alertmanager groups by `peer`, so a correlated page replaces its parts instead of adding to them.
+
+## The differential-test harness
+
+The harness runs the same attack against two sensor sets on the same host and compares what each detected. It is how a rule is proven to fire, how a sensor is proven to see, and the only evidence on which a sensor is retired. The existing sensors are the oracle. Status: designed, not built.
+
+**A scenario** is a directory under `tests/edr-scenarios/<id>/`:
+
+| File | Content |
+|---|---|
+| `scenario.yaml` | `id`, `area`, the technique it rehearses, the services it needs running, and `expect`: the rule ids that must fire and the event fields that must be present |
+| `run.sh` | The attack, as a script that is safe to run on a disposable host and leaves it as it found it |
+| `benign.sh` | Optional: ordinary activity that resembles the attack and must produce no finding |
+
+**Two levels of test.**
+
+| Level | What runs | What it proves | Where |
+|---|---|---|---|
+| Replay | Recorded goat events are fed to the rule engine. No kernel and no sensor | Each rule fires on its `fire` events and stays quiet on its `quiet` events | CI, on every change to the pack or the engine; seconds |
+| Live | Each scenario's `run.sh` on a disposable VM that runs both sensor sets. The harness collects goat events and findings for the scenario's window, split by `sensor.name` | What each sensor set sees and detects | One VM per supported kernel and architecture |
+
+**What a live run records**, per scenario and per sensor set:
+
+| Measure | Definition |
+|---|---|
+| Detected | Every rule in `expect` fired from that sensor set's events |
+| Completeness | The share of expected event fields present, including `workload.spiffe_id` |
+| Latency | Time from the scenario's marked start to the first matching event |
+| Benign findings | Findings during `benign.sh` and during a fixed quiet workload |
+| Dropped events | The sensor's own drop counter over the run |
+| Cost | CPU seconds and peak resident memory of the sensor set over the run |
+
+Results are written as one JSON document per run under `docs/measurements/`, with the kernel, the sensor versions and the pack version.
+
+**Parity for an area** means that, on every supported kernel and for three consecutive runs, the Rust sensor: detects every scenario in the area that the existing sensors detect; has completeness at least equal; produces no benign finding the existing sensors do not; drops no events at the harness's load level; and costs no more CPU. A scenario the Rust sensor detects and the oracle misses is recorded as better and does not count against parity.
+
+**The first library** covers each rule in the first pack with at least one scenario, and each area with at least five.
+
+## Replacement, one area at a time
+
+The Rust sensor takes over an area from the existing sensors only after the harness measures parity for it. The order is process execution, file integrity, network, then the rest: host state, the audit area, and enforcement. Status: designed, not built.
+
+For each area the steps are the same:
+
+1. The Rust sensor emits the area's events beside the existing sensors. Rules read the existing sensors' events.
+2. The harness measures parity. The result is committed.
+3. A reviewed change switches the area's rules to read `sensor.name: goat-sensor`, and the adapters stop rendering that area into the old sensor's configuration. The old sensor keeps running for its other areas.
+4. The change climbs the release ladder from the development goatnet. Rolling back is reverting the change: the old sensor is still installed.
+5. A sensor is uninstalled when no area reads it.
+
+auditd is retired last. On a host whose baseline requires the audit daemon itself, auditd stays installed with the baseline's rules and stops being a detection source.
+
+## Coexistence with a DoD-provided endpoint tool
+
+On some deployments the network's owner installs its own endpoint tool on the same host. goat's detection is complete without it and is arranged so the two never contend for one kernel interface. Status: designed; the rules are measured on a shared host in stage 8.
+
+| Interface | Rule for goat |
+|---|---|
+| fanotify permission events | Never used. Falco, the Rust sensor and Tetragon attach eBPF programs; auditd reads the audit socket; osquery reads files |
+| Kernel modules | None loaded. Falco runs on the modern eBPF probe only |
+| The audit subsystem | goat owns auditd and its rules, in `/etc/audit/rules.d/50-goat.rules`. osquery's process auditing stays off, because it cannot share the audit socket with auditd |
+| eBPF tracing | Tracing programs from several owners attach side by side. The cost is CPU per event, so a host class is measured with both stacks running before it enters service |
+| Exclusions | Each stack excludes the other's binaries and data directories. The co-resident tool's process names are a deployment-supplied list (`@coresident_processes`) |
+| Response | The co-resident tool acts on the host. goat acts on the mesh. Neither stops the other's agent; goat pages when the co-resident tool's process disappears, as it does for its own sensors |
+| Telemetry | Separate. goat's events stay on the site |
+
+What goat's detection does that a host-only tool does not: it works in full with the site cut off; it keeps process and file telemetry on the site; it runs unchanged at a partner's site under that partner's control; every rule is readable and changed by review; an event names the SPIFFE identity and mesh peer; the response removes the machine from the mesh; and findings are correlated with decoys and enrollment. Signature-based file scanning is not part of goat's stack.
+
+## Hosts
+
+| Host | Kernel | Notes |
+|---|---|---|
+| OnLogic Karbon 801 and 802 (x86) | Ubuntu 24.04, FIPS flavor | The stage 1 role turns auditd on |
+| TSI V3 blades (x86) | Ubuntu 22.04 or 24.04, FIPS flavor; Secure Boot | Secure Boot refuses unsigned kernel modules, which the eBPF-only design never needs. Containers run under Podman |
+| Cloud VMs | Debian 13, x86 and arm64 | Falco and the Rust sensor both build for arm64 |
+
+The Jetson family is being retired and is not a target. A phone peer runs no host sensor; it is covered at the mesh by the same isolate and revoke.
+
+## Sequence
+
+The work is ordered so that each stage is useful when it lands and is proven before the next depends on it. Every deploy climbs the release ladder from the development goatnet, and every rule starts `detect-only`.
+
+| Stage | Deliverable | Test or measurement | Unblocks |
+|---|---|---|---|
+| 0. Contracts | The event schema as a JSON Schema file, the rule format's schema and loader, and the response record, in `crates/goat-edr/`; this document's three contract sections made exact by them | Schema validation tests; a rule loader test that accepts the example rule and refuses a rule with no `tests`, an unknown operator or an unresolved list | Every later stage. Adapters, rules and the harness are written against the contracts |
+| 1. Sensors on the development goatnet | Roles for Falco (modern eBPF probe), auditd with Laurel, and osquery standalone; goat-logship's `logship_source_falco` and `logship_source_osquery` turned on there. First step: on one host of each class, confirm BTF is readable and Falco's modern probe starts | A test event from each sensor arrives in OpenObserve with its OCSF class; stopping a sensor fires the absence alarm; CPU and memory per sensor measured on each host class | Stage 2: real sensor output to write adapters against. Event logging for every Linux host |
+| 2. The goat layer | `goat-edr` with the three adapters, the resolver and user-space enrichment, the rule engine, and the first rule pack with recorded-event tests; the correlation rules | Replay tests for every rule; on the development goatnet, a triggered rule produces a finding that carries the SPIFFE ID and peer; a drill that uses a decoy from a host produces one page naming the workload and peer | Stage 3: findings worth responding to. Stage 4: a rule engine for scenarios to exercise |
+| 3. Ladder rollout | The response interface: the record, the `goat edr respond` commands, the audit record; rules moved from `detect-only` to `active` one reviewed change at a time; the review runbook. The ladder goes up one rung per release-ladder step: page, then isolate and release, then revoke | The stage 2 drill, with the site's WAN link down: the operator isolates the peer from the site alone, the peer loses fabric reach, and `release` restores its groups exactly | Containment a site executes alone. Alert review as an operating duty |
+| 4. Scenario library | `tests/edr-scenarios/` with the first library, the live harness, and one disposable VM image per supported kernel | Every scenario detected by the existing sensors on every supported kernel, three runs each; results committed under `docs/measurements/` | Stage 5 and 6: an oracle to compare against. A regression suite for the pack |
+| 5. SPIFFE tagging | `crates/goat-edr-sensor/`: the user-space half, the Aya programs for process, network and file, and its adapter, running beside Falco | Harness run with both sensor sets: `identity_source: kernel` on the Rust sensor's events; share of events with an identity compared with the resolver's; drops and cost recorded on each kernel | Stage 6: a Rust sensor that emits real events to measure |
+| 6. Replace process execution | The area switched to the Rust sensor by the five steps under [Replacement](#replacement-one-area-at-a-time) | Parity for the `process` area, committed | Falco and auditd no longer carry process execution |
+| 7. Replace file integrity, then network, then the rest | One area per change, in that order; a sensor uninstalled when no area reads it; Tetragon enforcement taken up under its own ADR | Parity for each area, committed before its switch | The end state: one Rust codebase and one detection plane |
+| 8. Co-residence | On a host that carries a DoD-provided endpoint tool: both stacks installed, exclusions applied | Both stacks healthy under the harness's load; CPU and memory with both recorded for the host class | Deployments on networks whose owner requires its own tool. Runs as soon as stage 1 is done and such a host is available; it does not wait for stages 5 to 7 |
