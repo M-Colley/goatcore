@@ -541,6 +541,7 @@ an ADR edits no shared file: write the ADR, then run
 | 1331 | [Logs reach the monitoring hosts over the site LAN, Vector to Vector, with mutual TLS on SPIFFE certificates](1331-logs-reach-the-monitoring-hosts-over-the-site-lan-vector-to-vector-with-mutual-tls-on-spiffe-certificates.md) | Proposed. Built in part: `roles/obs-log-receiver` and goat-logship's `templates/vector-obs-sink.yaml.j2`, off by default, measured by `tests/test_obs_log_receiver.py`; goat-logship reading the sink file with its own spiffe-helper: designed | — |
 | 1332 | [A Zenoh router applies a changed access list in place on SIGHUP; a second router per site is the fallback](1332-a-zenoh-router-applies-a-changed-access-list-in-place-on-sighup.md) | Proposed | — |
 | 1333 | [Threat indicators travel between goatnets as a released fabric topic, and a receiving goatnet treats them as advice](1333-threat-indicators-travel-between-goatnets-as-a-released-fabric-topic-and-a-receiving-goatnet-treats-them-as-advice.md) | Proposed | — |
+| 1336 | [Probing and intrusion indicators are metrics and alerts on the existing observability stack](1336-probing-and-intrusion-indicators-are-metrics-and-alerts-on-the-existing-observability-stack.md) | Proposed | — |
 
 <!-- END generated: adr-index -->
 
