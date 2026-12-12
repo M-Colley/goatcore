@@ -14,7 +14,8 @@
 #     -i inventory/<site>-network-jump.ini spire-agent-deploy.yml \
 #     -e target=<site>_network_jump_hosts -l <machine> \
 #     -e spire_agent_ca_holder=<server> \
-#     -e 'spire_agent_server_address={{ hostvars["<server>"].spire_server_bind_address }}'
+#     -e 'spire_agent_server_address={{ hostvars["<server>"].spire_server_bind_address }}' \
+#     -e 'spire_agent_server_port={{ hostvars["<server>"].spire_server_host_port }}'
 
 - name: Deploy an agent-only SPIRE node
   hosts: "{{ target | mandatory }}"
@@ -24,6 +25,87 @@
     spire_agent_only: true
 
   pre_tasks:
+    # goatbuilder deploy --component spire-agent runs this play with -e target=<group> and
+    # nothing else. When the caller names no server, the agent's own site's server is the one
+    # join-node attests a network-jump machine to (joinnode.rs spire_agent_values, GB-483):
+    # the host of <site>_hosts whose router_role is A, else that group's only host when it
+    # declares no router_role. Its address and host port are the ones it declares
+    # (spire_server_bind_address, spire_server_host_port). The server binds what
+    # roles/spire/tasks/server-bind.yml:13-17 accepts: an IPv4 address other than 0.0.0.0,
+    # loopback included (its default, which only the server's own agent reaches). This play
+    # also refuses a 127.x address: an agent on another host cannot reach the server's
+    # loopback (GB-490). It takes server-bind.yml's mesh rule too (server-bind.yml:22-28):
+    # with the server's spire_server_bind_on_mesh, its own mesh_ip_a and nothing else;
+    # without it, never its mesh_ip_a when that lies in NetBird's 100.64.0.0/10 (a goatlite's
+    # mesh_ip_a is its LAN address, and a bind there is the LAN path). join-node also reads
+    # the live NetBird policy on the mesh path (GB-491); this play does not. An address the
+    # caller passes, or one host_vars set, is kept with its port; a port set without an
+    # address gives way to the server's spire_server_host_port.
+    - name: The site's SPIRE server, when the caller names none
+      vars:
+        _site: "{{ spire_agent_site_id | default('', true) or site_id | default('') }}"
+        _group: "{{ (_site | replace('-', '_')) ~ '_hosts' }}"
+        _members: "{{ groups[_group] | default([]) | reject('equalto', inventory_hostname) | list }}"
+        _role_a: >-
+          {{ _members | map('extract', hostvars) | selectattr('router_role', 'defined')
+             | selectattr('router_role', 'match', '(?i)^a$')
+             | map(attribute='inventory_hostname') | list }}
+        _servers: >-
+          {{ _role_a if _role_a | length > 0
+             else (_members if (_members | length == 1 and hostvars[_members[0]].router_role is not defined) else []) }}
+      when: spire_agent_ca_holder | default('', true) | length == 0
+      block:
+        - name: Exactly one SPIRE server for this agent's site
+          ansible.builtin.assert:
+            that:
+              - _site | length > 0
+              - _servers | length == 1
+            fail_msg: >-
+              spire-agent-deploy: {{ inventory_hostname }} names no SPIRE server
+              (spire_agent_ca_holder), and its site's group {{ _group }} holds
+              {% for h in _members %}{{ h }} (router_role {{ hostvars[h].router_role | default('unset') }}){{ ', ' if not loop.last else '' }}{% else %}no host{% endfor %}
+              (GB-483): the server is the one host of it whose router_role is A, or its only
+              host when it declares none. Set router_role so exactly one host is A, or pass
+              spire_agent_ca_holder.
+        - name: The agent attests to that server
+          ansible.builtin.set_fact:
+            spire_agent_ca_holder: "{{ _servers | first }}"
+
+    - name: The server's address, when the caller passes none
+      vars:
+        _bind: "{{ hostvars[spire_agent_ca_holder].spire_server_bind_address | default('') | string | trim }}"
+        _mesh: "{{ hostvars[spire_agent_ca_holder].mesh_ip_a | default('') | string | trim }}"
+        _on_mesh: "{{ hostvars[spire_agent_ca_holder].spire_server_bind_on_mesh | default(false) | bool }}"
+        _mesh_in_netbird: >-
+          {{ (_mesh.split('.') | first) == '100'
+             and ((_mesh.split('.') + ['0'])[1] | int) >= 64
+             and ((_mesh.split('.') + ['0'])[1] | int) <= 127 }}
+      when: spire_agent_server_address | default('', true) | length == 0
+      block:
+        - name: The server declares an IPv4 address another host can reach
+          ansible.builtin.assert:
+            that:
+              - _bind is match('^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$')
+              - not (_bind is match('^127[.]'))
+              - _bind != '0.0.0.0'
+              - (_bind == _mesh) if (_on_mesh | bool) else (_bind != _mesh or not (_mesh_in_netbird | bool))
+            fail_msg: >-
+              spire-agent-deploy: the SPIRE server {{ spire_agent_ca_holder }} declares
+              spire_server_bind_address "{{ _bind or 'unset' }}" (mesh_ip_a
+              "{{ _mesh or 'unset' }}", spire_server_bind_on_mesh {{ _on_mesh }}), which an agent on
+              {{ inventory_hostname }} cannot reach (GB-490): the agent needs an IPv4
+              address of the server other than 0.0.0.0 (which roles/spire/tasks/server-bind.yml
+              refuses) and other than loopback (which server-bind.yml accepts, its default, but
+              which answers only on the server itself), and, as server-bind.yml requires, its
+              own NetBird mesh address only with spire_server_bind_on_mesh and then nothing
+              else. Declare a LAN address the two hosts
+              share in the server's host_vars or its site's group_vars, or pass
+              spire_agent_server_address. Nothing was changed.
+        - name: The agent reaches the server there
+          ansible.builtin.set_fact:
+            spire_agent_server_address: "{{ _bind }}"
+            spire_agent_server_port: "{{ hostvars[spire_agent_ca_holder].spire_server_host_port | default(spire_agent_server_port | default(8081)) }}"
+
     - name: The compose directory the agent's overlay is written to
       ansible.builtin.file:
         path: "{{ spire_compose_dir | default('/opt/mgmt-host') }}"
