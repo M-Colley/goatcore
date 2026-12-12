@@ -4014,6 +4014,9 @@ export WG_PEER_PSK_FILE=""
 # ops/ci/spock-ceiling-alert-stack.sh, ops/federation-e2e/lib/unit.sh
 export WORK=""
 
+# ops/ci/queue-built-green.py
+export WORKFLOW=""
+
 # ops/ci/check-env-coverage.sh
 export WORKFLOW_DIR=""
 

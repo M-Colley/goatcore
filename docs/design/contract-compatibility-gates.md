@@ -29,7 +29,7 @@ A contract that did not exist at the last release is new: the gate records that 
 
 ### 3.1 JSON Schema (gate 2)
 
-Built: `ops/ci/check-schema-compat.py`, run by `.github/workflows/contract-gates.yml` on every pull request that changes one of the four schemas, a replayed document or the script, and on every push to main and every `goatbuilder/v*` tag. Each schema passes two checks, and a change must pass both.
+Built: `ops/ci/check-schema-compat.py`, run by `.github/workflows/contract-gates.yml` on every pull request that changes one of the four schemas, a replayed document or the script, on every push to main the merge queue did not build green, and on every `goatbuilder/v*` tag. Each schema passes two checks, and a change must pass both.
 
 **Rule check.** The script compares the schema at the release with the schema at HEAD, after resolving every local `$ref`, and refuses:
 
@@ -149,6 +149,6 @@ A field or a whole contract is removed only after it is deprecated. `ops/contrac
 
 ## 5. Where the gates run
 
-Each gate runs locally with the same result: a script under `ops/ci/` or a test in the crate or module that reads the contract. In CI, `.github/workflows/contract-gates.yml` runs on every pull request and on the merge queue's commit, with no path filter. Its `changes` job holds the gates' inputs (each contract, its fixtures, its readers and the gate itself) and runs the five gates when the change touches one of them; otherwise they are skipped. A push to main, a tag push and `workflow_dispatch` run all five, so a tag push checks the release before it is published.
+Each gate runs locally with the same result: a script under `ops/ci/` or a test in the crate or module that reads the contract. In CI, `.github/workflows/contract-gates.yml` runs on every pull request and on the merge queue's commit, with no path filter. Its `changes` job holds the gates' inputs (each contract, its fixtures, its readers and the gate itself) and runs the five gates when the change touches one of them; otherwise they are skipped. A tag push and `workflow_dispatch` run all five, so a tag push checks the release before it is published. A push to main runs all five only when the merge queue did not build that commit green: when this workflow's merge-group run for the commit passed `contract-gates-result`, that run carries the result (`ops/ci/queue-built-green.py`).
 
 One job, `contract-gates-result`, always runs and fails when the `changes` job or any gate failed or was cancelled; a skipped gate passes. It is the one check to require on main, because it reports on every pull request and on the queue's commit, where a path-filtered check would not. Built; it is a required status of the `main-protection` ruleset.

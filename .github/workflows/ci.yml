@@ -66,6 +66,7 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      queued: ${{ steps.classify.outputs.queued }}
       rust: ${{ steps.classify.outputs.rust }}
       bats: ${{ steps.classify.outputs.bats }}
       rpi: ${{ steps.classify.outputs.rpi }}
@@ -158,7 +159,7 @@ jobs:
               echo "cannot match the Rust jobs' inputs: running them"; rust=full
             fi
           }
-          code=false; rust=none; bats=false; rpi=false; go=false; portal=false
+          code=false; rust=none; bats=false; rpi=false; go=false; portal=false; queued=false
           federation=false; peering=false; firewall=false
           case "$EVENT" in
             pull_request)
@@ -209,6 +210,7 @@ jobs:
                 everything "the merge queue did not build $SHA green ($queued)"
               else
                 echo "the merge queue built $SHA green: its merge_group run carries the build result"
+                queued=true
                 if ! files=$(changed_since "$PUSH_BEFORE"); then
                   echo "cannot diff against $PUSH_BEFORE: saving both caches"
                   rust=cache; bats=true
@@ -226,7 +228,7 @@ jobs:
               ;;
             *) everything "event $EVENT" ;;
           esac
-          printf '%s\n' "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
+          printf '%s\n' "queued=$queued" "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
             "federation=$federation" "peering=$peering" "firewall=$firewall" | tee -a "$GITHUB_OUTPUT"
 
   rust:
@@ -976,7 +978,11 @@ jobs:
       - name: one patched zenoh-link-tls copy, carrying the stream change, and every patch points at it
         run: bash ops/ci/check-vendored-zenoh-link-tls.sh
 
+  # Skipped on a push to main of a commit the merge queue built green: the
+  # queue's run of this job carries that commit's result.
   no-identifiers:
+    needs: changes
+    if: needs.changes.outputs.queued != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -996,13 +1002,16 @@ jobs:
             bash ops/ci/check-no-identity-spillage.sh
           fi
 
-  # Always runs: the ops/ci guards that judge the tree as it stands and need
-  # nothing but a checkout. check-ci-scripts-wired.py refuses an ops/ci script
+  # Runs on every pull request, merge group and push but one of a commit the
+  # merge queue built green, whose queue run carries the result: the ops/ci
+  # guards that judge the tree as it stands and need nothing but a checkout. check-ci-scripts-wired.py refuses an ops/ci script
   # that nothing runs, and check-workflow-discipline.py keeps every workflow to
   # the rules in docs/design/ci-discipline.md. A guard that needs a live host,
   # a token or a goatnet's environment is listed, with why, in
   # ops/ci/ci-scripts-wired-allowlist.txt instead.
   ops-ci-guards:
+    needs: changes
+    if: needs.changes.outputs.queued != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

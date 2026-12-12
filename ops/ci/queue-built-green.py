@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """queue-built-green.py: did the merge queue build this commit green?
 
-ci.yml's `changes` job asks this on a push to main. The queue merges an entry
+ci.yml's and contract-gates.yml's `changes` jobs ask this on a push to main,
+each of its own workflow and result job (WORKFLOW, default ci.yml; JOB,
+default ci-result). The queue merges an entry
 when the `ci-result` job of its merge_group run succeeds, and the run itself
 can still be in progress then: a job ci-result does not need can finish
 later. So the answer is the conclusion of that run's `ci-result` job, not the
 run's status.
 
 Usage:
-  REPO=owner/name SHA=<commit> GH_TOKEN=... ops/ci/queue-built-green.py
-      exit 0: a merge_group run's ci-result job succeeded (prints which run)
+  REPO=owner/name SHA=<commit> GH_TOKEN=... [WORKFLOW=ci.yml JOB=ci-result] ops/ci/queue-built-green.py
+      exit 0: a merge_group run's result job succeeded (prints which run)
       exit 1: none did (prints what it found)
       exit 2: the Actions API could not be read
   ops/ci/queue-built-green.py --self-test
@@ -28,16 +30,16 @@ def gh_lines(path: str, jq: str) -> list[str]:
     return [ln for ln in out.splitlines() if ln.strip()]
 
 
-def queue_runs(repo: str, sha: str) -> list[str]:
-    return gh_lines(f"repos/{repo}/actions/workflows/ci.yml/runs"
+def queue_runs(repo: str, sha: str, workflow: str = "ci.yml") -> list[str]:
+    return gh_lines(f"repos/{repo}/actions/workflows/{workflow}/runs"
                     f"?head_sha={sha}&event=merge_group&per_page=100",
                     ".workflow_runs[].id | tostring")
 
 
-def ci_result_state(repo: str, run: str) -> str:
-    """'<status> <conclusion>' of the run's latest-attempt ci-result job, or 'absent'."""
+def result_state(repo: str, run: str, job: str = "ci-result") -> str:
+    """'<status> <conclusion>' of the run's latest-attempt result job, or 'absent'."""
     got = gh_lines(f"repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=100",
-                   '.jobs[] | select(.name == "ci-result") | "\\(.status) \\(.conclusion)"')
+                   f'.jobs[] | select(.name == "{job}") | "\\(.status) \\(.conclusion)"')
     return got[0] if got else "absent"
 
 
@@ -50,8 +52,8 @@ def verdict(sha: str, runs: Callable[[str], list[str]],
     for run in ids:
         s = state(run)
         if s == "completed success":
-            return True, f"merge_group run {run}: ci-result succeeded"
-        seen.append(f"run {run} ci-result {s}")
+            return True, f"merge_group run {run}: its result job succeeded"
+        seen.append(f"run {run} result job {s}")
     return False, "; ".join(seen)
 
 
@@ -83,12 +85,14 @@ def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
         return self_test()
     repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
+    workflow = os.environ.get("WORKFLOW") or "ci.yml"
+    job = os.environ.get("JOB") or "ci-result"
     if not repo or not sha:
         print("queue-built-green: REPO and SHA must be set", file=sys.stderr)
         return 2
     try:
-        green, why = verdict(sha, lambda s: queue_runs(repo, s),
-                             lambda r: ci_result_state(repo, r))
+        green, why = verdict(sha, lambda s: queue_runs(repo, s, workflow),
+                             lambda r: result_state(repo, r, job))
     except subprocess.CalledProcessError as e:
         print(f"Actions API unread: {e.stderr.strip()[:200]}")
         return 2

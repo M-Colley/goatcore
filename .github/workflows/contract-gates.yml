@@ -32,6 +32,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
+    permissions:
+      contents: read
+      actions: read  # ops/ci/queue-built-green.py reads this workflow's merge-group runs
     steps:
       # A pull_request checkout is the test merge commit; its first parent is
       # the base, so depth 2 diffs the pull request's own changes. The merge
@@ -43,6 +46,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          GH_TOKEN: ${{ github.token }}
           # The gates' inputs: each gate's contract, its fixtures, its readers
           # and the gate itself (docs/design/contract-compatibility-gates.md).
           PATHS: |
@@ -102,6 +109,20 @@ jobs:
               git cat-file -e "$MERGE_GROUP_BASE^{commit}" 2>/dev/null ||
                 git fetch -q --depth=1 origin "$MERGE_GROUP_BASE"
               base=$MERGE_GROUP_BASE ;;
+            push)
+              # A tag push runs every gate, so a release is checked before it is
+              # published. On a push to main, the queue merged this commit when
+              # this workflow's merge-group run passed contract-gates-result; that
+              # run carries the result.
+              if [ "$REF" != refs/heads/main ]; then
+                echo "run=true" >> "$GITHUB_OUTPUT"; echo "tag push $REF: every gate runs"; exit 0
+              fi
+              if why=$(WORKFLOW=contract-gates.yml JOB=contract-gates-result python3 ops/ci/queue-built-green.py); then
+                echo "run=false" >> "$GITHUB_OUTPUT"; echo "the merge queue built $SHA green ($why): no gate runs"
+              else
+                echo "run=true" >> "$GITHUB_OUTPUT"; echo "the merge queue did not build $SHA green ($why): every gate runs"
+              fi
+              exit 0 ;;
             *) echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: every gate runs"; exit 0 ;;
           esac
           # --no-renames: a file moved out of a gate path is listed by its old path too.
