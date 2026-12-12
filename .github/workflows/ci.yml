@@ -473,7 +473,8 @@ jobs:
         run: |
           set -o pipefail
           export PYTHONPATH="$PWD/ops/consistency/python"
-          for s in ops/ci/test_membership_reconcile.py ops/consistency/python/tests/test_corpus.py ops/consistency/python/tests/test_lite_sidecar.py; do
+          for s in ops/ci/test_membership_reconcile.py ops/consistency/python/tests/test_corpus.py ops/consistency/python/tests/test_lite_sidecar.py \
+                   ops/ansible/tests/jinja/test_ntp_smoketest.py ops/identity/test_gen_platform_spire_entries.py ops/ansible/roles/spire/tests/render-check.py; do
             python3 "$s" | tail -3
           done
       # A test that reads the wall clock over a signed fixture fails, or keeps
@@ -687,7 +688,9 @@ jobs:
           export PYTHONPATH="$PWD/ops/consistency/python"
           # -n auto: one worker per runner core. A test that fails only here shares a
           # port, a path or a file with another test.
-          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py --ignore=tests/test_vm_tap_farend.py ops/ci ops/consistency/python ops/goatbuilder tests 2>&1 | tail -40
+          # The named files sit outside these roots, beside the code they test.
+          python3 -m pytest -q -n auto --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py --ignore=tests/test_vm_tap_farend.py ops/ci ops/consistency/python ops/goatbuilder tests \
+            ops/ansible/roles/goat-get/tests/test_installers.py ops/ansible/roles/ory/tests/test_admins_import_render.py ops/identity/test_backfill_authz_traits.py ops/node-net-health/test_attribution.py ops/node-net-health/test_inventory.py ops/node-net-health/test_undeclared.py ops/scripts/test_deployed_vs_declared.py ops/scripts/test_goatnet_lock.py ops/scripts/test_lifecycle_sweep_ledger.py ops/scripts/test_pr_readiness_checks.py ops/scripts/test_pr_readiness_ci.py ops/scripts/test_repo_policy_token_coverage.py ops/scripts/test_standup_images_role_coverage.py ops/scripts/test_sync_slot_anchors.py ops/scripts/test_traefik_compression_metrics.py ops/scripts/test_vm_harness_join_node_from.py ops/warrant/test_reconcile_network.py 2>&1 | tail -40
           # The two far-end files run in one process, after the rest. test_vm_tap_farend_base.py
           # takes far-end bases from the one host-wide lock directory and holds them for
           # seconds; on parallel workers a test that picks twice is handed the next base.
@@ -768,7 +771,8 @@ jobs:
         run: |
           set -o pipefail
           export PYTHONPATH="$PWD/ops/consistency/python"
-          python3 -m pytest --collect-only -q --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py --ignore=tests/test_vm_tap_farend.py ops/ci ops/consistency/python ops/goatbuilder tests > "$RUNNER_TEMP/ids"
+          python3 -m pytest --collect-only -q --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py --ignore=tests/test_vm_tap_farend.py ops/ci ops/consistency/python ops/goatbuilder tests \
+            ops/ansible/roles/goat-get/tests/test_installers.py ops/ansible/roles/ory/tests/test_admins_import_render.py ops/identity/test_backfill_authz_traits.py ops/node-net-health/test_attribution.py ops/node-net-health/test_inventory.py ops/node-net-health/test_undeclared.py ops/scripts/test_deployed_vs_declared.py ops/scripts/test_goatnet_lock.py ops/scripts/test_lifecycle_sweep_ledger.py ops/scripts/test_pr_readiness_checks.py ops/scripts/test_pr_readiness_ci.py ops/scripts/test_repo_policy_token_coverage.py ops/scripts/test_standup_images_role_coverage.py ops/scripts/test_sync_slot_anchors.py ops/scripts/test_traefik_compression_metrics.py ops/scripts/test_vm_harness_join_node_from.py ops/warrant/test_reconcile_network.py > "$RUNNER_TEMP/ids"
           python3 ops/ci/pytest-shard.py 3 "$SHARD" < "$RUNNER_TEMP/ids" > "$RUNNER_TEMP/files"
           xargs -a "$RUNNER_TEMP/files" -d '\n' python3 -m pytest -q -n auto 2>&1 | tail -40
       - name: the far-end files, in one process

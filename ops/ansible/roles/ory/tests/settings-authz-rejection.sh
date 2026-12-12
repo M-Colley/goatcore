@@ -14,9 +14,11 @@
 #
 # Minimal by design: Kratos + in-memory SQLite, no Hydra/Spock/courier — so it
 # boots in seconds and runs on any Docker host (multi-arch image, incl. Apple
-# Silicon). Needs only Docker + curl + python3.
+# Silicon). Needs Docker, curl and python3 with Jinja2 (ansible-core brings it).
 #
 #   ops/ansible/roles/ory/tests/settings-authz-rejection.sh
+#   ops/ansible/roles/ory/tests/settings-authz-rejection.sh --render-only true|false
+#     prints the rendered schema for that flag state and exits, without Docker.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../../../.." && pwd)"
@@ -28,25 +30,26 @@ CID=""
 cleanup() { [ -n "$CID" ] && docker rm -f "$CID" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 
-# Render the identity schema for a given flag state. Mirrors the two Jinja
-# conditionals in the template (ory_authz_in_metadata, ory_site_vendor_trait_compat);
-# vendor compat is false here, as on a goatnet that never carried the vendor trait.
+# Render the identity schema for a given flag state with Jinja2, as Ansible
+# does: every conditional in the template is evaluated, each variable not set
+# here takes the template's own default. Vendor compat is false here, as on a
+# goatnet that never carried the vendor trait.
 render_schema() {  # $1 = authz_in_metadata (true|false)  -> stdout JSON
   AUTHZ="$1" python3 - "$TEMPLATE" <<'PY'
 import json, os, sys
+import jinja2
+
+def to_bool(v):  # Ansible's bool filter
+    return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on", "y")
+
+env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+env.filters["bool"] = to_bool
 src = open(sys.argv[1]).read()
-authz = os.environ["AUTHZ"] == "true"
-vendor = False  # ory_site_vendor_trait_compat off
-base = src.replace("{{ site_dns_zone }}", "test.local").replace("{{ site_id }}", "test")
-base = base.replace("{{ ory_brand_name | default('goat') }}", "goat")
-out, stack = [], []
-for ln in base.splitlines(keepends=True):
-    st = ln.strip()
-    if st.startswith("{% if not ory_authz_in_metadata"): stack.append(not authz); continue
-    if st.startswith("{% if ory_site_vendor_trait_compat"): stack.append(vendor); continue
-    if st == "{% endif %}": stack.pop(); continue
-    if all(stack): out.append(ln)
-txt = "".join(out)
+txt = env.from_string(src).render(
+    site_dns_zone="test.local", site_id="test",
+    ory_authz_in_metadata=os.environ["AUTHZ"] == "true",
+    ory_site_vendor_trait_compat=False,
+)
 json.loads(txt)  # fail loudly if the render is not valid JSON
 sys.stdout.write(txt)
 PY
@@ -128,6 +131,11 @@ run_case() {  # $1 = authz flag  $2 = expected status
     return 1
   fi
 }
+
+if [ "${1:-}" = --render-only ]; then
+  case "${2:-}" in true|false) render_schema "$2"; exit 0 ;; esac
+  echo "usage: $0 [--render-only true|false]" >&2; exit 2
+fi
 
 command -v docker >/dev/null || { echo "FATAL: docker not found"; exit 2; }
 docker info >/dev/null 2>&1 || { echo "FATAL: docker daemon not reachable (start Docker Desktop)"; exit 2; }
