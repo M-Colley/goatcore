@@ -334,6 +334,59 @@ transforms:
       }
 {% endif %}
 
+{% if logship_source_app_http and logship_http_probe_metrics %}
+  # -- Front-door probe counters (intrusion-and-probing-observability.md E1-E3, I9)
+  #
+  # Counts requests a probe makes and the goatnet's own monitoring does not:
+  # scanner paths, and the statuses in logship_http_probe_statuses, by
+  # entrypoint and router. Blackbox and health checks send steady 401 and 404,
+  # so the ALERTS key on scanner paths and on 401/403 at the public entrypoint;
+  # this transform only counts. Every tag is bounded (see the role defaults).
+  http_probe_prep:
+    type: remap
+    inputs: [traefik]
+    source: |
+      r = parse_json(string!(.message)) ?? {}
+      if !exists(r.RequestMethod) { abort }
+      rpath = string!(split(to_string(r.RequestPath) ?? "", "?")[0])
+      status = to_int(r.DownstreamStatus) ?? 0
+      scanner = match(rpath, r'{{ logship_http_probe_scanner_path_regex }}')
+      counted = includes({{ logship_http_probe_statuses | map('int') | list | to_json }}, status)
+      if !counted && !scanner { abort }
+      ep = to_string(r.entryPointName) ?? ""
+      if ep == "" { ep = to_string(r.EntryPointName) ?? "" }
+      rt = to_string(r.RouterName) ?? ""
+      # OriginStatus is the backend's status; Traefik logs 0 when a middleware
+      # (an allowlist, a forwardAuth, no router) answered and no backend was
+      # asked. Traefik's ipAllowList refusal is 403 with the 9-byte body
+      # "Forbidden"; a forwardAuth denial (the probation gate) copies its auth
+      # server's 403 body, which differs. Neither the router nor the
+      # middleware is in the log line, so the body size tells them apart.
+      origin = to_int(r.OriginStatus) ?? 0
+      dsize = to_int(r.DownstreamContentSize) ?? -1
+      . = {}
+      .probe_entrypoint = if ep == "" { "unknown" } else { ep }
+      .probe_router = if rt == "" { "none" } else { string!(split(rt, "@")[0]) }
+      .probe_status = if counted { to_string(status) } else { "other" }
+      .probe_path_class = if scanner { "scanner" } else { "other" }
+      .probe_origin = if origin != 0 { "backend" } else if status == 403 && dsize == 9 { "allowlist" } else { "traefik" }
+
+  http_probe_metrics:
+    type: log_to_metric
+    inputs: [http_probe_prep]
+    metrics:
+      - type: counter
+        field: probe_status
+        name: goat_http_probe_requests_total
+        tags:
+          host: "{{ logship_host_id }}"
+          entrypoint: "{{ '{{' }}probe_entrypoint{{ '}}' }}"
+          router: "{{ '{{' }}probe_router{{ '}}' }}"
+          status: "{{ '{{' }}probe_status{{ '}}' }}"
+          path_class: "{{ '{{' }}probe_path_class{{ '}}' }}"
+          origin: "{{ '{{' }}probe_origin{{ '}}' }}"
+{% endif %}
+
 {% if logship_http_bandwidth_metrics %}
   # -- ADR 1128 WORKLOAD plane, HTTP half --------------------------------------
   #
@@ -665,7 +718,11 @@ sinks:
 {% if logship_http_bandwidth_metrics %}
       - http_bytes_metrics
 {% endif %}
+{% if logship_source_app_http and logship_http_probe_metrics %}
+      - http_probe_metrics
+{% endif %}
     # Every interface of the CONTAINER's network namespace, which Docker's
     # port publish needs. Host exposure is set by the compose `ports:` list
     # (loopback, mesh, bridge gateway), not here.
     address: "0.0.0.0:{{ logship_metrics_port }}"
+    flush_period_secs: {{ logship_metrics_flush_period_secs | int }}

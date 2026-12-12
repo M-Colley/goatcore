@@ -326,6 +326,11 @@ obs_rule_files:
   # series only, no absent(); tests/zenoh-acl-unmatched.test.yml case 5 feeds no
   # input and requires silence.
   - zenoh-acl-unmatched.yml
+  # Front-door probing (intrusion-and-probing-observability.md E1, E2, I9),
+  # over goat-logship's goat_http_probe_requests_total. Passes the fitness
+  # test above: positive conditions only, no absent();
+  # tests/front-door-probing.test.yml case 6 feeds no input and requires silence.
+  - front-door-probing.yml
 
 # -- Blackbox probing (active HTTPS probes + TLS certificate observability) ---
 #

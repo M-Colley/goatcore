@@ -1,0 +1,100 @@
+# Front-door probing (docs/design/intrusion-and-probing-observability.md E1, E2, I9).
+#
+# Metric: goat_http_probe_requests_total{host,entrypoint,router,status,path_class,origin}
+# from goat-logship's http_probe_metrics transform over the Traefik access log,
+# scraped as job=goat_logship. A request is counted only when its status is
+# 400, 401, 403, 404, 405 or 429, or its path is a scanner path.
+#
+# The goatnet's own monitoring sends steady 401 and 404: the blackbox
+# http_gate module expects 401 from every gated surface, and health checks
+# request / on the public entrypoint. So no rule here counts 401 on websecure
+# or 404 anywhere. They count what monitoring never sends:
+#
+#   FrontDoorPathScan          scanner paths on the public entrypoint (enrollment)
+#   FrontDoorAuthRefusals      401/403 on the public entrypoint
+#   FrontDoorMeshOnlyRefusals  403 on websecure from Traefik's ipAllowList
+#                              (origin="allowlist"): the mesh-source allowlist
+#                              turning away a source outside the mesh. Not
+#                              counted: a backend's 403 (partner scope, an
+#                              operator-only route, an oauth2-proxy group denial),
+#                              origin="backend"; a forwardAuth denial such as the
+#                              probation gate, origin="traefik". The catch-all
+#                              *-refuse routers use noop@internal, which Traefik
+#                              does not access-log, so they never reach the
+#                              counter (measured).
+#
+# The client address on enrollment is a bridge address (the relay HAProxy and
+# rathole carry the connection), so no rule can name the source. Find the
+# requests in the access log: docker logs traefik | grep '"entryPointName":"enrollment"'.
+#
+# Safe on a goatnet without goat-logship: positive conditions only, no absent().
+# Asserted by tests/front-door-probing.test.yml case 6.
+groups:
+  - name: front-door-probing
+    rules:
+      - alert: FrontDoorPathScan
+        # Measured background on a development goatnet: 7 scanner-path
+        # requests in 10 hours. An automated scanner sends hundreds a minute.
+        expr: >-
+          sum by (host, entrypoint) (
+            increase(goat_http_probe_requests_total{entrypoint="enrollment",path_class="scanner"}[15m])
+          ) > 30
+        for: 5m
+        labels:
+          severity: warning
+          component: traefik
+          category: perimeter
+        annotations:
+          summary: '{{ $labels.host }}: {{ $value | printf "%.0f" }} scanner-path requests on the public front door in 15m'
+          description: >-
+            Something on the internet is requesting paths automated scanners
+            try (/.env, /.git, /wp-login.php, /cgi-bin and similar) at the
+            public entrypoint. No goat surface serves them, so they answer 404
+            or are refused. Check that the answers stayed 4xx: sum by (status)
+            (increase(goat_http_probe_requests_total{path_class="scanner"}[1h])).
+            A 2xx for a scanner path means something is serving it.
+
+      - alert: FrontDoorAuthRefusals
+        # Measured background on a development goatnet: no 401 or 403 on the
+        # public entrypoint in 10 hours.
+        expr: >-
+          sum by (host, entrypoint, router) (
+            increase(goat_http_probe_requests_total{entrypoint="enrollment",status=~"401|403"}[15m])
+          ) > 20
+        for: 5m
+        labels:
+          severity: warning
+          component: traefik
+          category: perimeter
+        annotations:
+          summary: '{{ $labels.host }}: {{ $value | printf "%.0f" }} refused requests (401/403) on {{ $labels.router }} at the public front door in 15m'
+          description: >-
+            Requests through the public entrypoint are being refused at router
+            {{ $labels.router }}. A client is presenting credentials that do
+            not work, or is reaching a route it is not allowed. If the router
+            is the onboarding intake, a person may be stuck; otherwise treat it
+            as an attempt and read the access log for the paths and times.
+
+      - alert: FrontDoorMeshOnlyRefusals
+        # Measured background on a development goatnet: no 403 on websecure in
+        # 10 hours. origin="allowlist" keeps only Traefik's ipAllowList
+        # refusals; a backend's 403 or a forwardAuth denial is a known peer
+        # being refused, not an off-mesh source.
+        expr: >-
+          sum by (host, router) (
+            increase(goat_http_probe_requests_total{entrypoint="websecure",status="403",origin="allowlist"}[15m])
+          ) > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: traefik
+          category: anomaly
+        annotations:
+          summary: '{{ $labels.host }}: {{ $value | printf "%.0f" }} requests to mesh-only {{ $labels.router }} from outside the mesh in 15m'
+          description: >-
+            Traefik's mesh-source allowlist refused requests to
+            {{ $labels.router }} before any backend saw them: the sender's
+            address is outside the mesh range, so it is on the host's LAN or
+            reached it by a route that bypasses the mesh. Its address is in the
+            access log (ClientHost) for entryPointName websecure, status 403,
+            OriginStatus 0 and DownstreamContentSize 9.

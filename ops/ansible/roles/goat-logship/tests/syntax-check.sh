@@ -18,4 +18,7 @@ bash datadir.sh
 # Opt-in container check of the Docker API proxy (SKIPs without docker or the
 # pinned nginx image; pulls nothing).
 bash docker-proxy.sh
+# Opt-in vector test of the rendered config (SKIPs without docker or the
+# pinned Vector image; pulls nothing).
+bash vector-unit.sh
 echo "[goat-logship/syntax-check] PASS"

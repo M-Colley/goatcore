@@ -154,6 +154,24 @@ logship_traefik_container: "traefik"
 logship_app_http_drop_path_regexes:
   - '^/signalexchange\.SignalExchange/'
 
+# Front-door probe counters (docs/design/intrusion-and-probing-observability.md
+# E1-E3, I9). A sibling of the bandwidth counters below on the same `traefik`
+# source and the same exporter: goat_http_probe_requests_total{host,entrypoint,
+# router,status,path_class,origin}. `origin` is "backend" when a service
+# answered, "allowlist" when Traefik's ipAllowList refused (OriginStatus 0,
+# 403, the 9-byte "Forbidden" body), and "traefik" for any other answer Traefik
+# gave itself (a forwardAuth denial, no router). A request is counted only when its status is one of
+# logship_http_probe_statuses or its path matches the scanner expression, so
+# ordinary traffic adds no series. Every label is bounded: entrypoints and
+# routers come from the Traefik configuration, status from the list below (else
+# "other"), path_class is "scanner" or "other". Requires logship_source_app_http.
+logship_http_probe_metrics: true
+logship_http_probe_statuses: [400, 401, 403, 404, 405, 429]
+# Paths automated scanners request and no goat surface serves. Matched against
+# the request path with the query string removed, case-insensitively. Generic:
+# names no deployment. Same `$$` rule as below if an anchor is ever added.
+logship_http_probe_scanner_path_regex: '(?i)(/\.env|/\.git/|/\.aws/|/\.ssh/|/\.ds_store|/\.vscode/|/wp-(admin|login|content|includes)|/wordpress|/xmlrpc\.php|phpmyadmin|/pma/|/cgi-bin/|/vendor/phpunit|/actuator|/server-status|/etc/passwd|/boot\.ini|\.\./|%2e%2e|/owa/|/ecp/|/autodiscover|/hnap1|/boaform|/geoserver|/solr/|/manager/html|/jmx-console|/remote/login|/global-protect|/dana-na/|/sslvpn|/rdweb|/screenconnect|/telescope|/setup\.cgi|\.php)'
+
 # Web-surface auth (app:auth) — oauth2-proxy fronts every OIDC-gated surface and
 # logs the authenticated identity + auth denials. Prefix-matches all
 # oauth2-proxy-<surface> containers. Safe where absent.
@@ -301,6 +319,12 @@ logship_collector_ca_file: ""             # optional CA bundle for the collector
 
 # -- Metrics / absence-alarm -------------------------------------------------
 logship_metrics_port: 9598
+# How long the exporter keeps a metric series after its last update. Vector's
+# default is 60 s, which drops a sparse counter between events: a scanner
+# request an hour after the last one would re-create its series at 1 and
+# Prometheus would read no increase. A day keeps every log-derived counter
+# continuous; the series count is bounded by the tags, not by time.
+logship_metrics_flush_period_secs: 86400
 
 # The metrics port is published on loopback (the role's readiness check), on
 # the host's mesh address (a remote obs-host scrapes it there) and, with

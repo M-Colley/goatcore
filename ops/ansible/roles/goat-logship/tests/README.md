@@ -63,3 +63,12 @@ SVID mount. `tests/test_obs_log_receiver.py` runs the sender's tasks and
 `vector validate` on both files in the pinned image.
 
 Run: `./syntax-check.sh`.
+
+Front-door probe counters (`http_probe_metrics`,
+`docs/design/intrusion-and-probing-observability.md` E1 to E3):
+
+- `vector-unit.sh` renders the default config and runs `vector test` with the
+  cases in `probe-metrics.vector-test.yaml` in the role's pinned Vector image,
+  with no network: scanner paths and the listed statuses are counted with
+  bounded tags, an ordinary 200 and a non-access log line are not. It SKIPs
+  without docker or the pinned image and pulls nothing.

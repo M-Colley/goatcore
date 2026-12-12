@@ -1,0 +1,82 @@
+# Vector unit tests for the front-door probe counters; run by vector-unit.sh.
+tests:
+  - name: scanner path on the public entrypoint, unrouted 404
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"RequestMethod":"GET","RequestPath":"/.env?x=1","DownstreamStatus":404,"entryPointName":"enrollment","RouterName":""}'
+    outputs:
+      - extract_from: http_probe_prep
+        conditions:
+          - type: vrl
+            source: '.probe_path_class == "scanner" && .probe_status == "404" && .probe_router == "none" && .probe_entrypoint == "enrollment" && !exists(.message)'
+  - name: scanner path with an uncounted status is counted as other
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"RequestMethod":"GET","RequestPath":"/WP-LOGIN.PHP","DownstreamStatus":200,"entryPointName":"enrollment","RouterName":"onboard-intake@file"}'
+    outputs:
+      - extract_from: http_probe_prep
+        conditions:
+          - type: vrl
+            source: '.probe_path_class == "scanner" && .probe_status == "other" && .probe_router == "onboard-intake"'
+  - name: 403 from the mesh allowlist
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"RequestMethod":"GET","RequestPath":"/api/users","DownstreamStatus":403,"OriginStatus":0,"DownstreamContentSize":9,"entryPointName":"websecure","RouterName":"mgmt-read@file"}'
+    outputs:
+      - extract_from: http_probe_prep
+        conditions:
+          - type: vrl
+            source: '.probe_path_class == "other" && .probe_status == "403" && .probe_router == "mgmt-read" && .probe_entrypoint == "websecure" && .probe_origin == "allowlist"'
+  - name: 403 from a forwardAuth denial (the probation gate) is not the allowlist
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"RequestMethod":"GET","RequestPath":"/","DownstreamStatus":403,"OriginStatus":0,"DownstreamContentSize":14,"entryPointName":"websecure","RouterName":"dashboard@file"}'
+    outputs:
+      - extract_from: http_probe_prep
+        conditions:
+          - type: vrl
+            source: '.probe_status == "403" && .probe_origin == "traefik"'
+  - name: 403 from a backend (a group or scope denial) is tagged backend
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"RequestMethod":"GET","RequestPath":"/admin","DownstreamStatus":403,"OriginStatus":403,"entryPointName":"websecure","RouterName":"id-admin-console@file"}'
+    outputs:
+      - extract_from: http_probe_prep
+        conditions:
+          - type: vrl
+            source: '.probe_status == "403" && .probe_origin == "backend"'
+  - name: counter emitted with bounded tags
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"RequestMethod":"POST","RequestPath":"/cgi-bin/luci","DownstreamStatus":401,"entryPointName":"enrollment","RouterName":"mgmt-public@file"}'
+    outputs:
+      - extract_from: http_probe_metrics
+        conditions:
+          - type: vrl
+            source: '.name == "goat_http_probe_requests_total" && .tags.status == "401" && .tags.path_class == "scanner" && .tags.router == "mgmt-public" && .tags.entrypoint == "enrollment" && .tags.origin == "traefik"'
+  - name: ordinary success is not counted
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"RequestMethod":"GET","RequestPath":"/api/onboard/","DownstreamStatus":200,"entryPointName":"enrollment","RouterName":"onboard-intake@file"}'
+    no_outputs_from: [http_probe_prep]
+  - name: a non-access line from the traefik container is not counted
+    inputs:
+      - insert_at: http_probe_prep
+        type: log
+        log_fields:
+          message: '{"level":"info","msg":"Configuration loaded"}'
+    no_outputs_from: [http_probe_prep]

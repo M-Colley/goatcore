@@ -352,6 +352,11 @@ fine. At the [ADR 1122](../adr/1122-scale-envelope-systems-vs-peers-pod-tier.md)
 `goat_http_peer_bytes_total` deliberately **drops the `service` label** —
 carrying both would make the count the product of clients *and* services.
 
+goat-logship's exporter keeps each series for `logship_metrics_flush_period_secs`
+(86400 s) after its last update, so a client seen once in a day holds its
+`goat_http_peer_bytes_total` series for that day. The counts above are per day,
+not per instant.
+
 ## 7. What is deployed where
 
 Two Prometheus flavours exist and both are wired.
