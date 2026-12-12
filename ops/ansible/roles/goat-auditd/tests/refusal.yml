@@ -2,12 +2,15 @@
 # A refused or short rule load never stays half applied.
 #   ansible-playbook ops/ansible/roles/goat-auditd/tests/refusal.yml
 # tasks/load.yml runs against stub augenrules and auditctl (tests/stubs/):
-#   refused, with a previous file  -> the previous file is back, the play stops naming the line
+#   refused, with a previous file  -> the previous file is back, the play stops naming the line,
+#                                     and says the kernel holds the previous set's rules
 #   refused after goat's rules all loaded (a later file's line, perhaps -e 2) -> same
 #   refused, with a lock file written this run -> the lock file is removed again
 #   refused, with no previous file -> the new file is removed, the play stops
 #   short count, no refusal        -> the play stops, the file is restored
 #   every rule held                -> no failure, the new file stays
+#   refused, and the reload keeps the accepted lines (no -D) -> the play stops and says
+#                                     the kernel may still hold part of the new set
 - name: goat-auditd refusal path
   hosts: localhost
   connection: local
@@ -19,11 +22,12 @@
     - name: run each case
       ansible.builtin.include_tasks: refusal-one.yml
       loop:
-        - {name: refused-with-previous, previous: true, refuse: true, held: 1, fails: true, after: OLD}
+        - {name: refused-with-previous, previous: true, refuse: true, held: 1, reload: 2, fails: true, after: OLD}
         - {name: refused-after-goat-rules, previous: true, refuse: true, held: 3, fails: true, after: OLD}
         - {name: refused-with-new-lock, previous: true, refuse: true, held: 3, lock: written, fails: true, after: OLD}
         - {name: refused-no-previous, previous: false, refuse: true, held: 1, fails: true, after: ABSENT}
         - {name: short-count, previous: true, refuse: false, held: 2, fails: true, after: OLD}
         - {name: all-held, previous: true, refuse: false, held: 3, fails: false, after: NEW}
+        - {name: refused-no-flush, previous: true, refuse: true, held: 1, keep: true, fails: true, after: OLD}
       loop_control:
         loop_var: case

@@ -1,0 +1,74 @@
+---
+# The health script writes its metrics through a temporary file that mktemp
+# creates, and leaves no temporary file behind.
+#   ansible-playbook ops/ansible/roles/goat-auditd/tests/health.yml
+# It runs against stub systemctl and auditctl (tests/stubs/).
+- name: goat-auditd health script
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_dir: "{{ playbook_dir }}/.."
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-auditd-health"
+    goat_auditd_textfile_dir: "{{ out_dir }}/textfile"
+    _goat_auditd_keys: [execpriv, identity]
+    _goat_auditd_rule_count: 3
+  tasks:
+    - name: clean directories
+      ansible.builtin.file:
+        path: "{{ item.0 }}"
+        state: "{{ item.1 }}"
+        mode: "0755"
+      loop: [["{{ out_dir }}", absent], ["{{ out_dir }}", directory], ["{{ goat_auditd_textfile_dir }}", directory]]
+
+    - name: rules the stub kernel holds
+      ansible.builtin.copy:
+        dest: "{{ out_dir }}/held"
+        content: |
+          -w /etc/passwd -p wa -k identity
+          -a always,exit -F arch=b64 -S execve -F key=execpriv
+          -w /etc/hosts -p wa -k other
+        mode: "0644"
+
+    - name: render the health script
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/goat-auditd-health.sh.j2"
+        dest: "{{ out_dir }}/goat-auditd-health.sh"
+        mode: "0755"
+
+    - name: run it
+      ansible.builtin.command:
+        cmd: "{{ out_dir }}/goat-auditd-health.sh"
+      environment:
+        PATH: "{{ role_dir }}/tests/stubs:{{ lookup('env', 'PATH') }}"
+        GOAT_AUDITD_STUB_DIR: "{{ out_dir }}"
+      changed_when: false
+
+    - name: the metrics file
+      ansible.builtin.stat:
+        path: "{{ goat_auditd_textfile_dir }}/goat_auditd.prom"
+      register: _prom
+
+    - name: anything else in the textfile directory
+      ansible.builtin.find:
+        paths: "{{ goat_auditd_textfile_dir }}"
+        patterns: "*"
+        excludes: goat_auditd.prom
+        hidden: true
+      register: _others
+
+    - name: check
+      vars:
+        _lines: "{{ lookup('file', goat_auditd_textfile_dir ~ '/goat_auditd.prom').splitlines() | reject('match', '^#') | list }}"
+        _script: "{{ lookup('file', out_dir ~ '/goat-auditd-health.sh') }}"
+      ansible.builtin.assert:
+        that:
+          - _prom.stat.exists
+          - _prom.stat.mode == '0644'
+          - _others.matched == 0
+          - "'goat_auditd_up 1' in _lines"
+          - "'goat_auditd_stig_rules_loaded 2' in _lines"
+          - "'goat_auditd_stig_rules_expected 3' in _lines"
+          - "'mktemp' in _script"
+          - "'$$' not in _script"
+        fail_msg: "prom={{ _prom.stat }} others={{ _others.files | map(attribute='path') | list }} lines={{ _lines }}"

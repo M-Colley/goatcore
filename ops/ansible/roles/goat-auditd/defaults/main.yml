@@ -15,6 +15,9 @@ goat_auditd_rules_path: /etc/audit/rules.d/30-goat-stig.rules
 # false only in tests/refusal.yml, which runs without root.
 goat_auditd_files_owned: true
 goat_auditd_finalize_path: /etc/audit/rules.d/99-goat-finalize.rules
+# The file augenrules builds from rules.d and loads; the rescue in
+# tasks/load.yml compares the kernel's rules with it.
+goat_auditd_generated_path: /etc/audit/audit.rules
 
 # Lock the rule set until the next boot (auditctl -e 2), as the STIG asks.
 # Off by default: with the lock on, any later rule change (this role, the

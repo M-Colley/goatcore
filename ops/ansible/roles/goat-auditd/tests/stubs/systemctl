@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stub for tests/health.yml: every unit is active.
+exit 0

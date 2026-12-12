@@ -3,6 +3,11 @@
 #
 # The audit rules of the DISA Ubuntu STIG (ADR 0800). Events from a logged-in
 # person carry auid >= {{ goat_auditd_min_auid }}; services and containers have none.
+#
+# -D: every load replaces the kernel's rules with those of the rules files
+# (augenrules puts a bare -D first, from whichever file). A reload after a
+# refused load then drops the lines the kernel had already taken from it.
+-D
 -b {{ goat_auditd_backlog_limit }}
 
 ## File watches

@@ -7,7 +7,7 @@ auditd with the audit rules of the DISA Ubuntu STIG, on every host ([ADR 0800](.
 1. Measures the kernel (`ops/ansible/tasks/host-detection-capability.yml`): syscall auditing and BTF, written for node-exporter as `goat_host_audit` and `goat_host_btf`. A kernel without syscall auditing gets a SKIP line and nothing else.
 2. Installs auditd, enables it at boot and starts it.
 3. Reads the host's syscall table (`ausyscall b64 --dump`, and `b32` on x86_64) and renders `/etc/audit/rules.d/30-goat-stig.rules` with only the names that architecture has. Watched and privileged paths that do not exist on the host are left out.
-4. Loads the rules with `augenrules --load` and counts what the kernel holds. On a refused line or a short count it puts the previous rule file back, reloads it, and stops naming the line auditctl refused, so a refused set never stays half loaded. With the running set locked (`enabled 2`) it writes the file for the next boot and does not load it.
+4. Loads the rules with `augenrules --load` and counts what the kernel holds. On a refused line or a short count it puts the previous rule file back, reloads it, and stops naming the line auditctl refused, so a refused set never stays half loaded. The rule file carries `-D`, so a load replaces the kernel's rules, and the stop message says the previous set is back only when the kernel holds as many rules as `/etc/audit/audit.rules`. With the running set locked (`enabled 2`) it writes the file for the next boot and does not load it.
 5. Installs `goat-auditd-health.timer`, which writes `goat_auditd.prom` for the node-exporter textfile collector every minute. `ops/compose/goat-obs/prometheus/rules/host-audit.yml` alerts on it.
 
 goat-logship's auditd source already reads `/var/log/audit/audit.log`, so the events reach the existing pipeline wherever goat-logship runs.
@@ -33,4 +33,4 @@ It renders the rule set from the syscall tables in `tests/` (x86_64 b64 and b32,
 
 ## Roll back
 
-Delete `/etc/audit/rules.d/30-goat-stig.rules` and `/etc/audit/rules.d/99-goat-finalize.rules`, run `augenrules --load` (after a reboot if the set was locked), and stop and disable `goat-auditd-health.timer`.
+Delete `/etc/audit/rules.d/30-goat-stig.rules` and `/etc/audit/rules.d/99-goat-finalize.rules`, run `auditctl -D` and then `augenrules --load` (after a reboot if the set was locked; the deleted rule file carried the `-D` that clears the kernel's rules), and stop and disable `goat-auditd-health.timer`.

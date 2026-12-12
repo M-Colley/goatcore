@@ -15,3 +15,5 @@ echo "[goat-auditd/syntax-check] measure the kernel's detection capabilities"
 ansible-playbook -i 'localhost,' -c local capability.yml
 echo "[goat-auditd/syntax-check] a refused or short rule load is undone"
 ansible-playbook -i 'localhost,' -c local refusal.yml
+echo "[goat-auditd/syntax-check] the health script writes through a mktemp file"
+ansible-playbook -i 'localhost,' -c local health.yml

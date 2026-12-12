@@ -16,8 +16,9 @@
 #   sudo auditctl -l | grep -c 'key='     # the rule count the play printed
 #   cat <textfile dir>/goat_auditd.prom   # goat_auditd_up 1
 #
-# Roll back: delete /etc/audit/rules.d/30-goat-stig.rules and run
-# `augenrules --load`; stop and disable goat-auditd-health.timer.
+# Roll back: delete /etc/audit/rules.d/30-goat-stig.rules, run `auditctl -D`
+# and then `augenrules --load` (the deleted file carried the -D that clears the
+# kernel's rules); stop and disable goat-auditd-health.timer.
 
 - name: auditd with the STIG audit rules
   hosts: "{{ target | mandatory }}"

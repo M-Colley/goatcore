@@ -15,6 +15,23 @@
       {% endfor %}
     mode: "0644"
 
+- name: "{{ case.name }} | the rule set a reload builds"
+  ansible.builtin.copy:
+    dest: "{{ base }}/{{ case.name }}/reload-rules"
+    content: |
+      {% for i in range(case.reload) %}
+      -w /etc/passwd -p wa -k identity
+      {% endfor %}
+    mode: "0644"
+  when: case.reload | default(0) > 0
+
+- name: "{{ case.name }} | a reload that keeps what the kernel holds"
+  ansible.builtin.file:
+    path: "{{ base }}/{{ case.name }}/keep-on-reload"
+    state: touch
+    mode: "0644"
+  when: case.keep | default(false)
+
 - name: "{{ case.name }} | the stub refuses the first load"
   ansible.builtin.file:
     path: "{{ base }}/{{ case.name }}/refuse"
@@ -51,6 +68,7 @@
     goat_auditd_rules_path: "{{ base }}/{{ case.name }}/30.rules"
     goat_auditd_files_owned: false
     goat_auditd_finalize_path: "{{ base }}/{{ case.name }}/99.rules"
+    goat_auditd_generated_path: "{{ base }}/{{ case.name }}/audit.rules"
     _goat_auditd_lock_on: "{{ _lock_written if case.lock | default('') == 'written' else {'changed': false, 'skipped': true} }}"
     _goat_auditd_lock_off: {changed: false, skipped: true}
     _goat_auditd_keys: [execpriv]
@@ -96,4 +114,6 @@
       - _content == case.after
       - _backups.matched == 0
       - not (case.lock | default('') == 'written') or not (_lock_after.stat.exists)
+      - not case.fails or (case.keep | default(false)) or ('reload ok, the kernel holds the ' ~ (case.reload | default(0)) ~ ' rules' in _failed_msg)
+      - not (case.keep | default(false)) or ('may still hold part of the new set' in _failed_msg)
     fail_msg: "{{ case.name }}: failed_msg={{ _failed_msg }} file={{ _content }}"

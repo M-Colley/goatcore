@@ -3,7 +3,10 @@
 # node-exporter textfile collector; read by goat-obs rules/host-audit.yml.
 set -u
 out="{{ goat_auditd_textfile_dir }}/goat_auditd.prom"
-tmp="$out.$$"
+# mktemp creates the file new, never through an existing name: the directory
+# is writable by the node-exporter group, not only by root.
+tmp=$(mktemp "$out.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
 
 up=0
 systemctl is-active --quiet auditd && up=1

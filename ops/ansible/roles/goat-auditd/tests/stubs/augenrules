@@ -1,9 +1,22 @@
 #!/bin/sh
 # Test stub for tests/refusal.yml. GOAT_AUDITD_STUB_DIR holds the scenario:
-#   refuse   present: the first load fails as auditctl does on a bad line
-n=$(cat "$GOAT_AUDITD_STUB_DIR/loads" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$GOAT_AUDITD_STUB_DIR/loads"
-if [ -e "$GOAT_AUDITD_STUB_DIR/refuse" ] && [ "$n" = 1 ]; then
+#   refuse          present: the first load fails as auditctl does on a bad line
+#   held            the rules the kernel holds (auditctl -l prints it)
+#   reload-rules    the rule set a later load builds (none: an empty set)
+#   keep-on-reload  present: a later load adds and does not replace (no -D), so
+#                   the kernel keeps what it held
+# Each successful load writes the set it built to audit.rules, as augenrules
+# writes /etc/audit/audit.rules.
+d="$GOAT_AUDITD_STUB_DIR"
+n=$(cat "$d/loads" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$d/loads"
+if [ -e "$d/refuse" ] && [ "$n" = 1 ]; then
   echo "There was an error in line 12 of /etc/audit/audit.rules" >&2
   exit 1
+fi
+if [ "$n" = 1 ]; then
+  cp "$d/held" "$d/audit.rules"
+else
+  if [ -e "$d/reload-rules" ]; then cp "$d/reload-rules" "$d/audit.rules"; else : > "$d/audit.rules"; fi
+  [ -e "$d/keep-on-reload" ] || cp "$d/audit.rules" "$d/held"
 fi
 echo "No change"
