@@ -185,7 +185,7 @@ obs_mesh_pq_tunnel_mtu: 1420
 obs_mesh_pq_peers: []
 
 # node-exporter textfile collector — where host-side probes drop .prom files.
-obs_textfile_host_dir: "/var/lib/node_exporter/textfile"
+obs_textfile_host_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 obs_textfile_dir: "/textfile"
 
 # Collectors to disable. thermal_zone HANGS on Jetson Orin: thermal_zone1-4

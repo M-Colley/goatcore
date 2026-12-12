@@ -106,6 +106,12 @@ class DriftWatchTextfileIsReadTests(unittest.TestCase):
     def test_the_mgmt_obs_node_exporter_reads_drift_watch_textfile_dir(self):
         defaults = yaml.safe_load((ROOT / "ops/ansible/roles/spock-drift-watch/defaults/main.yml").read_text())
         host_dir = defaults["spock_drift_watch_textfile_dir"]
+        # drift-watch defaults to node-exporter's shared variable; on a mgmt host that sets
+        # nothing it is the node-exporter role's default.
+        if "node_exporter_textfile_host_dir" in host_dir:
+            ne = yaml.safe_load((ROOT / "ops/ansible/roles/node-exporter/defaults/main.yml").read_text())
+            host_dir = ne["node_exporter_textfile_host_dir"]
+            self.assertIn(f"default('{host_dir}')", defaults["spock_drift_watch_textfile_dir"])
         svc = yaml.safe_load((ROOT / "ops/compose/mgmt-host/docker-compose.obs.yml").read_text())["services"]["node-exporter"]
         mounts = {v.split(":")[0]: v.split(":")[1] for v in svc.get("volumes", [])}
         self.assertIn(host_dir, mounts, "node-exporter does not mount drift-watch's textfile directory")

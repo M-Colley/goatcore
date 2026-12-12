@@ -52,7 +52,8 @@ sudo /usr/local/bin/apt-cacher-ng-self-test
 ## Prometheus visibility
 
 Cache size, file count, and systemd unit state surface via
-`/var/lib/node_exporter/textfile_collector/apt-cacher-ng.prom` (cron
+`apt-cacher-ng.prom` in node-exporter's textfile directory,
+`apt_cacher_ng_textfile_dir` (default `node_exporter_textfile_host_dir`; cron
 every 5 min). Grafana dashboard is part of the obs-host follow-on.
 
 ## Composes with

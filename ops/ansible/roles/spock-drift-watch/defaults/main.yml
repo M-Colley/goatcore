@@ -20,7 +20,7 @@ spock_drift_watch_jitter_sec: 120
 # Where node_exporter looks for textfile metrics. Created with
 # 0755 / 0644 by the observability role; this role assumes it
 # already exists.
-spock_drift_watch_textfile_dir: /var/lib/node_exporter/textfile
+spock_drift_watch_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 
 # Peers. Left empty (the default), the role reads this site and every peer
 # site its Spock node wires: spock_mesh_target_peers, from the inventory walk

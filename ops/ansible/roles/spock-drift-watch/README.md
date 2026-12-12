@@ -236,7 +236,7 @@ heal.
 ## Files
 
 - `files/spock-drift-watch.sh` — the diff script
-- `files/spock-drift-watch.service` — oneshot systemd unit
+- `templates/spock-drift-watch.service.j2` — oneshot systemd unit
 - `files/spock-drift-watch.timer` — hourly schedule
 - `templates/spock-drift-watch.env.j2` — env file with peer list + credentials
 - `defaults/main.yml` — config surface

@@ -65,7 +65,8 @@ subcommand drops blobs no longer referenced by any cached tag. Set
 
 Per-upstream cache size + container-running gauge surface via
 node_exporter's textfile collector at
-`/var/lib/node_exporter/textfile_collector/docker-registry-mirror.prom`.
+`docker-registry-mirror.prom` in `docker_registry_mirror_textfile_dir`
+(default `node_exporter_textfile_host_dir`).
 registry:2 also exposes its native `/metrics` on port 5001 of each
 container; wire it into the obs-host scrape config later if desired.
 

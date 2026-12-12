@@ -18,7 +18,7 @@ set -euo pipefail
 
 CACHE_DIR="{{ apt_cacher_ng_cache_dir }}"
 LOG_DIR="{{ apt_cacher_ng_log_dir }}"
-TEXTFILE_DIR="/var/lib/node_exporter/textfile_collector"
+TEXTFILE_DIR="{{ apt_cacher_ng_textfile_dir }}"
 OUT="$TEXTFILE_DIR/apt-cacher-ng.prom"
 
 mkdir -p "$TEXTFILE_DIR"

@@ -37,7 +37,7 @@ ISSUER_CA="${DATA_DIR}/offline-ca-root.pem"
 {% endif %}
 # A CRL dated this far ahead of the clock is still taken (clock skew), in seconds.
 SKEW_SECONDS=300
-TEXTFILE_DIR="/var/lib/node_exporter/textfile_collector"
+TEXTFILE_DIR="{{ crutch_crl_textfile_dir }}"
 TEXTFILE="${TEXTFILE_DIR}/goat_crutch_crl.prom"
 
 if [ -z "${ENDPOINT}" ]; then

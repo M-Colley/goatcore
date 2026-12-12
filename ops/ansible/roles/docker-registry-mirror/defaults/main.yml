@@ -68,6 +68,10 @@ docker_registry_mirror_gc_schedule: "0 4 * * 0"
 # Emit a Prometheus textfile-collector metric so Prometheus on the
 # obs-host substrate can graph cache size + container health.
 docker_registry_mirror_emit_node_exporter_metrics: true
+# node-exporter's textfile directory: the one every writer shares
+# (node_exporter_textfile_host_dir, set by the deployment when its node-exporter
+# reads somewhere other than the default).
+docker_registry_mirror_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 
 # The packages this role installs, each list in one variable (docs/design/site-bundle.md
 # section 4): the role's package task installs from it, and nothing else.

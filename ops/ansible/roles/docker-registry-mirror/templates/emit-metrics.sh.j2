@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-TEXTFILE_DIR="/var/lib/node_exporter/textfile_collector"
+TEXTFILE_DIR="{{ docker_registry_mirror_textfile_dir }}"
 OUT="$TEXTFILE_DIR/docker-registry-mirror.prom"
 
 mkdir -p "$TEXTFILE_DIR"

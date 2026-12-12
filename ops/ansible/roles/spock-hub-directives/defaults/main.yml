@@ -15,7 +15,7 @@ spock_hub_directives_site: >-
 spock_hub_directives_enabled: true
 spock_hub_directives_install_dir: /usr/local/sbin
 spock_hub_directives_env_file: /etc/spock-hub-directives.env
-spock_hub_directives_textfile_dir: /var/lib/node_exporter/textfile
+spock_hub_directives_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 spock_hub_directives_interval_sec: 30
 
 # Re-issue the identities this site queued after a partition heals (the

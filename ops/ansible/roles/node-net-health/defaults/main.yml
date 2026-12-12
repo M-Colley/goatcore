@@ -44,7 +44,7 @@ node_net_health_snapshot_boot_delay_s: 120
 node_net_health_attribution_enabled: false
 node_net_health_attribution_interval_s: 60
 node_net_health_attribution_boot_delay_s: 90
-node_net_health_textfile_path: "/var/lib/node_exporter/textfile/goat_net_attribution.prom"
+node_net_health_textfile_path: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}/goat_net_attribution.prom"
 # Per-peer series: peers x categories x directions. ~3.4k series at a 90-peer
 # goatnet (fine); NOT fine at the ADR 1122 10k-peer envelope — turn off there.
 node_net_health_peer_attribution: true

@@ -45,7 +45,7 @@ kratos_admin_host_port: 4434
 # the normal metrics surface instead of only in this host's journal.
 # Best-effort: if the directory does not exist the metric is skipped and the
 # reconcile still succeeds.
-netbird_admin_reconcile_textfile_dir: /var/lib/node_exporter/textfile
+netbird_admin_reconcile_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 
 # The map as the script reads it: GROUP=role,GROUP=role, order kept. Derived;
 # do not set it directly.

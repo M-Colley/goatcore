@@ -137,17 +137,19 @@ mesh_health_connecting_amber_ms: 300000
 #   ops/compose/goat-obs/prometheus/rules/mesh-liveness.yml
 #
 # This MUST match the directory node_exporter actually reads
-# (`--collector.textfile.directory`), which the node-exporter/obs-host roles
-# mount from host `/var/lib/node_exporter/textfile` (see obs_textfile_host_dir).
+# (`--collector.textfile.directory`). Every textfile writer and both
+# node-exporter roles take it from one variable, node_exporter_textfile_host_dir
+# (node-exporter role defaults: `/var/lib/node_exporter/textfile`). A host whose
+# node-exporter runs in the goat-obs stack reads
+# `/opt/<site>-obs/expected-vendors/textfile`, so its deployment sets the
+# variable to that directory once, and every writer follows.
 # A sibling path such as `…/textfile_collector` is not the read dir: the meter
 # would drop goat_mesh_health.prom into a directory node_exporter never scans, so
 # `:9100` exposes zero goat_mesh_* series, Prometheus ingests nothing, and the
 # mesh-liveness alerts have no metric to fire on, while the scrape target stays
-# `up` and empty. Every other host-side probe — fabric-crawler,
-# machine-provenance-guard, traefik-compression, topic-decode-health, spock-ace
-# — writes to `…/textfile`. Keep this equal to the read dir; a probe that writes
-# elsewhere is silently unmonitored.
-mesh_health_textfile_dir: "/var/lib/node_exporter/textfile"
+# `up` and empty. Override this only to disable the export (empty); a probe
+# that writes elsewhere is silently unmonitored.
+mesh_health_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 mesh_health_textfile_name: "goat_mesh_health.prom"
 
 # ── Management peer registry (optional; default OFF) ─────────────────────────

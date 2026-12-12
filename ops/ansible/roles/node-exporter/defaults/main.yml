@@ -41,6 +41,10 @@ node_exporter_disabled_collectors:
 # Textfile collector — lets host-side probes publish metrics Prometheus can
 # alert on without each probe becoming its own scrape target. Same contract as
 # the obs-host exporter so a probe can move between hosts unchanged.
+# Every textfile writer role defaults its directory to this variable, so a
+# deployment whose node-exporter reads another directory (the goat-obs stack's
+# `/opt/<site>-obs/expected-vendors/textfile`) sets it once, for the reader and
+# every writer together.
 node_exporter_textfile_host_dir: "/var/lib/node_exporter/textfile"
 node_exporter_textfile_dir: "/textfile"
 

@@ -174,4 +174,4 @@ luks_postboot_unlock_interval: 10
 # single point of failure for an unattended boot.
 luks_tang_min_reachable: 2
 luks_health_interval: 2min
-luks_health_textfile_dir: /var/lib/node_exporter/textfile
+luks_health_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"

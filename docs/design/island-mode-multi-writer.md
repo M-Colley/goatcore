@@ -423,8 +423,9 @@ admin; a divergence between sites raises an alert.
   (`ops/ci/spock-ceiling-alert-stack.sh`; not measured on a deployed mgmt host): a refused
   grant reaches Alertmanager's `critical-fanout` through either node-exporter setup a mgmt
   host runs. Both
-  read drift-watch's directory, `/var/lib/node_exporter/textfile`; the observability role's
-  `docker-compose.obs.yml` mounts it at `/textfile`.
+  read drift-watch's directory, `node_exporter_textfile_host_dir` (default
+  `/var/lib/node_exporter/textfile`); the observability role's `docker-compose.obs.yml`
+  mounts the default at `/textfile`.
 - drift-watch also reports, per peer and watched table, the rows `spock.resolutions` shows
   last-write-wins replaced with different content (`spock_ace_lww_lost_rows`): a heal can
   leave both sites equal with one site's row gone, which the row compare alone passes.

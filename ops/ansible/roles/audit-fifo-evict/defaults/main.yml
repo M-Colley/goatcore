@@ -86,8 +86,10 @@ audit_fifo_evict_dir: /opt/audit-fifo-evict
 # be pulled by a host that has not cached it. Change it with a ledger row in
 # deploy-history.yml.
 audit_fifo_evict_mc_image: "cgr.dev/chainguard/minio-client:latest-dev@sha256:9dc099d7951b8e1b257042713a3b1bfbf231fb21dc60455c6c349a29d2b42ad9"
-# node_exporter textfile dir differs per goatnet — declare it with the host.
-audit_fifo_evict_textfile_dir: /var/lib/node_exporter/textfile_collector
+# node_exporter's textfile directory: the one every writer shares
+# (node_exporter_textfile_host_dir, set by the deployment when its node-exporter
+# reads somewhere other than the default).
+audit_fifo_evict_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 
 # Installation and the default timer only measure. Explicitly enable eviction
 # after reviewing the observed quota, cold-tier policy and first pass scope.

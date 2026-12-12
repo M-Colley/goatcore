@@ -28,7 +28,7 @@ traefik_compression_metrics_max_bytes: 67108864
 
 # node_exporter textfile collector directory. This differs per goatnet — do not
 # assume; read the site's own group_vars.
-traefik_compression_metrics_textfile_dir: "/var/lib/node_exporter/textfile"
+traefik_compression_metrics_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 traefik_compression_metrics_prom_file: "traefik-compression.prom"
 
 # Prometheus rules. Rendered only where the site declares a rules directory.
