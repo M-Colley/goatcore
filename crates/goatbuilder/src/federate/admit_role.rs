@@ -6101,4 +6101,450 @@ mod tests {
         assert!(core(&[("FED_CORE_PLAY", "core.yml")]).is_none());
         assert!(core(&[("FED_CORE_RESTART", "systemctl restart zenoh")]).is_none());
     }
+
+    // ---- Mutation testing (ops/quality/rust, scope gb-federate-admit), second
+    // ---- pass: the decisions below had no test that fails when they change.
+
+    fn indicator(text: &str) -> Option<&'static str> {
+        yaml_indicator(text).map(|(what, _)| what)
+    }
+
+    /// A block scalar's text is never read for an indicator: its lines are
+    /// skipped while they are indented past the key, and the first line back
+    /// at the key's indent is read again. A '|' or '>' inside a plain scalar
+    /// starts no block.
+    #[test]
+    fn a_block_scalars_text_is_skipped_until_a_line_returns_to_its_indent() {
+        assert_eq!(indicator("a: |\n  &x\n  *y\n"), None);
+        assert_eq!(indicator("a: >\n  ? x\nb: 1\n"), None);
+        assert_eq!(
+            indicator("a: |\n  text\nb: &x 1\n"),
+            Some("a YAML anchor or alias")
+        );
+        assert_eq!(
+            indicator("a: [x|y, &z w]\n"),
+            Some("a YAML anchor or alias")
+        );
+    }
+
+    /// Nothing inside a quoted scalar is an indicator, whether its quote is
+    /// escaped (`\"`) or doubled (`''`); a quote that closes ends it, so the
+    /// next line is read; a quote inside a plain scalar opens nothing; and
+    /// after a quoted scalar closes, the rest of its line starts no node, on
+    /// its first line or a later one.
+    #[test]
+    fn nothing_inside_or_after_a_quoted_scalar_is_an_indicator() {
+        for text in [
+            "a: \"q\\\", &y\"\n",
+            "a: 'it''s, &y'\n",
+            "a: \"x\" &z\n",
+            "a: \"x\n  y\" &z\n",
+            "a: 'x\n  y' &z\n",
+        ] {
+            assert_eq!(indicator(text), None, "{text}");
+        }
+        for text in [
+            "a: 'x'\nb: &y 1\n",
+            "a: ''\nb: &y 1\n",
+            "a: [x\"y, &z w]\n",
+            "a: [x'y, &z w]\n",
+        ] {
+            assert_eq!(indicator(text), Some("a YAML anchor or alias"), "{text}");
+        }
+    }
+
+    /// A '#' starts a comment at a node's start (a line's start, after a flow
+    /// ',' as libyaml reads it) or after a space, and the comment is not read;
+    /// a '#' inside a word is text, and what follows it is read.
+    #[test]
+    fn a_hash_is_a_comment_only_at_a_nodes_start_or_after_a_space() {
+        for text in ["a: 1 # see, &x\n", "# a, &b\n", "a: [1,#c, &x\n  2]\n"] {
+            assert_eq!(indicator(text), None, "{text}");
+        }
+        assert_eq!(
+            indicator("a: [x#y, &z w]\n"),
+            Some("a YAML anchor or alias")
+        );
+    }
+
+    /// Each indicator counts only where YAML reads it as one: a directive's
+    /// '%' at a line's start, an explicit key's '?' at a node's start before a
+    /// space, a tab or the line's end, and a merge key's '<<' at a node's
+    /// start. The same characters inside a plain scalar (`50%`, `what? yes`,
+    /// `?x`, `x<<`, `<b`, `-&x`, `x:&y`) are text.
+    #[test]
+    fn an_indicator_counts_only_where_yaml_reads_one() {
+        for text in [
+            "a: 50%\n",
+            "a: what? yes\n",
+            "a: ?x\n",
+            "a: {x<<: 1}\n",
+            "a: {x<y: 1}\n",
+            "<b: 1\n",
+            "a: -&x\n",
+            "a: x:&y\n",
+        ] {
+            assert_eq!(indicator(text), None, "{text}");
+        }
+        assert_eq!(indicator("%YAML 1.2\n"), Some("a YAML directive"));
+        assert_eq!(indicator("?\tb: 1\n"), Some("a YAML explicit key"));
+        assert_eq!(indicator("? b\n: 1\n"), Some("a YAML explicit key"));
+        assert_eq!(indicator("<<: {a: 1}\n"), Some("a YAML merge key"));
+        assert_eq!(indicator("- &x a\n"), Some("a YAML anchor or alias"));
+    }
+
+    /// An environment that does not start with the template's two keys is
+    /// refused for that, before its other keys are read.
+    #[test]
+    fn an_environment_without_the_templates_first_keys_is_refused_as_such() {
+        let c = RENDERED_COMPOSE;
+        let runtime = "      ZENOH_RUNTIME: \"(rx: (worker_threads: 8))\"\n";
+        assert!(c.contains(runtime));
+        let e = compose_mounts(&c.replace(runtime, "")).unwrap_err();
+        assert!(e.contains("its environment sets"), "{e}");
+    }
+
+    /// A service whose name is not the template's form is a key the
+    /// template does not write.
+    #[test]
+    fn a_service_not_named_as_the_template_names_it_is_refused() {
+        let c = RENDERED_COMPOSE;
+        let name = "  zagros-zenoh-router:\n";
+        assert_eq!(c.matches(name).count(), 1);
+        let e = compose_mounts(&c.replace(name, "  zagros-zenoh-routr:\n")).unwrap_err();
+        assert!(
+            e.contains(
+                "its services sets zagros-zenoh-routr, which the role's template does not write"
+            ),
+            "{e}"
+        );
+    }
+
+    /// A list shorter than the template's is refused; a conditional item the
+    /// template writes last may be left out.
+    #[test]
+    fn a_short_list_is_refused_and_a_last_conditional_item_may_be_absent() {
+        let c = RENDERED_COMPOSE;
+        let test =
+            "test: [\"CMD\", \"wget\", \"-qO-\", \"http://127.0.0.1:8000/@/local/router/config\"]";
+        assert!(c.contains(test));
+        let e =
+            compose_mounts(&c.replace(test, "test: [\"CMD\", \"wget\", \"-qO-\"]")).unwrap_err();
+        assert!(
+            e.contains("healthcheck.test has 3 items, fewer than"),
+            "{e}"
+        );
+        let s =
+            compose_template_shape("a:\n  - \"x\"\n{% if c %}\n  - \"y\"\n{% endif %}\n").unwrap();
+        let check = |text: &str| {
+            let v: serde_yaml::Value = serde_yaml::from_str(text).unwrap();
+            shape_matches(&s, &v, "", &mut Bound::new())
+        };
+        assert_eq!(check("a: [x]\n"), Ok(()));
+        assert_eq!(check("a: [x, y]\n"), Ok(()));
+        assert!(check("a: []\n").unwrap_err().contains("fewer than"));
+    }
+
+    /// A file that leaves out a key the template fills names it in the
+    /// template's form.
+    #[test]
+    fn a_missing_templated_key_is_named_in_the_templates_form() {
+        let v: serde_yaml::Value = serde_yaml::from_str("services: {}\n").unwrap();
+        let e = compose_shape(&v).unwrap_err();
+        assert!(
+            e.contains("its services does not set {{ zenoh_stack }}-router"),
+            "{e}"
+        );
+    }
+
+    /// A group's variables are read from its .yml and .yaml files, and from
+    /// no other file in its folder.
+    #[test]
+    fn group_vars_are_read_from_yml_and_yaml_files_only() {
+        let r = checkout(&[INV, ("ops/ansible/group_vars/core_router/zenoh.yaml", GV.1)]);
+        assert_eq!(
+            find(r.path(), "xab_core").unwrap().unwrap().group,
+            "core_router"
+        );
+        let r = checkout(&[
+            INV,
+            (
+                "ops/ansible/group_vars/core_router/zenoh.json",
+                "{\"zenoh_router_image\": \"x\", \"site_id\": \"zagros\"}\n",
+            ),
+        ]);
+        assert_eq!(find(r.path(), "xab_core").unwrap(), None);
+    }
+
+    /// A fleet pin that names no deploy play is deployed by
+    /// <ledger_component>-deploy.yml.
+    #[test]
+    fn the_deploy_play_is_found_by_the_pins_ledger_component() {
+        let r = checkout(&[
+            INV,
+            GV,
+            (
+                "ops/pins/fleet-pins.yaml",
+                "components:\n  router:\n    var: zenoh_router_image\n    ledger_component: zenoh\n",
+            ),
+        ]);
+        assert_eq!(
+            find(r.path(), "xab_core").unwrap().unwrap().play,
+            "zenoh-deploy.yml"
+        );
+    }
+
+    /// Only peering-*.ini files give the peering core's address: a backup
+    /// beside them that names another role group's address is not read.
+    #[test]
+    fn only_peering_ini_files_give_the_peering_cores_address() {
+        let r = checkout(&[
+            ("ops/ansible/inventory/core-router.ini", "[core_router]\nzagros-core ansible_host=192.0.2.10\n[spare_router]\nspare ansible_host=192.0.2.11\n"),
+            GV,
+            ("ops/ansible/group_vars/spare_router.yml", "zenoh_router_image: y\nsite_id: spare\n"),
+            ("ops/ansible/inventory/peering-xab_edge.ini", "[xab_core]\nzagros-core-xab ansible_host=192.0.2.10\n"),
+            ("ops/ansible/inventory/peering-xab_edge.ini.bak", "[xab_core]\nzagros-core-xab ansible_host=192.0.2.11\n"),
+        ]);
+        assert_eq!(
+            find(r.path(), "xab_core").unwrap().unwrap().group,
+            "core_router"
+        );
+    }
+
+    /// A group listed in two site inventories is one candidate, not two.
+    #[test]
+    fn a_group_listed_in_two_inventories_is_one_candidate() {
+        let r = checkout(&[
+            INV,
+            GV,
+            (
+                "ops/ansible/inventory/mgmt.ini",
+                "[core_router]\nzagros-core ansible_host=192.0.2.10\n",
+            ),
+        ]);
+        let c = find(r.path(), "xab_core").unwrap().unwrap();
+        assert_eq!(
+            (c.group.as_str(), c.inventory.as_str()),
+            ("core_router", "inventory/core-router.ini")
+        );
+    }
+
+    /// A site_id that is not a plain name (letters, digits, '.', '_', '-')
+    /// gives no site_id, and the core is refused.
+    #[test]
+    fn a_site_id_that_is_not_a_plain_name_is_refused() {
+        let r = checkout(&[
+            INV,
+            (
+                "ops/ansible/group_vars/core_router/zenoh.yml",
+                "zenoh_router_image: x\nsite_id: \"zag ros\"\n",
+            ),
+        ]);
+        let e = find(r.path(), "xab_core").unwrap_err();
+        assert!(e.contains("nothing gives its site_id"), "{e}");
+    }
+
+    /// A value that is empty, templated or holds a quote is not a plain
+    /// value, from the machine's variables or the group's own files; nor is
+    /// one holding a Jinja statement or comment, whitespace, a control
+    /// character or '='.
+    #[test]
+    fn a_value_that_is_not_plain_is_refused_with_its_reason() {
+        let r = checkout(&[
+            INV,
+            GV,
+            (
+                "ops/ansible/group_vars/core_router/mode.yml",
+                "zenoh_mode: \"{{ x }}\"\nzenoh_note: \"a'b\"\n",
+            ),
+        ]);
+        let c = find(r.path(), "xab_core").unwrap().unwrap();
+        for (v, why) in [
+            ("", "is not a plain value"),
+            ("{{x}}", "is not a plain value"),
+            ("a'b", "is not a plain value"),
+            ("{%x%}", "Jinja statement or comment"),
+            ("{#x#}", "Jinja statement or comment"),
+            ("a b", "holds whitespace"),
+            ("a\u{7}b", "holds whitespace"),
+            ("a=b", "holds whitespace"),
+        ] {
+            let mut m = serde_json::Map::new();
+            m.insert("zenoh_mode".into(), serde_json::json!(v));
+            let e = c.value_in(r.path(), &m, "zenoh_mode").expect_err(v);
+            assert!(e.contains(why), "{v:?}: {e}");
+        }
+        for k in ["zenoh_mode", "zenoh_note"] {
+            let e = c.role_value(r.path(), k).expect_err(k);
+            assert!(e.contains("is not a plain value"), "{k}: {e}");
+        }
+    }
+
+    /// When a machine's variables cannot be read, the group's own value
+    /// decides its mode, and the mode says why.
+    #[test]
+    fn a_machine_whose_variables_cannot_be_read_takes_the_groups_mode() {
+        let r = checkout(&[
+            INV,
+            (
+                "ops/ansible/group_vars/core_router/zenoh.yml",
+                "zenoh_router_image: x\nsite_id: zagros\nzenoh_identity_model: per-uuid-slot-pool\n",
+            ),
+        ]);
+        let c = find(r.path(), "xab_core").unwrap().unwrap();
+        set_test_inventory_list(Some(
+            serde_json::json!({"core_router": {"hosts": ["zagros-core"]}}),
+        ));
+        set_test_host_vars(Some(Err("unreachable".into())));
+        let (slot_pool, note) = c.mode(r.path());
+        set_test_host_vars(None);
+        set_test_inventory_list(None);
+        assert!(slot_pool);
+        assert!(note.unwrap().contains("unreachable"));
+    }
+
+    /// A list element that is empty, templated or holds a quote is not
+    /// guessed: the list is refused.
+    #[test]
+    fn a_list_element_that_is_not_plain_is_refused() {
+        let r = checkout(&[INV, GV]);
+        let c = find(r.path(), "xab_core").unwrap().unwrap();
+        set_test_inventory_list(Some(
+            serde_json::json!({"core_router": {"hosts": ["zagros-core"]}}),
+        ));
+        let mut got = Vec::new();
+        for bad in ["{{x}}", "", "a'b"] {
+            let mut m = serde_json::Map::new();
+            m.insert("zenoh_names".into(), serde_json::json!(["a", bad]));
+            set_test_host_vars(Some(Ok(m)));
+            got.push(c.resolved_list(r.path(), "zenoh_names"));
+        }
+        let mut m = serde_json::Map::new();
+        m.insert("zenoh_names".into(), serde_json::json!(["a", "b"]));
+        set_test_host_vars(Some(Ok(m)));
+        let ok = c.resolved_list(r.path(), "zenoh_names");
+        set_test_host_vars(None);
+        set_test_inventory_list(None);
+        for e in got {
+            let e = e.unwrap_err();
+            assert!(e.contains("which is not a plain path"), "{e}");
+        }
+        assert_eq!(ok, Ok(vec!["a".to_string(), "b".to_string()]));
+    }
+
+    #[test]
+    fn the_route_names_the_play_group_inventory_and_site() {
+        let r = checkout(&[INV, GV]);
+        let c = find(r.path(), "xab_core").unwrap().unwrap();
+        assert_eq!(
+            c.route(),
+            "the goat-zenoh role's play zenoh-deploy.yml on [core_router] in inventory/core-router.ini (site_id zagros)"
+        );
+    }
+
+    /// With an agreed CN the fragment does not name, the refusal says so: a
+    /// fragment naming another partner subject is not "several", and one
+    /// naming no subject says it names none.
+    #[test]
+    fn a_fragment_without_the_agreed_cn_is_refused_for_that() {
+        let edge = "fed.xab.xaa.01";
+        let other = "##ACL-ORG-REGION subjects\n  { id: \"a\", cert_common_names: [\"fed.xac.xaa.01\"] },\n  { id: \"b\", cert_common_names: [\"fed.xaa.xab.republisher.01\"] },\n";
+        let e = fragment_cn(other, Some(edge)).unwrap_err();
+        assert!(
+            e.contains("names no subject with the CN the agreement gives the partner's edge (fed.xab.xaa.01)"),
+            "{e}"
+        );
+        let e = fragment_cn("no subjects", Some(edge)).unwrap_err();
+        assert!(e.contains("names no partner subject CN"), "{e}");
+    }
+
+    /// A rule with no key expressions grants nothing, and a republisher CN
+    /// the role cannot render unchanged is refused.
+    #[test]
+    fn an_empty_rule_grants_nothing_and_an_unrenderable_republisher_cn_is_refused() {
+        let empty = "##ACL-ORG-REGION write-rules\n  { id: \"fed-r-xab\", key_exprs: [] },\n";
+        assert_eq!(
+            fragment_entry(empty, "xab", "fed.xab.xaa.01").unwrap(),
+            Entry::cn("fed.xab.xaa.01")
+        );
+        let frag = include_str!("../../tests/fixtures/backout-role-core/org-admitted.json5");
+        let bad = frag.replace("fed.xaa.xab.republisher.01", "fed_xaa.xab.republisher.01");
+        assert_ne!(bad, frag);
+        let e = fragment_entry(&bad, "xab", "fed.xab.xaa.01").unwrap_err();
+        assert!(
+            e.contains("fed-rp-xab names the CN \"fed_xaa.xab.republisher.01\""),
+            "{e}"
+        );
+    }
+
+    /// The list's value, or an entry in it, that admission cannot read is
+    /// refused with what it is: a plain scalar, an entry that is not a
+    /// mapping, an entry with no sovereign.
+    #[test]
+    fn a_list_or_entry_admission_cannot_read_is_refused_with_what_it_is() {
+        for (body, why) in [
+            (
+                "zenoh_sovereign_peerings: none\n",
+                "sets zenoh_sovereign_peerings to not a list",
+            ),
+            (
+                "zenoh_sovereign_peerings:\n- xac\n",
+                "entry 1 of zenoh_sovereign_peerings is not a mapping of sovereign and cn",
+            ),
+            (
+                "zenoh_sovereign_peerings:\n- cn: fed.xac.zagros.01\n",
+                "entry 1 of zenoh_sovereign_peerings has no literal sovereign",
+            ),
+            (
+                "# partners\n{zenoh_mode: 1, zenoh_sovereign_peerings: []}\n",
+                "its top level is flow style",
+            ),
+        ] {
+            let r = checkout(&[
+                INV,
+                GV,
+                ("ops/ansible/group_vars/core_router/peerings.yml", body),
+            ]);
+            let e = merge_peerings(
+                r.path(),
+                "core_router",
+                "xab",
+                &Entry::cn("fed.xab.zagros.01"),
+            )
+            .expect_err(body);
+            assert!(e.contains(why) && e.contains("GB-237"), "{body}: {e}");
+        }
+    }
+
+    /// A peerings.yml without the list gets it after its last line, on a
+    /// line of its own and with no blank line before it.
+    #[test]
+    fn the_list_is_added_on_the_line_after_the_files_last() {
+        let list = "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.zagros.01\n";
+        for (body, want) in [
+            (
+                "zenoh_peering_note: kept\n",
+                format!("zenoh_peering_note: kept\n{list}"),
+            ),
+            (
+                "zenoh_peering_note: kept",
+                format!("zenoh_peering_note: kept\n{list}"),
+            ),
+            ("", list.to_string()),
+        ] {
+            let r = checkout(&[
+                INV,
+                GV,
+                ("ops/ansible/group_vars/core_router/peerings.yml", body),
+            ]);
+            let text = merge_peerings(
+                r.path(),
+                "core_router",
+                "xab",
+                &Entry::cn("fed.xab.zagros.01"),
+            )
+            .unwrap();
+            assert_eq!(text, want, "{body:?}");
+        }
+    }
 }
