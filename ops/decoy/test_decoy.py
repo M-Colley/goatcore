@@ -1035,6 +1035,24 @@ def test_a_path_a_later_period_draws_again_accepts_what_the_earlier_period_recor
     assert f["path"] not in {r["path"] for r in p["retire"]}
 
 
+def test_rebuilt_earlier_content_at_a_reused_path_is_recorded_for_the_retry(monkeypatch):
+    real = decoy.drawn_files
+    now = _plan(epoch=701)
+    f = next(x for x in now["plant"] if x["root"])
+    # With no record, period 700 is rebuilt; it placed other content at the path 701 draws again.
+    def old_draw(ep, index, draw, *a, **kw):
+        out = real(ep, index, draw, *a, **kw)
+        return out + [dict(f, sha256="c" * 64)] if draw.epoch == 700 and index == 0 else out
+    monkeypatch.setattr(decoy, "drawn_files", old_draw)
+    first = _plan(epoch=701)
+    assert "c" * 64 in next(x for x in first["plant"] if x["path"] == f["path"])["accept"]
+    rec = first["issued_placements"]
+    assert {x["sha256"] for x in rec["701"] if x["path"] == f["path"]} == {f["sha256"], "c" * 64}
+    # The run stopped before the copy; the retry reads that record and still accepts the old content.
+    retry = _plan(epoch=701, facts=dict(RFACTS, issued_placements=rec))
+    assert "c" * 64 in next(x for x in retry["plant"] if x["path"] == f["path"])["accept"]
+
+
 def test_host_facts_leave_the_roles_own_directory_out_however_the_parent_is_written(tmp_path):
     parent = tmp_path / "lib"
     for n in ("goat-decoy", "docker"):

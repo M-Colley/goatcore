@@ -681,6 +681,7 @@ def plan(doc, seed, templates, host_group, host, facts, epoch, responder=None):
         for f in placed.get(e, []):
             recorded.setdefault(f["path"], []).append(f)
     retiring = {}
+    reused = []   # rebuilt earlier content at a path this period plants again: recorded with it
     for e in window:
         cands = placed.get(e, []) + ([f for ports in port_sets(e) for f in files_at(e, ports)] if e < epoch else [])
         for f in cands:
@@ -688,6 +689,8 @@ def plan(doc, seed, templates, host_group, host, facts, epoch, responder=None):
                 continue
             if f["path"] in current:
                 earlier.setdefault(f["path"], set()).add(f["sha256"])
+                if f["path"] not in recorded and f.get("root"):
+                    reused.append({k: f[k] for k in ("path", "root", "sha256")})
                 continue
             r = retiring.setdefault(f["path"], {"path": f["path"], "root": f["root"], "sha256": f["sha256"],
                                                 "accept": set(), "keep_root": f["root"] in current_roots})
@@ -736,8 +739,14 @@ def plan(doc, seed, templates, host_group, host, facts, epoch, responder=None):
     # so a file whose removal fails, or a run stopped before its copy, is still known, with the
     # content it may still hold, to the next run.
     now_files = [{k: f[k] for k in ("path", "root", "sha256")} for f in plant if f.get("root")]
-    now_keys = {(x["path"], x["sha256"]) for x in now_files}
-    placed_out[str(epoch)] = now_files + [f for f in placed.get(epoch, []) if (f["path"], f["sha256"]) not in now_keys]
+    # A reused path also keeps the rebuilt earlier content accepted for it, so a run stopped
+    # before its copy leaves that content accepted by the retry, which then reads the record.
+    out_now, seen = [], set()
+    for f in now_files + reused + placed.get(epoch, []):
+        if (f["path"], f["sha256"]) not in seen:
+            seen.add((f["path"], f["sha256"]))
+            out_now.append(f)
+    placed_out[str(epoch)] = out_now
     return {"epoch": epoch, "rotation_days": days, "plant": plant, "retire": retire, "listeners": listeners,
             "retire_units": retire_units, "issued_ports": issued_out, "issued_placements": placed_out}
 
