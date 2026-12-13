@@ -22,6 +22,7 @@
     stdin: "{{ lookup('env', 'GHCR_READ_TOKEN') }}"
     stdin_add_newline: false
   when: (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
+  register: ghcr_login_result
   no_log: true
   changed_when: false
 

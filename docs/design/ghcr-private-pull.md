@@ -119,7 +119,9 @@ the `.env` keeps its `postgres-tls` profile. A refusal
 fails the host in seconds with
 [GB-683](../reference/errors/GB-683.md), which says whether
 `GHCR_READ_TOKEN` was unset on the controller or does not reach the package; a
-login that fails is GB-683 too, before any read, with the token never printed.
+login that fails is GB-683 too, before any read, with the token never printed. A
+certificate the host does not trust, at the login or at the read, is GB-683 with its own message, naming the
+host's trust (`/etc/docker/certs.d/ghcr.io` and the system store), never the token.
 A network or registry error is tried again and reported as such, never as
 GB-683. In check mode the host is logged in to nothing and nothing is read.
 
@@ -128,6 +130,7 @@ GB-683. In check mode the host is logged in to nothing and nothing is read.
 | `mgmt-host.yml` | `pre_tasks`, before the `mgmt-host-compose-watch` pause and the roles; tag `always` | every image the stack's `.env` pins, from group_vars or else the key the `.env` already holds (`netbird_mgmt_image`, `signal_server_image`, `postgres_spock_image`, `mgmt_host_bootstrap_image`, the Ory, Traefik, federation-proxy and SPIFFE-helper images) |
 | `coordinated-upgrade.yml` | phase 1, before the pause and the stop of `management-a`; `any_errors_fatal`, so one host's refusal stops every site | `target_image` |
 | `ghcr-pull-preflight.yml` | on its own, for a deploy tool to run before a component's play: `-e target=<group> -e ghcr_preflight_var=<pin variable>` | the image that variable holds on each host; a host where it is not set to an image fails |
+| `ops/scripts/deploy-component.sh` | before each group's component play (not for a release artifact), as `ghcr-pull-preflight.yml` with the component's pin variable, limited to the group or the `--node` machine, so it covers every host of the group even when the play's own `hosts:` names fewer; a refusal on any host fails that group with its play not run, since the group's hosts share its pin, while a host only unreachable during the read leaves the play to run and report its own hosts; a dropped connection is read once more, unless a host was already refused, and a refusal stands | the component's pinned image |
 
 A host that fails here was not paused and had nothing changed.
 
