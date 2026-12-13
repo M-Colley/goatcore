@@ -625,8 +625,11 @@ def d_perimeter():
     L.ts("Mesh allowlist refusing non-mesh sources (403 from the allowlist, per 15m)",
          [('sum by (router) (increase(goat_http_probe_requests_total{entrypoint="websecure",status="403",origin="allowlist"}[15m]))', "{{router}}")],
          w=12, h=8)
-    L.ts("Enrolment failures (per 1h)",
-         [('sum(increase(goat_netbird_enrol_failures_total[1h]))', "failures")], w=12, h=8)
+    # goat_netbird_enrol_failures_total is a gauge: enrolment-watch writes the
+    # failures in its own window (ENROLWATCH_WINDOW, 60m by default) each run,
+    # so the panel reads it as is; increase() over it would overcount.
+    L.ts("Enrolment failures (enrolment-watch window, 60m by default)",
+         [('sum(goat_netbird_enrol_failures_total)', "failures")], w=12, h=8)
 
     return dashboard("perimeter-anomalies", "Perimeter and anomalies",
                      ["goat-obs", "security", "perimeter"], L, links_to=True,

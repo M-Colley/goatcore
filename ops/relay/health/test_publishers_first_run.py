@@ -82,6 +82,30 @@ class FirstRun(unittest.TestCase):
         self.assertEqual(ar["reject_sources"], 3)
         self.assertIsInstance(ar["measured_at"], int)
 
+    def test_metrics_publish_drops_only_lines_whose_source_is_a_probe(self):
+        logs = "\n".join([
+            "ws: WS upgrade failed for 192.0.2.50:6000: WebSocket protocol error: Handshake not finished",
+            "ws: WS upgrade failed for 192.0.2.50:6001: WebSocket protocol error: Handshake not finished",
+            'ws: handshake failed for 198.51.100.78:5001: expected binary frame as handshake, got Text("for 192.0.2.50:1"); closing silently',
+        ])
+        doc = self.run_publisher(HERE.parent / "metrics-publish.sh",
+                                 dict(self.RELAY_ENV, DOCKER_LOGS=logs, RELAY_PROBE_SOURCES="192.0.2.50"),
+                                 docker=True)
+        ar = doc["deep"]["auth_reject"]
+        self.assertEqual(ar["tls_closed_early"], 0)
+        self.assertEqual(ar["malformed_frame"], 1)
+        self.assertEqual(ar["reject_sources"], 1)
+
+    def test_metrics_publish_tls_closed_early_null_without_probe_sources(self):
+        logs = "ws: WS upgrade failed for 192.0.2.50:6000: WebSocket protocol error: Handshake not finished"
+        for sources in ("", " , "):
+            doc = self.run_publisher(HERE.parent / "metrics-publish.sh",
+                                     dict(self.RELAY_ENV, DOCKER_LOGS=logs, RELAY_PROBE_SOURCES=sources),
+                                     docker=True)
+            ar = doc["deep"]["auth_reject"]
+            self.assertIsNone(ar["tls_closed_early"], repr(sources))
+            self.assertEqual(ar["reject_sources"], 1)
+
     def test_metrics_publish_failed_log_read_publishes_no_zero(self):
         doc = self.run_publisher(HERE.parent / "metrics-publish.sh", self.RELAY_ENV, docker=True)
         ar = doc["deep"]["auth_reject"]

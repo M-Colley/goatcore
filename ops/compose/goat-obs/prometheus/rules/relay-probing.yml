@@ -63,3 +63,26 @@ groups:
             addresses at once, for 15 minutes: a spray or a scan rather than
             one misconfigured device. Compare with the other relays: the same
             count everywhere is a sweep of the goatnet's public relay names.
+
+      # An outside client completed TLS and closed before any HTTP. The
+      # goatnet's own probes are dropped at the publisher
+      # (relay_metrics_probe_sources), so this reads 0 in normal operation.
+      # With that list empty the publishers write tls_closed_early as null (no
+      # sample), so a goatnet that has not declared its probes gets no alert.
+      # Info: connect-and-close is what TLS banner scanners do; it is recorded
+      # (ALERTS, the dashboard, the weekly report) and pages nobody.
+      - alert: RelayTlsClosedEarlyOutside
+        expr: goat_relay_auth_reject_5m{reason="tls_closed_early"} > 0
+        for: 5m
+        labels:
+          severity: info
+          component: relay
+          category: perimeter
+        annotations:
+          summary: 'relay {{ $labels.relay }}: {{ $value }} TLS connect-and-close from outside in 5m'
+          description: >-
+            Clients other than this goatnet's declared probes completed TLS to
+            relay {{ $labels.relay }} and closed before sending anything. TLS
+            banner scanners do this. If the count equals one per scrape
+            interval, a probe of this goatnet is missing from
+            relay_metrics_probe_sources.

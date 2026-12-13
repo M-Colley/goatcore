@@ -1129,7 +1129,7 @@
     {
       "id": 22,
       "type": "timeseries",
-      "title": "Enrolment failures (per 1h)",
+      "title": "Enrolment failures (enrolment-watch window, 60m by default)",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1165,7 +1165,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(goat_netbird_enrol_failures_total[1h]))",
+          "expr": "sum(goat_netbird_enrol_failures_total)",
           "refId": "A",
           "legendFormat": "failures"
         }

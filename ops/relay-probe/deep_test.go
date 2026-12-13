@@ -248,7 +248,7 @@ func TestAuthRejectBlock_ProbeReasonsAndSources(t *testing.T) {
 		{"MalformedFrame", got.MalformedFrame, 2},
 		{"WSUpgradeFailed", got.WSUpgradeFailed, 1},
 		// The obs host's blackbox tls_connect: TLS, then close before any HTTP.
-		{"TLSClosedEarly", got.TLSClosedEarly, 2},
+		{"TLSClosedEarly", *got.TLSClosedEarly, 2},
 		{"TLSFailed", got.TLSFailed, 1}, // the eof hand-off is benign and excluded
 		{"WSHandoffEOF", got.WSHandoffEOF, 1},
 		// 198.51.100.7, .8, .9, [2001:db8::5], 192.0.2.10, 192.0.2.50,
@@ -292,5 +292,32 @@ func TestDeep_ProbeReasonKeysInJSON(t *testing.T) {
 		if _, ok := m[key]; !ok {
 			t.Errorf("auth_reject missing key %q (bash field name)", key)
 		}
+	}
+}
+
+// The obs host's own probe sources are dropped before counting, so its
+// blackbox tls_connect leaves tls_closed_early at 0; an outside early close
+// still counts. Same fixed strings as metrics-publish.sh.
+func TestDropProbeSourceLines(t *testing.T) {
+	logs := "ws: WS upgrade failed for 192.0.2.50:6000: WebSocket protocol error: Handshake not finished\n" +
+		"ws: WS upgrade failed for 192.0.2.50:6001: WebSocket protocol error: Handshake not finished\n" +
+		"ws: WS upgrade failed for [2001:db8::9]:7000: WebSocket protocol error: Handshake not finished\n" +
+		"ws: WS upgrade failed for 192.0.2.5:6002: WebSocket protocol error: Handshake not finished\n" +
+		"ws: WS upgrade failed for 198.51.100.77:5000: WebSocket protocol error: Handshake not finished\n" +
+		// An outside client's frame text naming a probe address is not the source.
+		`ws: handshake failed for 198.51.100.78:5001: expected binary frame as handshake, got Text("for 192.0.2.50:1"); closing silently`
+	got := authRejectBlockFromLogs(dropProbeSourceLines(logs, "192.0.2.50, 2001:db8::9"), 5)
+	// 192.0.2.5 is not 192.0.2.50: the whole address is compared.
+	if *got.TLSClosedEarly != 2 || got.RejectSources != 3 || got.MalformedFrame != 1 {
+		t.Errorf("TLSClosedEarly=%d RejectSources=%d MalformedFrame=%d, want 2, 3 and 1",
+			*got.TLSClosedEarly, got.RejectSources, got.MalformedFrame)
+	}
+	for in, want := range map[string]bool{"": false, " , ": false, "192.0.2.50": true, " ,2001:db8::9": true} {
+		if probeSourcesDeclared(in) != want {
+			t.Errorf("probeSourcesDeclared(%q) = %v, want %v", in, !want, want)
+		}
+	}
+	if dropProbeSourceLines(logs, "") != logs {
+		t.Error("an empty source list must leave the log unchanged")
 	}
 }

@@ -33,7 +33,8 @@ tests:
         exp_alerts: []
 
   # Case 1b: the obs host's own blackbox-relay-tls probe, one TLS connect and
-  # close per 15 s scrape = 20 tls_closed_early per 5m (measured). Must not fire.
+  # close per 15 s scrape = 20 tls_closed_early per 5m (measured), as it reads
+  # where relay_metrics_probe_sources is not set. The warning must not fire.
   - interval: 1m
     input_series:
       - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="tls_closed_early"}'
@@ -114,3 +115,29 @@ tests:
       - eval_time: 40m
         alertname: RelayRejectSourcesMany
         exp_alerts: []
+
+  # Case 6: with the probe sources declared, tls_closed_early is 0 and stays
+  # silent; an outside connect-and-close raises the info alert only.
+  - interval: 1m
+    input_series:
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="tls_closed_early"}'
+        values: '0x40'
+      - series: 'goat_relay_auth_reject_5m{relay="relay-b",reason="tls_closed_early"}'
+        values: '3x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RelayHandshakeRejects
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: RelayTlsClosedEarlyOutside
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              component: relay
+              category: perimeter
+              relay: relay-b
+              reason: tls_closed_early
+            exp_annotations:
+              summary: 'relay relay-b: 3 TLS connect-and-close from outside in 5m'
+              description: >-
+                Clients other than this goatnet's declared probes completed TLS to relay relay-b and closed before sending anything. TLS banner scanners do this. If the count equals one per scrape interval, a probe of this goatnet is missing from relay_metrics_probe_sources.

@@ -3333,6 +3333,9 @@ export RELAY_PEER_NAMES_PORTAL_URL=""
 # ops/relay/health/relay-peer-names.py
 export RELAY_PEER_NAMES_REMOTE_MAX_BYTES=""
 
+# ops/relay-probe/collect.go, ops/relay/metrics-publish.sh
+export RELAY_PROBE_SOURCES=""
+
 # ops/netbird-loadtest/stack/compose.yml
 export RELAY_SCRATCH_AUTH=""
 

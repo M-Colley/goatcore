@@ -65,10 +65,19 @@ peers=$(docker logs --since "${PEERS_WINDOW_MIN}m" "$CONTAINER" 2>&1 | grep -oE 
 AUTH_WINDOW_MIN=5
 al_ok=1
 al=$(docker logs --since "${AUTH_WINDOW_MIN}m" "$CONTAINER" 2>&1) || al_ok=0
-arexp=$(printf '%s\n' "$al" | grep -cE 'validator rejected.*expired auth token')
-arwst=$(printf '%s\n' "$al" | grep -cE 'WS upgrade timed out')
-areof=$(printf '%s\n' "$al" | grep -cE 'hand-off failed.*eof')
-ar_off_json=$(printf '%s\n' "$al" | grep -E 'validator rejected.*expired auth token' \
+# Lines from this goatnet's own probes (RELAY_PROBE_SOURCES, comma-separated
+# addresses: the obs host's blackbox-relay-tls egress) are dropped before any
+# reject is counted, so in normal operation tls_closed_early is 0 and an early
+# close means an outside client. A line is dropped when its source, the first
+# address on it (the one the listener writes), is listed; an address inside
+# the error text never drops a line. Identical in ops/relay-probe/collect.go.
+alp=$(printf '%s\n' "$al" | PSRC="${RELAY_PROBE_SOURCES:-}" SRC_RE='for (\[[0-9a-fA-F:.]+\]|[0-9.]+):[0-9]+' awk '
+  BEGIN { n = split(ENVIRON["PSRC"], a, ","); for (i = 1; i <= n; i++) { s = a[i]; gsub(/[ \t]/, "", s); if (s == "") continue; if (index(s, ":")) s = "[" s "]"; listed[s] = 1 } }
+  { if (match($0, ENVIRON["SRC_RE"])) { s = substr($0, RSTART + 4, RLENGTH - 4); sub(/:[0-9]+$/, "", s); if (s in listed) next } print }')
+arexp=$(printf '%s\n' "$alp" | grep -cE 'validator rejected.*expired auth token')
+arwst=$(printf '%s\n' "$alp" | grep -cE 'WS upgrade timed out')
+areof=$(printf '%s\n' "$alp" | grep -cE 'hand-off failed.*eof')
+ar_off_json=$(printf '%s\n' "$alp" | grep -E 'validator rejected.*expired auth token' \
   | grep -oE 'for [0-9.]+' | cut -d' ' -f2 | sort | uniq -c | sort -rn | head -3 \
   | while read -r c ip; do printf '%s{"ip":"%s","count":%s}' "${sep:-}" "$ip" "$c"; sep=,; done)
 # Handshake rejects a client without the relay secret produces
@@ -78,22 +87,22 @@ ar_off_json=$(printf '%s\n' "$al" | grep -E 'validator rejected.*expired auth to
 # benign hand-off EOF. reject_sources counts distinct source addresses across
 # every reject line, so a spray from many addresses reads differently from one
 # device. Patterns are byte-identical to ops/relay-probe/collect.go.
-arsig=$(printf '%s\n' "$al" | grep -cE 'validator rejected: (parse error: )?invalid auth signature')
-artok=$(printf '%s\n' "$al" | grep -E 'validator rejected: ' | grep -cvE 'expired auth token|invalid auth signature')
-armal=$(printf '%s\n' "$al" | grep -cE 'handshake parse:|expected binary frame|deprecated Hello')
+arsig=$(printf '%s\n' "$alp" | grep -cE 'validator rejected: (parse error: )?invalid auth signature')
+artok=$(printf '%s\n' "$alp" | grep -E 'validator rejected: ' | grep -cvE 'expired auth token|invalid auth signature')
+armal=$(printf '%s\n' "$alp" | grep -cE 'handshake parse:|expected binary frame|deprecated Hello')
 # A client that completes TLS and closes before sending any HTTP writes
 # "WS upgrade failed ... Handshake not finished". The obs host's blackbox
 # tls_connect probe does exactly that every scrape (one line per probe), so it
 # is its own reason, tls_closed_early, and not part of ws_upgrade_failed, which
 # keeps the HTTP requests that are not a WebSocket upgrade (scanners).
-arupg=$(printf '%s\n' "$al" | grep -E 'WS upgrade failed' | grep -cvE 'Handshake not finished')
-arearly=$(printf '%s\n' "$al" | grep -cE 'WS upgrade failed.*Handshake not finished')
-artls=$(printf '%s\n' "$al" | grep -E 'TLS handshake.*failed' | grep -cvE 'hand-off failed.*eof')
+arupg=$(printf '%s\n' "$alp" | grep -E 'WS upgrade failed' | grep -cvE 'Handshake not finished')
+arearly=$(printf '%s\n' "$alp" | grep -cE 'WS upgrade failed.*Handshake not finished')
+artls=$(printf '%s\n' "$alp" | grep -E 'TLS handshake.*failed' | grep -cvE 'hand-off failed.*eof')
 # Only the first address on a line counts: the listener writes the peer first
 # ("... failed for <peer>: <error>"), and the error text can carry bytes the
 # client sent. SRC_RE reaches awk through the environment, so no escape is
 # rewritten.
-arsrc=$(printf '%s\n' "$al" | grep -E 'handshake failed|handshake timed out|WS upgrade (failed|timed out)|hand-off failed' \
+arsrc=$(printf '%s\n' "$alp" | grep -E 'handshake failed|handshake timed out|WS upgrade (failed|timed out)|hand-off failed' \
   | grep -vE 'hand-off failed.*eof' \
   | SRC_RE='for (\[[0-9a-fA-F:.]+\]|[0-9.]+):[0-9]+' awk 'match($0, ENVIRON["SRC_RE"]) { s = substr($0, RSTART + 4, RLENGTH - 4); sub(/:[0-9]+$/, "", s); print s }' \
   | sort -u | wc -l | tr -d ' ')
@@ -101,6 +110,12 @@ arsrc=$(printf '%s\n' "$al" | grep -E 'handshake failed|handshake timed out|WS u
 # the bridge writes as no sample, never as a measured zero.
 if [ "$al_ok" = 0 ]; then
   arsig=null artok=null armal=null arupg=null arearly=null artls=null arsrc=null
+fi
+# With no probe source declared, the goatnet's own tls_connect probe closes
+# early on every scrape and cannot be told from an outside client, so
+# tls_closed_early is no measurement: null, as in collect.go.
+if [ -z "$(printf '%s' "${RELAY_PROBE_SOURCES:-}" | tr -d ' \t,')" ]; then
+  arearly=null
 fi
 # --- delivery health --------------------------------------------
 # The wedge class that cost months of investigation was INVISIBLE from every

@@ -171,6 +171,12 @@ relay_metrics_name: "{{ inventory_hostname_short | regex_replace('^relay-', '') 
 relay_metrics_ingest_host: "{{ site_enrollment_dns | default(public_mgmt_fqdn) }}"
 relay_metrics_ingest_url: "https://{{ relay_metrics_ingest_host }}/relay-metrics-ingest"
 relay_metrics_bearer_token: ""   # REQUIRED in group_vars (env-sourced) when enabled
+# Addresses of this goatnet's own probes of the relay: the egress address of the
+# obs host whose blackbox-relay-tls job connects to :33073 every scrape. Their
+# log lines are left out of the reject counts, so tls_closed_early reads 0 in
+# normal operation. Plain addresses, no CIDRs; empty by default (no deployment
+# value belongs here). While empty, tls_closed_early is published as null.
+relay_metrics_probe_sources: []
 
 # Publisher implementation (Phase 3 deploy-swap, F-235). `bash` = the legacy
 # metrics-publish.sh (current live path). `binary` = the typed Go relay-probe

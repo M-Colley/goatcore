@@ -52,6 +52,9 @@ type Deep struct {
 
 // AuthReject mirrors metrics-publish.sh's `auth_reject` object and
 // deep_probe()'s equivalent (relay-health-probe.sh) field-for-field.
+// TLSClosedEarly is nil when RELAY_PROBE_SOURCES declares no probe: the
+// goatnet's own blackbox tls_connect closes early on every scrape, so the
+// count cannot tell it from an outside client and is not a measurement.
 type AuthReject struct {
 	ExpiredToken     int            `json:"expired_token"`
 	WSUpgradeTimeout int            `json:"ws_upgrade_timeout"`
@@ -60,7 +63,7 @@ type AuthReject struct {
 	BadToken         int            `json:"bad_token"`
 	MalformedFrame   int            `json:"malformed_frame"`
 	WSUpgradeFailed  int            `json:"ws_upgrade_failed"`
-	TLSClosedEarly   int            `json:"tls_closed_early"`
+	TLSClosedEarly   *int           `json:"tls_closed_early"`
 	TLSFailed        int            `json:"tls_failed"`
 	RejectSources    int            `json:"reject_sources"`
 	WindowMin        int            `json:"window_min"`
