@@ -291,6 +291,19 @@
 # having left our keys behind, so add them with blockinfile (idempotent,
 # re-run-safe).
 
+# The .env below is also sourced as shell by mgmt-host-compose-watch (set -a;
+# . .env) before each compose call, so a value there must read the same to the
+# shell and to compose. The textfile directory is written unquoted: refuse any
+# character the shell would interpret.
+- name: Refuse a node-exporter textfile directory the shell would not read as data
+  ansible.builtin.assert:
+    that:
+      - (node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile')) is match('^/[A-Za-z0-9._/-]+$')
+    fail_msg: >-
+      node_exporter_textfile_host_dir must be an absolute path of letters, digits, '.', '_', '-' and '/':
+      it is written unquoted to {{ compose_dir }}/.env, which mgmt-host-compose-watch sources as shell.
+    quiet: true
+
 - name: Append observability env vars to /opt/mgmt-host/.env
   diff: false
   ansible.builtin.blockinfile:
@@ -299,6 +312,7 @@
     block: |
       PEER_NODE_EXPORTER_TARGET={{ peer_node_exporter_target }}
       PEER_SIGNAL_METRICS_TARGET={{ peer_signal_metrics_target }}
+      NODE_EXPORTER_TEXTFILE_HOST_DIR={{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}
       POSTGRES_EXPORTER_PASSWORD={{ postgres_exporter_password }}
       POSTGRES_EXPORTER_SPOCK_DATABASES={{ pg_monitoring_spock_databases | join(',') }}
       {% if _pedt_db_tls %}

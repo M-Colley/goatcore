@@ -2790,6 +2790,9 @@ export NODE_EXPORTER_MEMORY=""
 # ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
 export NODE_EXPORTER_MEMORY_RESERVATION=""
 
+# ops/ci/test_spock_ceiling_refused_routing.py, ops/compose/mgmt-host/docker-compose.obs.yml
+export NODE_EXPORTER_TEXTFILE_HOST_DIR=""
+
 # ops/e2e/vm/founder.sh
 export NODE_SITE=""
 

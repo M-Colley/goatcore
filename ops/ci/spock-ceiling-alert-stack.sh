@@ -224,6 +224,7 @@ else:
     svc = yaml.safe_load(env.get_template("docker-compose.yml.j2").render(**d))["services"]["node-exporter"]
 print("IMAGE", svc["image"])
 for v in svc.get("volumes", []):
+    v = re.sub(r"\$\{[A-Z_]+:-([^}]*)\}", r"\1", v)  # compose's ${VAR:-default}: the default
     src, dst = v.split(":")[0], v.split(":")[1]
     if src == "/var/lib/node_exporter/textfile":
         print("TEXTFILE", dst)

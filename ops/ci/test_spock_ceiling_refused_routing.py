@@ -113,8 +113,28 @@ class DriftWatchTextfileIsReadTests(unittest.TestCase):
             host_dir = ne["node_exporter_textfile_host_dir"]
             self.assertIn(f"default('{host_dir}')", defaults["spock_drift_watch_textfile_dir"])
         svc = yaml.safe_load((ROOT / "ops/compose/mgmt-host/docker-compose.obs.yml").read_text())["services"]["node-exporter"]
-        mounts = {v.split(":")[0]: v.split(":")[1] for v in svc.get("volumes", [])}
+        # The overlay is copied, not rendered: the source directory is compose's
+        # ${NODE_EXPORTER_TEXTFILE_HOST_DIR:-<default>}, which the observability
+        # role writes to .env from node_exporter_textfile_host_dir, the variable
+        # drift-watch writes to. Unset, both fall back to the same default.
+        interp = re.compile(r"^\$\{NODE_EXPORTER_TEXTFILE_HOST_DIR:-([^}]*)\}(:.*)$")
+        mounts = {}
+        for v in svc.get("volumes", []):
+            hit = interp.match(v)
+            if hit:
+                v = hit.group(1) + hit.group(2)
+            mounts[v.split(":")[0]] = v.split(":")[1]
         self.assertIn(host_dir, mounts, "node-exporter does not mount drift-watch's textfile directory")
+        self.assertTrue(any(interp.match(v) for v in svc.get("volumes", [])),
+                        "the textfile mount does not follow NODE_EXPORTER_TEXTFILE_HOST_DIR")
+        tasks = (ROOT / "ops/ansible/roles/observability/tasks/main.yml").read_text()
+        self.assertIn("NODE_EXPORTER_TEXTFILE_HOST_DIR={{ node_exporter_textfile_host_dir | default('"
+                      + host_dir + "') }}", tasks,
+                      "the observability role does not write node_exporter_textfile_host_dir to .env")
+        # mgmt-host-compose-watch sources that .env as shell: the unquoted path is
+        # refused unless every character reads as data.
+        self.assertIn("is match('^/[A-Za-z0-9._/-]+$')", tasks,
+                      "the observability role writes the textfile directory to .env unchecked")
         flags = [c for c in svc.get("command", []) if c.startswith("--collector.textfile.directory=")]
         self.assertEqual(flags, ["--collector.textfile.directory=" + mounts[host_dir]])
 

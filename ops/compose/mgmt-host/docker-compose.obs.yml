@@ -148,13 +148,16 @@ services:
       - --web.listen-address=:9100
       # Metrics other roles write as files: spock-drift-watch's Spock checks
       # (spock_ceiling_refused_rows and the rest) among them. The directory is
-      # the one the node-exporter role mounts, so the same writers serve here.
+      # the one the node-exporter role mounts, so the same writers serve here:
+      # node_exporter_textfile_host_dir, which the observability role writes to
+      # .env as NODE_EXPORTER_TEXTFILE_HOST_DIR (this file is copied, not
+      # rendered).
       - --collector.textfile.directory=/textfile
     volumes:
       - /:/host:ro,rslave
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
-      - /var/lib/node_exporter/textfile:/textfile:ro
+      - ${NODE_EXPORTER_TEXTFILE_HOST_DIR:-/var/lib/node_exporter/textfile}:/textfile:ro
     ports:
       # 0.0.0.0 intentional — the peer mgmt-host scrapes us via our
       # Netbird mesh IP. Mesh ACLs restrict who can reach port 9100.
