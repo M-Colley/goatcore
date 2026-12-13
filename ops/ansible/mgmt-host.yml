@@ -112,6 +112,55 @@
         (ory_kratos_image | default('', true) or _mgmt_env_kratos_image.stdout | default(''))
         is search('/goat-ory-kratos-fips[:@]')
 
+    # Before the watcher pause below and before anything on the host changes: log
+    # the host in to ghcr.io and read the manifest of each image this run leaves
+    # pinned from ghcr.io/<ghcr_org> and the host does not already hold. That is the
+    # group_vars pin when set, else the key the stack's .env already holds, which
+    # the .env merge keeps (one pair of quotes around it is dropped, as compose does). A private image the host cannot read stops the deploy
+    # here with GB-683, in seconds, with the watcher still running.
+    - name: Read the image keys and COMPOSE_PROFILES the stack's .env holds (those keys only)
+      ansible.builtin.command:
+        argv:
+          - sed
+          - -n
+          - 's/^\(COMPOSE_PROFILES\|[A-Z0-9_]*_IMAGE\)=\(["'']\{0,1\}\)\(.*\)\2$/\1 \3/p'
+          - "{{ compose_dir }}/.env"
+      register: _mgmt_env_image_lines
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [always]
+
+    - name: Read each pinned ghcr.io image from this host before anything changes
+      ansible.builtin.import_tasks: tasks/ghcr-pull-preflight.yml
+      vars:
+        _mgmt_env_images: "{{ dict(_mgmt_env_image_lines.stdout_lines | default([]) | map('split', ' ', 1) | list) }}"
+        ghcr_preflight_images:
+          - "{{ netbird_mgmt_image | default('', true) or _mgmt_env_images.get('NETBIRD_MGMT_IMAGE', '') }}"
+          - "{{ signal_server_image | default('', true) or _mgmt_env_images.get('SIGNAL_SERVER_IMAGE', '') }}"
+          - "{{ postgres_spock_image | default('', true) or _mgmt_env_images.get('POSTGRES_SPOCK_IMAGE', '') }}"
+          - "{{ mgmt_host_bootstrap_image | default('', true) or _mgmt_env_images.get('MGMT_HOST_BOOTSTRAP_IMAGE', '') }}"
+          - "{{ ory_hydra_image | default('', true) or _mgmt_env_images.get('ORY_HYDRA_IMAGE', '') }}"
+          - "{{ ory_kratos_image | default('', true) or _mgmt_env_images.get('ORY_KRATOS_IMAGE', '') }}"
+          - "{{ traefik_image | default('', true) or _mgmt_env_images.get('TRAEFIK_IMAGE', '') }}"
+          # federation-proxy runs, and is pulled, only under its compose profile:
+          # set by signal_federation_proxy_enabled, or kept in .env by the merge.
+          - >-
+            {{ (federation_proxy_image | default('', true) or _mgmt_env_images.get('FEDERATION_PROXY_IMAGE', ''))
+               if (signal_federation_proxy_enabled | default(false) | bool
+                   or 'federation-proxy' in (_mgmt_env_images.get('COMPOSE_PROFILES', '') | split(',') | map('trim')))
+               else '' }}
+          # postgres-a-spiffe-helper runs, and is pulled, on a host whose postgres_tls is
+          # on or required (tasks/postgres-a-tls.yml starts it), or whose .env keeps
+          # COMPOSE_PROFILES naming its postgres-tls profile.
+          - >-
+            {{ (postgres_a_spiffe_helper_image | default(fabric_health_spiffe_helper_image | default(''), true)
+                or _mgmt_env_images.get('POSTGRES_A_SPIFFE_HELPER_IMAGE', ''))
+               if ((postgres_tls | default('', true) | string) in ['on', 'required']
+                   or 'postgres-tls' in (_mgmt_env_images.get('COMPOSE_PROFILES', '') | split(',') | map('trim')))
+               else '' }}
+      tags: [always]
+
   tasks:
     # The stack's watcher (mgmt-host-compose-watch) revives any exited service of
     # /opt/mgmt-host from the compose files on disk. While this play rewrites

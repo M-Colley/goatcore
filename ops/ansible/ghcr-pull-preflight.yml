@@ -1,0 +1,41 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Read a component's pinned ghcr.io image from each target host before its deploy
+# play changes anything: tasks/ghcr-pull-preflight.yml, for the image the named
+# pin variable holds on each host (its group_vars). A deploy tool runs this first
+# and runs the component's play only when it passes; a refusal is GB-683.
+#
+#   cd ops/ansible
+#   ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini \
+#     ghcr-pull-preflight.yml -e target=zagros_hosts -e ghcr_preflight_var=netbird_mgmt_image
+#
+# Reads only: it logs the host in to ghcr.io (when GHCR_READ_TOKEN is set) and
+# reads manifests; it starts, stops and writes nothing else.
+- name: read the pinned ghcr.io image from each target host
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Name the pin variable to read
+      ansible.builtin.assert:
+        that: ghcr_preflight_var | default('') is match('^[a-z][a-z0-9_]*$')
+        fail_msg: "pass -e ghcr_preflight_var=<the component's pin variable>, for example netbird_mgmt_image"
+        quiet: true
+
+    - name: The pin variable holds an image on this host
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.vars', ghcr_preflight_var, default='') is string
+          - lookup('ansible.builtin.vars', ghcr_preflight_var, default='') | trim | length > 0
+        fail_msg: >-
+          {{ ghcr_preflight_var }} is not set to an image for {{ inventory_hostname }}, so there is no pinned image
+          to read and its deploy would install nothing known. Declare it in the host's group_vars
+          (pins.yml), or leave the host out of the run. Nothing on the host was changed.
+        quiet: true
+
+    - name: Read the pinned image before the deploy changes anything
+      ansible.builtin.import_tasks: tasks/ghcr-pull-preflight.yml
+      vars:
+        ghcr_preflight_images: ["{{ lookup('ansible.builtin.vars', ghcr_preflight_var, default='') }}"]

@@ -94,6 +94,20 @@
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }} currently running: {{ current_image.stdout | default('NOT RUNNING') }}"
 
+    # Before the pause and the stop below: log each host in to ghcr.io and read
+    # target_image's manifest from it. A private image any host cannot read stops
+    # the whole upgrade here with GB-683 (any_errors_fatal), before any site is
+    # paused or stopped. The pull in phase 2 is a plain `docker pull`, which asks
+    # the registry even for a digest the host holds, so a held target is read too.
+    - name: Read target_image from each host before any site changes
+      any_errors_fatal: true
+      block:
+        - name: Log in and read target_image's manifest
+          ansible.builtin.import_tasks: tasks/ghcr-pull-preflight.yml
+          vars:
+            ghcr_preflight_images: ["{{ target_image }}"]
+            ghcr_preflight_read_held: true
+
     - name: Pause mgmt-host-compose-watch for the upgrade (unless another pause is set)
       # The watcher revives any exited service of /opt/mgmt-host. Left running, it
       # would start management-a again within one poll of the stop below: without

@@ -1,0 +1,124 @@
+---
+# ops/ansible/tasks/ghcr-pull-preflight.yml
+#
+# A deploy's first step on each host, before anything there changes (before
+# mgmt-host-compose-watch is paused, before a service stops): the host logs in to
+# ghcr.io with the docker-engine role's own task, then reads the manifest of each
+# pinned image the deploy installs from ghcr.io/<ghcr_org>. A package the host
+# cannot read (a private image and a host with no ghcr login, or a credential that
+# does not reach it) stops the deploy here, in seconds, with GB-683, instead of at
+# the pull with the watcher paused.
+#
+# Usage (an import, so the caller's tags reach every task):
+#   - name: Read each pinned private image before anything changes
+#     ansible.builtin.import_tasks: tasks/ghcr-pull-preflight.yml
+#     vars:
+#       ghcr_preflight_images: ["{{ netbird_mgmt_image | default('') }}", ...]
+#
+# Images outside ghcr.io/<ghcr_org> and empty entries are skipped, and so is an image the
+# host already holds by its digest: the deploy does not pull it (files/pull-needed.py), so
+# a site that cannot reach ghcr.io still deploys what it holds. A caller whose pull
+# asks the registry even for a held digest (a plain `docker pull`) sets
+# ghcr_preflight_read_held: true, and every image is read. In check mode nothing is
+# logged in and nothing is read. The login reads
+# GHCR_READ_TOKEN from the controller's environment and is a no-op without it, as
+# in the docker-engine role. An answer from the network or registry in
+# ghcr_preflight_retry_errors is tried again; a refusal is not.
+
+- name: ghcr-pull-preflight | the pinned images this deploy installs from ghcr.io/{{ ghcr_org }}
+  ansible.builtin.set_fact:
+    _ghcr_preflight_refs: >-
+      {{ ghcr_preflight_images | default([]) | select | map('string') | map('trim')
+         | select('match', '(?i)^ghcr[.]io/' ~ (ghcr_org | regex_escape) ~ '/') | unique | list }}
+    _ghcr_preflight_retry: >-
+      {{ ghcr_preflight_retry_errors | default(mgmt_host_pull_network_errors | default(
+         'timeout awaiting response headers|i/o timeout|TLS handshake timeout|context deadline exceeded|connection reset by peer|connection refused|temporary failure in name resolution|no such host|unexpected EOF|toomanyrequests|429 Too Many Requests|500 Internal Server Error|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out')) }}
+    _ghcr_preflight_token_set: "{{ (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0 }}"
+
+- name: ghcr-pull-preflight | which of them this host already holds by digest
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{' }}.Id{{ '}}' }}", "{{ item }}"]
+  loop: "{{ _ghcr_preflight_refs | select('search', '@sha256:[0-9a-f]{64}$') | list }}"
+  when: not (ghcr_preflight_read_held | default(false) | bool)
+  register: _ghcr_preflight_held
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: ghcr-pull-preflight | the images the deploy would pull, so this host must read them
+  ansible.builtin.set_fact:
+    _ghcr_preflight_to_read: >-
+      {{ _ghcr_preflight_refs | reject('in', _ghcr_preflight_held.results | default([])
+         | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | map(attribute='item') | list) | list }}
+
+- name: ghcr-pull-preflight | check mode logs in to nothing and reads nothing
+  ansible.builtin.debug:
+    msg: "check mode: {{ _ghcr_preflight_to_read | length }} pinned image(s) not read from ghcr.io: {{ _ghcr_preflight_to_read | join(', ') }}"
+  when: ansible_check_mode and _ghcr_preflight_to_read | length > 0
+
+- name: ghcr-pull-preflight | log this host in to ghcr.io (the docker-engine role's ghcr-login tasks)
+  when: _ghcr_preflight_to_read | length > 0 and not ansible_check_mode
+  block:
+    - name: ghcr-pull-preflight | the docker-engine role's ghcr-login tasks
+      ansible.builtin.import_tasks: ../roles/docker-engine/tasks/ghcr-login.yml
+  rescue:
+    - name: ghcr-pull-preflight | GB-683 when the host's login to ghcr.io fails
+      ansible.builtin.fail:
+        msg: >-
+          GB-683: {{ inventory_hostname }}'s docker login to ghcr.io with GHCR_READ_TOKEN failed, or the
+          credential could not read the private probe package, before any pinned image was read
+          ({{ _ghcr_preflight_to_read | join(', ') }}): the token is expired, revoked or lacks
+          read:packages on {{ ghcr_org }}, or ghcr.io did not answer. The token is not printed. Nothing
+          on the host was changed; mgmt-host-compose-watch was not paused.
+
+- name: ghcr-pull-preflight | read each pinned image's manifest from this host
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    docker manifest inspect {{ item | quote }} >/dev/null
+  args:
+    executable: /bin/bash
+  loop: "{{ _ghcr_preflight_to_read }}"
+  when: not ansible_check_mode
+  register: _ghcr_preflight_inspect
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  retries: 3
+  delay: "{{ ghcr_preflight_retry_delay | default(5) }}"
+  until: >-
+    _ghcr_preflight_inspect.rc == 0
+    or not (_ghcr_preflight_inspect.stderr | default('') is search(_ghcr_preflight_retry, ignorecase=true))
+
+- name: ghcr-pull-preflight | GB-683 when this host cannot read a pinned image
+  ansible.builtin.fail:
+    msg: >-
+      GB-683: {{ inventory_hostname }} cannot read {{ _refused | join(', ') }} from ghcr.io
+      ({{ _refused_why | join('; ') }}).
+      {% if _ghcr_preflight_token_set | bool %}GHCR_READ_TOKEN is set on the controller and the
+      host logged in with it, so that token does not reach this package: give it read:packages
+      on {{ ghcr_org }} (and SSO authorization if the organization requires it).
+      {% else %}GHCR_READ_TOKEN is not set on the controller, so the host was not logged in to
+      ghcr.io and a private package refuses it: run the deploy with GHCR_READ_TOKEN set
+      (ops/scripts/with-secrets).
+      {% endif %}Nothing on the host was changed; mgmt-host-compose-watch was not paused.
+  when: not ansible_check_mode and _refused | length > 0
+  vars:
+    _bad: >-
+      {{ _ghcr_preflight_inspect.results | default([]) | rejectattr('rc', 'equalto', 0)
+         | rejectattr('stderr', 'search', _ghcr_preflight_retry, true) | list }}
+    _refused: "{{ _bad | map(attribute='item') | list }}"
+    _refused_why: "{{ _bad | map(attribute='stderr') | map('regex_replace', '\\s+', ' ') | map('truncate', 160) | list }}"
+
+- name: ghcr-pull-preflight | the registry did not answer for a pinned image
+  ansible.builtin.fail:
+    msg: >-
+      {{ inventory_hostname }} could not reach ghcr.io for {{ _unreached | join(', ') }} after
+      4 tries ({{ _unreached_why | join('; ') }}). This is the network or the registry, not a
+      credential. Nothing on the host was changed; mgmt-host-compose-watch was not paused.
+  when: not ansible_check_mode and _unreached | length > 0
+  vars:
+    _down: >-
+      {{ _ghcr_preflight_inspect.results | default([]) | rejectattr('rc', 'equalto', 0)
+         | selectattr('stderr', 'search', _ghcr_preflight_retry, true) | list }}
+    _unreached: "{{ _down | map(attribute='item') | list }}"
+    _unreached_why: "{{ _down | map(attribute='stderr') | map('regex_replace', '\\s+', ' ') | map('truncate', 160) | list }}"

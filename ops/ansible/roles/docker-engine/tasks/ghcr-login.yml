@@ -1,0 +1,43 @@
+---
+# The host's login to ghcr.io and the check that it reads a private package.
+# The docker-engine role imports this file under the ghcr-login tag (so
+# `--tags ghcr-login` runs exactly these tasks), and a deploy whose pinned image is
+# private runs it before anything on the host changes
+# (ops/ansible/tasks/ghcr-pull-preflight.yml).
+
+# Authenticate the host's Docker to ghcr.io so PRIVATE packages pull.
+# Most images are public packages and pull anonymously, but private ones fail
+# `docker compose pull` with `unauthorized` until the host is logged in. The
+# token is read from the CONTROLLER env (operator's GHCR_READ_TOKEN) and given to
+# the login on the host on stdin. No-op when the token is unset (hosts with only public
+# images). Persists in the host's docker config.json across recreates.
+#
+# A successful login does not establish access to a particular private package:
+# package visibility and organization token policy still apply. Host
+# authentication follows GitHub's documented classic-PAT package-read workflow,
+# including applicable organization/SSO policy.
+- name: Authenticate Docker to ghcr.io for private image pulls (when GHCR_READ_TOKEN set)
+  ansible.builtin.command:
+    argv: [docker, login, ghcr.io, -u, "{{ ghcr_login_user | default('goat-deploy') }}", --password-stdin]
+    stdin: "{{ lookup('env', 'GHCR_READ_TOKEN') }}"
+    stdin_add_newline: false
+  when: (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
+  no_log: true
+  changed_when: false
+
+# Inspect an explicitly configured, independently verified PRIVATE target.
+# Public targets can succeed anonymously, and a skipped probe establishes no
+# credential-access fact. A nonzero manifest result fails the play. See F-582.
+- name: Verify the ghcr credential can read a private package in {{ ghcr_org }}
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    docker manifest inspect
+    ghcr.io/{{ ghcr_org }}/{{ ghcr_private_probe_image }} >/dev/null
+  args:
+    executable: /bin/bash
+  register: ghcr_probe
+  failed_when: ghcr_probe.rc != 0
+  changed_when: false
+  when:
+    - (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
+    - ghcr_private_probe_image | default('') | length > 0
