@@ -1,0 +1,22 @@
+---
+# goat-falco — no Falco health timer or unit-state series on this host.
+
+# The timer, then a run of the service it may have started, so no run writes
+# the series after it is removed. A unit that is not installed is not an error.
+- name: goat-falco | health timer and service off
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: "{{ false if item.endswith('.timer') else omit }}"
+    state: stopped
+  loop:
+    - goat-falco-health.timer
+    - goat-falco-health.service
+  register: _goat_falco_health_off
+  failed_when:
+    - _goat_falco_health_off is failed
+    - "'Could not find the requested service' not in (_goat_falco_health_off.msg | default(''))"
+
+- name: goat-falco | no health series
+  ansible.builtin.file:
+    path: "{{ goat_falco_textfile_dir }}/goat_edr_sensor_falco.prom"
+    state: absent

@@ -179,7 +179,7 @@ class TheRolesOfOtherSourcesReachNothingOffline(unittest.TestCase):
                     yield f"{role}/{f.name}: {task.get('name', '?')}", task, when
 
     def test_the_roles_are_docker_engine_and_breakglass_node(self):
-        self.assertEqual(self.roles(), ["breakglass-node", "docker-engine"])
+        self.assertEqual(self.roles(), ["breakglass-node", "docker-engine", "goat-falco"])
 
     def test_every_task_naming_an_internet_address_is_gated_off_offline(self):
         seen = 0

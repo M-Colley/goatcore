@@ -1,0 +1,15 @@
+---
+- name: goat-falco | restart falco
+  ansible.builtin.systemd:
+    name: "{{ goat_falco_service }}"
+    state: restarted
+  # A check run before the first install has no unit yet.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: goat-falco | health timer
+  ansible.builtin.systemd:
+    name: goat-falco-health.timer
+    daemon_reload: true
+    enabled: true
+    state: restarted
+  ignore_errors: "{{ ansible_check_mode }}"

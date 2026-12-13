@@ -28,3 +28,11 @@ sources:
     key_url: https://pkgs.tailscale.com/stable/ubuntu/{codename}.noarmor.gpg
     key_sha256: breakglass-node:breakglass_tailscale_keyring_sha256
     packages: breakglass-node:breakglass_node_packages
+  # Only a site that sets goat_falco_enabled installs it (EDR, stage 1).
+  falco:
+    uri: https://download.falco.org/packages/deb
+    suite: stable
+    components: [main]
+    key_url: https://falco.org/repo/falcosecurity-packages.asc
+    key_sha256: goat-falco:goat_falco_apt_key_sha256
+    packages: goat-falco:goat_falco_packages

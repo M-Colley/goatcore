@@ -1,0 +1,10 @@
+[Unit]
+Description=goat-falco: write whether Falco runs every {{ goat_falco_health_interval }}
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec={{ goat_falco_health_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

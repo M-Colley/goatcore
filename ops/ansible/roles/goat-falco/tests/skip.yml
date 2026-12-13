@@ -1,0 +1,42 @@
+---
+# A host with no readable BTF gets no Falco: the role says why, installs
+# nothing, removes goat-edr's Falco file and writes goat_falco_skipped 1. Run
+# without root, so any install step would fail the play.
+#   ansible-playbook -i 'localhost,' -c local skip.yml -e goat_host_detection_tier=no-btf
+- name: goat-falco skips a no-BTF host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-falco-skip"
+    goat_falco_enabled: true
+    goat_falco_files_owned: false
+    goat_falco_textfile_dir: "{{ out_dir }}/textfile"
+    goat_edr_sensors_dir: "{{ out_dir }}/sensors.d"
+  pre_tasks:
+    - name: a Falco file goat-edr would read
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: ["{{ goat_edr_sensors_dir }}", "{{ goat_falco_textfile_dir }}"]
+    - name: its content
+      ansible.builtin.copy:
+        dest: "{{ goat_edr_sensors_dir }}/falco.json"
+        content: "{}\n"
+        mode: "0644"
+    - name: an old health file
+      ansible.builtin.copy:
+        dest: "{{ goat_falco_textfile_dir }}/goat_edr_sensor_falco.prom"
+        content: "x 1\n"
+        mode: "0644"
+  roles:
+    - role: goat-falco
+  post_tasks:
+    - name: check
+      ansible.builtin.assert:
+        that:
+          - lookup('file', goat_falco_textfile_dir ~ '/goat_falco.prom') is search('(?m)^goat_falco_skipped\{reason="no-btf"\} 1$')
+          - not (goat_edr_sensors_dir ~ '/falco.json') is exists
+          - not (goat_falco_textfile_dir ~ '/goat_edr_sensor_falco.prom') is exists
+        quiet: true

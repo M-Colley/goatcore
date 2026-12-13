@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Falco with its modern eBPF probe and goat's rules, detect-only
+# (docs/design/endpoint-detection.md, stage 1; ADR 1338). Runs on the hosts of
+# a goatnet that sets goat_falco_enabled; a host whose kernel has no readable
+# BTF is skipped by its measured tier and says so.
+#
+#   ansible-playbook -i <inventory> goat-falco-deploy.yml -e target=<group> [--check]
+#
+# Verify after (on the host):
+#   systemctl is-active falco-modern-bpf.service   # active
+#   sudo tail -1 /var/log/falco/events.json         # a goat rule's JSON line, once one fires
+#   cat /etc/goat-edr/sensors.d/falco.json          # what the goat-edr role puts in goat-edr\'s configuration
+#   cat <textfile dir>/goat_falco.prom              # goat_falco_skipped{reason="no-btf"} 0
+#
+# Roll back: systemctl disable --now falco-modern-bpf.service; apt-get remove
+# falco; delete /etc/falco/config.d/goat.yaml, /etc/falco/rules.d/goat.yaml,
+# /etc/logrotate.d/goat-falco and /etc/goat-edr/sensors.d/falco.json.
+# Its health series: systemctl disable --now goat-falco-health.timer; delete
+# {goat_falco_health_script}, /etc/systemd/system/goat-falco-health.{service,timer} and
+# <textfile dir>/goat_edr_sensor_falco.prom (or rerun with goat_falco_enabled: false,
+# which does all of this but the package removal). Its apt source and key:
+# delete {{goat_falco_apt_sources_list}} and {{goat_falco_apt_keyring}}.
+
+- name: Falco, modern eBPF, goat rules, detect-only
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: true
+  roles:
+    - role: goat-falco

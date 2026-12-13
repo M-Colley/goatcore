@@ -1,0 +1,22 @@
+---
+# goat-falco — Falco off on this host: its unit stopped and disabled (the package
+# stays installed), goat-edr's file for it removed, and no health series. A
+# unit that is not installed is not an error.
+
+- name: goat-falco | Falco stopped and disabled
+  ansible.builtin.systemd:
+    name: "{{ goat_falco_service }}"
+    enabled: false
+    state: stopped
+  register: _goat_falco_unit_off
+  failed_when:
+    - _goat_falco_unit_off is failed
+    - "'Could not find the requested service' not in (_goat_falco_unit_off.msg | default(''))"
+
+- name: goat-falco | goat-edr's file for Falco removed
+  ansible.builtin.file:
+    path: "{{ goat_edr_sensors_dir }}/falco.json"
+    state: absent
+
+- name: goat-falco | no health series
+  ansible.builtin.include_tasks: health-off.yml

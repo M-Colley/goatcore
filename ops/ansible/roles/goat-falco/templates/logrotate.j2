@@ -1,0 +1,13 @@
+# Rendered by ops/ansible/roles/goat-falco — do not edit on the host.
+# Falco opens the file for each write, so a rename is enough. delaycompress
+# keeps <path>.1 plain text, where goat-edr finds the old file after a restart.
+{{ goat_falco_events_path }} {
+    daily
+    maxsize {{ goat_falco_rotate_maxsize }}
+    rotate {{ goat_falco_rotate_count }}
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0600 root root
+}

@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: goat_falco
+  author: goat-maintainer
+  description: |
+    Falco with its modern eBPF probe and goat's rules, detect-only, on every
+    host whose kernel has readable BTF (ADR 1338, endpoint-detection.md stage 1).
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions: ["22.04", "24.04"]
+    - name: Debian
+      versions: ["trixie"]
+dependencies: []

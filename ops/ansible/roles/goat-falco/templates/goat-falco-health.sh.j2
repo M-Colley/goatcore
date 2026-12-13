@@ -1,0 +1,19 @@
+#!/bin/sh
+# Rendered by ops/ansible/roles/goat-falco. Writes whether Falco's unit is
+# active, for the node-exporter textfile collector; EdrSensorStopped reads it
+# (docs/design/endpoint-detection.md, When a part stops).
+set -u
+out="{{ goat_falco_textfile_dir }}/goat_edr_sensor_falco.prom"
+# mktemp creates the file new, never through an existing name: the directory
+# is writable by the node-exporter group, not only by root.
+tmp=$(mktemp "$out.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+up=0
+systemctl is-active --quiet {{ goat_falco_service }} && up=1
+cat > "$tmp" <<EOF2 || exit 1
+# HELP goat_edr_sensor_unit_active 1 when the EDR sensor's systemd unit is active.
+# TYPE goat_edr_sensor_unit_active gauge
+goat_edr_sensor_unit_active{sensor="falco",unit="{{ goat_falco_service }}"} $up
+EOF2
+chmod 0644 "$tmp" || exit 1
+mv "$tmp" "$out"

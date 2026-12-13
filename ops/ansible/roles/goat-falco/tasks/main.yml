@@ -1,0 +1,65 @@
+---
+# ops/ansible/roles/goat-falco — Falco, modern eBPF probe, goat rules,
+# detect-only (docs/design/endpoint-detection.md, stage 1).
+
+- name: goat-falco | off on this host
+  ansible.builtin.debug:
+    msg: >-
+      goat-falco: goat_falco_enabled is false for {{ inventory_hostname }}: Falco, if
+      installed, is stopped and disabled (the package stays); goat-edr's file for
+      it and its health series are removed.
+  when: not goat_falco_enabled | bool
+
+# A host turned off runs no Falco, gives goat-edr no Falco file, and has no
+# unit-state series, which EdrSensorStopped would read as a stopped sensor.
+- name: goat-falco | Falco off where it is turned off
+  ansible.builtin.include_tasks: off.yml
+  when: not goat_falco_enabled | bool
+
+- name: goat-falco | run
+  when: goat_falco_enabled | bool
+  block:
+    - name: goat-falco | goat rules run detect-only
+      ansible.builtin.assert:
+        that: goat_falco_rules_mode == 'detect-only'
+        fail_msg: >-
+          goat-falco: goat_falco_rules_mode is {{ goat_falco_rules_mode }}; every
+          goat rule runs detect-only until a reviewed change moves it
+          (endpoint-detection.md, stage 3). Nothing was changed.
+        quiet: true
+
+    # The host's tier, measured on the host (BTF readable), the measurement
+    # goat-auditd uses; never a host or group name.
+    - name: goat-falco | measure the kernel's detection capabilities
+      ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/host-detection-capability.yml"
+      vars:
+        host_capability_textfile_dir: "{{ goat_falco_textfile_dir }}"
+        textfile_dir_owned: "{{ goat_falco_files_owned }}"
+
+    - name: goat-falco | a kernel without readable BTF gets no Falco
+      ansible.builtin.debug:
+        msg: >-
+          goat-falco: SKIP on {{ inventory_hostname }}: tier {{ goat_host_detection_tier }},
+          no readable kernel BTF (/sys/kernel/btf/vmlinux). Falco's modern eBPF probe
+          needs BTF, and this design ships no kernel module or per-kernel probe.
+          goat_falco_skipped{reason="no-btf"} reads 1, and the dashboard lists the host.
+      when: goat_host_detection_tier != 'ebpf'
+
+    - name: goat-falco | no Falco on a skipped host
+      ansible.builtin.include_tasks: off.yml
+      when: goat_host_detection_tier != 'ebpf'
+
+    - name: goat-falco | install and configure
+      ansible.builtin.include_tasks: install.yml
+      when: goat_host_detection_tier == 'ebpf'
+
+    - name: goat-falco | metrics
+      ansible.builtin.copy:
+        dest: "{{ goat_falco_textfile_dir }}/goat_falco.prom"
+        owner: "{{ 'root' if goat_falco_files_owned | bool else omit }}"
+        group: "{{ 'root' if goat_falco_files_owned | bool else omit }}"
+        mode: "0644"
+        content: |
+          # HELP goat_falco_skipped 1 when goat-falco left Falco off this host, by reason.
+          # TYPE goat_falco_skipped gauge
+          goat_falco_skipped{reason="no-btf"} {{ 0 if goat_host_detection_tier == 'ebpf' else 1 }}

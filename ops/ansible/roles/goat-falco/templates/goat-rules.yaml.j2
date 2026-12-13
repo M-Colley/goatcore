@@ -1,0 +1,73 @@
+# Rendered by ops/ansible/roles/goat-falco — do not edit on the host.
+#
+# goat's Falco rules (docs/design/endpoint-detection.md, stage 1). Every rule
+# is tagged {{ goat_falco_rules_mode }}: Falco only records, and nothing pages
+# or acts on a detect-only finding until a reviewed change moves the rule.
+# Every output names the fields goat-edr's Falco adapter reads, so each event
+# translates (crates/goat-edr/src/falco.rs).
+{% set out = goat_falco_output_fields | map('regex_replace', '^(.*)$', '\\1=%\\1') | join(' ') %}
+
+- list: goat_shell_binaries
+  items: [sh, bash, dash, zsh, ash, ksh, csh, tcsh, fish]
+
+- list: goat_shadow_readers
+  items: [passwd, chpasswd, chage, unix_chkpwd, sshd, sshd-session, su, sudo, login, systemd, systemd-logind, useradd, usermod, userdel, groupadd, groupmod, pwck, grpck, vipw, newusers, gpasswd, chfn, chsh, cron, atd]
+
+- list: goat_package_managers
+  items: [dpkg, apt, apt-get, unattended-upgr, unattended-upgrade, debconf-set-selections]
+
+- macro: goat_spawned_process
+  condition: (evt.type in (execve, execveat) and evt.dir=<)
+
+- macro: goat_open_file
+  condition: (evt.type in (open, openat, openat2) and evt.dir=<)
+
+- rule: goat shell in a container
+  desc: A shell started inside a container.
+  condition: goat_spawned_process and container.id != host and proc.name in (goat_shell_binaries)
+  output: "goat shell in a container {{ out }}"
+  priority: NOTICE
+  tags: [goat, {{ goat_falco_rules_mode }}, process]
+
+- rule: goat program run from a temporary directory
+  desc: A program executed from /tmp, /var/tmp or /dev/shm.
+  condition: goat_spawned_process and (proc.exepath startswith /tmp/ or proc.exepath startswith /var/tmp/ or proc.exepath startswith /dev/shm/)
+  output: "goat program run from a temporary directory {{ out }}"
+  priority: WARNING
+  tags: [goat, {{ goat_falco_rules_mode }}, process]
+
+- rule: goat kernel module loaded
+  desc: A kernel module was loaded.
+  condition: evt.type in (init_module, finit_module) and evt.dir=<
+  output: "goat kernel module loaded {{ out }}"
+  priority: WARNING
+  tags: [goat, {{ goat_falco_rules_mode }}, process]
+
+- rule: goat ptrace
+  desc: A process attached to another with ptrace, or wrote its memory or registers. A tracer's other ptrace calls (one per traced syscall) are not events.
+  condition: >-
+    evt.type=ptrace and evt.dir=< and
+    (evt.arg.request contains PTRACE_ATTACH or evt.arg.request contains PTRACE_SEIZE or
+     evt.arg.request contains PTRACE_POKETEXT or evt.arg.request contains PTRACE_POKEDATA or
+     evt.arg.request contains PTRACE_SETREGS)
+  output: "goat ptrace {{ out }}"
+  priority: NOTICE
+  tags: [goat, {{ goat_falco_rules_mode }}, process]
+
+- rule: goat shadow file read
+  desc: /etc/shadow or /etc/gshadow opened for reading by a program that does not manage accounts or logins.
+  condition: goat_open_file and evt.is_open_read=true and fd.name in (/etc/shadow, /etc/gshadow) and not proc.name in (goat_shadow_readers)
+  output: "goat shadow file read {{ out }}"
+  priority: WARNING
+  tags: [goat, {{ goat_falco_rules_mode }}, file]
+
+- rule: goat login or privilege configuration written
+  desc: sudoers, PAM or sshd configuration opened for writing by a program other than the package manager.
+  condition: >
+    goat_open_file and evt.is_open_write=true
+    and (fd.name = /etc/sudoers or fd.name startswith /etc/sudoers.d/ or fd.name startswith /etc/pam.d/
+         or fd.name = /etc/ssh/sshd_config or fd.name startswith /etc/ssh/sshd_config.d/)
+    and not proc.name in (goat_package_managers)
+  output: "goat login or privilege configuration written {{ out }}"
+  priority: WARNING
+  tags: [goat, {{ goat_falco_rules_mode }}, file]

@@ -1,0 +1,144 @@
+---
+# goat-falco — install, configure and start Falco on a host with readable BTF.
+
+- name: goat-falco | apt source
+  ansible.builtin.include_tasks: source.yml
+
+# The package's own setup chooses no driver and enables no falcoctl: the role
+# starts the modern eBPF unit itself, and nothing fetches rules from outside
+# the goatnet (falcoctl's artifact follower stays masked below).
+# Offline (GOAT_DEPLOY_OFFLINE=1) Falco comes only from the site bundle: a
+# host whose bundle lists no Falco source stops here unless Falco is
+# already installed, so a source left from an earlier online run is never
+# used to fetch it.
+- name: goat-falco | offline, Falco comes from the site bundle
+  ansible.builtin.assert:
+    that: goat_falco_from_bundle or _goat_falco_is_installed
+    fail_msg: >-
+      goat-falco: GOAT_DEPLOY_OFFLINE=1 and the site bundle lists no Falco source,
+      and Falco is not installed. Build the bundle with Falco's source, or run online.
+    quiet: true
+  when: lookup('env', 'GOAT_DEPLOY_OFFLINE') == '1'
+
+- name: goat-falco | packages
+  ansible.builtin.apt:
+    name: "{{ goat_falco_packages }}"
+    state: present
+  environment:
+    FALCO_FRONTEND: noninteractive
+    FALCO_DRIVER_CHOICE: none
+    FALCOCTL_ENABLED: "no"
+  notify: goat-falco | restart falco
+  # A check run before the source is added finds no candidate yet.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: goat-falco | falcoctl's artifact follower stays off
+  ansible.builtin.systemd:
+    name: falcoctl-artifact-follow.service
+    enabled: false
+    masked: true
+    state: stopped
+  failed_when: false
+
+- name: goat-falco | the installed version, for goat-edr's sensor.version
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${Version}", falco]
+  register: goat_falco_version
+  changed_when: false
+  # Read in a check run too; before the first install there is none yet.
+  check_mode: false
+  failed_when: goat_falco_version.rc != 0 and not ansible_check_mode
+
+- name: goat-falco | directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ goat_falco_config_dir }}", mode: "0755"}
+    - {path: "{{ goat_falco_rules_path | dirname }}", mode: "0755"}
+    # Events carry process arguments: root only.
+    - {path: "{{ goat_falco_events_path | dirname }}", mode: "0750"}
+    - {path: "{{ goat_edr_sensors_dir }}", mode: "0755"}
+
+- name: goat-falco | goat's configuration (modern eBPF, JSON lines to the events file, goat rules only)
+  ansible.builtin.template:
+    src: goat-config.yaml.j2
+    dest: "{{ goat_falco_config_dir }}/goat.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-falco | restart falco
+
+- name: goat-falco | goat's rules
+  ansible.builtin.template:
+    src: goat-rules.yaml.j2
+    dest: "{{ goat_falco_rules_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-falco | restart falco
+
+- name: goat-falco | rotation of the events file
+  ansible.builtin.template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/goat-falco
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: goat-falco | Falco's configuration and rules load
+  ansible.builtin.command:
+    argv: [falco, --dry-run]
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: goat-falco | the modern eBPF unit runs
+  ansible.builtin.systemd:
+    name: "{{ goat_falco_service }}"
+    enabled: true
+    state: started
+  # A check run before the first install has no unit yet.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: goat-falco | health script
+  ansible.builtin.template:
+    src: goat-falco-health.sh.j2
+    dest: "{{ goat_falco_health_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: goat-falco | health timer
+
+- name: goat-falco | health units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - goat-falco-health.service
+    - goat-falco-health.timer
+  register: _goat_falco_health_units
+  notify: goat-falco | health timer
+
+# On every run, not only when a unit changed: a host turned off and on again
+# has unchanged units and a stopped timer.
+- name: goat-falco | health timer runs
+  ansible.builtin.systemd:
+    name: goat-falco-health.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ _goat_falco_health_units is changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: goat-falco | the file goat-edr reads, named for it
+  ansible.builtin.copy:
+    dest: "{{ goat_edr_sensors_dir }}/falco.json"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ {'name': 'falco', 'version': goat_falco_version.stdout | default(''), 'path': goat_falco_events_path} | to_json }}\n"

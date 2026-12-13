@@ -1,0 +1,76 @@
+---
+# ops/ansible/roles/goat-falco — Falco with its modern eBPF probe on every host
+# whose kernel has readable BTF, with goat's rules, detect-only
+# (docs/design/endpoint-detection.md, stage 1; ADR 1338).
+#
+# Falco writes JSON lines to goat_falco_events_path, which goat-edr's Falco
+# adapter reads (crates/goat-edr/src/falco.rs). Whether a host runs Falco
+# follows its measured tier (ops/ansible/tasks/host-detection-capability.yml,
+# the measurement goat-auditd uses), never a host or group name: a host with no
+# readable BTF is skipped, says why, and writes goat_falco_skipped 1.
+
+# Off until a goatnet turns it on in its group_vars.
+goat_falco_enabled: false
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_falco_packages:
+  - falco
+
+# Falco's apt source, and the sha256 of its signing key
+# (https://falco.org/repo/falcosecurity-packages.asc). ops/goatbuilder/apt-sources.yaml
+# names both, so the site bundle mirrors the source and checks the key.
+goat_falco_apt_uri: https://download.falco.org/packages/deb
+goat_falco_apt_key_url: https://falco.org/repo/falcosecurity-packages.asc
+goat_falco_apt_key_sha256: "b4ea2e03c13bd49f1fbbbcb10f7eec5404b6663218109cac7c3a08a6232c8c04"
+goat_falco_apt_keyring: /etc/apt/keyrings/falcosecurity.asc
+goat_falco_apt_sources_list: /etc/apt/sources.list.d/falcosecurity.list
+# The site bundle's apt source on the node (standup-bundle-sources.yml). Falco
+# comes from the bundle only when it lists the bundle's mirror of Falco's source.
+goat_falco_bundle_apt_source: /etc/apt/sources.list.d/00-goat-site-bundle.sources
+
+# The one driver this design ships: the modern eBPF probe, built into Falco,
+# needing BTF and no kernel module (endpoint-detection.md, Capability tiers).
+goat_falco_service: falco-modern-bpf.service
+
+# Every goat rule runs detect-only until a reviewed change moves it
+# (endpoint-detection.md, stage 3). The role refuses any other value.
+goat_falco_rules_mode: detect-only
+
+goat_falco_config_dir: /etc/falco/config.d
+goat_falco_rules_path: /etc/falco/rules.d/goat.yaml
+goat_falco_events_path: /var/log/falco/events.json
+# Rotation by rename: Falco opens the file for each write (keep_alive false), so
+# it writes to the new file at once, and the first rotated copy stays plain
+# text at <path>.1, where goat-edr looks for it after a restart.
+goat_falco_rotate_count: 7
+goat_falco_rotate_maxsize: 100M
+
+# The output fields every goat rule names, so Falco puts them in output_fields:
+# the fields goat-edr's Falco adapter reads (crates/goat-edr/src/falco.rs).
+goat_falco_output_fields:
+  - evt.type
+  - evt.time
+  - evt.arg.flags
+  - proc.pid
+  - proc.exepath
+  - proc.args
+  - user.uid
+  - proc.ppid
+  - proc.pexepath
+  - fs.path.name
+  - fd.name
+  - container.id
+
+# Where each sensor role names its file for goat-edr: one JSON object per
+# sensor, goat-edr's SensorConfig (crates/goat-edr/src/config.rs).
+goat_edr_sensors_dir: /etc/goat-edr/sensors.d
+
+# Health: a host timer writes goat_edr_sensor_unit_active for Falco's unit to
+# goat_edr_sensor_falco.prom every interval; EdrSensorStopped reads it.
+goat_falco_health_interval: 60s
+goat_falco_health_script: /usr/local/sbin/goat-falco-health
+
+goat_falco_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
+# false only in tests, which run without root.
+goat_falco_files_owned: true

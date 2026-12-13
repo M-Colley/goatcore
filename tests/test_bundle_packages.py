@@ -201,7 +201,7 @@ class BundlePackages(unittest.TestCase):
 
     def test_each_declared_source_names_its_role_s_key_pin_and_package_list(self):
         decl = yaml.safe_load((ROOT / "ops/goatbuilder/apt-sources.yaml").read_text())["sources"]
-        self.assertEqual(sorted(decl), ["docker", "tailscale"])
+        self.assertEqual(sorted(decl), ["docker", "falco", "tailscale"])
         for name, s in decl.items():
             for ref in (s["key_sha256"], s["packages"]):
                 role, _, var = ref.partition(":")
