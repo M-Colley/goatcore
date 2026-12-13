@@ -23,6 +23,8 @@ name: netbird-mgmt
 # a tag containing that commit, bump the Dockerfile default and the input
 # default below.
 
+# A dispatch from a branch builds and tests as a pull request does and pushes nothing;
+# only main and release tags publish (ADR 1334 decision 2).
 on:
   push:
     branches: [main]
@@ -128,7 +130,7 @@ jobs:
           build-args: |
             NETBIRD_REF=${{ needs.resolve.outputs.ref }}
           cache-from: type=gha,scope=netbird-mgmt-${{ matrix.arch }}
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=netbird-mgmt-{0},ignore-error=true', matrix.arch) || '' }}
+          cache-to: ${{ (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) && format('type=gha,mode=max,scope=netbird-mgmt-{0},ignore-error=true', matrix.arch) || '' }}
           outputs: type=docker,dest=/tmp/image/netbird-mgmt-${{ matrix.arch }}.tar
 
       - name: Record the image ID (config digest)
@@ -208,7 +210,7 @@ jobs:
 
   publish:
     needs: [resolve, build, service-user-integration]
-    if: github.event_name != 'pull_request'
+    if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
     strategy:
       fail-fast: true
       matrix:
@@ -270,7 +272,7 @@ jobs:
 
   merge:
     needs: [resolve, publish]
-    if: github.event_name != 'pull_request'
+    if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

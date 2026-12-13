@@ -26,6 +26,8 @@ name: zenoh-pqc-fips-image
 # IMPORTANT (fleet pinning discipline): deploys pin the multi-arch LIST
 # digest from the merge job, never a per-arch leaf.
 
+# A dispatch from a branch builds and tests as a pull request does and pushes nothing;
+# only main and release tags publish (ADR 1334 decision 2).
 on:
   push:
     branches: [main]
@@ -86,7 +88,7 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -128,7 +130,7 @@ jobs:
           PROBE_IMAGE: zenoh-pqc-fips-probe:smoke-${{ matrix.arch }}
         run: sh ops/zenoh/pqc-image/smoke-fips.sh zenoh-pqc-fips:smoke-${{ matrix.arch }}
       - name: Push by digest (${{ matrix.arch }})
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -148,13 +150,13 @@ jobs:
           outputs: |
             type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=true
       - name: Export digest
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         run: |
           mkdir -p /tmp/digests
           digest="${{ steps.push.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
       - name: Upload digest
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.arch }}
@@ -164,7 +166,7 @@ jobs:
 
   merge:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
