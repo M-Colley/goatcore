@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Built: auditd with the STIG audit rules on every host (`goat-auditd`), the per-host capability measurement that sets each host's tier, goat-logship's auditd source, and its default-off `runtime:falco` and `host:drift` sources with their OCSF transforms. Designed, not built: the sensor roles, the three contracts, the goat layer, the response ladder's commands, the scenario library, the SPIFFE-tagging component, and the Rust sensor. The [Sequence](#sequence) orders the work |
+| Status | Built: auditd with the STIG audit rules on every host (`goat-auditd`), the per-host capability measurement that sets each host's tier, goat-logship's auditd source, and its default-off `runtime:falco` and `host:drift` sources with their OCSF transforms; the goat event schema (contract 1) and `goat-edr`'s three adapters and event file writer (`crates/goat-edr/`). Designed, not built: the sensor roles, the `goat-edr` deploy role and goat-logship's source for its events, the rule format and response interface (contracts 2 and 3), the identity resolver and rule engine, the response ladder's commands, the scenario library, the SPIFFE-tagging component, and the Rust sensor. The [Sequence](#sequence) orders the work |
 | Canon | [ADR 1338](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md), amending [ADR 0800](../adr/0800-open-source-edr.md) |
-| Code | Built: `ops/ansible/roles/goat-logship/` (`defaults/main.yml`, `templates/vector.yaml.j2`). Designed homes: `crates/goat-edr/`, `crates/goat-edr-sensor/`, `ops/edr/rules/`, `tests/edr-scenarios/`, and one Ansible role each for Falco, auditd with Laurel, and osquery |
+| Code | Built: `ops/ansible/roles/goat-logship/` (`defaults/main.yml`, `templates/vector.yaml.j2`); `crates/goat-edr/` (`schema/goat.edr.event-v1.schema.json`, `src/falco.rs`, `src/auditd.rs`, `src/osquery.rs`, `src/main.rs`). Designed homes: `crates/goat-edr-sensor/`, `ops/edr/rules/`, `tests/edr-scenarios/`, and one Ansible role each for Falco, auditd with Laurel, and osquery |
 | Related | [deception-layer.md](deception-layer.md) · [observability-wide-events.md](observability-wide-events.md) · [operator-action-audit.md](operator-action-audit.md) · [ADR 1091](../adr/1091-quarantine-isolation-lane.md) · [ADR 1031](../adr/1031-credential-revocation-mesh-first-offboarding.md) · [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md) · [ADR 1331](../adr/1331-logs-reach-the-monitoring-hosts-over-the-site-lan-vector-to-vector-with-mutual-tls-on-spiffe-certificates.md) |
 
 ## What it is
@@ -20,10 +20,10 @@ Detection, alerting and response all complete inside one site. No part of it rea
 | Part | Job | Runs on | Status |
 |---|---|---|---|
 | Falco, modern eBPF probe | Emits process, file and network events from system calls. No kernel module | every Linux host | Designed, not built. goat-logship source `runtime:falco`: built, default off |
-| auditd with Laurel | The kernel's audit record, independent of eBPF. Laurel writes one JSON line per event with the parent process attached | every Linux host | auditd source in goat-logship: built. Laurel and the role: designed, not built |
+| auditd with Laurel | The kernel's audit record, independent of eBPF. Laurel writes one JSON line per event with the parent process attached | every Linux host | auditd source in goat-logship: built. `goat-edr`'s auditd adapter, reading auditd's own log: built. Laurel and the role: designed, not built |
 | osquery, standalone | Host state on a schedule: listening ports, kernel modules, users, packages. No Fleet server | every Linux host | Designed, not built. goat-logship source `host:drift`: built, default off |
-| Adapters | One per sensor. Renders the sensor's configuration from the rule pack, and translates the sensor's output into goat events | every Linux host, inside `goat-edr` | Designed, not built |
-| `goat-edr` | The goat layer on the host: adapters, enrichment, the rule engine. Writes goat events and findings to a file goat-logship reads | every Linux host | Designed, not built |
+| Adapters | One per sensor. Renders the sensor's configuration from the rule pack, and translates the sensor's output into goat events | every Linux host, inside `goat-edr` | Translation for Falco, auditd and osquery: built (`crates/goat-edr/`, see [Adapters](#adapters)). Rendering sensor configuration from the rule pack: designed, not built |
+| `goat-edr` | The goat layer on the host: adapters, enrichment, the rule engine. Writes goat events and findings to a file goat-logship reads | every Linux host | The adapters, the event file writer with per-sensor offsets, and the metrics textfile: built (`goat-edr run`). goat-logship source for its events, identity resolver, rule engine and deploy role: designed, not built |
 | goat rule pack | Rules for goat's own surfaces, in the goat rule format | `ops/edr/rules/`, delivered as signed intent | Designed, not built |
 | Correlation rules | Join findings with decoy hits and enrollment events for the same peer | the site's Prometheus and OpenObserve | Designed, not built |
 | Response ladder | Page, isolate, revoke, through the response interface | the site's management plane | Page path and revoke: built ([ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md), `goat admin onboard --revoke`). Isolation move: built as `goat admin members move`. The interface and its commands: designed, not built |
@@ -37,7 +37,7 @@ Events leave the host on the path that already exists: goat-logship to the Vecto
 
 A sensor writes a record in its own format. Its adapter translates the record into one goat event. `goat-edr` adds identity, evaluates the rule pack against the event, and writes the event and any finding. Everything after that is the existing log and alert path.
 
-1. **Sensor to adapter.** Falco writes JSON lines to `/var/log/falco/events.json`. Laurel writes JSON lines to its audit log. osquery writes differential results to `/var/log/osquery/osqueryd.results.log`. Each adapter tails its file.
+1. **Sensor to adapter.** Falco writes JSON lines to `/var/log/falco/events.json`. auditd writes its records to `/var/log/audit/audit.log`; Laurel, once deployed, writes JSON lines beside it. osquery writes differential results to `/var/log/osquery/osqueryd.results.log`. Each adapter tails its file.
 2. **Translate.** The adapter emits a goat event (contract 1). A record it cannot translate is counted in `goat_edr_adapter_untranslated_total{sensor}` and kept in the `raw` field of a `kind: untranslated` event, so a sensor upgrade that changes a format shows as a number.
 3. **Enrich.** `goat-edr` fills `workload` from the event's container or systemd unit, using the resolver described under [Identity on every event](#identity-on-every-event), and fills `host` from the host's own configuration.
 4. **Evaluate.** The rule engine runs every active rule for the event's area (contract 2). A match produces a finding.
@@ -49,15 +49,17 @@ A sensor writes a record in its own format. Its adapter translates the record in
 
 ## Contract 1: the goat event schema
 
-One JSON object per event, identified as `goat.edr.event/v1`. Every sensor's output is translated into it, and nothing above an adapter reads a sensor's own format. Status: designed, not built.
+One JSON object per event, identified as `goat.edr.event/v1`. Every sensor's output is translated into it, and nothing above an adapter reads a sensor's own format. Status: built. The schema is `crates/goat-edr/schema/goat.edr.event-v1.schema.json` (JSON Schema draft 7), and every adapter's output on recorded sensor lines validates against it in `crates/goat-edr/tests/adapters.rs`.
 
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `schema` | string | yes | `goat.edr.event/v1` |
 | `id` | string | yes | ULID assigned by the adapter |
 | `time` | string | yes | When the sensor observed the event; RFC 3339, UTC, nanoseconds where the sensor has them |
-| `area` | string | yes | `process`, `file`, `network`, `state` or `audit` |
-| `action` | string | yes | One of the actions listed for the area, below |
+| `kind` | string | yes | `event`, or `untranslated` for a record the adapter could not read |
+| `area` | string | for `kind: event` | `process`, `file`, `network`, `state` or `audit`; absent on an untranslated record |
+| `action` | string | for `kind: event` | One of the actions listed for the area, below; absent on an untranslated record |
+| `severity` | string | no | The sensor's own rating of the record: `info`, `low`, `medium`, `high` or `critical`. A finding's severity comes from its rule, not from this field |
 | `sensor.name` | string | yes | `falco`, `auditd`, `osquery` or `goat-sensor` |
 | `sensor.version` | string | yes | The sensor's version |
 | `sensor.adapter` | string | yes | The adapter's version |
@@ -72,8 +74,10 @@ One JSON object per event, identified as `goat.edr.event/v1`. Every sensor's out
 | `workload.unit` | string | no | systemd unit |
 | `workload.cgroup_id` | integer | no | cgroup v2 ID |
 | `workload.identity_source` | string | yes | `kernel` (stamped at the event), `resolver` (looked up afterwards) or `none` |
-| `process.pid`, `process.start_time` | integer, string | for `process`, `file`, `network` | Together they identify a process without ambiguity after PID reuse |
-| `process.exe`, `process.args` | string, array | for `process` | Executable path; arguments, truncated at 4096 bytes in total |
+| `process.pid` | integer | for `process`, `file`, `network` | The process |
+| `process.start_time` | string | no | With the PID, identifies a process without ambiguity after PID reuse; absent when the sensor does not give it (auditd does not) |
+| `process.exe` | string | for `process` | Executable path |
+| `process.args` | array | no | Arguments, truncated at 4096 bytes in total |
 | `process.uid`, `process.euid` | integer | for `process` | Real and effective user |
 | `process.parent.pid`, `process.parent.exe` | integer, string | for `process` | The parent |
 | `file.path`, `file.flags` | string, array | for `file` | Path; `read`, `write`, `create`, `truncate` |
@@ -82,7 +86,7 @@ One JSON object per event, identified as `goat.edr.event/v1`. Every sensor's out
 | `network.local`, `network.remote` | object | for `network` | `{address, port}` each |
 | `state.table`, `state.change`, `state.row` | string, string, object | for `state` | osquery table, `added` or `removed`, the row |
 | `audit.type`, `audit.key` | string | for `audit` | Audit record type and the rule key that selected it |
-| `raw` | object | no | The sensor's record, at most 8 KiB; dropped when larger |
+| `raw` | object | for `kind: untranslated` | The sensor's record, at most 8 KiB serialised; a larger record is replaced by `{"dropped_bytes": <size>}` |
 
 Actions by area:
 
@@ -100,13 +104,26 @@ Rules for the schema:
 - The same occurrence seen by two sensors is two events with different `sensor.name`. They are never merged, because the harness compares them.
 - The schema is a JSON Schema file in `crates/goat-edr/schema/`, and every adapter's output is validated against it in that adapter's tests.
 
+### Adapters
+
+Each adapter reads its sensor's file one line at a time and emits goat events with `workload.identity_source: none` and the container ID where the sensor gives it; the identity resolver that fills the rest is designed, not built. A record an adapter cannot read becomes a `kind: untranslated` event and adds one to `goat_edr_adapter_untranslated_total{sensor}`.
+
+| Sensor | Reads | Becomes |
+|---|---|---|
+| Falco | JSON lines (`json_output: true`); `time` when it is RFC 3339 UTC, else `evt.time`; `priority` as `severity` (Emergency, Alert, Critical: `critical`; Error: `high`; Warning: `medium`; Notice: `low`; Informational, Debug: `info`) | By `evt.type`: `execve*` exec, `procexit` exit, `setuid*`, `ptrace`, `*init_module` module_load (area `process`); `open*`, `creat`, `rename*`, `unlink*`, `*chmod*`, `*chown*` (area `file`); `connect`, `accept*`, `listen` (area `network`). The `output_fields` it reads, which the rules' output strings must name, are listed in `crates/goat-edr/src/falco.rs` |
+| auditd | auditd's own log, RAW or ENRICHED; the records of one event grouped by their `msg=audit(<time>:<serial>)` until `EOE`, another serial, or a flush | A mapped system call (by number, x86_64 and aarch64) as a `process` or `file` event with arguments from `EXECVE` and the path from `PATH` and `CWD`; another system call whose goat-auditd rule key is known as an `audit` event (`logins`: login; `privileged-*`, `execpriv`, `privilege_modification`, `maintenance`: privilege; account, permission and module keys: config_change); `USER_LOGIN`, `USER_LOGOUT`, `USER_AUTH` login, `USER_CMD` privilege, `CONFIG_CHANGE` audit_config, account management records config_change. Every event carries `audit.type` and `audit.key` |
+| osquery | The results log: differential lines and batched `diffResults` | One `state`/`changed` event per added or removed row; a snapshot line is untranslated |
+
+`goat-edr run --config <file>` tails each configured file, keeps each sensor's inode and byte offset in its state directory so a restart resumes where it stopped (a record an adapter still holds is read again, not lost), reads a rotated file to its end before it moves to the new one (after a restart it finds the old file by its inode at `<path>.1`), reads a truncated file from its start, appends events to `/var/log/goat-edr/events.jsonl`, and writes `goat_edr_adapter_untranslated_total` and `goat_edr_sensor_last_event_timestamp_seconds` to the node-exporter textfile directory. A configuration it refuses stops it with `X-EDR-001`.
+
 Example, as the Falco adapter would emit it on the synthetic goatnet `zagros`:
 
 ```json
 {
   "schema": "goat.edr.event/v1",
-  "id": "01JEXAMPLE0000000000000000",
+  "id": "01JEX4MP1E0000000000000000",
   "time": "2026-01-01T00:00:00.000000000Z",
+  "kind": "event",
   "area": "file",
   "action": "open",
   "sensor": {"name": "falco", "version": "0.45.0", "adapter": "1"},

@@ -1,0 +1,4 @@
+{"name":"listening_ports","hostIdentifier":"zagros-core-01","calendarTime":"Thu Jan  1 00:00:00 2026 UTC","unixTime":1767225600,"epoch":0,"counter":1,"numerics":false,"columns":{"pid":"812","port":"22","protocol":"6","address":"0.0.0.0"},"action":"added"}
+{"name":"kernel_modules","hostIdentifier":"zagros-core-01","unixTime":"1767225660","columns":{"name":"rootkit","status":"Live"},"action":"removed"}
+{"name":"users","hostIdentifier":"zagros-core-01","unixTime":1767225720,"diffResults":{"added":[{"username":"mallory","uid":"1001"}],"removed":[{"username":"ada","uid":"1000"}]}}
+{"name":"packages","hostIdentifier":"zagros-core-01","unixTime":1767225780,"action":"snapshot","snapshot":[{"name":"curl"}]}

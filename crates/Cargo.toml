@@ -7,6 +7,7 @@
 #   - goat-pull-agent/   the pull converger's on-host agent
 #   - goat-selfupdate/   release self-update
 #   - goat-fun/          the easter eggs
+#   - goat-edr/          the goat layer on an endpoint: sensor adapters, the goat event writer
 #   - panoscope-core/    portal client + audit-tail reader, shared with the
 #                        inspection surfaces in the goatstuff repository
 #
@@ -26,6 +27,7 @@ members = [
     "goat-pull-agent",
     "goat-fun",
     "goat-selfupdate",
+    "goat-edr",
 ]
 
 [profile.release]

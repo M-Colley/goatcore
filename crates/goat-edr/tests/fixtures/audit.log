@@ -1,0 +1,25 @@
+type=SYSCALL msg=audit(1767225600.250:100): arch=c000003e syscall=59 success=yes exit=0 a0=55d0 a1=55d1 a2=55d2 a3=0 items=2 ppid=4200 pid=4211 auid=1000 uid=1000 gid=1000 euid=0 suid=0 fsuid=0 egid=0 sgid=0 fsgid=0 tty=pts0 ses=3 comm="sudo" exe="/usr/bin/sudo" subj=unconfined key="privileged-priv_change"
+type=EXECVE msg=audit(1767225600.250:100): argc=3 a0="sudo" a1="ls" a2=2D6C61
+type=CWD msg=audit(1767225600.250:100): cwd="/home/ada"
+type=PATH msg=audit(1767225600.250:100): item=0 name="/usr/bin/sudo" inode=1 dev=fd:00 mode=0104755 ouid=0 ogid=0 rdev=00:00 nametype=NORMAL cap_fp=0 cap_fi=0 cap_fe=0 cap_fver=0
+type=PROCTITLE msg=audit(1767225600.250:100): proctitle=7375646F006C73002D6C61
+type=EOE msg=audit(1767225600.250:100): 
+type=SYSCALL msg=audit(1767225601.000:101): arch=c00000b7 syscall=56 success=yes exit=3 a0=ffffff9c a1=aaaa a2=241 a3=1b6 items=2 ppid=1 pid=900 auid=4294967295 uid=0 gid=0 euid=0 comm="useradd" exe="/usr/sbin/useradd" key="usergroup_modification"ARCH=aarch64 SYSCALL=openat AUID="unset" UID="root"
+type=CWD msg=audit(1767225601.000:101): cwd="/etc"
+type=PATH msg=audit(1767225601.000:101): item=0 name="/etc/" inode=2 nametype=PARENT
+type=PATH msg=audit(1767225601.000:101): item=1 name="shadow" inode=3 nametype=NORMAL
+type=EOE msg=audit(1767225601.000:101): 
+type=USER_LOGIN msg=audit(1767225602.500:102): pid=812 uid=0 auid=1000 ses=3 subj=unconfined msg='op=login id=1000 exe="/usr/sbin/sshd" hostname=? addr=192.0.2.7 terminal=/dev/pts/0 res=success'
+type=CONFIG_CHANGE msg=audit(1767225603.000:103): auid=1000 ses=3 subj=unconfined op=add_rule key="logins" list=4 res=1
+type=SYSCALL msg=audit(1767225604.000:104): arch=c000003e syscall=165 success=yes exit=0 ppid=4200 pid=4700 auid=1000 uid=0 euid=0 comm="mount" exe="/usr/bin/mount" key="privileged-mount"
+type=EOE msg=audit(1767225604.000:104): 
+type=SYSCALL msg=audit(1767225605.000:105): arch=c000003e syscall=76 success=no exit=-13 ppid=4200 pid=4800 auid=1000 uid=1000 euid=1000 comm="truncate" exe="/usr/bin/truncate" key="perm_access"
+type=EOE msg=audit(1767225605.000:105): 
+type=CRED_ACQ msg=audit(1767225606.000:106): pid=812 uid=0 auid=1000 ses=3 msg='op=PAM:setcred acct="ada" exe="/usr/sbin/sshd" res=success'
+garbage that is not an audit record
+type=SYSCALL msg=audit(1767225607.000:107): arch=c000003e syscall=82 success=yes exit=0 items=4 ppid=1 pid=990 uid=0 euid=0 comm="mv" exe="/usr/bin/mv" key=(null)
+type=CWD msg=audit(1767225607.000:107): cwd="/"
+type=PATH msg=audit(1767225607.000:107): item=0 name="/etc/" nametype=PARENT
+type=PATH msg=audit(1767225607.000:107): item=1 name="/etc/" nametype=PARENT
+type=PATH msg=audit(1767225607.000:107): item=2 name="/etc/passwd.new" nametype=DELETE
+type=PATH msg=audit(1767225607.000:107): item=3 name="/etc/passwd" nametype=CREATE

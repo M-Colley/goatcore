@@ -1,0 +1,32 @@
+//! goat-edr: the goat layer on an endpoint (docs/design/endpoint-detection.md).
+//!
+//! Built: the event schema, one adapter per sensor (Falco, auditd, osquery)
+//! and the file writer. The identity resolver and the rule engine are designed
+//! and not built: events carry `workload.identity_source: none` and the
+//! container id where the sensor gives it.
+
+pub mod adapter;
+pub mod auditd;
+pub mod clock;
+pub mod config;
+pub mod event;
+pub mod falco;
+pub mod metrics;
+pub mod osquery;
+pub mod tail;
+
+use adapter::Adapter;
+use event::SensorName;
+
+/// The event schema, `goat.edr.event/v1`, as JSON Schema draft 7.
+pub const SCHEMA: &str = include_str!("../schema/goat.edr.event-v1.schema.json");
+
+/// The adapter for a sensor.
+pub fn adapter_for(name: SensorName) -> Option<Box<dyn Adapter>> {
+    match name {
+        SensorName::Falco => Some(Box::new(falco::Falco)),
+        SensorName::Auditd => Some(Box::new(auditd::Auditd::default())),
+        SensorName::Osquery => Some(Box::new(osquery::Osquery)),
+        SensorName::GoatSensor => None,
+    }
+}

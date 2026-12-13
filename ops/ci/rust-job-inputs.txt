@@ -22,6 +22,7 @@ crates/.rustfmt.toml
 crates/Cargo.lock
 crates/Cargo.toml
 crates/goat-cli/**
+crates/goat-edr/**
 crates/goat-errors/**
 crates/goat-federation/**
 crates/goat-fun/**
@@ -38,6 +39,7 @@ docs/adr/1172-identity-does-not-cross-a-goatnet-boundary.md
 docs/adr/1274-standup-mints-the-bootstrap-netbird-token-through-the-management-image.md
 docs/design/consistency-foundation.md
 docs/design/data-access-cop.md
+docs/design/endpoint-detection.md
 docs/design/env-doors.md
 docs/design/environment-parity.md
 docs/design/fabric-credential-collection.md

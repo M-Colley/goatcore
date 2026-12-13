@@ -1,0 +1,16 @@
+[package]
+name = "goat-edr"
+version = "0.1.0"
+edition = "2021"
+description = "The goat layer on an endpoint: translates Falco, auditd and osquery records into goat.edr.event/v1 events and writes them for goat-logship (docs/design/endpoint-detection.md)"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# Draft 7, as goatbuilder validates its own config schema (crates/goatbuilder/src/config.rs).
+jsonschema = { version = "0.17", default-features = false }
+tempfile = "3"

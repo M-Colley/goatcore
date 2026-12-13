@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://goat.invalid/schema/goat.edr.event/v1",
+  "title": "goat.edr.event/v1",
+  "description": "One endpoint event, translated from one sensor record by that sensor's adapter (docs/design/endpoint-detection.md, Contract 1). A reader ignores fields it does not know; a field added to v1 is optional.",
+  "type": "object",
+  "required": ["schema", "id", "time", "kind", "sensor", "host", "workload"],
+  "properties": {
+    "schema": {"const": "goat.edr.event/v1"},
+    "id": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$", "description": "ULID assigned by the adapter"},
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$", "description": "When the sensor observed the event; RFC 3339, UTC"},
+    "kind": {"enum": ["event", "untranslated"], "description": "untranslated: the adapter could not read the record; it is kept in raw and counted"},
+    "area": {"enum": ["process", "file", "network", "state", "audit"]},
+    "action": {"type": "string"},
+    "severity": {"enum": ["info", "low", "medium", "high", "critical"], "description": "The sensor's own rating of the record, normalised; absent when the sensor gives none. A finding's severity comes from its rule, not from this field"},
+    "sensor": {
+      "type": "object",
+      "required": ["name", "version", "adapter"],
+      "properties": {
+        "name": {"enum": ["falco", "auditd", "osquery", "goat-sensor"]},
+        "version": {"type": "string"},
+        "adapter": {"type": "string"}
+      }
+    },
+    "host": {
+      "type": "object",
+      "required": ["id", "site", "peer", "mesh_address", "kernel"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "site": {"type": "string", "minLength": 1},
+        "peer": {"type": "string", "minLength": 1},
+        "mesh_address": {"type": "string", "minLength": 1},
+        "kernel": {"type": "string", "minLength": 1}
+      }
+    },
+    "workload": {
+      "type": "object",
+      "required": ["identity_source"],
+      "properties": {
+        "spiffe_id": {"type": "string", "pattern": "^spiffe://[^/]+(/.*)?$"},
+        "service": {"type": "string"},
+        "container_id": {"type": "string"},
+        "unit": {"type": "string"},
+        "cgroup_id": {"type": "integer", "minimum": 0},
+        "identity_source": {"enum": ["kernel", "resolver", "none"]}
+      }
+    },
+    "process": {
+      "type": "object",
+      "properties": {
+        "pid": {"type": "integer", "minimum": 0},
+        "start_time": {"type": "string"},
+        "exe": {"type": "string"},
+        "args": {"type": "array", "items": {"type": "string"}},
+        "uid": {"type": "integer", "minimum": 0},
+        "euid": {"type": "integer", "minimum": 0},
+        "parent": {
+          "type": "object",
+          "properties": {
+            "pid": {"type": "integer", "minimum": 0},
+            "exe": {"type": "string"}
+          }
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": {"type": "string"},
+        "flags": {"type": "array", "items": {"enum": ["read", "write", "create", "truncate"]}}
+      }
+    },
+    "network": {
+      "type": "object",
+      "required": ["direction", "protocol"],
+      "properties": {
+        "direction": {"enum": ["outbound", "inbound", "listen"]},
+        "protocol": {"enum": ["tcp", "udp"]},
+        "local": {"$ref": "#/definitions/endpoint"},
+        "remote": {"$ref": "#/definitions/endpoint"}
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["table", "change", "row"],
+      "properties": {
+        "table": {"type": "string"},
+        "change": {"enum": ["added", "removed"]},
+        "row": {"type": "object"}
+      }
+    },
+    "audit": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {"type": "string"},
+        "key": {"type": "string"}
+      }
+    },
+    "raw": {"type": "object", "description": "The sensor's record, at most 8 KiB serialised; dropped when larger"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "untranslated"}}},
+      "then": {"required": ["raw"], "not": {"anyOf": [{"required": ["area"]}, {"required": ["action"]}]}},
+      "else": {"required": ["area", "action"]}
+    },
+    {"if": {"properties": {"area": {"const": "process"}}, "required": ["area"]},
+     "then": {"required": ["process"], "properties": {"action": {"enum": ["exec", "exit", "setuid", "ptrace", "module_load"]}, "process": {"required": ["pid", "exe"]}}}},
+    {"if": {"properties": {"area": {"const": "file"}}, "required": ["area"]},
+     "then": {"required": ["file", "process"], "properties": {"action": {"enum": ["open", "rename", "unlink", "chmod", "chown"]}, "process": {"required": ["pid"]}}}},
+    {"if": {"properties": {"area": {"const": "network"}}, "required": ["area"]},
+     "then": {"required": ["network", "process"], "properties": {"action": {"enum": ["connect", "accept", "listen"]}, "process": {"required": ["pid"]}}}},
+    {"if": {"properties": {"area": {"const": "state"}}, "required": ["area"]},
+     "then": {"required": ["state"], "properties": {"action": {"enum": ["changed"]}}}},
+    {"if": {"properties": {"area": {"const": "audit"}}, "required": ["area"]},
+     "then": {"required": ["audit"], "properties": {"action": {"enum": ["login", "privilege", "config_change", "audit_config"]}}}}
+  ],
+  "definitions": {
+    "endpoint": {
+      "type": "object",
+      "required": ["address", "port"],
+      "properties": {
+        "address": {"type": "string"},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
+    }
+  }
+}

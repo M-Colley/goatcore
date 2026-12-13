@@ -1930,6 +1930,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "goat-edr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "goat-errors"
 version = "0.1.0"
 dependencies = [

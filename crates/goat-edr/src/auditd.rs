@@ -1,0 +1,492 @@
+//! auditd: the kernel audit log as auditd writes it (`/var/log/audit/audit.log`,
+//! RAW or ENRICHED format; the ENRICHED part after `\x1d` is ignored).
+//!
+//! One audit event is several records sharing `msg=audit(<time>:<serial>)`.
+//! The adapter holds a serial's records until its `EOE` record, a record of
+//! another serial, or a flush, then emits one goat event for the group:
+//!
+//! - a `SYSCALL` record whose call is mapped becomes a `process` or `file`
+//!   event (arguments from `EXECVE`, the path from `PATH` and `CWD`);
+//! - any other `SYSCALL` whose rule key is one of goat-auditd's
+//!   (`ops/ansible/roles/goat-auditd`) becomes an `audit` event;
+//! - `USER_LOGIN`, `USER_AUTH`, `USER_CMD`, `CONFIG_CHANGE` and the account
+//!   management records become `audit` events;
+//! - everything else is untranslated.
+//!
+//! Every event from this adapter carries `audit.type` and `audit.key`.
+//! System call numbers are embedded only for the calls the adapter maps, on
+//! x86_64 (`arch=c000003e`) and aarch64 (`arch=c00000b7`).
+
+use serde_json::json;
+
+use crate::adapter::{Adapter, Ctx};
+use crate::clock;
+use crate::event::{self, Area, Audit, Event, File, FileFlag, Parent, Process};
+
+/// One record: its type and its fields in order. A field's flag says whether
+/// its value was quoted (an unquoted untrusted string is hex).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Record {
+    pub record_type: String,
+    pub fields: Vec<(String, String, bool)>,
+}
+
+impl Record {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(k, _, _)| k == key)
+            .map(|(_, v, _)| v.as_str())
+    }
+
+    /// An untrusted string (exe, comm, name, aN, cwd, key, proctitle): quoted
+    /// text as it is, unquoted hex decoded, `(null)` absent.
+    pub fn text(&self, key: &str) -> Option<String> {
+        let (_, v, quoted) = self.fields.iter().find(|(k, _, _)| k == key)?;
+        if *quoted {
+            return Some(v.clone());
+        }
+        if v == "(null)" || v == "?" {
+            return None;
+        }
+        Some(decode_hex(v).unwrap_or_else(|| v.clone()))
+    }
+
+    fn number(&self, key: &str) -> Option<u64> {
+        self.get(key)?.parse().ok()
+    }
+}
+
+/// Hex text as a string; NUL separators (proctitle) read as spaces.
+fn decode_hex(v: &str) -> Option<String> {
+    if v.is_empty() || !v.len().is_multiple_of(2) || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes: Vec<u8> = (0..v.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&v[i..i + 2], 16).unwrap_or(b'?'))
+        .map(|b| if b == 0 { b' ' } else { b })
+        .collect();
+    Some(String::from_utf8_lossy(&bytes).trim_end().to_string())
+}
+
+/// `key=value` fields; a single-quoted value (`msg='...'`) is read as fields too.
+pub fn parse_fields(s: &str) -> Vec<(String, String, bool)> {
+    let mut out = Vec::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        while i < b.len() && b[i] == b' ' {
+            i += 1;
+        }
+        let k0 = i;
+        while i < b.len() && b[i] != b'=' && b[i] != b' ' {
+            i += 1;
+        }
+        if i >= b.len() || b[i] != b'=' {
+            continue;
+        }
+        let key = s[k0..i].to_string();
+        i += 1;
+        let quote = b.get(i).copied().filter(|c| *c == b'"' || *c == b'\'');
+        let (v0, end) = match quote {
+            Some(q) => {
+                let v0 = i + 1;
+                let end = s[v0..].find(q as char).map_or(b.len(), |p| v0 + p);
+                (v0, end)
+            }
+            None => (i, s[i..].find(' ').map_or(b.len(), |p| i + p)),
+        };
+        let value = s[v0..end].to_string();
+        i = (end + usize::from(quote.is_some())).min(b.len());
+        if quote == Some(b'\'') {
+            out.extend(parse_fields(&value));
+        } else {
+            out.push((key, value, quote.is_some()));
+        }
+    }
+    out
+}
+
+/// The header of a record line: type, seconds, milliseconds, and the group key.
+fn header(line: &str) -> Option<(String, i64, u32, String, &str)> {
+    let t = line.find("type=")?;
+    let rest = &line[t + 5..];
+    let sp = rest.find(' ')?;
+    let record_type = rest[..sp].to_string();
+    let rest = rest[sp..].trim_start().strip_prefix("msg=audit(")?;
+    let close = rest.find("):")?;
+    let stamp = &rest[..close];
+    let (time, _serial) = stamp.split_once(':')?;
+    let (secs, frac) = time.split_once('.').unwrap_or((time, "0"));
+    let millis: u32 = frac.parse().ok()?;
+    Some((
+        record_type,
+        secs.parse().ok()?,
+        millis,
+        stamp.to_string(),
+        &rest[close + 2..],
+    ))
+}
+
+/// A mapped system call's name, by architecture and number.
+pub fn syscall_name(arch: &str, nr: u32) -> Option<&'static str> {
+    let name = match (arch, nr) {
+        ("c000003e", 2) => "open",
+        ("c000003e", 59) => "execve",
+        ("c000003e", 82) => "rename",
+        ("c000003e", 85) => "creat",
+        ("c000003e", 87) => "unlink",
+        ("c000003e", 90) => "chmod",
+        ("c000003e", 91) => "fchmod",
+        ("c000003e", 92) => "chown",
+        ("c000003e", 93) => "fchown",
+        ("c000003e", 94) => "lchown",
+        ("c000003e", 101) => "ptrace",
+        ("c000003e", 105) => "setuid",
+        ("c000003e", 113) => "setreuid",
+        ("c000003e", 117) => "setresuid",
+        ("c000003e", 175) => "init_module",
+        ("c000003e", 257) => "openat",
+        ("c000003e", 260) => "fchownat",
+        ("c000003e", 263) => "unlinkat",
+        ("c000003e", 264) => "renameat",
+        ("c000003e", 268) => "fchmodat",
+        ("c000003e", 313) => "finit_module",
+        ("c000003e", 316) => "renameat2",
+        ("c000003e", 322) => "execveat",
+        ("c000003e", 437) => "openat2",
+        ("c000003e", 452) => "fchmodat2",
+        ("c00000b7", 35) => "unlinkat",
+        ("c00000b7", 38) => "renameat",
+        ("c00000b7", 52) => "fchmod",
+        ("c00000b7", 53) => "fchmodat",
+        ("c00000b7", 54) => "fchownat",
+        ("c00000b7", 55) => "fchown",
+        ("c00000b7", 56) => "openat",
+        ("c00000b7", 105) => "init_module",
+        ("c00000b7", 117) => "ptrace",
+        ("c00000b7", 145) => "setreuid",
+        ("c00000b7", 146) => "setuid",
+        ("c00000b7", 147) => "setresuid",
+        ("c00000b7", 221) => "execve",
+        ("c00000b7", 273) => "finit_module",
+        ("c00000b7", 276) => "renameat2",
+        ("c00000b7", 281) => "execveat",
+        ("c00000b7", 437) => "openat2",
+        _ => return None,
+    };
+    Some(name)
+}
+
+/// The `audit` action for a goat-auditd rule key.
+pub fn key_action(key: &str) -> Option<&'static str> {
+    match key {
+        "logins" => Some("login"),
+        "execpriv" | "privilege_modification" | "maintenance" => Some("privilege"),
+        k if k.starts_with("privileged-") => Some("privilege"),
+        "usergroup_modification"
+        | "perm_chng"
+        | "perm_mod"
+        | "modules"
+        | "module_chng"
+        | "fdisk" => Some("config_change"),
+        _ => None,
+    }
+}
+
+/// The `audit` action for a record type that is not `SYSCALL`.
+pub fn type_action(record_type: &str) -> Option<&'static str> {
+    match record_type {
+        "USER_LOGIN" | "USER_LOGOUT" | "USER_AUTH" => Some("login"),
+        "USER_CMD" => Some("privilege"),
+        "CONFIG_CHANGE" => Some("audit_config"),
+        "ADD_USER" | "DEL_USER" | "ADD_GROUP" | "DEL_GROUP" | "USER_MGMT" | "GRP_MGMT"
+        | "USER_CHAUTHTOK" | "GRP_CHAUTHTOK" | "CHUSER_ID" | "CHGRP_ID" => Some("config_change"),
+        _ => None,
+    }
+}
+
+/// `file.flags` from an open's flags argument (hex, as the SYSCALL record has it).
+fn open_flags_hex(hex: &str) -> Vec<FileFlag> {
+    let f = u64::from_str_radix(hex, 16).unwrap_or(0);
+    let mut flags = match f & 3 {
+        1 => vec![FileFlag::Write],
+        2 => vec![FileFlag::Read, FileFlag::Write],
+        _ => vec![FileFlag::Read],
+    };
+    if f & 0o100 != 0 {
+        flags.push(FileFlag::Create);
+    }
+    if f & 0o1000 != 0 {
+        flags.push(FileFlag::Truncate);
+    }
+    flags
+}
+
+struct Group {
+    key: String,
+    secs: i64,
+    millis: u32,
+    lines: Vec<String>,
+    records: Vec<Record>,
+}
+
+impl Group {
+    fn find(&self, t: &str) -> Option<&Record> {
+        self.records.iter().find(|r| r.record_type == t)
+    }
+
+    fn time(&self) -> String {
+        clock::rfc3339(self.secs, self.millis.min(999) * 1_000_000)
+    }
+
+    fn args(&self) -> Option<Vec<String>> {
+        let ex = self.find("EXECVE")?;
+        let argc = ex.number("argc")?;
+        let args = (0..argc)
+            .filter_map(|i| ex.text(&format!("a{i}")))
+            .collect();
+        Some(event::bounded_args(args))
+    }
+
+    fn path(&self) -> Option<String> {
+        let p = self
+            .records
+            .iter()
+            .filter(|r| r.record_type == "PATH")
+            .find(|r| r.get("nametype") != Some("PARENT"))?;
+        let name = p.text("name")?;
+        if name.starts_with('/') {
+            return Some(name);
+        }
+        let cwd = self.find("CWD").and_then(|c| c.text("cwd"));
+        Some(match cwd {
+            Some(c) => format!("{}/{name}", c.trim_end_matches('/')),
+            None => name,
+        })
+    }
+}
+
+fn process_of(r: &Record) -> Process {
+    let ppid = r.number("ppid");
+    Process {
+        pid: r.number("pid"),
+        exe: r.text("exe"),
+        uid: r.number("uid"),
+        euid: r.number("euid"),
+        parent: ppid.map(|pid| Parent {
+            pid: Some(pid),
+            exe: None,
+        }),
+        ..Process::default()
+    }
+}
+
+/// The SYSCALL group as a process or file event, when its call is mapped and
+/// the fields its area requires are present.
+fn syscall_event(g: &Group, sc: &Record, call: &str, ctx: &mut Ctx) -> Option<Event> {
+    let (area, action) = crate::falco::classify(call)?;
+    let mut process = process_of(sc);
+    process.pid?;
+    let file = match area {
+        Area::Process => {
+            process.exe.as_ref()?;
+            if action == "exec" {
+                process.args = g.args();
+            }
+            None
+        }
+        Area::File => {
+            let flags = match call {
+                "open" => sc.get("a1").map(open_flags_hex),
+                "openat" => sc.get("a2").map(open_flags_hex),
+                "creat" => Some(vec![FileFlag::Write, FileFlag::Create, FileFlag::Truncate]),
+                _ => None,
+            };
+            Some(File {
+                path: g.path()?,
+                flags,
+            })
+        }
+        _ => return None,
+    };
+    let mut e = ctx.event(g.time(), area, action);
+    e.process = Some(process);
+    e.file = file;
+    Some(e)
+}
+
+fn audit_event(
+    g: &Group,
+    r: &Record,
+    action: &'static str,
+    key: Option<String>,
+    ctx: &mut Ctx,
+) -> Event {
+    let mut e = ctx.event(g.time(), Area::Audit, action);
+    let p = process_of(r);
+    if p.pid.is_some() || p.exe.is_some() || p.uid.is_some() {
+        e.process = Some(Process { parent: None, ..p });
+    }
+    e.audit = Some(Audit {
+        record_type: r.record_type.clone(),
+        key,
+    });
+    e
+}
+
+fn translate(g: &Group, ctx: &mut Ctx) -> Option<Event> {
+    if let Some(sc) = g.find("SYSCALL") {
+        let key = sc.text("key");
+        let call = sc
+            .get("syscall")
+            .and_then(|n| n.parse().ok())
+            .and_then(|n| syscall_name(sc.get("arch").unwrap_or(""), n));
+        if let Some(mut e) = call.and_then(|c| syscall_event(g, sc, c, ctx)) {
+            e.audit = Some(Audit {
+                record_type: "SYSCALL".into(),
+                key,
+            });
+            return Some(e);
+        }
+        let action = key.as_deref().and_then(key_action)?;
+        return Some(audit_event(g, sc, action, key, ctx));
+    }
+    let first = g.records.first()?;
+    let action = type_action(&first.record_type)?;
+    Some(audit_event(g, first, action, None, ctx))
+}
+
+/// The auditd adapter: holds one event's records until the event is complete.
+#[derive(Default)]
+pub struct Auditd {
+    pending: Option<Group>,
+}
+
+impl Auditd {
+    fn emit(&mut self, ctx: &mut Ctx) -> Vec<Event> {
+        let Some(g) = self.pending.take() else {
+            return Vec::new();
+        };
+        if let Some(e) = translate(&g, ctx) {
+            return vec![e];
+        }
+        vec![ctx.untranslated(Some(g.time()), json!({"records": g.lines}))]
+    }
+}
+
+impl Adapter for Auditd {
+    fn translate_line(&mut self, line: &str, ctx: &mut Ctx) -> Vec<Event> {
+        let line = line.split('\x1d').next().unwrap_or("").trim_end();
+        if line.is_empty() {
+            return Vec::new();
+        }
+        let Some((record_type, secs, millis, key, rest)) = header(line) else {
+            return vec![ctx.untranslated_line(line)];
+        };
+        let mut out = Vec::new();
+        if self.pending.as_ref().is_some_and(|g| g.key != key) {
+            out.extend(self.emit(ctx));
+        }
+        if record_type == "EOE" {
+            out.extend(self.emit(ctx));
+            return out;
+        }
+        let g = self.pending.get_or_insert_with(|| Group {
+            key,
+            secs,
+            millis,
+            lines: Vec::new(),
+            records: Vec::new(),
+        });
+        g.lines.push(line.to_string());
+        g.records.push(Record {
+            record_type,
+            fields: parse_fields(rest),
+        });
+        out
+    }
+
+    fn flush(&mut self, ctx: &mut Ctx) -> Vec<Event> {
+        self.emit(ctx)
+    }
+
+    fn held_lines(&self) -> usize {
+        self.pending.as_ref().map_or(0, |g| g.lines.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fields_read_quotes_hex_and_nested_messages() {
+        let f = parse_fields(
+            r#" pid=7 exe="/usr/bin/sudo" a1=2F746D70 msg='op=login acct="ada" res=success'"#,
+        );
+        let r = Record {
+            record_type: "X".into(),
+            fields: f,
+        };
+        assert_eq!(r.get("pid"), Some("7"));
+        assert_eq!(r.text("exe").as_deref(), Some("/usr/bin/sudo"));
+        assert_eq!(r.text("a1").as_deref(), Some("/tmp"));
+        assert_eq!(r.text("acct").as_deref(), Some("ada"));
+        assert_eq!(r.get("res"), Some("success"));
+        assert_eq!(r.get("msg"), None);
+    }
+
+    #[test]
+    fn null_key_and_unterminated_quote() {
+        let r = Record {
+            record_type: "X".into(),
+            fields: parse_fields(r#"key=(null) comm="ab"#),
+        };
+        assert_eq!(r.text("key"), None);
+        assert_eq!(r.text("comm").as_deref(), Some("ab"));
+        assert!(parse_fields("noequals another").is_empty());
+    }
+
+    #[test]
+    fn proctitle_hex_reads_with_spaces() {
+        assert_eq!(decode_hex("6C73002D6C").as_deref(), Some("ls -l"));
+        assert_eq!(decode_hex("abc"), None);
+        assert_eq!(decode_hex("zz"), None);
+    }
+
+    #[test]
+    fn header_reads_time_and_serial() {
+        let (t, s, ms, k, rest) =
+            header("node=a type=SYSCALL msg=audit(1767225600.250:42): arch=c000003e").unwrap();
+        assert_eq!(
+            (t.as_str(), s, ms, k.as_str()),
+            ("SYSCALL", 1_767_225_600, 250, "1767225600.250:42")
+        );
+        assert_eq!(rest.trim(), "arch=c000003e");
+        assert!(header("type=SYSCALL nothing").is_none());
+    }
+
+    #[test]
+    fn open_flags_from_the_argument() {
+        use FileFlag::*;
+        assert_eq!(open_flags_hex("0"), vec![Read]);
+        assert_eq!(open_flags_hex("241"), vec![Write, Create, Truncate]);
+        assert_eq!(open_flags_hex("42"), vec![Read, Write, Create]);
+    }
+
+    #[test]
+    fn keys_and_types_map_to_actions() {
+        assert_eq!(key_action("logins"), Some("login"));
+        assert_eq!(key_action("privileged-passwd"), Some("privilege"));
+        assert_eq!(key_action("usergroup_modification"), Some("config_change"));
+        assert_eq!(key_action("perm_access"), None);
+        assert_eq!(type_action("USER_CMD"), Some("privilege"));
+        assert_eq!(type_action("CONFIG_CHANGE"), Some("audit_config"));
+        assert_eq!(type_action("ADD_USER"), Some("config_change"));
+        assert_eq!(type_action("CRED_ACQ"), None);
+        assert_eq!(syscall_name("c00000b7", 221), Some("execve"));
+        assert_eq!(syscall_name("40000003", 11), None);
+    }
+}
