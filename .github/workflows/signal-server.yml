@@ -124,6 +124,8 @@ jobs:
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/signal-server" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # No setup-qemu — the Dockerfile pins the builder stage to
       # --platform=$BUILDPLATFORM (native amd64) and cross-compiles Go for

@@ -323,6 +323,8 @@ jobs:
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/mgmt-host-bootstrap" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Base images by role (ADR 1220), as _image-build.yml does.
       - name: Base image build arguments
         id: bases

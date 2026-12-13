@@ -39,6 +39,7 @@ jobs:
       - name: check out main with every tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: main
           fetch-depth: 0
           filter: blob:none
@@ -50,8 +51,12 @@ jobs:
       - name: check that stable may move to this tag
         run: python3 ops/release/stable.py check "$TAG"
 
+      # The checkout keeps no credentials (persist-credentials: false); the token
+      # reaches git for this one push only, through gh's credential helper.
       - name: fast-forward stable
-        run: git push origin "$(git rev-list -n 1 "refs/tags/$TAG"):refs/heads/stable"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin "$(git rev-list -n 1 "refs/tags/$TAG"):refs/heads/stable"
 
       - name: publish the release page with the versions that go together
         env:

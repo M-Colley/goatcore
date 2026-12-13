@@ -41,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
           filter: blob:none
       - name: Parse the tag
@@ -71,15 +72,17 @@ jobs:
               exit 1 ;;
             *)
               echo "::error::${GITHUB_ACTOR} holds the '${role}' role on ${GITHUB_REPOSITORY}; only a repository admin may nominate a release candidate. Deleting ${GITHUB_REF_NAME}."
-              git push origin ":refs/tags/${GITHUB_REF_NAME}" || true
+              git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin ":refs/tags/${GITHUB_REF_NAME}" || true
               exit 1 ;;
           esac
       - name: The commit must be on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git fetch -q origin main
           if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
             echo "::error::${GITHUB_REF_NAME} points at ${GITHUB_SHA}, which is not on main. Deleting the tag."
-            git push origin ":refs/tags/${GITHUB_REF_NAME}" || true
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin ":refs/tags/${GITHUB_REF_NAME}" || true
             exit 1
           fi
 

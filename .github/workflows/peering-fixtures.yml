@@ -67,6 +67,8 @@ jobs:
         name: [forwarder-role, forwarder-e2e, host-firewall]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/apt-failover
       - name: Build the image
         run: ops/ci/peering-fixtures.sh build "${{ matrix.name }}" "peering-fixture-${{ matrix.name }}:ci"

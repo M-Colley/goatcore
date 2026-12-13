@@ -263,6 +263,13 @@ request that changes an owned path needs one approving review from a member of `
 its author; any other pull request merges as before. Measured over the 30 days to 10 December 2026, 191 of
 the 2,376 commits merged to `main` touched an owned path, about 6.4 approvals a day.
 
+The same check refuses a job of every workflow with a write scope, owned or not (and any job under
+`pull_request_target`, `workflow_run` or `workflow_call`), that checks out without
+`persist-credentials: false`: the job's
+token would otherwise sit in `.git/config` for every later step to read. A step that pushes is given the
+token for that one command (`git -c credential.helper='!gh auth git-credential' push`, with `GH_TOKEN`
+on the step), as `stable.yml` and `rc-validate.yml` do; `peter-evans/create-pull-request` takes its own.
+
 Status: `CODEOWNERS`, the check and its workflow are built. The ruleset settings are designed, not built:
 "require review from code owners", and `sensitive-workflows-owned` as a required check pinned to the
 GitHub Actions app. The maintainer applies both. Until then `CODEOWNERS` only routes review requests.

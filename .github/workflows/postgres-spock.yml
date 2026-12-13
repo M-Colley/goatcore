@@ -709,6 +709,8 @@ jobs:
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/postgres-spock" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # A pull request whose image inputs are unchanged builds nothing here: it
       # would push nothing, and the published image is the same tree's. One that
