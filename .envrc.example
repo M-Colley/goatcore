@@ -4068,7 +4068,7 @@ export ZENOH_CT=""
 # ops/upstream/candidate/zenoh/client.py, ops/zenoh/loadgen/main.go
 export ZENOH_ENDPOINT=""
 
-# ops/relay/health/zenoh-health-probe.sh
+# ops/relay/health/zenoh-health-probe.sh, ops/relay/health/zenoh-health-to-prom.py
 export ZENOH_FABRIC_WIDE_EXPECTED=""
 
 # ops/relay/health/zenoh-health-probe.sh
@@ -4116,7 +4116,7 @@ export ZENOH_REST_URL=""
 # ops/relay/health/zenoh-health-probe.sh
 export ZENOH_ROUTER_CONTAINER=""
 
-# ops/relay/health/zenoh-fabric-sampler.sh, ops/relay/health/zenoh-health-probe.sh
+# ops/relay/health/zenoh-fabric-sampler.sh, ops/relay/health/zenoh-health-probe.sh …
 export ZENOH_ROUTER_NAME=""
 
 # ops/relay/health/zenoh-health-probe.sh

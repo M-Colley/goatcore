@@ -3,6 +3,15 @@
 # group_vars does not run goat-logship, so no play that reaches this role deploys it.
 # Unset keeps the role's long-standing behaviour (deploy). The gate that keeps
 # this true for every catalog service: ops/ci/check-role-honours-presence-flag.py.
+
+# The obs-sink inputs and the SPIRE agent's socket are checked before deploy.yml
+# changes anything on the host (the Compose file, the pull, the stop of a
+# collector still running as root), so a refusal leaves the running collector
+# as it was. obs-sink.yml, inside deploy.yml, provisions the sinks later.
+- name: goat-logship | obs-sink checks, before any host change (skipped where goat_logship_enabled is false)
+  ansible.builtin.import_tasks: obs-sink-check.yml
+  when: goat_logship_enabled | default(true) | bool
+
 - name: goat-logship | deploy (skipped where the site declares goat_logship_enabled false)
   ansible.builtin.import_tasks: deploy.yml
   when: goat_logship_enabled | default(true) | bool

@@ -54,6 +54,19 @@ def metric(lines, name, value, labels, mtype="gauge", help_text=None):
 metric._seen = set()
 
 
+def load_signals():
+    """zenoh-router-signals.py, deployed beside this script; None if absent."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zenoh-router-signals.py")
+    try:
+        spec = importlib.util.spec_from_file_location("zenoh_router_signals", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--health", required=True)
@@ -71,6 +84,12 @@ def main() -> int:
         {fabric_raw.get("router", "zagros"): fabric_raw} if fabric_raw else {})
     now = int(time.time())
     L = []
+    signals = load_signals()
+    # The unit runs this as the probe's ExecStartPost with the probe's
+    # environment file, so the local router's name and whole-keyspace ceiling
+    # are the probe's own. The ceiling belongs to that router only.
+    local_router = os.environ.get("ZENOH_ROUTER_NAME", "")
+    fabric_wide_expected = os.environ.get("ZENOH_FABRIC_WIDE_EXPECTED", "")
     for name, doc in sorted(health.items()):
         z = (doc or {}).get("zenoh", {})
         c, adm, w, cap = (z.get("container") or {}, z.get("admission") or {},
@@ -104,6 +123,20 @@ def main() -> int:
         metric(L, "goat_zenoh_restarts_7d", num(wd.get("restarts_7d")) or 0, lab)
         metric(L, "goat_zenoh_currently_wedged", 1 if wd.get("currently_wedged") else 0, lab,
                help_text="1 if the router is deadlocked right now (not yet auto-restarted)")
+        # The probe's delivery record (zenoh-router-signals.py): delivery-stall
+        # counters, the session census and the ACL-unmatched counts. The probe
+        # writes the same series where this bridge is off (the two are held to
+        # the same samples by test_zenoh_admission_probe.py), so the alerts on
+        # them (rules/zenoh-wedge.yml, rules/zenoh-acl-unmatched.yml) have
+        # series in both wirings. A report from a probe that predates the
+        # delivery record carries no "delivery" key and gets no series.
+        if "delivery" in z:
+            expected = fabric_wide_expected if name == local_router else ""
+            series = list(signals.prom_series(z.get("delivery"), expected)) if signals else [
+                ("goat_zenoh_log_tail_ok", 0, {},
+                 "1 if the router log was readable this run (0 = delivery counters unmeasured)", "gauge")]
+            for sname, value, labels, help_text, mtype in series:
+                metric(L, sname, num(value), {**lab, **labels}, mtype=mtype, help_text=help_text)
     # Fabric cardinality/load leading indicators (zenoh-fabric-sampler.sh, wedge
     # instrumentation). Cardinality — NOT message rate — is the axis that wedges the
     # router; these are the precursor signals so an alarm can fire before the stall.

@@ -16,8 +16,9 @@ Checked:
     it expects;
   - the role refuses incomplete inputs (no LAN address, an unpinned helper
     image), and the sink renders one sink per receiver;
-  - goat-logship's sender tasks (tasks/obs-sink.yml) refuse a receiver
-    without an address and an unpinned helper image, and with no receivers
+  - goat-logship's sender tasks (tasks/obs-sink-check.yml, which the role
+    runs before deploy.yml, then tasks/obs-sink.yml) refuse a receiver without an address
+    and an unpinned helper image, and with no receivers
     remove the sink file, the helper's configuration and the SVID;
   - Vector, in the pinned image, loads goat-logship's rendered vector.yaml
     and the sink file together, as the compose file passes them (`vector
@@ -174,7 +175,10 @@ class Render(unittest.TestCase):
             **extra}))
         return ansible([{"hosts": "localhost", "gather_facts": False,
                          "vars_files": [str(LOGSHIP / "defaults/main.yml"), str(case)],
-                         "tasks": [{"ansible.builtin.include_tasks": str(LOGSHIP / "tasks/obs-sink.yml")}]}],
+                         # The role's order: the check before deploy.yml,
+                         # the provisioning inside it.
+                         "tasks": [{"ansible.builtin.include_tasks": str(LOGSHIP / "tasks/obs-sink-check.yml")},
+                                   {"ansible.builtin.include_tasks": str(LOGSHIP / "tasks/obs-sink.yml")}]}],
                        self.tmp)
 
     def test_the_sender_refuses_a_receiver_without_an_address(self):
@@ -188,6 +192,16 @@ class Render(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("pinned by digest", r.stdout)
         self.assertIn("Nothing was changed", r.stdout)
+
+    def test_the_sender_checks_run_before_the_role_changes_the_host(self):
+        # A refusal must leave the running collector as it was: the check runs
+        # before deploy.yml, which writes the Compose file, pulls and stops a
+        # collector still running as root.
+        entry = [t.get("ansible.builtin.import_tasks")
+                 for t in yaml.safe_load((LOGSHIP / "tasks/main.yml").read_text())]
+        self.assertEqual(entry, ["obs-sink-check.yml", "deploy.yml"])
+        self.assertNotIn("refuse incomplete inputs", (LOGSHIP / "tasks/obs-sink.yml").read_text())
+        self.assertNotIn("obs-sink-check.yml", (LOGSHIP / "tasks/deploy.yml").read_text())
 
     def test_the_sender_with_no_receivers_removes_its_files(self):
         d = self.tmp / "logship"
@@ -400,6 +414,10 @@ class Stream(unittest.TestCase):
         args = compose["services"]["goat-logship"]["command"]
         files = [args[i + 1] for i, a in enumerate(args) if a == "--config"]
         self.assertEqual(files, ["/etc/vector/vector.yaml", "/etc/vector/obs-sink.yaml"])
+        # The exporter serves no timestamps: Prometheus stamps each sample at
+        # scrape time, so a counter that has not moved still gets one per scrape.
+        rendered = yaml.safe_load((t / "vector.yaml").read_text())
+        self.assertIs(rendered["sinks"]["metrics"].get("suppress_timestamp"), True)
         # Environment checks off: the sources' host paths and the receivers
         # are not here; the configuration, its inputs and TLS files are.
         v = subprocess.run(["docker", "run", "--rm",

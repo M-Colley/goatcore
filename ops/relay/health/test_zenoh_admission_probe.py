@@ -212,15 +212,16 @@ print("200")
             self.assertEqual(r.returncode, 0, r.stderr)
             return json.loads((p / "payload.json").read_text()), (p / "direct.prom").read_text()
 
-    def bridge(self, admission):
+    def bridge(self, admission, router="fixture", env=None, **zenoh):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
-            doc = {"routers": {"fixture": {"received_at": 1000, "zenoh": {
-                "container": {"health": "healthy"}, "admission": admission}}}}
+            doc = {"routers": {router: {"received_at": 1000, "zenoh": {
+                "container": {"health": "healthy"}, "admission": admission, **zenoh}}}}
             (p / "health.json").write_text(json.dumps(doc))
             r = subprocess.run([sys.executable, str(HERE / "zenoh-health-to-prom.py"),
                                 "--health", str(p / "health.json"), "--out", str(p / "bridge.prom")],
-                               text=True, capture_output=True, timeout=10)
+                               text=True, capture_output=True, timeout=10,
+                               env=dict(os.environ, **(env or {})))
             self.assertEqual(r.returncode, 0, r.stderr)
             return (p / "bridge.prom").read_text()
 
@@ -247,6 +248,69 @@ print("200")
                     else:
                         self.assertEqual(samples, ['goat_zenoh_open_ok{router="fixture"} ' + str(int(ok))])
                     self.assertIn('goat_zenoh_open_probe_status{router="fixture",reason="' + reason + '"} 1', output)
+
+    DELIVERY = {
+        "log_tail_ok": True, "slow_consumer_closes_total": 3, "recent_close_zids": {"ab12": 1700},
+        "orphan_replies_total": 2, "acl_unmatched_sessions_total": 4, "acl_unmatched_peers_24h": 2,
+        "sessions_by_whatami": {"client": 5, "router": 1}, "linkless_sessions": 0,
+        "remote_router_sessions": 0, "fabric_wide_subscribers": {"cd34": ["**"]},
+        "fabric_wide_shapes": ["**"],
+    }
+
+    @staticmethod
+    def samples(output, prefixes):
+        """{series: value} for the samples whose name starts with one of prefixes."""
+        out = {}
+        for line in output.splitlines():
+            if line.startswith(prefixes):
+                series, value = line.rsplit(" ", 1)
+                out[series] = float(value)
+        return out
+
+    def test_bridge_exports_the_delivery_record(self):
+        # Where the relay-health bridge is wired the probe writes no textfile, so
+        # the ACL and delivery-stall alerts have only the bridge's series.
+        env = {"ZENOH_ROUTER_NAME": "fixture", "ZENOH_FABRIC_WIDE_EXPECTED": "1"}
+        out = self.bridge({}, env=env, delivery=self.DELIVERY)
+        got = self.samples(out, ("goat_zenoh_acl_", "goat_zenoh_slow_", "goat_zenoh_orphan_",
+                                 "goat_zenoh_sessions", "goat_zenoh_log_tail_ok",
+                                 "goat_zenoh_remote_router_", "goat_zenoh_fabric_wide_"))
+        self.assertEqual(got, {
+            'goat_zenoh_log_tail_ok{router="fixture"}': 1,
+            'goat_zenoh_slow_consumer_closes_total{router="fixture"}': 3,
+            'goat_zenoh_slow_consumer_last_close_timestamp_seconds{router="fixture",zid="ab12"}': 1700,
+            'goat_zenoh_orphan_replies_total{router="fixture"}': 2,
+            'goat_zenoh_acl_unmatched_sessions_total{router="fixture"}': 4,
+            'goat_zenoh_acl_unmatched_peers_24h{router="fixture"}': 2,
+            'goat_zenoh_sessions{router="fixture",whatami="client"}': 5,
+            'goat_zenoh_sessions{router="fixture",whatami="router"}': 1,
+            'goat_zenoh_sessions_total{router="fixture"}': 6,
+            'goat_zenoh_sessions_linkless{router="fixture"}': 0,
+            'goat_zenoh_remote_router_sessions{router="fixture"}': 0,
+            'goat_zenoh_fabric_wide_subscribers{router="fixture"}': 1,
+            'goat_zenoh_fabric_wide_expected{router="fixture"}': 1,
+            'goat_zenoh_fabric_wide_shape_present{router="fixture",shape="**"}': 1,
+        })
+        self.assertIn("# TYPE goat_zenoh_acl_unmatched_sessions_total counter", out)
+        # The ceiling is the local router's; another router in the ingest gets none.
+        other = self.bridge({}, router="other", env=env, delivery=self.DELIVERY)
+        self.assertNotIn("goat_zenoh_fabric_wide_expected", other)
+        self.assertIn('goat_zenoh_acl_unmatched_sessions_total{router="other"} 4', other)
+
+    def test_bridge_gives_a_report_without_a_delivery_record_no_delivery_series(self):
+        out = self.bridge({})
+        self.assertNotIn("goat_zenoh_log_tail_ok", out)
+        self.assertNotIn("goat_zenoh_acl_unmatched", out)
+        # A delivery record the probe could not measure reads unmeasured, as the probe's does.
+        self.assertIn('goat_zenoh_log_tail_ok{router="fixture"} 0', self.bridge({}, delivery=None))
+
+    def test_both_exporters_write_the_same_delivery_series(self):
+        payload, direct = self.direct("OK 10 ok")
+        prefixes = ("goat_zenoh_acl_", "goat_zenoh_slow_", "goat_zenoh_orphan_", "goat_zenoh_sessions",
+                    "goat_zenoh_log_tail_ok", "goat_zenoh_remote_router_", "goat_zenoh_fabric_wide_")
+        bridge = self.bridge(payload["zenoh"]["admission"], delivery=payload["zenoh"]["delivery"])
+        self.assertIn("goat_zenoh_log_tail_ok", direct)
+        self.assertEqual(self.samples(direct, prefixes), self.samples(bridge, prefixes))
 
     def test_unconfigured_probe_is_honestly_unmeasured(self):
         payload, direct = self.direct("", configured=False)

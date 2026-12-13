@@ -726,3 +726,9 @@ sinks:
     # (loopback, mesh, bridge gateway), not here.
     address: "0.0.0.0:{{ logship_metrics_port }}"
     flush_period_secs: {{ logship_metrics_flush_period_secs | int }}
+    # Prometheus stamps each sample at scrape time. With the exporter's own
+    # timestamps, a log-derived counter (http_probe_metrics, http_bytes_metrics)
+    # that has not moved repeats its last event's time, Prometheus keeps one
+    # sample, and increase() over a quiet window returns nothing: a burst after
+    # a quiet spell would not fire FrontDoorPathScan.
+    suppress_timestamp: true

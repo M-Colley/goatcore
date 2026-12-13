@@ -283,6 +283,66 @@ def fabric_wide_subscribers(census):
     return found if seen_any else None
 
 
+def prom_series(delivery, expected=""):
+    """The Prometheus series for one router's delivery record (main's output).
+
+    zenoh-health-to-prom.py renders the record with this where the relay-health
+    bridge is wired; zenoh-health-probe.sh writes the same series itself where
+    it is not. test_zenoh_admission_probe.py holds the two to the same samples.
+    A writer that skipped them would leave the delivery-stall and ACL alerts
+    with no series and nothing to fire on.
+
+    Yields (name, value, labels, help_text, type); value None means unmeasured
+    and the writer emits nothing for it. `expected` is the goatnet's ceiling on
+    whole-keyspace sessions (ZENOH_FABRIC_WIDE_EXPECTED), empty when unset.
+    """
+    d = delivery if isinstance(delivery, dict) else {}
+    yield ("goat_zenoh_log_tail_ok", 1 if d.get("log_tail_ok") else 0, {},
+           "1 if the router log was readable this run (0 = delivery counters unmeasured)", "gauge")
+    yield ("goat_zenoh_slow_consumer_closes_total", d.get("slow_consumer_closes_total"), {},
+           "router transport closes because a subscriber could not take a non-droppable message (the delivery-stall mechanism, F-287)",
+           "counter")
+    for zid, ts in sorted((d.get("recent_close_zids") or {}).items()):
+        yield ("goat_zenoh_slow_consumer_last_close_timestamp_seconds", ts, {"zid": zid},
+               "last time the router closed this subscriber as a slow consumer (last hour, top 5)", "gauge")
+    yield ("goat_zenoh_orphan_replies_total", d.get("orphan_replies_total"), {},
+           "query replies the router could not route back (orphaned by timeouts)", "counter")
+    # Sessions the ACL matched to no subject: connected, and every message denied
+    # without another log line (docs/design/intrusion-and-probing-observability.md I1).
+    yield ("goat_zenoh_acl_unmatched_sessions_total", d.get("acl_unmatched_sessions_total"), {},
+           "router sessions that matched no configured ACL subject (default deny applied to all their messages)",
+           "counter")
+    yield ("goat_zenoh_acl_unmatched_peers_24h", d.get("acl_unmatched_peers_24h"), {},
+           "distinct ZIDs whose session matched no configured ACL subject in the last 24h", "gauge")
+    by_whatami = d.get("sessions_by_whatami")
+    for kind, n in sorted((by_whatami or {}).items()):
+        yield ("goat_zenoh_sessions", n, {"whatami": kind}, "router sessions by mode", "gauge")
+    # The session table and its limit (#1922). Teardown that never finishes leaves
+    # linkless entries that still count toward max_sessions; at the limit the router
+    # refuses every new transport, logging it only at trace level.
+    if isinstance(by_whatami, dict):
+        yield ("goat_zenoh_sessions_total", sum(by_whatami.values()), {},
+               "sessions in the router's transport table (counts toward max_sessions)", "gauge")
+    yield ("goat_zenoh_sessions_linkless", d.get("linkless_sessions"), {},
+           "router sessions that reference no network link (unfinished teardown, #1922)", "gauge")
+    yield ("goat_zenoh_remote_router_sessions", d.get("remote_router_sessions"), {},
+           "router/peer-mode sessions from remote addresses not on the declared allow list", "gauge")
+    # Whole-keyspace subscribers. The ACL refuses the ** spelling to peers that
+    # are not named, but cannot refuse the equivalent */** — so the shape is
+    # counted here and the alert names it. expected is the size of the goatnet's
+    # grandfather list: more sessions than that means a NEW one appeared.
+    subs = d.get("fabric_wide_subscribers")
+    if subs is not None:
+        yield ("goat_zenoh_fabric_wide_subscribers", len(subs), {},
+               "sessions subscribing to the WHOLE keyspace (any all-wildcard key expression)", "gauge")
+        if str(expected or "").strip():
+            yield ("goat_zenoh_fabric_wide_expected", str(expected).strip(), {},
+                   "how many whole-keyspace subscribers this goatnet has granted (the named list)", "gauge")
+        for shape in d.get("fabric_wide_shapes") or []:
+            yield ("goat_zenoh_fabric_wide_shape_present", 1, {"shape": shape},
+                   "1 = this whole-keyspace spelling is in use; anything but ** is an ACL workaround", "gauge")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--log-path", default="")

@@ -1,9 +1,9 @@
 ---
 # goat-logship's sinks to the obs hosts' log receivers on the site LAN
 # (ADR 1326 decision 2, ADR 1331). With logship_obs_receivers set:
-#   1. refuses, changing nothing, a receiver without an IPv4 address or a DNS
-#      name, an unpinned spiffe-helper image, or a host without the SPIRE
-#      agent's socket;
+#   1. (obs-sink-check.yml, which tasks/main.yml runs before deploy.yml and any
+#      change to the host) refuses a receiver without an IPv4 address or a DNS name, an
+#      unpinned spiffe-helper image, or a host without the SPIRE agent's socket;
 #   2. registers goat-logship's SPIRE entry under this host's agent, on the
 #      site's SPIRE server (roles/spire/tasks/entry.yml);
 #   3. renders the sink file (templates/vector-obs-sink.yaml.j2), which the
@@ -32,29 +32,6 @@
 - name: obs sink | on
   when: logship_obs_receivers | length > 0
   block:
-    - name: obs sink | refuse incomplete inputs
-      ansible.builtin.assert:
-        that:
-          - logship_obs_receivers | rejectattr('addr', 'defined') | list | length == 0
-          - logship_obs_receivers | rejectattr('dns_name', 'defined') | list | length == 0
-          - logship_obs_receivers | map(attribute='addr') | map('string') | reject('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}$') | list | length == 0
-          - logship_obs_receivers | map(attribute='dns_name') | map('string') | reject('match', '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$') | list | length == 0
-          - logship_obs_spiffe_helper_image is search('@sha256:[0-9a-f]{64}$')
-        fail_msg: >-
-          goat-logship's sinks to the obs hosts on {{ inventory_hostname }} need each
-          entry of logship_obs_receivers to carry addr (the obs host's site LAN IPv4
-          address) and dns_name (the receiver's SVID DNS name), and the spiffe-helper
-          image pinned by digest (logship_obs_spiffe_helper_image: now
-          '{{ logship_obs_spiffe_helper_image }}'). Nothing was changed.
-        quiet: true
-
-    - name: obs sink | the SPIRE agent's socket is on this host
-      ansible.builtin.stat:
-        path: "{{ logship_obs_spire_socket_dir }}/agent.sock"
-      register: _logship_obs_sock
-      failed_when: not _logship_obs_sock.stat.exists
-      check_mode: false
-
     - name: obs sink | goat-logship's SPIRE entry under this host's agent
       ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/spire/tasks/entry.yml"
       args:
