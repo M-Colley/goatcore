@@ -77,10 +77,12 @@ func TestAMalformedHelloIsATouchAndTheListenerServesTheNext(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		c.Close()
 	}
-	time.Sleep(300 * time.Millisecond)
-	got := recs()
-	if len(got) != 2 || st.touches != 2 {
-		t.Fatalf("want 2 touches, got %d: %v", st.touches, got)
+	got := wait(t, recs, 2) // a touch is counted before its record is written
+	st.mu.Lock()
+	touches := st.touches
+	st.mu.Unlock()
+	if len(got) != 2 || touches != 2 {
+		t.Fatalf("want 2 touches, got %d: %v", touches, got)
 	}
 	for _, r := range got {
 		if r["client_version"] != "SSH-2.0-x" || r["hassh"] != nil {
