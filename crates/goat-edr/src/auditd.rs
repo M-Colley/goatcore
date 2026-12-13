@@ -52,18 +52,24 @@ impl Record {
     /// text as it is, unquoted hex decoded, `(null)` absent.
     pub fn text(&self, key: &str) -> Option<String> {
         let (_, v, quoted) = self.fields.iter().find(|(k, _, _)| k == key)?;
-        if *quoted {
-            return Some(v.clone());
-        }
-        if v == "(null)" || v == "?" {
-            return None;
-        }
-        Some(decode_hex(v).unwrap_or_else(|| v.clone()))
+        field_text(v, *quoted)
     }
 
     fn number(&self, key: &str) -> Option<u64> {
         self.get(key)?.parse().ok()
     }
+}
+
+/// An untrusted string field's value: quoted text as it is, unquoted hex
+/// decoded, `(null)` and `?` absent.
+fn field_text(v: &str, quoted: bool) -> Option<String> {
+    if quoted {
+        return Some(v.to_string());
+    }
+    if v == "(null)" || v == "?" {
+        return None;
+    }
+    Some(decode_hex(v).unwrap_or_else(|| v.to_string()))
 }
 
 /// Hex text as a string; NUL separators (proctitle) read as spaces.
@@ -252,25 +258,87 @@ impl Group {
         clock::rfc3339(self.secs, self.millis.min(999) * 1_000_000)
     }
 
-    fn args(&self) -> Option<Vec<String>> {
-        let ex = self.find("EXECVE")?;
-        let argc = ex.number("argc")?.min(ex.fields.len() as u64);
-        let args = (0..argc)
-            .filter_map(|i| ex.text(&format!("a{i}")))
-            .collect();
-        Some(event::bounded_args(args))
+    /// The event's `EXECVE` records, in order: the kernel writes `argc` in
+    /// the first, and spreads the arguments over as many as they need.
+    fn execve(&self) -> impl Iterator<Item = &Record> {
+        self.records.iter().filter(|r| r.record_type == "EXECVE")
     }
 
-    /// An `EXECVE` record claiming more arguments than it has fields, which no
-    /// real record does: the group is kept untranslated.
+    /// The arguments, when the event's `EXECVE` records hold every argument
+    /// the first one's `argc` counts: each `aN`, or a long one the kernel cut
+    /// into `aN[0]`, `aN[1]`, ... (after `aN_len`), its parts joined in field
+    /// order, possibly across records. One pass over the fields indexes them by
+    /// N, so the cost is linear in the fields; assembly stops once the
+    /// arguments pass `ARGS_MAX_BYTES`, where `bounded_args` cuts them.
+    fn argv(&self) -> Option<Vec<String>> {
+        let argc: u64 = self.execve().next()?.get("argc")?.parse().ok()?;
+        let fields: usize = self.execve().map(|r| r.fields.len()).sum();
+        if argc > fields as u64 {
+            return None;
+        }
+        let n = argc as usize;
+        let mut whole: Vec<Option<(&str, bool)>> = vec![None; n];
+        let mut parts: Vec<Vec<(&str, bool)>> = vec![Vec::new(); n];
+        for (k, v, quoted) in self.execve().flat_map(|r| r.fields.iter()) {
+            let Some(rest) = k.strip_prefix('a') else {
+                continue;
+            };
+            let (num, part) = match rest.split_once('[') {
+                Some((num, tail)) if tail.ends_with(']') => (num, true),
+                Some(_) => continue,
+                None => (rest, false),
+            };
+            if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(i) = num.parse::<usize>() else {
+                continue;
+            };
+            if i >= n {
+                continue;
+            }
+            if part {
+                parts[i].push((v.as_str(), *quoted));
+            } else if whole[i].is_none() {
+                whole[i] = Some((v.as_str(), *quoted));
+            }
+        }
+        if (0..n).any(|i| whole[i].is_none() && parts[i].is_empty()) {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut used = 0usize;
+        for i in 0..n {
+            let a = match whole[i] {
+                Some((v, quoted)) => field_text(v, quoted),
+                None => {
+                    let joined: String = parts[i].iter().map(|(v, _)| *v).collect();
+                    if parts[i].iter().all(|(_, quoted)| *quoted) {
+                        Some(joined)
+                    } else {
+                        Some(decode_hex(&joined).unwrap_or(joined))
+                    }
+                }
+            };
+            if let Some(a) = a {
+                used += a.len();
+                out.push(a);
+            }
+            if used > event::ARGS_MAX_BYTES {
+                break;
+            }
+        }
+        Some(event::bounded_args(out))
+    }
+
+    fn args(&self) -> Option<Vec<String>> {
+        self.argv()
+    }
+
+    /// `EXECVE` records with no `argc` in the first, or fewer arguments than
+    /// it counts: the group is kept untranslated.
     fn malformed(&self) -> bool {
-        self.find("EXECVE").is_some_and(|ex| {
-            ex.get("argc").is_some_and(|a| {
-                a.parse::<u64>()
-                    .ok()
-                    .is_none_or(|n| n > ex.fields.len() as u64)
-            })
-        })
+        self.execve().next().is_some() && self.argv().is_none()
     }
 
     fn path(&self) -> Option<String> {
@@ -400,14 +468,15 @@ impl Auditd {
     }
 
     /// Emits, oldest first, the groups with no record in the last
-    /// `EXPIRE_LINES` lines, then the oldest while too much is held.
-    fn expire(&mut self, ctx: &mut Ctx) -> Vec<Event> {
+    /// `EXPIRE_LINES` lines, then the oldest while too much is held. `joining`
+    /// is the key of the line being read: its group is not expired.
+    fn expire(&mut self, joining: Option<&str>, ctx: &mut Ctx) -> Vec<Event> {
         let now = self.seen;
         let mut out = Vec::new();
         let mut i = 0;
         while i < self.pending.len() {
             let last = self.pending[i].seqs.last().copied().unwrap_or(0);
-            if now - last > EXPIRE_LINES {
+            if now - last > EXPIRE_LINES && joining != Some(self.pending[i].key.as_str()) {
                 out.push(Self::emit(self.pending.remove(i), ctx));
             } else {
                 i += 1;
@@ -426,12 +495,13 @@ impl Adapter for Auditd {
     fn translate_line(&mut self, line: &str, ctx: &mut Ctx) -> Vec<Event> {
         let seq = self.seen;
         self.seen += 1;
-        let mut out = self.expire(ctx);
         let line = line.split('\x1d').next().unwrap_or("").trim_end();
+        let parsed = if line.is_empty() { None } else { header(line) };
+        let mut out = self.expire(parsed.as_ref().map(|h| h.3.as_str()), ctx);
         if line.is_empty() {
             return out;
         }
-        let Some((record_type, secs, millis, key, rest)) = header(line) else {
+        let Some((record_type, secs, millis, key, rest)) = parsed else {
             out.push(ctx.untranslated_line(line));
             return out;
         };
@@ -460,8 +530,13 @@ impl Adapter for Auditd {
             fields: parse_fields(rest),
         });
         g.seqs.push(seq);
-        out.extend(self.expire(ctx));
+        out.extend(self.expire(None, ctx));
         out
+    }
+
+    fn skip_line(&mut self, ctx: &mut Ctx) -> Vec<Event> {
+        self.seen += 1;
+        self.expire(None, ctx)
     }
 
     fn flush(&mut self, ctx: &mut Ctx) -> Vec<Event> {
@@ -605,6 +680,95 @@ mod tests {
         );
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].kind, crate::event::Kind::Untranslated);
+    }
+
+    const EXEC: &str = r#"type=SYSCALL msg=audit(1.0:7): arch=c000003e syscall=59 pid=5 ppid=1 uid=0 euid=0 exe="/bin/ls""#;
+    const EOE: &str = "type=EOE msg=audit(1.0:7): ";
+
+    fn exec_args(lines: &[&str]) -> Option<Vec<String>> {
+        let (mut a, mut c) = (Auditd::default(), ctx());
+        let ev = feed(&mut a, &mut c, lines);
+        assert_eq!(ev.len(), 1);
+        if ev[0].kind == crate::event::Kind::Untranslated {
+            return None;
+        }
+        ev[0].process.as_ref().unwrap().args.clone()
+    }
+
+    #[test]
+    fn an_execve_with_no_argc_or_fewer_arguments_than_it_counts_is_untranslated() {
+        let no_argc = r#"type=EXECVE msg=audit(1.0:7): a0="ls""#;
+        assert_eq!(exec_args(&[EXEC, no_argc, EOE]), None);
+        // Two fields, but only one argument of the two it counts.
+        let short = r#"type=EXECVE msg=audit(1.0:7): argc=2 a0="ls""#;
+        assert_eq!(exec_args(&[EXEC, short, EOE]), None);
+    }
+
+    #[test]
+    fn arguments_spread_over_execve_records_and_cut_ones_are_joined() {
+        let first = r#"type=EXECVE msg=audit(1.0:7): argc=3 a0="ls" a1="-l""#;
+        let more = r#"type=EXECVE msg=audit(1.0:7): a2="/tmp""#;
+        assert_eq!(
+            exec_args(&[EXEC, first, more, EOE]),
+            Some(vec!["ls".into(), "-l".into(), "/tmp".into()])
+        );
+        let cut = r#"type=EXECVE msg=audit(1.0:7): argc=2 a0="cat" a1_len=6 a1[0]=616263"#;
+        let rest = r#"type=EXECVE msg=audit(1.0:7): a1[1]=646566"#;
+        assert_eq!(
+            exec_args(&[EXEC, cut, rest, EOE]),
+            Some(vec!["cat".into(), "abcdef".into()])
+        );
+    }
+
+    #[test]
+    fn tens_of_thousands_of_arguments_translate_in_bounded_time() {
+        let argc = 40_000;
+        let mut lines = vec![EXEC.to_string()];
+        for chunk in 0..argc / 1000 {
+            let mut l = String::from("type=EXECVE msg=audit(1.0:7):");
+            if chunk == 0 {
+                l.push_str(&format!(" argc={argc}"));
+            }
+            for i in chunk * 1000..(chunk + 1) * 1000 {
+                l.push_str(&format!(" a{i}=\"x\""));
+            }
+            lines.push(l);
+        }
+        lines.push(EOE.to_string());
+        let (mut a, mut c) = (Auditd::default(), ctx());
+        let start = std::time::Instant::now();
+        let ev: Vec<Event> = lines
+            .iter()
+            .flat_map(|l| a.translate_line(l, &mut c))
+            .collect();
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(ev.len(), 1);
+        let args = ev[0].process.as_ref().unwrap().args.clone().unwrap();
+        assert_eq!(
+            args.iter().map(String::len).sum::<usize>(),
+            crate::event::ARGS_MAX_BYTES
+        );
+    }
+
+    #[test]
+    fn a_record_on_the_64th_line_joins_its_group_before_expiry() {
+        let (mut a, mut c) = (Auditd::default(), ctx());
+        assert!(a.translate_line(EXEC, &mut c).is_empty());
+        for _ in 0..EXPIRE_LINES - 1 {
+            assert_eq!(a.translate_line("garbage", &mut c).len(), 1);
+        }
+        let execve = r#"type=EXECVE msg=audit(1.0:7): argc=1 a0="ls""#;
+        assert!(a.translate_line(execve, &mut c).is_empty());
+        let ev = a.translate_line(EOE, &mut c);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(
+            ev[0].process.as_ref().unwrap().args,
+            Some(vec!["ls".to_string()])
+        );
     }
 
     #[test]

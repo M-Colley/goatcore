@@ -21,9 +21,16 @@ pub trait Adapter {
         Vec::new()
     }
 
+    /// A line already written into an event by an earlier run, not handed to
+    /// `translate_line` again: it still counts as read, as held records age
+    /// by lines read. May give up held events, as a line read does.
+    fn skip_line(&mut self, _ctx: &mut Ctx) -> Vec<Event> {
+        Vec::new()
+    }
+
     /// The lines already read that are held back, not yet in any event, in
     /// ascending order. A line is numbered by how many lines were handed to
-    /// `translate_line` before it.
+    /// `translate_line` or `skip_line` before it.
     fn held(&self) -> Vec<u64> {
         Vec::new()
     }

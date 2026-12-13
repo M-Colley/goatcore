@@ -94,7 +94,8 @@ fn run(args: &[String]) -> Result<()> {
     let (path, once) = parse_args(args)?;
     let cfg = Config::load(&path)?;
     if let Some(dir) = cfg.output.parent() {
-        // Created 0700, as the file in it is 0600 (tail::append).
+        // A directory goat-edr creates itself is 0700; one already there (the
+        // deploy role's, setgid to the log group) is left as it is.
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
