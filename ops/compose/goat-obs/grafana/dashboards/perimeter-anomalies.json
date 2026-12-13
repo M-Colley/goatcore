@@ -1165,7 +1165,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(goat_netbird_enrol_failures_total)",
+          "expr": "sum(goat_netbird_enrol_failures_total and on(instance) (time() - goat_netbird_enrol_watch_last_run_timestamp_seconds < 10800))",
           "refId": "A",
           "legendFormat": "failures"
         }

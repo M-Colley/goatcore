@@ -627,9 +627,14 @@ def d_perimeter():
          w=12, h=8)
     # goat_netbird_enrol_failures_total is a gauge: enrolment-watch writes the
     # failures in its own window (ENROLWATCH_WINDOW, 60m by default) each run,
-    # so the panel reads it as is; increase() over it would overcount.
+    # so the panel reads it as is; increase() over it would overcount. A run
+    # that cannot read the logs leaves the file as it was, so a value from a
+    # watcher that last ran over 3 h ago (the EnrolmentWatchStale threshold)
+    # is left out and shows as a gap, not as a current count.
     L.ts("Enrolment failures (enrolment-watch window, 60m by default)",
-         [('sum(goat_netbird_enrol_failures_total)', "failures")], w=12, h=8)
+         [('sum(goat_netbird_enrol_failures_total and on(instance) '
+           '(time() - goat_netbird_enrol_watch_last_run_timestamp_seconds < 10800))', "failures")],
+         w=12, h=8)
 
     return dashboard("perimeter-anomalies", "Perimeter and anomalies",
                      ["goat-obs", "security", "perimeter"], L, links_to=True,
