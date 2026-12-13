@@ -61,6 +61,8 @@ names a person, a machine and a path, and never goes to a public repository.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import getpass
 import hashlib
 import json
@@ -73,6 +75,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -80,6 +83,7 @@ from pathlib import Path
 BRANCH = "goatnet-locks"
 REF = f"refs/heads/{BRANCH}"
 TMP_REFS = "refs/goatnet-locks/tmp"
+FETCH_LOCK = "goatnet-lock.flock"
 OK, USAGE, HELD, UNREADABLE = 0, 1, 3, 4
 MAX_FOR = timedelta(days=7)
 GIT_TIMEOUT = 60
@@ -92,6 +96,11 @@ class StoreError(Exception):
 
 class NotTheOverlay(StoreError):
     """The tree does not lead to the checkout that carries the locks: refused even offline."""
+
+
+class FetchLockBusy(StoreError):
+    """This checkout's own fetch lock could not be taken: a local failure, not an
+    unreachable origin, so refused even offline."""
 
 
 @dataclass
@@ -217,20 +226,50 @@ class Store:
         if not out.strip():
             return None
         sha = out.split()[0]
-        try:
-            self.git("cat-file", "-e", f"{sha}^{{commit}}")
-            return sha
-        except StoreError:
-            pass
-        tmp = f"{TMP_REFS}/{os.getpid()}-{secrets.token_hex(4)}"
-        try:
-            self.git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", f"+{REF}:{tmp}")
-            return self.git("rev-parse", tmp).strip()
-        finally:
+        # Worktrees share one object store, and a fetch writes the commit
+        # before its tree: without the lock, a check here could find the
+        # commit of another check's fetch still in progress and read a tree
+        # that is not written yet.
+        with self.fetch_lock():
             try:
-                self.git("update-ref", "-d", tmp)
+                self.git("cat-file", "-e", f"{sha}^{{commit}}")
+                return sha
             except StoreError:
                 pass
+            tmp = f"{TMP_REFS}/{os.getpid()}-{secrets.token_hex(4)}"
+            try:
+                self.git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", f"+{REF}:{tmp}")
+                return self.git("rev-parse", tmp).strip()
+            finally:
+                try:
+                    self.git("update-ref", "-d", tmp)
+                except StoreError:
+                    pass
+
+    @contextlib.contextmanager
+    def fetch_lock(self):
+        """An advisory lock on FETCH_LOCK in the git directory every worktree of
+        this repository shares, held while a fetch is looked for and made. It
+        ends with the process, a killed one included."""
+        common = self.repo / self.git("rev-parse", "--git-common-dir").strip()
+        try:
+            f = open(common / FETCH_LOCK, "a")
+        except OSError as e:
+            raise FetchLockBusy(f"{common / FETCH_LOCK}: {e}") from e
+        with f:
+            deadline = time.monotonic() + self.timeout
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > deadline:
+                        raise FetchLockBusy(f"another check held {common / FETCH_LOCK} for {self.timeout} s")
+                    time.sleep(0.02)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
 
     def read_at(self, head: str | None, env_name: str) -> dict | None:
         if head is None:
@@ -397,7 +436,7 @@ def head_or_offline(store: Store) -> tuple[str | None, Outcome | None]:
     overlay is refused offline too, and a lock the origin holds is honoured."""
     try:
         return store.fetch(), None
-    except NotTheOverlay:
+    except (NotTheOverlay, FetchLockBusy):
         raise
     except StoreError as e:
         if offline():

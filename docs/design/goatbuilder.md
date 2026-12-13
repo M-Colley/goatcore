@@ -557,7 +557,11 @@ take it from the tree the change runs from. `take`, `release` and `break` refuse
 a tree that is not an overlay (no marker, and no declared environment or a
 public-organization origin): a lock record never goes to a public repository. A standup resumed with `--from N` checks the lock before its first
 step, and phase 12's controller-side ACL play checks it in its own command. An
-assembled tree whose overlay cannot be found is refused, never read as free.
+assembled tree whose overlay cannot be found is refused, never read as free. Checks
+run at once from worktrees of one overlay checkout share its object store, so each
+looks for and fetches the branch head under an advisory file lock,
+`goatnet-lock.flock` in the shared git directory: none reads a commit that another
+check's fetch has written only in part (built, `test_s2_concurrent_checks_in_worktrees_sharing_refs_all_read_the_lock`).
 
 ### `migrate admin-stores`: a goatnet's admin stores into one database (ADR 1296)
 

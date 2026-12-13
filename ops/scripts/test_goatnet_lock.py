@@ -303,6 +303,26 @@ class LockTest(unittest.TestCase):
         self.assertEqual(codes, [gl.HELD] * len(threads))
         self.assertEqual(git(self.b, "for-each-ref", gl.TMP_REFS).strip(), "", "no fetch ref is left behind")
 
+    def test_s2_a_busy_fetch_lock_is_refused_even_offline_never_passed(self):
+        import fcntl
+        gl.take(store(self.a), "alpha_net", who("ann", "s1"), "p", timedelta(hours=1))
+        common = Path(self.b) / git(self.b, "rev-parse", "--git-common-dir").strip()
+        saved = gl.OFFLINE_TIMEOUT
+        os.environ["GOAT_DEPLOY_OFFLINE"] = "1"
+        gl.OFFLINE_TIMEOUT = 0.3
+        try:
+            with open(common / gl.FETCH_LOCK, "a") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                r = gl.check(store(self.b), "alpha_net", who("bob"))
+                self.assertEqual(r.code, gl.UNREADABLE, r.text)
+                self.assertIn(gl.FETCH_LOCK, r.text)
+                self.assertEqual(gl.check_play(store(self.b), who("bob"), ["p.yml"], inventory=lambda _a: {"alpha_hosts"}).code,
+                                 gl.UNREADABLE)
+            self.assertEqual(gl.check(store(self.b), "alpha_net", who("bob")).code, gl.HELD)
+        finally:
+            gl.OFFLINE_TIMEOUT = saved
+            del os.environ["GOAT_DEPLOY_OFFLINE"]
+
     def put_raw(self, env_name, body):
         st = store(self.a)
         self.assertTrue(st.write_raw(env_name, body, st.fetch(), f"test {env_name}"))
