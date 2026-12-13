@@ -29,7 +29,7 @@
 # Source is the upstream release tag v1.11.2, checked against its commit, the
 # version ops/pins/fleet-pins.yaml runs, with one patch (tls-groups.patch).
 # Upstream builds v1.11.2 with Go 1.23.6; this builds it with Go 1.26.12, whose crypto/tls has
-# SecP256r1MLKEM768. Upstream links with cgo only for the sqlite datastore
+# SecP384r1MLKEM1024. Upstream links with cgo only for the sqlite datastore
 # (github.com/mattn/go-sqlite3). goat runs SPIRE on Postgres, so this builds
 # without cgo: the whole binary is the one Go toolchain build, and the sqlite
 # datastore is not available in these images.
@@ -37,7 +37,7 @@
 # go 1.23.6 go.mod would otherwise default to (among them tlsmlkem=0), and
 # keeps tlssecpmlkem at its Go 1.26 default, on.
 #
-# Key exchange (ADR 1305 decision 1): SPIRE sets no group list on the
+# Key exchange (ADR 1341 decision 5): SPIRE sets no group list on the
 # server's two TLS listeners, the agent API port
 # (pkg/server/endpoints/endpoints.go, getTLSConfig) and the federation bundle
 # endpoint (pkg/server/endpoints/bundle/server.go), nor on the agent's
@@ -45,12 +45,12 @@
 # insecure-bootstrap dial in pkg/agent/attestor/node/node.go), nor does
 # go-spiffe v2.5.0's tlsconfig, so a Go 1.26 build would take Go's whole list
 # on each, X25519MLKEM768 included. tls-groups.patch sets every one of those
-# lists to SecP256r1MLKEM768, P-256 and P-384: the agent offers those three,
-# SecP256r1MLKEM768 first, and ends on it; the server accepts only those
-# three, so a classical client still connects on P-256 or P-384, and
-# X25519MLKEM768, X25519, P-521 and SecP384r1MLKEM1024 offered alone are
+# lists to SecP384r1MLKEM1024, P-384 and P-256: the agent offers those three,
+# SecP384r1MLKEM1024 first, and ends on it; the server accepts only those
+# three, so a classical client still connects on P-384 or P-256, and
+# X25519MLKEM768, X25519, P-521 and SecP256r1MLKEM768 offered alone are
 # refused. An agent from the upstream image has no hybrid group in common
-# with this server and ends on P-256, so server and agents move to these
+# with this server and ends on P-384, so server and agents move to these
 # images together. The experimental `require_pq_kem` setting must stay off:
 # it replaces the list with x25519Kyber768Draft00, a draft group Go 1.26 does
 # not have.

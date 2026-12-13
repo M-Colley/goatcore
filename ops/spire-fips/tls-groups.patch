@@ -11,13 +11,13 @@ this with `git apply` and the build stops if it does not apply.
 
 Upstream sets no group list on any of them, so a Go 1.26 build would take
 Go's whole list on each, X25519MLKEM768 included, and prefer it whenever
-both ends have it. ADR 1305 decision 1: both ends offer SecP256r1MLKEM768
+both ends have it. ADR 1341 decision 5: both ends offer SecP384r1MLKEM1024
 first and neither offers X25519MLKEM768 or X25519. Each list here is
-SecP256r1MLKEM768, P-256 and P-384, so the agent offers those three,
-SecP256r1MLKEM768 first, and the server accepts only those three: a client
-listing SecP256r1MLKEM768 ends on it, a classical client ends on P-256 or
-P-384, and a client offering only X25519MLKEM768, X25519, P-521 or
-SecP384r1MLKEM1024 is refused. `require_pq_kem`, applied after this by
+SecP384r1MLKEM1024, P-384 and P-256, so the agent offers those three,
+SecP384r1MLKEM1024 first, and the server accepts only those three: a client
+listing SecP384r1MLKEM1024 ends on it, a classical client ends on P-384 or
+P-256, and a client offering only X25519MLKEM768, X25519, P-521 or
+SecP256r1MLKEM768 is refused. `require_pq_kem`, applied after this by
 tlspolicy.ApplyPolicy on the agent API port and in the agent's dial, would
 replace the list; goat leaves it off.
 
@@ -29,12 +29,12 @@ index 74e9d08..74779a2 100644
  	// SPIFFE ID. This is not a security feature but rather a check that we've
  	// reached what appears to be the right trust domain server.
  	tlsConfig := &tls.Config{
-+		// goat (ADR 1305 decision 1): the group list of every other agent
++		// goat (ADR 1341 decision 5): the group list of every other agent
 +		// connection to the server (pkg/agent/client/dial.go).
 +		CurvePreferences: []tls.CurveID{
-+			tls.SecP256r1MLKEM768,
-+			tls.CurveP256,
++			tls.SecP384r1MLKEM1024,
 +			tls.CurveP384,
++			tls.CurveP256,
 +		},
  		InsecureSkipVerify: true, //nolint: gosec // this is required in order to do non-hostname based verification
  		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
@@ -47,14 +47,14 @@ index 36c3eb9..0f4bbe4 100644
  	} else {
  		tlsConfig = tlsconfig.MTLSClientConfig(newX509SVIDSource(config.GetAgentCertificate), bundleSource, authorizer)
  	}
-+	// goat (ADR 1305 decision 1): the agent offers SecP256r1MLKEM768, P-256
-+	// and P-384, SecP256r1MLKEM768 first. Every agent connection to the
++	// goat (ADR 1341 decision 5): the agent offers SecP384r1MLKEM1024, P-256
++	// and P-384, SecP384r1MLKEM1024 first. Every agent connection to the
 +	// server dials here except the insecure-bootstrap attestation
 +	// (attestor/node/node.go), which sets the same list.
 +	tlsConfig.CurvePreferences = []tls.CurveID{
-+		tls.SecP256r1MLKEM768,
-+		tls.CurveP256,
++		tls.SecP384r1MLKEM1024,
 +		tls.CurveP384,
++		tls.CurveP256,
 +	}
  
  	err = tlspolicy.ApplyPolicy(tlsConfig, config.TLSPolicy)
@@ -67,14 +67,14 @@ index e9c7a39..ec3bc11 100644
  	// Set up the TLS config, setting TLS 1.2 as the minimum.
  	tlsConfig := s.c.ServerAuth.GetTLSConfig()
  	tlsConfig.MinVersion = tls.VersionTLS12
-+	// goat (ADR 1305 decision 1): the same group list as the agent API port
++	// goat (ADR 1341 decision 5): the same group list as the agent API port
 +	// (endpoints.go, getTLSConfig), for both bundle endpoint profiles:
-+	// SecP256r1MLKEM768, P-256 and P-384. X25519MLKEM768, X25519 and P-521
++	// SecP384r1MLKEM1024, P-384 and P-256. X25519MLKEM768, X25519 and P-521
 +	// are left out.
 +	tlsConfig.CurvePreferences = []tls.CurveID{
-+		tls.SecP256r1MLKEM768,
-+		tls.CurveP256,
++		tls.SecP384r1MLKEM1024,
 +		tls.CurveP384,
++		tls.CurveP256,
 +	}
  
  	server := &http.Server{
@@ -87,14 +87,14 @@ index 9ddad53..7afda3f 100644
  		spiffeTLSConfig.MinVersion = tls.VersionTLS12
  		spiffeTLSConfig.NextProtos = []string{http2.NextProtoTLS}
  		spiffeTLSConfig.VerifyPeerCertificate = e.serverSpiffeVerificationFunc(bundleSrc)
-+		// goat (ADR 1305 decision 1): SecP256r1MLKEM768, P-256 and P-384. Go
-+		// takes SecP256r1MLKEM768 whenever the client lists it; a client
-+		// without it ends on P-256 or P-384. X25519MLKEM768, X25519 and P-521
++		// goat (ADR 1341 decision 5): SecP384r1MLKEM1024, P-384 and P-256. Go
++		// takes SecP384r1MLKEM1024 whenever the client lists it; a client
++		// without it ends on P-384 or P-256. X25519MLKEM768, X25519 and P-521
 +		// are left out.
 +		spiffeTLSConfig.CurvePreferences = []tls.CurveID{
-+			tls.SecP256r1MLKEM768,
-+			tls.CurveP256,
++			tls.SecP384r1MLKEM1024,
 +			tls.CurveP384,
++			tls.CurveP256,
 +		}
  
  		err := tlspolicy.ApplyPolicy(spiffeTLSConfig, e.TLSPolicy)
