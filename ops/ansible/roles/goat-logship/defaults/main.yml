@@ -243,6 +243,10 @@ logship_source_falco: false             # runtime:falco
 logship_falco_events_path: "/var/log/falco/events.json"
 logship_source_osquery: false           # host:drift
 logship_osquery_results_path: "/var/log/osquery/osqueryd.results.log"
+# goat-edr's goat events (goat.edr.event/v1, docs/design/endpoint-detection.md).
+# Off until goat-edr is deployed on the host.
+logship_source_goat_edr: false          # edr:goat
+logship_goat_edr_events_path: "/var/log/goat-edr/events.jsonl"
 
 # Computed: whether any source reads container stdout through the Docker API
 # (and so whether the Docker API proxy is deployed).
@@ -262,7 +266,8 @@ logship_normalized_inputs: >-
      + (['app_auth_ocsf'] if logship_source_app_auth else [])
      + (['egress_ocsf'] if logship_source_egress else [])
      + (['falco_ocsf'] if logship_source_falco else [])
-     + (['osquery_ocsf'] if logship_source_osquery else []) }}
+     + (['osquery_ocsf'] if logship_source_osquery else [])
+     + (['goat_edr_ocsf'] if logship_source_goat_edr else []) }}
 
 # -- Sink 1: the durable landing (pluggable) --------------------------------
 # `mode` selects the durable sink WITHOUT touching the rest of the pipeline —

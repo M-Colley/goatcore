@@ -5,6 +5,7 @@ check_render.py <dir> <case>; case is one of
   default      every container-stdout source on, mesh-bound
   no-docker    all three container-stdout sources off
   bind-all     logship_bind_all: true
+  goat-edr     logship_source_goat_edr: true
 Prints one line per check; exits 1 on any failure.
 """
 import sys
@@ -166,6 +167,23 @@ else:
     check(not any(":/svid" in v for v in vec.get("volumes", [])), "no receivers: no SVID mount")
     check("entrypoint" not in vec and "SVID_DIR" not in vec.get("environment", {}),
           "no receivers: Vector's own entrypoint")
+
+# goat-edr's events (edr:goat).
+edr_path = "/var/log/goat-edr/events.jsonl"
+if case == "goat-edr":
+    src = vector["sources"].get("goat_edr", {})
+    check(src.get("type") == "file" and src.get("include") == [edr_path],
+          "goat-edr: a file source reads goat-edr's events")
+    tr = vector["transforms"].get("goat_edr_ocsf", {})
+    check(tr.get("inputs") == ["goat_edr"] and '"dictionary_id": "edr:goat"' in tr.get("source", ""),
+          "goat-edr: the transform tags dictionary_id edr:goat")
+    sinks_in = [s.get("inputs", []) for s in vector.get("sinks", {}).values()]
+    check(any("goat_edr_ocsf" in i for i in sinks_in), "goat-edr: a sink reads the transform")
+    check("/var/log/goat-edr:/var/log/goat-edr:ro" in vec.get("volumes", []),
+          "goat-edr: its directory is mounted read-only")
+else:
+    check("goat_edr" not in vector["sources"] and "goat_edr_ocsf" not in vector["transforms"],
+          "goat-edr source off by default")
 
 if case == "no-counter":
     with open(f"{d}/logship-expose-guard.nft") as guard_file:

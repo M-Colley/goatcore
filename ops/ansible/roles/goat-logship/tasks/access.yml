@@ -92,7 +92,8 @@
          + ([logship_egress_log_path | dirname, logship_egress_log_path] if logship_source_egress | bool else [])
          + ([logship_zenoh_audit_glob | dirname] if logship_source_zenoh_audit | bool else [])
          + ([logship_falco_events_path | dirname, logship_falco_events_path] if logship_source_falco | bool else [])
-         + ([logship_osquery_results_path | dirname, logship_osquery_results_path] if logship_source_osquery | bool else []) }}
+         + ([logship_osquery_results_path | dirname, logship_osquery_results_path] if logship_source_osquery | bool else [])
+         + ([logship_goat_edr_events_path | dirname, logship_goat_edr_events_path] if logship_source_goat_edr | bool else []) }}
 
 - name: goat-logship | stat the paths the collector reads
   ansible.builtin.stat:

@@ -116,6 +116,16 @@ sources:
     read_from: end
 {% endif %}
 
+{% if logship_source_goat_edr %}
+  # goat-edr's goat events (goat.edr.event/v1), one JSON line each. Off until
+  # goat-edr is deployed on the host.
+  goat_edr:
+    type: file
+    include:
+      - {{ logship_goat_edr_events_path }}
+    read_from: end
+{% endif %}
+
   # Collector self-telemetry — feeds the absence-alarm (§4, closes F-169).
   internal_metrics:
     type: internal_metrics
@@ -617,6 +627,85 @@ transforms:
           "site": "{{ logship_site_id }}",
           "query": qname,
           "action": act,
+          "product": "goat-logship",
+          "version": "1"
+        }
+      }
+{% endif %}
+
+{% if logship_source_goat_edr %}
+  goat_edr_ocsf:
+    type: remap
+    inputs: [goat_edr]
+    source: |
+      # goat.edr.event/v1 (docs/design/endpoint-detection.md, Contract 1). The
+      # OCSF class follows the event's area; the goat event rides whole in
+      # unmapped, so no field is lost on the way to OpenObserve.
+      e = parse_json(string!(.message)) ?? {}
+      area = to_string(e.area) ?? ""
+      action = to_string(e.action) ?? ""
+      kind = to_string(e.kind) ?? ""
+      sensor = to_string(e.sensor.name) ?? ""
+      class = 0
+      cname = "Base Event"
+      if area == "process" {
+        class = 1007
+        cname = "Process Activity"
+      } else if area == "file" {
+        class = 1001
+        cname = "File System Activity"
+      } else if area == "network" {
+        class = 4001
+        cname = "Network Activity"
+      } else if area == "state" {
+        class = 5019
+        cname = "Device Config State Change"
+      } else if area == "audit" && action == "login" {
+        class = 3002
+        cname = "Authentication"
+      } else if area == "audit" && action == "privilege" {
+        class = 3005
+        cname = "User Access Management"
+      } else if area == "audit" && action == "config_change" {
+        class = 3001
+        cname = "Account Change"
+      } else if area == "audit" {
+        class = 5019
+        cname = "Device Config State Change"
+      }
+      sev = 1
+      s = to_string(e.severity) ?? ""
+      if s == "low" {
+        sev = 2
+      } else if s == "medium" {
+        sev = 3
+      } else if s == "high" {
+        sev = 4
+      } else if s == "critical" {
+        sev = 5
+      }
+      ts = now()
+      if is_string(e.time) {
+        ts = parse_timestamp(string!(e.time), "%+") ?? now()
+      }
+      msg = "goat-edr " + sensor + " " + area + " " + action
+      if kind == "untranslated" {
+        msg = "goat-edr " + sensor + " untranslated record"
+      }
+      . = {
+        "class_uid": class,
+        "class_name": cname,
+        "time": to_unix_timestamp(ts),
+        "severity_id": sev,
+        "message": msg,
+        "device": { "hostname": "{{ logship_host_id }}" },
+        "unmapped": e,
+        "metadata": {
+          "dictionary_id": "edr:goat",
+          "au_controls": ["AU-12", "SI-4"],
+          "site": "{{ logship_site_id }}",
+          "sensor": sensor,
+          "kind": kind,
           "product": "goat-logship",
           "version": "1"
         }

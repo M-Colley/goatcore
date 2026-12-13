@@ -1,0 +1,36 @@
+# Vector unit tests for the goat-edr transform (goat_edr_ocsf); run by
+# vector-unit.sh against a render with logship_source_goat_edr on.
+tests:
+  - name: a goat file event maps to File System Activity, whole in unmapped
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","id":"01JEX4MP1E0000000000000000","time":"2026-01-01T00:00:01Z","kind":"event","area":"file","action":"open","severity":"medium","sensor":{"name":"falco","version":"0.45.0","adapter":"1"},"workload":{"identity_source":"none"},"process":{"pid":4300},"file":{"path":"/run/spire/agent.sock","flags":["read","write"]}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 1001 && .severity_id == 3 && .time == 1767225601 && .metadata.dictionary_id == "edr:goat" && .metadata.sensor == "falco" && .unmapped.file.path == "/run/spire/agent.sock" && .message == "goat-edr falco file open"'
+  - name: an audit login maps to Authentication
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:02.500000000Z","kind":"event","area":"audit","action":"login","sensor":{"name":"auditd"},"audit":{"type":"USER_LOGIN"}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 3002 && .severity_id == 1 && .unmapped.audit.type == "USER_LOGIN"'
+  - name: an untranslated record is a base event that says so
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:03Z","kind":"untranslated","sensor":{"name":"osquery"},"raw":{"line":"x"}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 0 && .metadata.kind == "untranslated" && .message == "goat-edr osquery untranslated record"'

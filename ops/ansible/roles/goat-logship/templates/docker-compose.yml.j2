@@ -86,6 +86,9 @@ services:
 {% if logship_source_osquery %}
       - {{ logship_osquery_results_path | dirname }}:{{ logship_osquery_results_path | dirname }}:ro
 {% endif %}
+{% if logship_source_goat_edr %}
+      - {{ logship_goat_edr_events_path | dirname }}:{{ logship_goat_edr_events_path | dirname }}:ro
+{% endif %}
     ports:
       # Self-metrics for Prometheus (absence-alarm); no ingest port is
       # listened on. The exporter has no authentication, so it publishes on
