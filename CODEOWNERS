@@ -73,6 +73,7 @@
 /.github/workflows/goat-fed-republisher-image.yml           @USAREUR-AF/goat-owners
 /.github/workflows/goat-id-console-image.yml                @USAREUR-AF/goat-owners
 /.github/workflows/goat-pod-api-release.yml                 @USAREUR-AF/goat-owners
+/.github/workflows/goat-edr-release.yml                     @USAREUR-AF/goat-owners
 /.github/workflows/goat-relay-image.yml                     @USAREUR-AF/goat-owners
 /.github/workflows/goat-release.yml                         @USAREUR-AF/goat-owners
 /.github/workflows/goat-zenoh-portal-image.yml              @USAREUR-AF/goat-owners

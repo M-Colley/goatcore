@@ -1,0 +1,39 @@
+# Publishes goat-edr (crates/goat-edr) on a tag goat-edr/v<semver>, e.g.
+# goat-edr/v0.1.0. The version in crates/goat-edr/Cargo.toml must equal the
+# tag's semver. workflow_dispatch builds and signs without publishing.
+#
+# A host installs goat-edr-linux-<arch> from this release, pinned by version
+# and by that binary's digest in the release's signed SHA256SUMS
+# (docs/design/endpoint-detection.md).
+name: goat-edr-release
+
+on:
+  push:
+    tags:
+      - 'goat-edr/v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+      # The shared workflow attests each asset's provenance and SBOM (ADR 1318).
+      attestations: write
+      # A called workflow cannot ask for more than its caller grants.
+      packages: read
+    uses: ./.github/workflows/_release-binary.yml
+    with:
+      package: goat-edr
+      bin: goat-edr
+      tag_prefix: goat-edr/v
+      notes: goat-edr.md
+      # goat-edr reads Linux sensors' files and does not build for Windows.
+      windows: false
