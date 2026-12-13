@@ -83,6 +83,30 @@
     - goat-auditd-health.timer
   notify: goat-auditd health timer
 
+- name: goat-auditd | the installed version, for goat-edr's sensor.version
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${Version}", auditd]
+  register: _goat_auditd_version
+  changed_when: false
+  check_mode: false
+  failed_when: _goat_auditd_version.rc != 0 and not ansible_check_mode
+
+- name: goat-auditd | goat-edr's sensor directory
+  ansible.builtin.file:
+    path: "{{ goat_edr_sensors_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: goat-auditd | the file goat-edr reads, named for it
+  ansible.builtin.copy:
+    dest: "{{ goat_edr_sensors_dir }}/auditd.json"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ {'name': 'auditd', 'version': _goat_auditd_version.stdout | default(''), 'path': goat_auditd_log_path} | to_json }}\n"
+
 - name: goat-auditd | read the kernel audit state
   ansible.builtin.command:
     cmd: auditctl -s

@@ -42,3 +42,15 @@ goat_auditd_backlog $backlog
 EOF
 chmod 0644 "$tmp"
 mv "$tmp" "$out"
+
+# The unit-state series every EDR sensor writes, in its own file, which
+# EdrSensorStopped reads (docs/design/endpoint-detection.md, When a part stops).
+edr="{{ goat_auditd_textfile_dir }}/goat_edr_sensor_auditd.prom"
+tmp=$(mktemp "$edr.XXXXXX") || exit 1
+cat > "$tmp" <<EDR
+# HELP goat_edr_sensor_unit_active 1 when the EDR sensor's systemd unit is active.
+# TYPE goat_edr_sensor_unit_active gauge
+goat_edr_sensor_unit_active{sensor="auditd",unit="auditd.service"} $up
+EDR
+chmod 0644 "$tmp"
+mv "$tmp" "$edr"

@@ -108,3 +108,9 @@ goat_auditd_syscall_rules:
 goat_auditd_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 goat_auditd_health_interval: 60s
 goat_auditd_health_script: /usr/local/sbin/goat-auditd-health
+
+# goat-edr's auditd adapter reads auditd's own log; the role names it there,
+# as each EDR sensor role does: one JSON object per sensor, goat-edr's
+# SensorConfig (crates/goat-edr/src/config.rs).
+goat_edr_sensors_dir: /etc/goat-edr/sensors.d
+goat_auditd_log_path: /var/log/audit/audit.log

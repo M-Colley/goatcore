@@ -53,7 +53,7 @@
       ansible.builtin.find:
         paths: "{{ goat_auditd_textfile_dir }}"
         patterns: "*"
-        excludes: goat_auditd.prom
+        excludes: [goat_auditd.prom, goat_edr_sensor_auditd.prom]
         hidden: true
       register: _others
 
@@ -61,6 +61,7 @@
       vars:
         _lines: "{{ lookup('file', goat_auditd_textfile_dir ~ '/goat_auditd.prom').splitlines() | reject('match', '^#') | list }}"
         _script: "{{ lookup('file', out_dir ~ '/goat-auditd-health.sh') }}"
+        _edr: "{{ lookup('file', goat_auditd_textfile_dir ~ '/goat_edr_sensor_auditd.prom').splitlines() | reject('match', '^#') | list }}"
       ansible.builtin.assert:
         that:
           - _prom.stat.exists
@@ -69,6 +70,7 @@
           - "'goat_auditd_up 1' in _lines"
           - "'goat_auditd_stig_rules_loaded 2' in _lines"
           - "'goat_auditd_stig_rules_expected 3' in _lines"
+          - _edr == ['goat_edr_sensor_unit_active{sensor="auditd",unit="auditd.service"} 1']
           - "'mktemp' in _script"
           - "'$$' not in _script"
         fail_msg: "prom={{ _prom.stat }} others={{ _others.files | map(attribute='path') | list }} lines={{ _lines }}"
