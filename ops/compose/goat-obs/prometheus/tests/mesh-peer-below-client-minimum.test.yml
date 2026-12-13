@@ -1,0 +1,46 @@
+# MeshPeerBelowClientMinimum (roles/mesh-membership-reconcile, its rules file).
+# The series exists only where the goatnet declares a minimum NetBird client, so
+# the cases are: peers below it fire after an hour; none below stays quiet; and
+# a goatnet that declares no minimum (no series) stays quiet.
+rule_files:
+  - ../../../../ansible/roles/mesh-membership-reconcile/files/mesh-membership-reconcile.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'mesh_membership_peers_below_client_min{api="netbird.zagros.example.org"}'
+        values: '3x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: MeshPeerBelowClientMinimum
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: MeshPeerBelowClientMinimum
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: netbird
+              api: netbird.zagros.example.org
+            exp_annotations:
+              summary: "3 peer(s) on netbird.zagros.example.org run a NetBird client older than the declared minimum"
+              description: "3 peer(s) on netbird.zagros.example.org run a NetBird client older than this goatnet's declared minimum, or report no version. A management server that requires what the minimum release carries (ML-KEM strict) refuses them. The peers, their versions and whether they are connected are in mesh_membership_peer_below_client_min, on the NetBird Mesh Control Plane dashboard, and in `cat /var/lib/goat/membership-reconcile/last-run.txt` on the mgmt host. Upgrade each client, or remove a peer nobody uses."
+
+  - interval: 1m
+    input_series:
+      - series: 'mesh_membership_peers_below_client_min{api="netbird.zagros.example.org"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MeshPeerBelowClientMinimum
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'mesh_membership_peers_total{api="netbird.zagros.example.org"}'
+        values: '12x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MeshPeerBelowClientMinimum
+        exp_alerts: []

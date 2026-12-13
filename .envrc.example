@@ -2544,6 +2544,9 @@ export MEMBERSHIP_DEVIATIONS=""
 # ops/ci/check-membership-reconcile.py
 export MEMBERSHIP_GOATNET_PREFIX=""
 
+# ops/ci/check-membership-reconcile.py
+export MEMBERSHIP_NETBIRD_CLIENT_MIN=""
+
 # ops/goat-id-console/internal/config/config.go
 export MEMBERSHIP_SCOPE_PATH=""
 

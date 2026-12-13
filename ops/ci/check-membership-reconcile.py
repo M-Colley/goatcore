@@ -110,6 +110,17 @@ except ValueError:
           f"days — using 3.", file=sys.stderr)
     UNUSED_KEY_DAYS = 3
 
+# THE FIFTH AXIS — a peer whose NetBird client is older than this goatnet's
+# declared minimum. A management server that requires ML-KEM (strict mode)
+# refuses a client older than the release that carries it, so every peer below
+# the minimum is a peer that falls off the mesh the moment the floor is raised.
+# The minimum is the goatnet's own value (group_var
+# mesh_membership_reconcile_netbird_client_min_version), never a constant here:
+# EMPTY means this goatnet declares no minimum, the axis is skipped, and the run
+# says so. A value that is not MAJOR.MINOR.PATCH is refused the same way, rather
+# than guessed at.
+CLIENT_MIN = os.environ.get("MEMBERSHIP_NETBIRD_CLIENT_MIN", "").strip()
+
 DEV_FILE = os.environ.get(
     "MEMBERSHIP_DEVIATIONS",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "membership-declared-deviations.yaml"),
@@ -172,6 +183,32 @@ def load_deviations(path):
     if cur.get("peer"):
         out.setdefault(cur["peer"], []).append(cur)
     return out
+
+
+def parse_client_version(v):
+    """(major, minor, patch) for an exact MAJOR.MINOR.PATCH string, else None.
+
+    Exact on purpose, the same test netbird-pq-mlkem-floor.yml applies before it
+    sets strict, a leading `v` removed as it removes one: a client reporting
+    `development`, an empty string or a hand-built suffix cannot be shown to
+    carry the minimum, so it counts as below it.
+    """
+    s = str(v or "").strip()
+    parts = (s[1:] if s.startswith("v") else s).split(".")
+    if len(parts) != 3 or not all(x.isdigit() for x in parts):
+        return None
+    return tuple(int(x) for x in parts)
+
+
+def client_below_min(version, minimum):
+    """True when `version` is not shown to be at or above `minimum`."""
+    have = parse_client_version(version)
+    return have is None or have < parse_client_version(minimum)
+
+
+def prom_label(v):
+    """A value escaped for a Prometheus text-format label."""
+    return str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 peers = get("/api/peers")
@@ -351,6 +388,22 @@ for k in keys:
                        "never" if exp.startswith("0001") else exp))
 unused.sort(key=lambda r: -r[1])
 
+# --- the fifth axis: clients below the declared minimum ----------------------
+# Read from the peers already fetched above: no extra call, no extra credential.
+below_min, client_min_ok = [], False
+if CLIENT_MIN and parse_client_version(CLIENT_MIN) is None:
+    print(f"WARNING: MEMBERSHIP_NETBIRD_CLIENT_MIN={CLIENT_MIN!r} is not "
+          f"MAJOR.MINOR.PATCH — the client-version check is skipped.", file=sys.stderr)
+elif CLIENT_MIN:
+    client_min_ok = True
+    for p in peers:
+        if client_below_min(p.get("version"), CLIENT_MIN):
+            below_min.append((p.get("name", "?"), p.get("version") or "(none)",
+                              bool(p.get("connected")), (p.get("last_seen") or "")[:10]))
+    # Connected first, then by name: a connected peer is the one strict mode
+    # would cut off today.
+    below_min.sort(key=lambda r: (not r[2], r[0]))
+
 print(f"membership reconcile — {API}")
 print(f"  {len(peers)} peers · {with_baseline} with a key baseline · "
       f"{len(unknown)} without · {len(drift)} with undeclared additions · "
@@ -433,6 +486,23 @@ if undated:
         print(f"    … and {len(undated) - 8} more")
     print()
 
+if client_min_ok and below_min:
+    print(f"BELOW CLIENT MINIMUM ({len(below_min)}, of which "
+          f"{sum(1 for r in below_min if r[2])} connected) — NetBird client older than "
+          f"{CLIENT_MIN}, this goatnet's declared minimum.")
+    print("  Each one is refused by the management server once it requires what the")
+    print("  minimum release carries. Upgrade the client, or remove a peer nobody uses.")
+    for name, ver, conn, seen in below_min:
+        print(f"    {name}  {ver}  {'connected' if conn else 'last seen ' + (seen or '?')}")
+    print()
+elif client_min_ok:
+    print(f"OK: every peer runs NetBird {CLIENT_MIN} or later.")
+    print()
+elif not CLIENT_MIN:
+    print("NOTE: client-version check skipped — this goatnet declares no minimum NetBird")
+    print("  client (mesh_membership_reconcile_netbird_client_min_version is empty).")
+    print()
+
 if drift:
     print("Every peer above holds groups its setup key never granted. Either the change")
     print("was intended — declare it — or the mint was bypassed. ADR 1116 §9.")
@@ -488,6 +558,25 @@ mesh_membership_wrong_rung_keys_total{{api="{host}"}} {len(wrong_rung)}
 # TYPE mesh_membership_wrong_rung_keys_valid gauge
 mesh_membership_wrong_rung_keys_valid{{api="{host}"}} {len(wrong_rung_live)}
 """
+    # The client-version series exist only where the goatnet declares a valid
+    # minimum: absent, the alert on them cannot fire, which is the honest state
+    # for a goatnet that has not said what its minimum is.
+    if client_min_ok:
+        body += f"""# HELP mesh_membership_client_min_version_info The minimum NetBird client version this goatnet declares.
+# TYPE mesh_membership_client_min_version_info gauge
+mesh_membership_client_min_version_info{{api="{host}",minimum="{prom_label(CLIENT_MIN)}"}} 1
+# HELP mesh_membership_peers_below_client_min Peers whose NetBird client is older than the declared minimum, or reports no version.
+# TYPE mesh_membership_peers_below_client_min gauge
+mesh_membership_peers_below_client_min{{api="{host}"}} {len(below_min)}
+# HELP mesh_membership_peers_below_client_min_connected Of the above, peers connected when the audit read the mesh.
+# TYPE mesh_membership_peers_below_client_min_connected gauge
+mesh_membership_peers_below_client_min_connected{{api="{host}"}} {sum(1 for r in below_min if r[2])}
+# HELP mesh_membership_peer_below_client_min One series per peer below the declared minimum, naming it and its version.
+# TYPE mesh_membership_peer_below_client_min gauge
+"""
+        for name, ver, conn, _seen in below_min:
+            body += (f'mesh_membership_peer_below_client_min{{api="{host}",peer="{prom_label(name)}",'
+                     f'version="{prom_label(ver)}",connected="{str(conn).lower()}"}} 1\n')
     try:
         tmp = METRICS + ".tmp"
         with open(tmp, "w") as f:

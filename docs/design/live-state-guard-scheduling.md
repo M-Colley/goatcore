@@ -171,9 +171,24 @@ Conform to these, and folding later is mechanical rather than a redesign:
 | Guard | Role | Reads | Finding | Status |
 |---|---|---|---|---|
 | `mesh-membership-reconcile` | `roles/mesh-membership-reconcile` | the NetBird management API, with a dedicated service identity | a peer's group membership differs from what its setup key granted | built |
+| `mesh-membership-reconcile`, client-minimum leg | `roles/mesh-membership-reconcile` | the same peer list, no extra read | a peer whose NetBird client is older than the goatnet's declared minimum (`MeshPeerBelowClientMinimum` at 1 hour) | built; tested against a fake management API (`ops/ci/test_membership_reconcile.py`) and a promtool suite (`ops/compose/goat-obs/prometheus/tests/mesh-peer-below-client-minimum.test.yml`); run on no goatnet |
 | `site-tunnel-watch` | `roles/site-tunnel-watch` | `netbird status --json` on the founder, through the local daemon's socket; no credential | a declared host-site peer the founder has no tunnel to (`HostSiteTunnelDown` at 55 minutes; `SiteTunnelWatchStale` when the guard stops) | built; tested against a fake `netbird` (`tests/test_site_tunnel_watch.py`), not yet run on a goatnet |
 | `machine-provenance-guard`, gear leg | `roles/machine-provenance-guard` | the NetBird management API and the portal machine registry, with the `provenance-guard` service identity and a portal service key | a peer in a gear-class group with no custody edge in the registry (ADR 1130) | built |
 | `machine-provenance-guard`, census legs | `roles/machine-provenance-guard` | the NetBird management API on the same identity, `spock.node` in each Spock database as the replicator login, and the declared set read from the inventory on main | a live machine (an infra-group peer, or a Spock node) with no inventory record on main (`MachineUndeclared` at 12 hours; the band on the console's `/holds` page) | built; tested against fixtures (`ops/scripts/test_host_census_reconcile.py`, `ops/ci/test-machine-provenance-guard-wrapper.sh`, the band in `holds_census_test.go`); the replicator's read of `spock.node` measured on a `postgres-spock` container (`roles/id-admin-console-store/tests/spock-access/run.sh`); run on no goatnet |
+
+### The client-minimum leg
+
+A management server that requires a capability only newer clients carry, such as ML-KEM in strict mode, refuses every older client. The leg names those peers before the floor is raised.
+
+| Part | What it is | Status |
+|---|---|---|
+| The minimum | `mesh_membership_reconcile_netbird_client_min_version` in the goatnet's group_vars, `MAJOR.MINOR.PATCH`. Empty by default: the goatnet declares no minimum, the leg is skipped and the run says so. The role refuses a value of any other shape at deploy time; the check refuses it at run time and skips the leg. | built |
+| Below the minimum | A peer whose reported version, a leading `v` removed, is older than the minimum, or is not an exact `MAJOR.MINOR.PATCH` (`development`, empty, a hand-built suffix). This is the test `netbird-pq-mlkem-floor.yml` applies before it sets strict. | built |
+| Report | A `BELOW CLIENT MINIMUM` section in `last-run.txt`, connected peers first, with each peer's version and last-seen date. | built |
+| Metrics | Only when a valid minimum is declared: `mesh_membership_client_min_version_info{minimum}`, `mesh_membership_peers_below_client_min`, `mesh_membership_peers_below_client_min_connected`, and one `mesh_membership_peer_below_client_min{peer,version,connected}` series per peer below. With no minimum, none of them exists, so the alert cannot fire. | built |
+| Alert | `MeshPeerBelowClientMinimum`, warning, when `mesh_membership_peers_below_client_min > 0` for 1 hour. It ships in the role's rules file, so it exists only where the audit runs. | built |
+| Dashboard | Two stats and a per-peer table on `mesh-control-plane` (goat-obs). | built |
+| Governed scope | Where `mesh_membership_reconcile_enabled: false` because warrant membership is the read-back ([mesh change control §5](mesh-change-control.md#5-read-back)), the audit does not run, and the leg produces no series. Reporting the minimum from the warrant converger on a governed scope is designed, not built. | designed |
 
 ## 6. The census legs of machine-provenance-guard
 

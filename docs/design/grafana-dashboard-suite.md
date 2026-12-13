@@ -33,7 +33,7 @@ provisioning change.
 | `audit-storage-integrity` | Audit Integrity & MinIO | Bucket runway, oldest-object age, put failures | forecast stat, quota gauge | grounded (minio + audit) |
 | `container-incident` | Container Restart & OOM | What's flapping / near-OOM / throttled | `changes()` restarts, working-set/limit ratio | grounded (cAdvisor) |
 | `observability-self-health` | Observability Self-Health | Is monitoring itself working? | `up` matrix timeline, `ALERTS` table | grounded (prometheus meta) |
-| `mesh-control-plane` | NetBird Mesh Control Plane | Signal-server + enroll endpoint + relay reach | mixed exporter + blackbox | grounded core + **defensive** signal app metrics |
+| `mesh-control-plane` | NetBird Mesh Control Plane | Signal-server + enroll endpoint + relay reach; peers below the declared minimum NetBird client | mixed exporter + blackbox + membership-audit textfile | grounded core + **defensive** signal app metrics; the client-minimum panels read the membership audit's series, which exist only where a goatnet declares a minimum |
 | `capacity-forecast` | Capacity & Forecast (7d) | Where are we heading — days-to-full | `predict_linear` across 5 resources | grounded |
 | `mesh-bandwidth-attribution` | Mesh Bandwidth Attribution | How full is each host's pipe, and what is filling it | two planes never summed, declared-capacity denominator, category drill-down | **built, not yet deployed** (ADR 1128) |
 | `perimeter-anomalies` | Perimeter and anomalies | Who is probing from outside; what inside matches no declaration | `ALERTS` table filtered by `category`, log-derived counters | built ([intrusion-and-probing-observability.md](intrusion-and-probing-observability.md)) |

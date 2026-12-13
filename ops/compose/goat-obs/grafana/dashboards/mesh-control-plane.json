@@ -1,7 +1,7 @@
 {
   "uid": "mesh-control-plane",
   "title": "NetBird Mesh Control Plane",
-  "description": "Signal-server + enrollment-endpoint + relay reachability (signal app metrics defensive).",
+  "description": "Signal-server + enrollment-endpoint + relay reachability (signal app metrics defensive), and peers below the declared minimum NetBird client.",
   "tags": [
     "goat-obs",
     "netbird",
@@ -761,6 +761,190 @@
         "h": 8,
         "x": 12,
         "y": 23
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Peers below the client minimum",
+      "description": "peers whose NetBird client is older than the goatnet's declared minimum (mesh_membership_reconcile_netbird_client_min_version), or report no version",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(mesh_membership_peers_below_client_min)",
+          "refId": "A",
+          "legendFormat": ""
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 6,
+        "x": 0,
+        "y": 31
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "of which connected",
+      "description": "connected when the audit last read the mesh: strict mode would cut these off today",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(mesh_membership_peers_below_client_min_connected)",
+          "refId": "A",
+          "legendFormat": ""
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 6,
+        "x": 6,
+        "y": 31
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Peers below the client minimum",
+      "description": "one row per peer, from the last daily membership audit",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "footer": {
+          "show": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "mesh_membership_peer_below_client_min",
+          "refId": "A",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "__name__": true,
+              "job": true,
+              "instance": true
+            }
+          }
+        }
+      ],
+      "gridPos": {
+        "w": 12,
+        "h": 6,
+        "x": 12,
+        "y": 31
       }
     }
   ]

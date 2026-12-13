@@ -57,6 +57,28 @@ groups:
             both close it. Names and issue dates:
             `cat /var/lib/goat/membership-reconcile/last-run.txt` on the mgmt host.
 
+      # A PEER STRICT MODE WOULD CUT OFF. The series exists only where the goatnet
+      # declares a minimum NetBird client (mesh_membership_reconcile_netbird_client_min_version),
+      # so on a goatnet that declares none this rule has nothing to read and
+      # cannot fire. Warning, not critical: the peers are on the mesh today; the
+      # alert says who must upgrade before the management server raises its floor.
+      - alert: MeshPeerBelowClientMinimum
+        expr: mesh_membership_peers_below_client_min > 0
+        for: 1h
+        labels:
+          severity: warning
+          component: netbird
+        annotations:
+          summary: "{{ $value }} peer(s) on {{ $labels.api }} run a NetBird client older than the declared minimum"
+          description: >-
+            {{ $value }} peer(s) on {{ $labels.api }} run a NetBird client older than
+            this goatnet's declared minimum, or report no version. A management server
+            that requires what the minimum release carries (ML-KEM strict) refuses them.
+            The peers, their versions and whether they are connected are in
+            mesh_membership_peer_below_client_min, on the NetBird Mesh Control Plane
+            dashboard, and in `cat /var/lib/goat/membership-reconcile/last-run.txt` on
+            the mgmt host. Upgrade each client, or remove a peer nobody uses.
+
       # THE AUDIT DIED. Daily timer, so 36h means two consecutive runs missed.
       # CRITICAL rather than warning on purpose: a dead membership audit means
       # the mesh is unwatched, which is the state F-332 measures the cost of.

@@ -1023,9 +1023,28 @@ def d_mesh():
         ('rate(process_cpu_seconds_total{job="signal-server"}[5m])', "cpu cores"),
         ('process_resident_memory_bytes{job="signal-server"} / 1e6', "RSS MB")], w=12, h=8)
 
+    # Peers below the goatnet's declared minimum NetBird client, from the daily
+    # membership audit (roles/mesh-membership-reconcile). The series exist only
+    # where the goatnet declares a minimum, so on one that declares none these
+    # panels read "No data", which is the true answer.
+    L.stat("Peers below the client minimum",
+           [("sum(mesh_membership_peers_below_client_min)", "")], w=6, h=6,
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 1}],
+           desc="peers whose NetBird client is older than the goatnet's declared minimum "
+                "(mesh_membership_reconcile_netbird_client_min_version), or report no version")
+    L.stat("of which connected",
+           [("sum(mesh_membership_peers_below_client_min_connected)", "")], w=6, h=6,
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 1}],
+           desc="connected when the audit last read the mesh: strict mode would cut these off today")
+    L.table("Peers below the client minimum", [
+        ("mesh_membership_peer_below_client_min", ""),
+    ], w=12, h=6, desc="one row per peer, from the last daily membership audit",
+       transformations=[{"id": "organize", "options": {"excludeByName": {
+           "Time": True, "Value": True, "__name__": True, "job": True, "instance": True}}}])
+
     return dashboard("mesh-control-plane", "NetBird Mesh Control Plane",
                      ["goat-obs", "netbird", "mesh"], L, links_to=True,
-                     description="Signal-server + enrollment-endpoint + relay reachability (signal app metrics defensive).")
+                     description="Signal-server + enrollment-endpoint + relay reachability (signal app metrics defensive), and peers below the declared minimum NetBird client.")
 
 
 # ==========================================================================

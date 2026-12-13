@@ -32,6 +32,8 @@ on:
       - 'ops/compose/mgmt-host/monitoring/rules/compose-orphans.yml'
       - 'ops/compose/mgmt-host/monitoring/rules/**'
       - 'ops/compose/mgmt-host/monitoring/tests/**'
+      # The membership audit ships its own rules; tests/ covers them.
+      - 'ops/ansible/roles/mesh-membership-reconcile/files/mesh-membership-reconcile.rules.yml'
       # Host readers of the portal registry, SQLite and Postgres eras (ADR 1165
       # step A): the shared Postgres reader and the scripts that use it.
       - 'ops/scripts/portal_registry_pg.py'

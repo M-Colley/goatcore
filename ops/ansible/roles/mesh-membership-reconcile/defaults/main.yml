@@ -32,6 +32,16 @@ mesh_membership_reconcile_unused_key_days: 3
 # rather than guessing a prefix and reporting confidently about the wrong rung.
 mesh_membership_reconcile_goatnet_prefix: ""
 
+# The oldest NetBird client this goatnet accepts, as MAJOR.MINOR.PATCH, e.g.
+# "0.85.0" on a goatnet whose management server requires ML-KEM (strict).
+# Every peer below it is listed in the report, counted in
+# mesh_membership_peers_below_client_min and raised by the
+# MeshPeerBelowClientMinimum alert. EMPTY means this goatnet declares no
+# minimum: the check is skipped, the run says so, and no series or alert
+# exists. There is no default, because the minimum is a fact about one goatnet's
+# management server, not about this role.
+mesh_membership_reconcile_netbird_client_min_version: ""
+
 # Master gate. false = full teardown, not "skip".
 mesh_membership_reconcile_enabled: true
 
