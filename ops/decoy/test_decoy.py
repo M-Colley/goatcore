@@ -554,7 +554,7 @@ def test_the_watch_records_touches_while_it_refuses_and_reports_expiry_validity_
             {"id": "ctnoexpiry000000000002", "valid": False, "expires": "0001-01-01T00:00:00Z", "auto_groups": []}]
     pols = [nb_policy("open", [("gall", "All")], [("g2", "core")])]
     answers = {f"/api/setup-keys/{KEY_ID}": keys[0], "/api/setup-keys/ctnoexpiry000000000002": keys[1],
-               "/api/policies": pols, "/api/events/audit": [nb_event(7)], "/api/routes": [],
+               "/api/setup-keys": keys, "/api/policies": pols, "/api/events/audit": [nb_event(7)], "/api/routes": [],
                "/api/groups": [{"id": "gall", "name": "All"}]}
     monkeypatch.setattr(decoy, "fetch_json", lambda c, path, opener=None: answers[path])
     monkeypatch.setattr(decoy, "fetch_events", lambda c, opener=None: answers["/api/events/audit"])
@@ -604,8 +604,8 @@ def test_a_route_distributed_to_all_or_the_keys_group_without_access_control_is_
     assert decoy.route_exposures([None, {"groups": "gall"}], "x", set()) == []
     # Through the watch's own path: a route alone refuses the run and pages.
     cfg, tmp = watch
-    answers = {f"/api/setup-keys/{KEY_ID}": {"id": KEY_ID, "valid": True, "expires": "0001-01-01T00:00:00Z",
-                                             "auto_groups": ["gdecoy"]},
+    key = {"id": KEY_ID, "name": "replica-enroll", "valid": True, "expires": "0001-01-01T00:00:00Z", "auto_groups": ["gdecoy"]}
+    answers = {f"/api/setup-keys/{KEY_ID}": key, "/api/setup-keys": [key],
                "/api/policies": [], "/api/routes": [route("r-all", ["gall"])], "/api/groups": groups}
     monkeypatch.setattr(decoy, "fetch_json", lambda c, path, opener=None: answers[path])
     monkeypatch.setattr(decoy, "fetch_events", lambda c, opener=None: [])
@@ -616,6 +616,31 @@ def test_a_route_distributed_to_all_or_the_keys_group_without_access_control_is_
     assert 'goat_decoy_issued_key_exposed{kind="setup-key"} 1' in (tmp / "goat_decoy_issued.prom").read_text()
 
 
+
+
+def test_a_key_declared_by_name_is_resolved_and_checked_like_one_declared_by_id(watch, monkeypatch, capsys):
+    cfg, tmp = watch     # KEY_ID by id, and "replica-enroll" by name: here a different key
+    by_id = {"id": KEY_ID, "name": "key-a", "valid": True, "expires": "0001-01-01T00:00:00Z", "auto_groups": ["ga"]}
+    named = {"id": "ctnamedkey0000000004", "name": "replica-enroll", "valid": True,
+             "expires": "2027-01-01T00:00:00Z", "auto_groups": ["gnamed"]}
+    answers = {f"/api/setup-keys/{KEY_ID}": by_id, "/api/setup-keys": [by_id, named, {"id": "x", "name": "other"}],
+               "/api/policies": [nb_policy("p", [("gnamed", "replica-sync")], [("g2", "core")])],
+               "/api/routes": [], "/api/groups": []}
+    monkeypatch.setattr(decoy, "fetch_json", lambda c, path, opener=None: answers[path])
+    monkeypatch.setattr(decoy, "fetch_events", lambda c, opener=None: [])
+    monkeypatch.setattr(decoy, "WatchConfig", lambda env: cfg)
+    assert [k["id"] for k in decoy.fetch_keys(cfg)] == [KEY_ID, "ctnamedkey0000000004"]
+    assert decoy.main(["issued-watch"]) == 2              # the named key's group is in an access rule
+    assert "X-DECOY-001" in capsys.readouterr().err
+    m = (tmp / "goat_decoy_issued.prom").read_text()
+    assert 'goat_decoy_issued_key_valid{kind="setup-key",key_id="ctnamedkey0000000004"} 1' in m
+    assert 'goat_decoy_issued_key_expiry_timestamp_seconds{kind="setup-key",key_id="ctnamedkey0000000004"} 1798761600' in m
+    # A declared name NetBird holds no key for fails the pass.
+    answers["/api/setup-keys"] = [by_id]
+    with pytest.raises(ValueError, match="no setup key named 'replica-enroll'"):
+        decoy.fetch_keys(cfg)
+    assert decoy.main(["issued-exposure-check"]) == 1
+    assert '"decoy_issued_watch_error"' in capsys.readouterr().out
 
 
 # ---- marks, bait files, listeners and stochastic placement -------------------------------------------

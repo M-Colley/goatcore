@@ -1295,13 +1295,27 @@ def route_exposures(routes, groups, auto_group_ids):
 
 
 def fetch_keys(cfg, opener=urllib.request.urlopen):
-    """The declared decoy keys as NetBird holds them (id, name, expires, valid, auto_groups)."""
+    """The declared decoy keys as NetBird holds them (id, name, expires, valid, auto_groups): those
+    declared by id, and every key with a declared name. A name NetBird holds no key for fails the pass."""
     keys = []
     for kid in sorted(cfg.key_ids | cfg.test_key_ids):
         k = fetch_json(cfg, f"/api/setup-keys/{urllib.parse.quote(kid, safe='')}", opener)
         if not isinstance(k, dict):
             raise ValueError(f"/api/setup-keys/{kid} did not return an object")
         keys.append(k)
+    if cfg.key_names:
+        listing = fetch_json(cfg, "/api/setup-keys", opener)
+        if not isinstance(listing, list):
+            raise ValueError("/api/setup-keys did not return a list")
+        have = {str(k.get("id")) for k in keys}
+        for name in sorted(cfg.key_names):
+            named = [k for k in listing if isinstance(k, dict) and k.get("name") == name]
+            if not named:
+                raise ValueError(f"NetBird holds no setup key named {name!r}")
+            for k in named:
+                if str(k.get("id")) not in have:
+                    have.add(str(k.get("id")))
+                    keys.append(k)
     return keys
 
 

@@ -87,10 +87,18 @@
 
 # A planted decoy setup key grants nothing only while no NetBird access rule
 # names the All group or the key's own group. Before any setup key is planted,
-# the control machine asks NetBird, with the issued watch's URL, token and key
-# ids, and the run stops with X-DECOY-001 (`goat explain X-DECOY-001`) when a
-# rule would give the key's peer access. The watch makes the same check on
-# every pass and pages with DecoyIssuedKeyExposed.
+# the control machine asks NetBird, with the issued watch's URL, token and keys
+# as the watch host declares them, and the run stops with X-DECOY-001
+# (`goat explain X-DECOY-001`) when a rule would give the key's peer access.
+# The watch makes the same check on every pass and pages with
+# DecoyIssuedKeyExposed.
+- name: decoy | the host that runs the issued watch
+  ansible.builtin.set_fact:
+    _decoy_watch_host: >-
+      {{ ansible_play_hosts_all | select('in', hostvars) | map('extract', hostvars)
+         | selectattr('decoy_issued_watch_enabled', 'defined') | selectattr('decoy_issued_watch_enabled')
+         | map(attribute='inventory_hostname') | first | default(inventory_hostname) }}
+
 - name: decoy | the setup keys this host gets grant nothing (no rule names All or their group)
   delegate_to: localhost
   become: false
@@ -101,12 +109,17 @@
       - "{{ playbook_dir }}/../decoy/decoy.py"
       - issued-exposure-check
   environment:
-    NB_API_URL: "{{ decoy_issued_watch_api_url }}"
-    NB_API_TOKEN: "{{ decoy_issued_watch_token }}"
-    DECOY_ISSUED_SETUP_KEY_IDS: "{{ decoy_issued_setup_key_ids | join(',') }}"
-    DECOY_ISSUED_TEST_SETUP_KEY_IDS: "{{ decoy_issued_test_setup_key_ids | join(',') }}"
+    NB_API_URL: "{{ _w.decoy_issued_watch_api_url | default('') }}"
+    NB_API_TOKEN: "{{ _w.decoy_issued_watch_token | default('') }}"
+    DECOY_ISSUED_SETUP_KEY_IDS: "{{ _w.decoy_issued_setup_key_ids | default([]) | join(',') }}"
+    DECOY_ISSUED_SETUP_KEY_NAMES: "{{ _w.decoy_issued_setup_key_names | default([]) | join(',') }}"
+    DECOY_ISSUED_TEST_SETUP_KEY_IDS: "{{ _w.decoy_issued_test_setup_key_ids | default([]) | join(',') }}"
     DECOY_ISSUED_METRICS_FILE: "-"
     DECOY_ISSUED_STATE_FILE: "-"
+  vars:
+    # The watch host's settings, wherever they are declared, not the first host's in the batch.
+    # hostvars carries no role defaults, so every one has its default here.
+    _w: "{{ hostvars[_decoy_watch_host] }}"
   changed_when: false
   no_log: true
   register: _decoy_exposure
@@ -121,7 +134,8 @@
       {{ (_decoy_exposure.stderr | default('') | regex_search('X-DECOY-001:.*') )
          or ('the decoy setup-key check could not read NetBird or the key ids are not declared: '
              ~ ((_decoy_exposure.stdout | default('')) ~ ' ' ~ (_decoy_exposure.stderr | default('')))[:400]
-             ~ '. Set decoy_issued_watch_api_url, decoy_issued_watch_token and decoy_issued_setup_key_ids.') }}
+             ~ '. Set decoy_issued_watch_api_url, decoy_issued_watch_token and decoy_issued_setup_key_ids on the host with'
+             ~ ' decoy_issued_watch_enabled (' ~ _decoy_watch_host ~ ' read here), and include that host in the run.') }}
   when:
     - _decoy_exposure is not skipped
     - _decoy_exposure.rc | default(0) != 0
