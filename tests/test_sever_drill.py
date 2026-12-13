@@ -409,6 +409,29 @@ class SeverDrill(unittest.TestCase):
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn("enabled kratos: sub_beta_kratos_alpha_kratos", c.step("preflight")["why"])
 
+    def test_a_database_outside_the_appliers_list_is_left_out_of_the_restore(self):
+        c = self.severed_case()
+        st = c.st()
+        st["other_subs"]["ledger"] = [["sub_beta_ledger_alpha_ledger", True, "replicating"]]
+        c.state.write_text(json.dumps(st))
+        p = c.run("restore")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(c.step("preflight")["result"], "ok")
+        self.assertNotIn("ledger", c.step("restored")["replicating"])
+
+    def test_a_hub_that_has_not_applied_the_runs_sever_stops_at_preflight(self):
+        c = self.severed_case()
+        st = c.st()
+        sev = json.loads((c.d / "rec" / "drill.json").read_text())["left_on_goatnet"]["sever_directive"]
+        st["applied"][sev] = ["failed", "sub_disable refused"]
+        c.state.write_text(json.dumps(st))
+        n = len(c.st()["site_rows"])
+        p = c.run("restore")
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertEqual(c.rec["stopped_at"], "preflight")
+        self.assertIn("has not applied the sever run's sever_site", c.step("preflight")["why"])
+        self.assertEqual(len(c.st()["site_rows"]), n)
+
     def test_a_restore_that_replays_the_writes_while_severed_fails_the_drill(self):
         c = self.severed_case()
         c.flag(replay=True)

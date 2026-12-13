@@ -393,17 +393,21 @@ def sever_run(record_dir, drill):
 
 
 DB_RE = re.compile(r"[a-z][a-z0-9_]*")
+# The databases the hub's directive applier acts on: spock_hub_directives_dbs at its widest
+# (ops/ansible/roles/spock-hub-directives/defaults/main.yml). The restore reads the hub's
+# subscriptions from the site in these databases only.
+APPLIER_DBS = ("netbird", "kratos", "hydra")
 
 
 def hub_subs_by_db(drill):
     """{db: [(name, enabled, status)]} for each of the hub's databases with Spock that holds a
-    subscription from the site's node (the applier's netbird, kratos and hydra), or (None, why)."""
+    subscription from the site's node, among the applier's databases (APPLIER_DBS), or (None, why)."""
     rows, why = sql(drill, "hub", "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1;\n",
                     "postgres")
     if rows is None:
         return None, why
     out = {}
-    for db in [r[0] for r in rows if len(r) == 1 and DB_RE.fullmatch(r[0])]:
+    for db in [r[0] for r in rows if len(r) == 1 and DB_RE.fullmatch(r[0]) and r[0] in APPLIER_DBS]:
         has, why = sql(drill, "hub", "SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock';\n", db)
         if has is None:
             return None, why
