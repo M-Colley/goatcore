@@ -1,0 +1,57 @@
+---
+# ops/ansible/roles/goat-osquery — osquery standalone with goat's packs
+# (docs/design/endpoint-detection.md, stage 1).
+
+- name: goat-osquery | off on this host
+  ansible.builtin.debug:
+    msg: >-
+      goat-osquery: goat_osquery_enabled is false for {{ inventory_hostname }}: osquery, if
+      installed, is stopped and disabled (the package stays); goat-edr's file for
+      it and its health series are removed.
+  when: not goat_osquery_enabled | bool
+
+# A host turned off runs no osquery, gives goat-edr no osquery file, and has no
+# unit-state series, which EdrSensorStopped would read as a stopped sensor.
+- name: goat-osquery | osquery off where it is turned off
+  ansible.builtin.include_tasks: off.yml
+  when: not goat_osquery_enabled | bool
+
+- name: goat-osquery | run
+  when: goat_osquery_enabled | bool
+  block:
+    - name: goat-osquery | the pack set is auto, full or reduced
+      ansible.builtin.assert:
+        that: goat_osquery_pack_set in ['auto', 'full', 'reduced']
+        fail_msg: "goat-osquery: goat_osquery_pack_set is {{ goat_osquery_pack_set }}; it is auto, full or reduced. Nothing was changed."
+        quiet: true
+
+    # osqueryd writes osqueryd.results.log under its logger directory; the file
+    # goat-edr is told to read must be that one.
+    - name: goat-osquery | the results path is osqueryd's file in the log directory
+      ansible.builtin.assert:
+        that: goat_osquery_results_path == goat_osquery_log_dir ~ '/osqueryd.results.log'
+        fail_msg: "goat-osquery: goat_osquery_results_path is {{ goat_osquery_results_path }}; osqueryd writes {{ goat_osquery_log_dir }}/osqueryd.results.log. Nothing was changed."
+        quiet: true
+
+    # The host's tier, measured on the host, the measurement goat-auditd and
+    # goat-falco use; never a host or group name.
+    - name: goat-osquery | measure the kernel's detection capabilities
+      ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/host-detection-capability.yml"
+      vars:
+        host_capability_textfile_dir: "{{ goat_osquery_textfile_dir }}"
+        textfile_dir_owned: "{{ goat_osquery_files_owned }}"
+
+    - name: goat-osquery | the pack for this host
+      ansible.builtin.set_fact:
+        goat_osquery_set: >-
+          {{ goat_osquery_pack_set if goat_osquery_pack_set != 'auto'
+             else ('full' if goat_host_detection_tier == 'ebpf' else 'reduced') }}
+
+    - name: goat-osquery | {{ goat_osquery_set }} pack on {{ inventory_hostname }}
+      ansible.builtin.debug:
+        msg: >-
+          goat-osquery: the {{ goat_osquery_set }} pack (tier {{ goat_host_detection_tier }},
+          goat_osquery_pack_set {{ goat_osquery_pack_set }}).
+
+    - name: goat-osquery | install and configure
+      ansible.builtin.include_tasks: install.yml

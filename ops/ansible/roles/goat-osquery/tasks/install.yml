@@ -1,0 +1,205 @@
+---
+# goat-osquery — install, configure and start osqueryd.
+
+- name: goat-osquery | apt source
+  ansible.builtin.include_tasks: source.yml
+
+# Offline (GOAT_DEPLOY_OFFLINE=1) osquery comes only from the site bundle: a
+# host whose bundle lists no osquery source stops here unless osquery is
+# already installed, so a source left from an earlier online run is never
+# used to fetch it.
+- name: goat-osquery | offline, osquery comes from the site bundle
+  ansible.builtin.assert:
+    that: goat_osquery_from_bundle or _goat_osquery_is_installed
+    fail_msg: >-
+      goat-osquery: GOAT_DEPLOY_OFFLINE=1 and the site bundle lists no osquery source,
+      and osquery is not installed. Build the bundle with osquery's source, or run online.
+    quiet: true
+  when: lookup('env', 'GOAT_DEPLOY_OFFLINE') == '1'
+
+- name: goat-osquery | packages
+  ansible.builtin.apt:
+    name: "{{ goat_osquery_packages }}"
+    state: present
+  notify: goat-osquery | restart osqueryd
+  # A check run before the source is added finds no candidate yet.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: goat-osquery | the installed version, for goat-edr's sensor.version
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${Version}", osquery]
+  register: goat_osquery_version
+  changed_when: false
+  check_mode: false
+  failed_when: goat_osquery_version.rc != 0 and not ansible_check_mode
+
+- name: goat-osquery | directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ goat_osquery_packs_dir }}", mode: "0755"}
+    # Results name users, keys and processes: root only.
+    - {path: "{{ goat_osquery_log_dir }}", mode: "0750"}
+    - {path: "{{ goat_edr_sensors_dir }}", mode: "0755"}
+
+# The flags, configuration and pack are rendered into a directory of the
+# check's own and checked there first, with the check's own database and
+# pidfile (a running osqueryd holds the lock on the configured database).
+# Only files the check accepts are written where osqueryd reads them.
+- name: goat-osquery | the configuration and pack parse
+  when: not ansible_check_mode
+  block:
+    - name: goat-osquery | a directory for the check
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: goat-osquery-check.
+      register: _goat_osquery_check_dir
+      changed_when: false
+
+    - name: goat-osquery | the candidate pack directory
+      ansible.builtin.file:
+        path: "{{ _goat_osquery_check_dir.path }}/packs"
+        state: directory
+        mode: "0700"
+      changed_when: false
+
+    - name: goat-osquery | the candidate files
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ _goat_osquery_check_dir.path }}/{{ item.dest }}"
+        mode: "0600"
+      loop:
+        - {src: osquery.flags.j2, dest: osquery.flags}
+        - {src: osquery.conf.j2, dest: osquery.conf}
+        - {src: goat-host.conf.j2, dest: packs/goat-host.conf}
+      # Names of the role's own, so no extra var can point the candidate
+      # files at the live ones.
+      vars:
+        _goat_osquery_render_config_path: "{{ _goat_osquery_check_dir.path }}/osquery.conf"
+        _goat_osquery_render_packs_dir: "{{ _goat_osquery_check_dir.path }}/packs"
+      changed_when: false
+
+    - name: goat-osquery | osqueryd --config_check on the candidate files
+      ansible.builtin.command:
+        argv:
+          - osqueryd
+          - "--flagfile={{ _goat_osquery_check_dir.path }}/osquery.flags"
+          - --config_check
+          - "--database_path={{ _goat_osquery_check_dir.path }}/osquery.db"
+          - "--pidfile={{ _goat_osquery_check_dir.path }}/osqueryd.pid"
+      changed_when: false
+  always:
+    - name: goat-osquery | the check's directory removed
+      ansible.builtin.file:
+        path: "{{ _goat_osquery_check_dir.path }}"
+        state: absent
+      changed_when: false
+      when: _goat_osquery_check_dir.path is defined
+
+- name: goat-osquery | flags (standalone, filesystem config and logger, no events)
+  ansible.builtin.template:
+    src: osquery.flags.j2
+    dest: "{{ goat_osquery_flags_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-osquery | restart osqueryd
+
+- name: goat-osquery | configuration
+  ansible.builtin.template:
+    src: osquery.conf.j2
+    dest: "{{ goat_osquery_config_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-osquery | restart osqueryd
+
+- name: goat-osquery | goat's pack
+  ansible.builtin.template:
+    src: goat-host.conf.j2
+    dest: "{{ goat_osquery_packs_dir }}/goat-host.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-osquery | restart osqueryd
+
+# A run cut off after writing these files and before the restart leaves
+# osqueryd on what it loaded; the next run finds the files unchanged. So a
+# running osqueryd that started before the newest of them was written is
+# restarted, whatever this run changed.
+- name: goat-osquery | whether the running osqueryd loaded the current files
+  ansible.builtin.shell:
+    cmd: |
+      set -u
+      [ "$(systemctl is-active {{ goat_osquery_service | quote }})" = active ] || { echo not-running; exit 0; }
+      started=$(date -d "$(systemctl show -p ActiveEnterTimestamp --value {{ goat_osquery_service | quote }})" +%s) || { echo unknown; exit 0; }
+      newest=$(stat -c %Y {{ goat_osquery_flags_path | quote }} {{ goat_osquery_config_path | quote }} {{ (goat_osquery_packs_dir ~ '/goat-host.conf') | quote }} | sort -n | tail -1)
+      if [ "$newest" -gt "$started" ]; then echo stale; else echo current; fi
+    executable: /bin/sh
+  register: _goat_osquery_loaded
+  changed_when: _goat_osquery_loaded.stdout == 'stale'
+  notify: goat-osquery | restart osqueryd
+  check_mode: false
+
+- name: goat-osquery | osqueryd runs
+  ansible.builtin.systemd:
+    name: "{{ goat_osquery_service }}"
+    enabled: true
+    state: started
+  # A check run before the first install has no unit yet.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: goat-osquery | health script
+  ansible.builtin.template:
+    src: goat-osquery-health.sh.j2
+    dest: "{{ goat_osquery_health_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: goat-osquery | health timer
+
+- name: goat-osquery | health units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - goat-osquery-health.service
+    - goat-osquery-health.timer
+  register: _goat_osquery_health_units
+  notify: goat-osquery | health timer
+
+# On every run, not only when a unit changed: a host turned off and on again
+# has unchanged units and a stopped timer.
+- name: goat-osquery | health timer runs
+  ansible.builtin.systemd:
+    name: goat-osquery-health.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ _goat_osquery_health_units is changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: goat-osquery | the file goat-edr reads, named for it
+  ansible.builtin.copy:
+    dest: "{{ goat_edr_sensors_dir }}/osquery.json"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ {'name': 'osquery', 'version': goat_osquery_version.stdout | default(''), 'path': goat_osquery_results_path} | to_json }}\n"
+
+- name: goat-osquery | metrics
+  ansible.builtin.copy:
+    dest: "{{ goat_osquery_textfile_dir }}/goat_osquery.prom"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # HELP goat_osquery_pack 1 for the goat pack set osquery runs on this host.
+      # TYPE goat_osquery_pack gauge
+      goat_osquery_pack{set="{{ goat_osquery_set }}"} 1

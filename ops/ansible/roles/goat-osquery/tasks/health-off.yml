@@ -1,0 +1,22 @@
+---
+# goat-osquery — no osquery health timer or unit-state series on this host.
+
+# The timer, then a run of the service it may have started, so no run writes
+# the series after it is removed. A unit that is not installed is not an error.
+- name: goat-osquery | health timer and service off
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: "{{ false if item.endswith('.timer') else omit }}"
+    state: stopped
+  loop:
+    - goat-osquery-health.timer
+    - goat-osquery-health.service
+  register: _goat_osquery_health_off
+  failed_when:
+    - _goat_osquery_health_off is failed
+    - "'Could not find the requested service' not in (_goat_osquery_health_off.msg | default(''))"
+
+- name: goat-osquery | no health series
+  ansible.builtin.file:
+    path: "{{ goat_osquery_textfile_dir }}/goat_edr_sensor_osquery.prom"
+    state: absent

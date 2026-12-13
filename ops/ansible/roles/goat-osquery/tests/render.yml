@@ -1,0 +1,67 @@
+---
+# goat-osquery's flags, configuration and both packs render: standalone, no
+# events, differential queries only, the reduced pack a subset with intervals
+# no shorter than the full one's.
+#   ansible-playbook -i 'localhost,' -c local render.yml
+- name: goat-osquery renders
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  vars:
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-osquery-render"
+  tasks:
+    - name: output directory
+      ansible.builtin.file:
+        path: "{{ out_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: render each pack set
+      ansible.builtin.template:
+        src: "../templates/{{ item.0 }}.j2"
+        dest: "{{ out_dir }}/{{ item.1 }}-{{ item.0 }}"
+        mode: "0644"
+      vars:
+        goat_osquery_set: "{{ item.1 }}"
+      loop: "{{ ['osquery.flags', 'osquery.conf', 'goat-host.conf'] | product(['full', 'reduced']) | list }}"
+
+    - name: read
+      ansible.builtin.set_fact:
+        _full: "{{ (lookup('file', out_dir ~ '/full-goat-host.conf') | from_json).queries }}"
+        _reduced: "{{ (lookup('file', out_dir ~ '/reduced-goat-host.conf') | from_json).queries }}"
+        _conf: "{{ lookup('file', out_dir ~ '/full-osquery.conf') | from_json }}"
+        _flags: "{{ lookup('file', out_dir ~ '/full-osquery.flags').splitlines() | reject('match', '^#') | list }}"
+        _rflags: "{{ lookup('file', out_dir ~ '/reduced-osquery.flags').splitlines() | reject('match', '^#') | list }}"
+
+    - name: standalone, no events, results where goat-edr reads them
+      ansible.builtin.assert:
+        that:
+          - "'--config_plugin=filesystem' in _flags"
+          - "'--logger_plugin=filesystem' in _flags"
+          - "'--disable_events=true' in _flags"
+          - "'--disable_distributed=true' in _flags"
+          - "'--logger_path=' ~ (goat_osquery_results_path | dirname) in _flags"
+          - goat_osquery_results_path | basename == 'osqueryd.results.log'
+          - _flags | select('match', '^--tls|^--enroll') | list == []
+          - "'--watchdog_memory_limit=200' in _rflags"
+          - _conf.packs['goat-host'] == goat_osquery_packs_dir ~ '/goat-host.conf'
+        quiet: true
+
+    - name: every query differential; the reduced pack a subset, never more often
+      ansible.builtin.assert:
+        that:
+          - _full | length == goat_osquery_queries | length
+          - _reduced | length < _full | length
+          - _reduced.keys() | difference(_full.keys()) | list == []
+          - _full.values() | selectattr('snapshot') | list == []
+          - _full.values() | rejectattr('removed') | list == []
+          - _reduced | dict2items | selectattr('value.interval', 'lt', 1) | list == []
+        quiet: true
+
+    - name: each reduced interval at least the full one
+      ansible.builtin.assert:
+        that: _reduced[item].interval >= _full[item].interval
+        quiet: true
+      loop: "{{ _reduced.keys() | list }}"

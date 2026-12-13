@@ -1,0 +1,7 @@
+[Unit]
+Description=goat-osquery: write whether osqueryd runs, for node-exporter
+Documentation=file://{{ goat_osquery_health_script }}
+
+[Service]
+Type=oneshot
+ExecStart={{ goat_osquery_health_script }}

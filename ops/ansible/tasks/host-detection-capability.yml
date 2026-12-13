@@ -43,6 +43,8 @@
     executable: /bin/sh
   register: _host_cap_audit
   changed_when: false
+  # It only reads; a check run measures the host as a run does.
+  check_mode: false
 
 - name: "host capability | record the result"
   ansible.builtin.set_fact:

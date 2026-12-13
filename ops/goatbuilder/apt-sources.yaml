@@ -36,3 +36,11 @@ sources:
     key_url: https://falco.org/repo/falcosecurity-packages.asc
     key_sha256: goat-falco:goat_falco_apt_key_sha256
     packages: goat-falco:goat_falco_packages
+  # Only a site that sets goat_osquery_enabled installs it (EDR, stage 1).
+  osquery:
+    uri: https://pkg.osquery.io/deb
+    suite: deb
+    components: [main]
+    key_url: https://pkg.osquery.io/deb/pubkey.gpg
+    key_sha256: goat-osquery:goat_osquery_apt_key_sha256
+    packages: goat-osquery:goat_osquery_packages

@@ -1,0 +1,20 @@
+---
+# The pack follows the measured tier: auto gives a no-btf host the reduced
+# pack and an ebpf host the full one. Runs the role's choice only (no install).
+#   ansible-playbook -i 'localhost,' -c local tier.yml -e goat_host_detection_tier=no-btf
+- name: goat-osquery chooses the pack by tier
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  tasks:
+    - name: the role's choice
+      ansible.builtin.set_fact:
+        goat_osquery_set: >-
+          {{ goat_osquery_pack_set if goat_osquery_pack_set != 'auto'
+             else ('full' if goat_host_detection_tier == 'ebpf' else 'reduced') }}
+    - name: check
+      ansible.builtin.assert:
+        that: goat_osquery_set == ('full' if goat_host_detection_tier == 'ebpf' else 'reduced')
+        quiet: true

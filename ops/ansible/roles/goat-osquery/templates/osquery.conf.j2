@@ -1,0 +1,1 @@
+{{ {'packs': {'goat-host': (_goat_osquery_render_packs_dir | default(goat_osquery_packs_dir)) ~ '/goat-host.conf'}} | to_nice_json(indent=2) }}

@@ -1,0 +1,10 @@
+{#- Rendered by ops/ansible/roles/goat-osquery: goat's {{ goat_osquery_set }} pack.
+    Differential: a row added or removed since the last run is one result. -#}
+{% set q = {} %}
+{% for item in goat_osquery_queries %}
+{%   set every = item.interval if goat_osquery_set == 'full' else item.reduced_interval %}
+{%   if every %}
+{%     set _ = q.update({item.name: {'query': item.query, 'interval': every | int, 'removed': true, 'snapshot': false, 'platform': 'linux'}}) %}
+{%   endif %}
+{% endfor %}
+{{ {'queries': q} | to_nice_json(indent=2) }}

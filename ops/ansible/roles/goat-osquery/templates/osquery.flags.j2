@@ -1,0 +1,19 @@
+# Rendered by ops/ansible/roles/goat-osquery — do not edit on the host.
+# Standalone: configuration and results on the local filesystem, no Fleet or
+# TLS server, no distributed queries, no extensions, no event tables.
+--config_plugin=filesystem
+--config_path={{ _goat_osquery_render_config_path | default(goat_osquery_config_path) }}
+--logger_plugin=filesystem
+--logger_path={{ goat_osquery_log_dir }}
+--logger_mode=0600
+--logger_rotate=true
+--logger_rotate_size={{ goat_osquery_rotate_size_bytes }}
+--logger_rotate_max_files={{ goat_osquery_rotate_max_files }}
+--disable_events=true
+--disable_distributed=true
+--disable_extensions=true
+--utc=true
+--host_identifier=hostname
+--schedule_splay_percent=10
+--watchdog_memory_limit={{ goat_osquery_watchdog[goat_osquery_set].memory_mb }}
+--watchdog_utilization_limit={{ goat_osquery_watchdog[goat_osquery_set].utilization_percent }}

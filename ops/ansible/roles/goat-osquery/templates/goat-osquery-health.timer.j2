@@ -1,0 +1,10 @@
+[Unit]
+Description=goat-osquery: write whether osqueryd runs every {{ goat_osquery_health_interval }}
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec={{ goat_osquery_health_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

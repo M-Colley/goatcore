@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: goat_osquery
+  author: goat-maintainer
+  description: |
+    osquery, standalone, with goat's scheduled packs on every Linux host; the
+    reduced pack on a no-BTF host (ADR 1338, endpoint-detection.md stage 1).
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions: ["22.04", "24.04"]
+    - name: Debian
+      versions: ["trixie"]
+dependencies: []

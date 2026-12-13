@@ -26,6 +26,7 @@ unreached:
 owed:
   goat-auditd-deploy.yml: "J28: auditd with the STIG audit rules belongs on every host, so standup and join-node (every type) should run the goat-auditd role in their baseline phase; until then it is run per host group by hand"
   goat-falco-deploy.yml: "J28: Falco with goat's rules belongs on every host whose measured tier is ebpf (the role skips the others itself), so standup and join-node (every type) should run the goat-falco role in their baseline phase; until then it is run per host group by hand"
+  goat-osquery-deploy.yml: "J28: osquery with goat's scheduled pack belongs on every host (the role picks the pack by the measured tier), so standup and join-node (every type) should run the goat-osquery role in their baseline phase; until then it is run per host group by hand"
   goat-edr-deploy.yml: "J28: goat-edr belongs on every Linux host after its sensor roles, so standup and join-node (every type) should run the goat-edr role in their baseline phase, after goat-auditd; until then it is run per host group by hand"
 
 # The other public repositories with deploy plays, each read at a full commit

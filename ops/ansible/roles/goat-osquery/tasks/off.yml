@@ -1,0 +1,27 @@
+---
+# goat-osquery — osquery off on this host: its unit stopped and disabled (the package
+# stays installed), goat-edr's file for it removed, and no health series. A
+# unit that is not installed is not an error.
+
+- name: goat-osquery | osquery stopped and disabled
+  ansible.builtin.systemd:
+    name: "{{ goat_osquery_service }}"
+    enabled: false
+    state: stopped
+  register: _goat_osquery_unit_off
+  failed_when:
+    - _goat_osquery_unit_off is failed
+    - "'Could not find the requested service' not in (_goat_osquery_unit_off.msg | default(''))"
+
+- name: goat-osquery | goat-edr's file for osquery removed
+  ansible.builtin.file:
+    path: "{{ goat_edr_sensors_dir }}/osquery.json"
+    state: absent
+
+- name: goat-osquery | no pack series
+  ansible.builtin.file:
+    path: "{{ goat_osquery_textfile_dir }}/goat_osquery.prom"
+    state: absent
+
+- name: goat-osquery | no health series
+  ansible.builtin.include_tasks: health-off.yml
