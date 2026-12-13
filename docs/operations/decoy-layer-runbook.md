@@ -14,7 +14,7 @@ A decoy was used. Nothing legitimate uses one, so treat the alert as an intrusio
 
    A listener's line gives `source`, the user names, passwords and keys tried (`attempts`, or `user`, `database` and `password` for PostgreSQL), the client version and HASSH fingerprint for SSH, and `capture: true` when a planted credential was used. These lines can hold a real password typed into the wrong host: handle the journal as sensitive. For `file`, the failed deploy run names the file. A responder line gives `source` (the requester's mesh address), `decoy_name`, `decoy_kind`, `depth`, `interval_ms` and `names_seen`. The goatnet's Grafana dashboard "Deception layer" shows the same touches over time by source, by decoy and by kind, and the captures (touches that presented a decoy credential). For `decoy_kind: responder-zenoh` the source is the querier's session (`zid:<id>`) or `fabric`, because the query arrives through the router; the responder cannot name the querier's mesh address.
 
-2. **Identify the source.** `goat who <mesh address>` names the peer and its owner.
+2. **Identify the source.** `goat admin peer ls` lists every peer with its id, mesh address (`MESH IP`), name and groups; the row whose `MESH IP` is the source address names the peer.
 3. **Decide what the pattern is.**
 
    | The record shows | It is probably |
@@ -29,7 +29,9 @@ A decoy was used. Nothing legitimate uses one, so treat the alert as an intrusio
    | `file` | Someone with write access on that host changed or replaced a planted file |
    | One request from a goatnet service's address | The goatnet's own tooling; see "A touch from our own tooling" |
 
-4. **Contain the source** as the goatnet's incident procedure says. The decoy layer changes no access; isolating the peer is done with the mesh access tools.
+4. **Contain the source** with the [containment runbook](edr-containment-runbook.md): isolate or revoke the peer. The decoy layer changes no access itself. The runbook starts from a peer, and two kinds of touch name none:
+   - `file`: the touch names the file and the host the deploy run stopped on, not who wrote it. That host is the peer to contain. Its audit log, where `goat-auditd` runs, names the process and user that wrote the file (`ausearch -f <path>`).
+   - `responder-zenoh`: the touch names a session (`zid:<id>`) or `fabric`, not a mesh address. Until the peer behind the session is known, stay at the page rung: keep the decoy planted, and record the session id and times in the incident.
 5. **Find the entry point.** A touch on the responder began at a planted file. Run the deploy play (below) with no changes: it stops and names any planted file whose content was edited.
 
 The alert clears one hour after the last touch.
