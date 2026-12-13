@@ -339,10 +339,10 @@ with no `admit_site` refused, and the post-sever list naming exactly the rows B 
 two-site Spock test, `ops/postgres/sever-list/test-two-site.sh`).
 The sever-and-restore drill on a standing goatnet is listed under "Fast follow after 1.0"
 in the gate file.
-Its sever half has a runner (built, run on no goatnet): `ops/e2e/sever-drill.py run --drill FILE`
+Its sever half is built and measured: `ops/e2e/sever-drill.py run --drill FILE`
 on a two-site goatnet, where the hub issues `sever_site` for the other site, its applier
 disables its subscriptions from that site, a row the site writes after the sever stays away
-from the hub, and the post-sever list names the row the site wrote just before it. The
+from the hub, and the post-sever list names the row the site wrote just before it (measured on `main` at `bf91cce6`, in the VM harness's two-site goatnet under KVM (`ops/e2e/vm/founder.sh --phase-11-stand-in --joiner-site beta`), relay job `post1-sever-drill-vm-6`: all seven steps passed (preflight, write-before, sever, severed, write-after, not-arrived, sever-list); the hub `zagros` issued `sever_site` for `beta` and its applier disabled its subscriptions from `beta`, the row `beta` wrote after the directive was absent at the hub in each of 27 reads over 60 s, and the post-sever list at the hub named exactly one row, the one `beta` wrote just before the sever (`goat_hub_directives`), with no row of unknown origin; the record is the run's `sever-drill-rec/` (`drill.json`, `sever-list.json`)). The
 rejoin half (rebuild, re-seed from the hub, `restore_site`) is designed, not built: it keeps the restored site from writing until the hub's re-created subscriptions from it read `replicating`, because a write made before then is never applied at the hub.
 
 ### 3.4 A replicated NetBird write reaches the receiving site's peers

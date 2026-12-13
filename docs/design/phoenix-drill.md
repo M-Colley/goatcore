@@ -46,7 +46,7 @@ run and is named, as in the partition drill.
 |---|---|---|
 | 1 | Preflight: the goatnet is two sites, `zagros` is the hub (`goat_hub_site`), `goatnet_rebuild_approvers` names two approvers with keys the drill holds, and the stores replicate | every condition holds; touches no host |
 | 2 | Plant P1 to P4, P6 and M1 at `beta` (§2) | each is read at `zagros` |
-| 3 | Sever: insert a `sever_site` directive naming `beta` at `zagros` (`goat_hub_directives`, `ops/postgres/spock/hub-authority/netbird.sql:27`) | `goat_hub_directive_applied` at `zagros` reads `applied`; `beta`'s subscriptions from `zagros` are disabled |
+| 3 | Sever: insert a `sever_site` directive naming `beta` at `zagros` (`goat_hub_directives`, `ops/postgres/spock/hub-authority/netbird.sql:27`) | `goat_hub_directive_applied` at `zagros` reads `applied`; `zagros`'s subscriptions from `beta` are disabled (the applier changes nothing at `beta` itself, `ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh`) |
 | 4 | Plant P5 at `beta`; take `beta`'s own extract (`goatbuilder extract beta --at-site --mode hygiene`) | P5 is not read at `zagros` after 60 s (the site's later writes reach no one, ADR 1205 D4) |
 | 5 | Extract at the hub: `goatbuilder extract beta --mode hygiene`, signed by approver A | the extract verifies; it holds P1 to P4, P6 and M1, not P5 |
 | 6 | Hold: `goatbuilder import beta --extract <file> --hold`; then offboard P6 at `zagros` | at `zagros`, P1 to P4 and P6 are inactive, M1's peer is in the hold group alone, and P1 cannot sign in; P6's offboard wrote a `kratos.identity` row whose actor is not the import's |
