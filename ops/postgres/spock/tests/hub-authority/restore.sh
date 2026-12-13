@@ -13,6 +13,12 @@
 #      subscription from site_b replicates again and site_b's next write
 #      reaches the hub.
 #
+# In both, while site_b is severed and not restored, the rebuild
+# (spock-reseed.py, join-node --reseed) refuses site_b at its first step
+# (GB-682): it would re-create the hub's subscription from site_b with no
+# restore_site and replay what site_b wrote while severed. After the
+# restore_site it no longer refuses for that reason.
+#
 # Usage (Linux Docker, CI):  IMAGE=postgres-spock:harness ./restore.sh
 #   HUB_DIRECTIVES_SCRIPT names another applier to run (default: the role's).
 
@@ -78,6 +84,13 @@ directive() { # directive <kind>: issued at the hub for site_b, then applied the
   q a netbird "INSERT INTO goat_hub_directives (kind, subject, body, actor) VALUES ('$1', 'site_b', '{}', 'restore-test');" >/dev/null
   HUB_DIRECTIVES_ENV_FILE="$WORK/directives.env" bash "$APPLIER" | sed 's/^/      [hub] /'
 }
+reseed_lost() { # the rebuild's first step for site_b from the hub -> "<exit> <first code printed>"
+  local out rc=0
+  rm -f "$WORK/reseed.json"
+  out="$(python3 "$REPO/ops/scripts/spock-reseed.py" lost --journal "$WORK/reseed.json" \
+    --node-psql "docker exec -i $PFX-b psql -U postgres" --site-psql "docker exec -i $PFX-a psql -U postgres" 2>&1)" || rc=$?
+  echo "$rc $(grep -o 'GB-[0-9]*' <<<"$out" | head -1)"
+}
 cat > "$WORK/directives.env" <<EOF
 HUB_DIRECTIVES_SITE=site_a
 HUB_DIRECTIVES_HUB=site_a
@@ -101,11 +114,14 @@ echo "1. sever, a write while severed, restore with no rebuild"
 directive sever_site
 expect_eq "the hub's subscription from site_b after sever_site" "$(wait_status a sub_b_to_a disabled 15)" disabled
 q b netbird "INSERT INTO t VALUES (2, 'while severed');"
+expect_eq "the rebuild of the severed site_b" "$(reseed_lost)" "1 GB-682"
 directive restore_site
 expect_eq "the hub's subscription from site_b after restore_site" "$(wait_status a sub_b_to_a replicating)" replicating
 q b netbird "INSERT INTO t VALUES (3, 'after the restore');"
 expect_eq "site_b's write after the restore, at the hub" "$(at_hub 3)" 1
 expect_eq "site_b's write while severed, at the hub" "$(q a netbird "SELECT count(*) FROM t WHERE id = 2;")" 0
+got="$(reseed_lost)"
+if [[ "$got" != *GB-682* ]]; then ok "the rebuild of the restored site_b is not refused for the sever ($got)"; else fail "the rebuild of the restored site_b: got '$got'"; fi
 
 echo "2. sever, rebuild, re-seed from the hub, restore"
 directive sever_site
@@ -123,6 +139,7 @@ docker exec "$PFX-a" pg_dump -U postgres -d netbird --data-only -t public.t -t p
 site_spock b
 subscribe b a
 expect_eq "the rebuilt site_b's subscription from the hub" "$(wait_status b sub_a_to_b replicating)" replicating
+expect_eq "the rebuild of the rebuilt, still severed site_b" "$(reseed_lost)" "1 GB-682"
 directive restore_site
 expect_eq "the hub's subscription from the rebuilt site_b after restore_site" "$(wait_status a sub_b_to_a replicating)" replicating
 q b netbird "INSERT INTO t VALUES (4, 'after the rebuild');"

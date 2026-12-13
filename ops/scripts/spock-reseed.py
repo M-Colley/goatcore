@@ -18,7 +18,12 @@ hands them back afterwards.
 
 Steps, in order; each refuses with its catalog code and exit 1:
 
-  lost       in every database with a Spock node: a slot at a provider for
+  lost       refused first (GB-682) when a side given applied the hub's
+             sever_site for the node and no restore_site after it (ADR 1205
+             D4: a severed node comes back by a re-seed from the hub and a
+             restore_site, never by this rebuild); the reseed step checks
+             the same before it changes anything. Then,
+             in every database with a Spock node: a slot at a provider for
              one of the node's subscriptions, or the node's slot for the
              founder's subscription from it, reads wal_status = lost, or is
              gone: absent while its subscription is past initializing, as
@@ -530,7 +535,39 @@ def lost_dbs(j):
     return j.get("lost").get("dbs", [])
 
 
+def severed_check(node, site, peers, step):
+    """Refuse (GB-682) a node the hub has severed and not restored.
+
+    A sever (ADR 1205 D4) disables the subscriptions from the node at the
+    hub, and the node comes back only by a re-seed from the hub followed by a
+    restore_site; what it wrote while severed is never replayed. The rebuild
+    re-creates the founder's subscription from the node and replays the
+    node's own rows, which would take the node back with no restore_site and
+    replay exactly those writes. So, in each database that holds the hub's
+    directives (goat_hub_authorized, hub-authority/netbird.sql), at each side
+    given: a sever_site for the node that this side applied, with no
+    restore_site applied after it (goat_hub_authorized reads false), refuses
+    the step before it changes anything.
+    """
+    for label, side in [("the founder", site)] + [(n, p) for n, p in peers.items()] + [("the node", node)]:
+        for db in spock_dbs(side):
+            if not is_true(side.one(db, "SELECT to_regprocedure('public.goat_hub_authorized(text)') IS NOT NULL;")):
+                continue
+            me = local_node(node, db)
+            if not me:
+                continue
+            if is_true(side.one(db, f"""SELECT EXISTS (SELECT 1 FROM public.goat_hub_directives d
+                                                 JOIN public.goat_hub_directive_applied a ON a.id = d.id AND a.verdict = 'applied'
+                                                WHERE d.subject = {lit(me)} AND d.kind = 'sever_site')
+                                       AND NOT public.goat_hub_authorized({lit(me)});""")):
+                raise Refused("GB-682", f"{db}: {label} applied the hub's sever_site for the node {me} and no restore_site after it "
+                                        f"(goat_hub_authorized({me}) reads false there): a severed node comes back only by a re-seed "
+                                        "from the hub and a restore_site, and its writes while severed are never replayed (ADR 1205 D4); "
+                                        f"the {step} step changed nothing")
+
+
 def step_lost(node, site, peers, j, a):
+    severed_check(node, site, peers, "lost")
     dbs = []
     for db in spock_dbs(node):
         s_name = local_node(site, db)
@@ -1490,6 +1527,7 @@ def journal_choice(catch_up, again, source_why, target_why):
 
 
 def step_reseed(node, site, peers, j, a):
+    severed_check(node, site, peers, "reseed")
     dbs = lost_dbs(j)
     quiet(node, [d["db"] for d in dbs])
     # The rows only the node holds must be the ones the operator accepted: a
@@ -2487,6 +2525,53 @@ def self_test():
         except Refused as err:
             assert err.code == "GB-603", err
         assert all(x.lstrip().startswith("SELECT") and "TRUNCATE" not in x and "sub_" not in x for x in n_side.sql), n_side.sql
+    finally:
+        globals().update(saved)
+    # A node the hub severed and has not restored is refused (GB-682) at the
+    # lost step and at the reseed step, before either changes or pauses
+    # anything, whichever side given applied the sever: the founder, a peer
+    # or the node. A restore_site after the sever (goat_hub_authorized true),
+    # no sever at all, a database without the hub's directives, and a
+    # database where the node has no Spock node pass.
+    class HubSide:
+        def __init__(self, installed=True, severed=False):
+            self.installed, self.severed, self.sql = installed, severed, []
+
+        def q(self, db, sql):
+            self.sql.append(shown(sql))
+            return []
+
+        def one(self, db, sql):
+            sql = shown(sql)
+            self.sql.append(sql)
+            if "to_regprocedure('public.goat_hub_authorized(text)')" in sql:
+                return "t" if self.installed and db == "netbird" else "f"
+            if "public.goat_hub_directives" in sql:
+                assert "d.subject = 'beta'" in sql and "public.goat_hub_authorized('beta')" in sql, sql
+                assert "a.verdict = 'applied'" in sql and "d.kind = 'sever_site'" in sql, sql
+                return "t" if self.severed else "f"
+            return ""
+    hub_stubs = {"spock_dbs": lambda side: ["kratos", "netbird", "other"], "quiet": lambda n, dbs: None,
+                 "local_node": lambda side, db: None if db == "other" else ("beta" if db == "netbird" else "beta_kratos")}
+    saved = {k: globals()[k] for k in hub_stubs}
+    globals().update(hub_stubs)
+    try:
+        for where in ("founder", "peer", "node"):
+            for step in (step_lost, step_reseed):
+                ns, fs, ps = HubSide(severed=where == "node"), HubSide(severed=where == "founder"), HubSide(severed=where == "peer")
+                jd = Journal(None)
+                jd.put("lost", ok=True, dbs=[{"db": "netbird", "founder_sub": {"sub": "sub_a_to_b", "sets": ["default"]}, "site_node": "zagros",
+                                              "other_in": [], "lost_in": [], "out_founder": None, "out_peers": []}])
+                try:
+                    step(ns, fs, {"gamma": ps}, jd, argparse.Namespace(accept=None, journal=None))
+                    raise AssertionError(f"a node severed at the {where} passed {step.__name__}")
+                except Refused as err:
+                    assert err.code == "GB-682" and "netbird" in str(err) and "beta" in str(err), err
+                for side in (ns, fs, ps):
+                    assert all(x.lstrip().startswith("SELECT") for x in side.sql), side.sql
+                    assert not any("TRUNCATE" in x or "sub_" in x for x in side.sql), side.sql
+        for ns, fs in ((HubSide(), HubSide()), (HubSide(installed=False, severed=True), HubSide(installed=False, severed=True))):
+            assert severed_check(ns, fs, {"gamma": HubSide()}, "lost") is None
     finally:
         globals().update(saved)
     # A copy marker is kept only for the subscription from the founder this

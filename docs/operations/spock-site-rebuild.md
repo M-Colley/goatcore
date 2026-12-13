@@ -288,5 +288,11 @@ reached or a statement failed. Both are recorded in the journal.
   founder in a checkout made for the purpose.
 - It does not keep a delete made at the rebuilt site while it was cut off: the
   copy brings the row back from the founder (see `added`, step 3).
+- It does not bring back a site the hub severed (ADR 1205 D4). A severed site
+  comes back only by a re-seed from the hub followed by a `restore_site`, and
+  what it wrote while severed is never replayed; the rebuild would re-create the
+  hub's subscription from it and replay those rows. Steps 1 and 5 refuse
+  (GB-682) while the founder, a peer or the site has applied the hub's
+  `sever_site` for the site with no `restore_site` after it.
 - It does not run by itself when an alert fires. An operator decides that a
   site is copied again.

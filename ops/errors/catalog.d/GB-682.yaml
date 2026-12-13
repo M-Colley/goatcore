@@ -1,0 +1,14 @@
+code: GB-682
+tool: goatbuilder
+title: the node was severed by the hub and not restored, so the rebuild refuses it
+what: "`goatbuilder join-node ... --reseed` (`spock-reseed.py`) rebuilds a node from its founder: it re-creates the founder's subscription from the node and replays the rows only the node holds. A side it reads (the founder, a peer or the node) applied the hub's sever_site for the node and no restore_site after it (goat_hub_authorized(<node>) reads false in its netbird database). A severed node comes back only by a re-seed from the hub followed by a restore_site, and what it wrote while severed is never replayed (ADR 1205 D4); the rebuild would take it back with no restore_site and replay exactly those writes. The lost step and the reseed step check this first and stopped before anything changed. The message names the database, the side and the node."
+causes:
+- "the hub severed the node's site (sever_site) and has not issued a restore_site since"
+- "a restore_site was issued at the hub, and that side's spock-hub-directives timer has not applied it yet, or recorded it refused_origin or failed"
+fixes:
+- "bring the node back the way a sever allows: re-seed it from the hub (the seed-from-peer playbooks), then have the hub's admin issue restore_site for it; the rebuild is not the path back"
+- "after a restore_site, wait for the side's spock-hub-directives timer to apply it (SELECT verdict, detail FROM goat_hub_directive_applied ORDER BY at DESC LIMIT 5; in netbird), then run the step again"
+read: docs/adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md
+exit: 1
+matches:
+- 'GB-682: '
