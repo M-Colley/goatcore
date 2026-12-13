@@ -3,6 +3,7 @@
 //! and writes the metrics textfile. `--once` reads what is there, however
 //! much, and exits.
 
+use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -93,7 +94,12 @@ fn run(args: &[String]) -> Result<()> {
     let (path, once) = parse_args(args)?;
     let cfg = Config::load(&path)?;
     if let Some(dir) = cfg.output.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+        // Created 0700, as the file in it is 0600 (tail::append).
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .with_context(|| format!("create {}", dir.display()))?;
     }
     let mut srcs = sources(&cfg)?;
     loop {

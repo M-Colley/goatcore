@@ -21,9 +21,11 @@ pub trait Adapter {
         Vec::new()
     }
 
-    /// How many lines already read are held back, not yet in any event.
-    fn held_lines(&self) -> usize {
-        0
+    /// The lines already read that are held back, not yet in any event, in
+    /// ascending order. A line is numbered by how many lines were handed to
+    /// `translate_line` before it.
+    fn held(&self) -> Vec<u64> {
+        Vec::new()
     }
 }
 

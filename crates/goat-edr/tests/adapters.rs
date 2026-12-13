@@ -193,11 +193,12 @@ fn auditd_records_group_into_events() {
         [
             "process/exec",
             "file/open",
-            "audit/login",
-            "audit/audit_config",
             "audit/privilege",
             "untranslated",
             "untranslated",
+            // Events with no EOE, held until the flush, in the order they began.
+            "audit/login",
+            "audit/audit_config",
             "untranslated",
             "file/rename"
         ]
@@ -225,13 +226,13 @@ fn auditd_records_group_into_events() {
         open["process"]["exe"], "/usr/sbin/useradd",
         "the ENRICHED part is ignored"
     );
-    assert_eq!(ev[2]["audit"], serde_json::json!({"type": "USER_LOGIN"}));
-    assert_eq!(ev[2]["process"]["exe"], "/usr/sbin/sshd");
-    assert!(ev[3].get("process").is_none());
-    assert_eq!(ev[4]["audit"]["key"], "privileged-mount");
-    assert_eq!(ev[5]["raw"]["records"].as_array().unwrap().len(), 1);
+    assert_eq!(ev[5]["audit"], serde_json::json!({"type": "USER_LOGIN"}));
+    assert_eq!(ev[5]["process"]["exe"], "/usr/sbin/sshd");
+    assert!(ev[6].get("process").is_none());
+    assert_eq!(ev[2]["audit"]["key"], "privileged-mount");
+    assert_eq!(ev[3]["raw"]["records"].as_array().unwrap().len(), 1);
     assert_eq!(
-        ev[6]["raw"],
+        ev[4]["raw"],
         serde_json::json!({"line": "garbage that is not an audit record"})
     );
     assert!(ev[7]["raw"]["records"][0]
@@ -252,10 +253,10 @@ fn auditd_holds_a_record_until_its_event_ends() {
     let login =
         "type=USER_LOGIN msg=audit(1767225602.500:102): pid=812 uid=0 msg='op=login res=success'";
     assert!(a.translate_line(login, &mut ctx).is_empty());
-    assert_eq!(a.held_lines(), 1);
+    assert_eq!(a.held(), vec![0]);
     let flushed = a.flush(&mut ctx);
     assert_eq!(flushed.len(), 1);
-    assert_eq!(a.held_lines(), 0);
+    assert!(a.held().is_empty());
     assert!(a.flush(&mut ctx).is_empty());
     assert!(a.translate_line("", &mut ctx).is_empty());
 }

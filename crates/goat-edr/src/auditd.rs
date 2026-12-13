@@ -1,9 +1,12 @@
 //! auditd: the kernel audit log as auditd writes it (`/var/log/audit/audit.log`,
 //! RAW or ENRICHED format; the ENRICHED part after `\x1d` is ignored).
 //!
-//! One audit event is several records sharing `msg=audit(<time>:<serial>)`.
-//! The adapter holds a serial's records until its `EOE` record, a record of
-//! another serial, or a flush, then emits one goat event for the group:
+//! One audit event is several records sharing `msg=audit(<time>:<serial>)`,
+//! and auditd may interleave the records of several events. The adapter holds
+//! each serial's records apart until its `EOE` record, until 64 lines have
+//! passed without another record of that serial (an event with no `EOE`, such
+//! as a single user-space record), or until a flush, then emits one goat event
+//! for the group. Past 64 groups or 1024 held lines it emits the oldest group:
 //!
 //! - a `SYSCALL` record whose call is mapped becomes a `process` or `file`
 //!   event (arguments from `EXECVE`, the path from `PATH` and `CWD`);
@@ -22,6 +25,12 @@ use serde_json::json;
 use crate::adapter::{Adapter, Ctx};
 use crate::clock;
 use crate::event::{self, Area, Audit, Event, File, FileFlag, Parent, Process};
+
+/// Lines after a group's last record before it is taken as complete.
+const EXPIRE_LINES: u64 = 64;
+/// The most groups, and lines, held at once.
+const MAX_GROUPS: usize = 64;
+const MAX_HELD_LINES: usize = 1024;
 
 /// One record: its type and its fields in order. A field's flag says whether
 /// its value was quoted (an unquoted untrusted string is hex).
@@ -230,6 +239,8 @@ struct Group {
     millis: u32,
     lines: Vec<String>,
     records: Vec<Record>,
+    /// The number of each of its lines (`Adapter::held`).
+    seqs: Vec<u64>,
 }
 
 impl Group {
@@ -243,11 +254,23 @@ impl Group {
 
     fn args(&self) -> Option<Vec<String>> {
         let ex = self.find("EXECVE")?;
-        let argc = ex.number("argc")?;
+        let argc = ex.number("argc")?.min(ex.fields.len() as u64);
         let args = (0..argc)
             .filter_map(|i| ex.text(&format!("a{i}")))
             .collect();
         Some(event::bounded_args(args))
+    }
+
+    /// An `EXECVE` record claiming more arguments than it has fields, which no
+    /// real record does: the group is kept untranslated.
+    fn malformed(&self) -> bool {
+        self.find("EXECVE").is_some_and(|ex| {
+            ex.get("argc").is_some_and(|a| {
+                a.parse::<u64>()
+                    .ok()
+                    .is_none_or(|n| n > ex.fields.len() as u64)
+            })
+        })
     }
 
     fn path(&self) -> Option<String> {
@@ -337,6 +360,9 @@ fn audit_event(
 }
 
 fn translate(g: &Group, ctx: &mut Ctx) -> Option<Event> {
+    if g.malformed() {
+        return None;
+    }
     if let Some(sc) = g.find("SYSCALL") {
         let key = sc.text("key");
         let call = sc
@@ -358,62 +384,98 @@ fn translate(g: &Group, ctx: &mut Ctx) -> Option<Event> {
     Some(audit_event(g, first, action, None, ctx))
 }
 
-/// The auditd adapter: holds one event's records until the event is complete.
+/// The auditd adapter: holds each event's records until the event is complete.
 #[derive(Default)]
 pub struct Auditd {
-    pending: Option<Group>,
+    /// Oldest first.
+    pending: Vec<Group>,
+    /// Lines handed to `translate_line` so far.
+    seen: u64,
 }
 
 impl Auditd {
-    fn emit(&mut self, ctx: &mut Ctx) -> Vec<Event> {
-        let Some(g) = self.pending.take() else {
-            return Vec::new();
-        };
-        if let Some(e) = translate(&g, ctx) {
-            return vec![e];
+    fn emit(g: Group, ctx: &mut Ctx) -> Event {
+        translate(&g, ctx)
+            .unwrap_or_else(|| ctx.untranslated(Some(g.time()), json!({"records": g.lines})))
+    }
+
+    /// Emits, oldest first, the groups with no record in the last
+    /// `EXPIRE_LINES` lines, then the oldest while too much is held.
+    fn expire(&mut self, ctx: &mut Ctx) -> Vec<Event> {
+        let now = self.seen;
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.pending.len() {
+            let last = self.pending[i].seqs.last().copied().unwrap_or(0);
+            if now - last > EXPIRE_LINES {
+                out.push(Self::emit(self.pending.remove(i), ctx));
+            } else {
+                i += 1;
+            }
         }
-        vec![ctx.untranslated(Some(g.time()), json!({"records": g.lines}))]
+        while self.pending.len() > MAX_GROUPS
+            || self.pending.iter().map(|g| g.lines.len()).sum::<usize>() > MAX_HELD_LINES
+        {
+            out.push(Self::emit(self.pending.remove(0), ctx));
+        }
+        out
     }
 }
 
 impl Adapter for Auditd {
     fn translate_line(&mut self, line: &str, ctx: &mut Ctx) -> Vec<Event> {
+        let seq = self.seen;
+        self.seen += 1;
+        let mut out = self.expire(ctx);
         let line = line.split('\x1d').next().unwrap_or("").trim_end();
         if line.is_empty() {
-            return Vec::new();
-        }
-        let Some((record_type, secs, millis, key, rest)) = header(line) else {
-            return vec![ctx.untranslated_line(line)];
-        };
-        let mut out = Vec::new();
-        if self.pending.as_ref().is_some_and(|g| g.key != key) {
-            out.extend(self.emit(ctx));
-        }
-        if record_type == "EOE" {
-            out.extend(self.emit(ctx));
             return out;
         }
-        let g = self.pending.get_or_insert_with(|| Group {
-            key,
-            secs,
-            millis,
-            lines: Vec::new(),
-            records: Vec::new(),
+        let Some((record_type, secs, millis, key, rest)) = header(line) else {
+            out.push(ctx.untranslated_line(line));
+            return out;
+        };
+        let at = self.pending.iter().position(|g| g.key == key);
+        if record_type == "EOE" {
+            if let Some(i) = at {
+                out.push(Self::emit(self.pending.remove(i), ctx));
+            }
+            return out;
+        }
+        let i = at.unwrap_or_else(|| {
+            self.pending.push(Group {
+                key,
+                secs,
+                millis,
+                lines: Vec::new(),
+                records: Vec::new(),
+                seqs: Vec::new(),
+            });
+            self.pending.len() - 1
         });
+        let g = &mut self.pending[i];
         g.lines.push(line.to_string());
         g.records.push(Record {
             record_type,
             fields: parse_fields(rest),
         });
+        g.seqs.push(seq);
+        out.extend(self.expire(ctx));
         out
     }
 
     fn flush(&mut self, ctx: &mut Ctx) -> Vec<Event> {
-        self.emit(ctx)
+        self.pending.drain(..).map(|g| Self::emit(g, ctx)).collect()
     }
 
-    fn held_lines(&self) -> usize {
-        self.pending.as_ref().map_or(0, |g| g.lines.len())
+    fn held(&self) -> Vec<u64> {
+        let mut h: Vec<u64> = self
+            .pending
+            .iter()
+            .flat_map(|g| g.seqs.iter().copied())
+            .collect();
+        h.sort_unstable();
+        h
     }
 }
 
@@ -474,6 +536,75 @@ mod tests {
         assert_eq!(open_flags_hex("0"), vec![Read]);
         assert_eq!(open_flags_hex("241"), vec![Write, Create, Truncate]);
         assert_eq!(open_flags_hex("42"), vec![Read, Write, Create]);
+    }
+
+    fn ctx() -> Ctx {
+        let host = crate::event::Host {
+            id: "h".into(),
+            site: "s".into(),
+            peer: "h".into(),
+            mesh_address: "100.127.0.1".into(),
+            kernel: "6.8".into(),
+        };
+        Ctx::new(crate::event::SensorName::Auditd, "4.0", host)
+    }
+
+    fn feed(a: &mut Auditd, c: &mut Ctx, lines: &[&str]) -> Vec<Event> {
+        lines.iter().flat_map(|l| a.translate_line(l, c)).collect()
+    }
+
+    #[test]
+    fn interleaved_events_are_held_apart_until_each_ends() {
+        let (mut a, mut c) = (Auditd::default(), ctx());
+        let ev = feed(
+            &mut a,
+            &mut c,
+            &[
+                r#"type=SYSCALL msg=audit(1.0:7): arch=c000003e syscall=59 pid=5 ppid=1 uid=0 euid=0 exe="/bin/ls""#,
+                r#"type=USER_LOGIN msg=audit(1.1:8): pid=6 uid=0 msg='op=login exe="/usr/sbin/sshd" res=success'"#,
+                r#"type=EXECVE msg=audit(1.0:7): argc=2 a0="ls" a1="-l""#,
+                "type=EOE msg=audit(1.0:7): ",
+            ],
+        );
+        assert_eq!(ev.len(), 1);
+        assert_eq!(
+            ev[0].process.as_ref().unwrap().args,
+            Some(vec!["ls".to_string(), "-l".to_string()])
+        );
+        assert_eq!(a.held(), vec![1]);
+        let rest = a.flush(&mut c);
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].action, Some("login"));
+        assert!(a.held().is_empty());
+    }
+
+    #[test]
+    fn a_group_with_no_eoe_is_emitted_after_64_lines() {
+        let (mut a, mut c) = (Auditd::default(), ctx());
+        let login = r#"type=USER_LOGIN msg=audit(1.1:8): pid=6 uid=0 msg='op=login res=success'"#;
+        assert!(a.translate_line(login, &mut c).is_empty());
+        for _ in 0..EXPIRE_LINES - 1 {
+            assert!(a.translate_line("", &mut c).is_empty());
+        }
+        // The 64th line after the record gives the event up as complete.
+        assert_eq!(a.translate_line("", &mut c).len(), 1);
+        assert!(a.held().is_empty());
+    }
+
+    #[test]
+    fn an_argc_past_the_record_is_bounded_and_untranslated() {
+        let (mut a, mut c) = (Auditd::default(), ctx());
+        let ev = feed(
+            &mut a,
+            &mut c,
+            &[
+                r#"type=SYSCALL msg=audit(1.0:7): arch=c000003e syscall=59 pid=5 ppid=1 uid=0 euid=0 exe="/bin/ls""#,
+                r#"type=EXECVE msg=audit(1.0:7): argc=18446744073709551615 a0="x""#,
+                "type=EOE msg=audit(1.0:7): ",
+            ],
+        );
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].kind, crate::event::Kind::Untranslated);
     }
 
     #[test]
