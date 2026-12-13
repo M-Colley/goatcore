@@ -1882,6 +1882,7 @@ dependencies = [
  "goat-selfupdate",
  "grant-crypto",
  "grant-keyd",
+ "hmac 0.12.1",
  "i18n-embed 0.16.0",
  "i18n-embed-fl 0.10.1",
  "insta",

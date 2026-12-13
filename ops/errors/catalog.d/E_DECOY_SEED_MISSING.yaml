@@ -1,0 +1,11 @@
+code: E_DECOY_SEED_MISSING
+tool: goat
+title: goat decoy check has no decoy seed
+what: "goat decoy check recognizes a decoy by recomputing its keyed tag from the goatnet's decoy seed (ADR 1247). GOAT_DECOY_SEED was unset, or shorter than 32 characters, so nothing could be recognized and nothing was checked."
+causes:
+  - "the seed was not resolved from the goatnet's secret store into GOAT_DECOY_SEED for this command"
+  - "GOAT_DECOY_SEED holds something other than the seed (a reference, or a truncated value)"
+fixes:
+  - "resolve the goatnet's decoy seed from its secret store into GOAT_DECOY_SEED for the one command, then run goat decoy check <text> again; the seed is never an argument and never written to a file"
+read: docs/design/deception-layer.md
+exit: 2

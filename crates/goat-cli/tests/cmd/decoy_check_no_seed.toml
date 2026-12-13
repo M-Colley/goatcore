@@ -1,0 +1,11 @@
+# `goat decoy check` with no GOAT_DECOY_SEED recognizes nothing, so it stops
+# with E_DECOY_SEED_MISSING and exit 2 before reading any input.
+bin.name = "goat"
+args = ["--profile-dir", "[..]/goat-trycmd-decoy-fixture", "decoy", "check", "backup-old-oioo42hz"]
+env.remove = ["GOAT_DECOY_SEED"]
+status.code = 2
+stderr = """
+error: no decoy seed, so nothing can be recognized as a decoy
+  help: GOAT_DECOY_SEED is not set: resolve the goatnet's decoy seed from its secret store into GOAT_DECOY_SEED for this one command; it is never an argument
+  code: E_DECOY_SEED_MISSING
+"""

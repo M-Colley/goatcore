@@ -343,6 +343,13 @@ enum Cmd {
     /// any error text, goat's own or a tool's words it carried — what
     /// happened, why, what to do, where to read (ADR 1199).
     Explain(cmd::explain::ExplainArgs),
+    /// Is a name, path or credential one of this goatnet's decoys (ADR
+    /// 1247)? Computed from the decoy seed in GOAT_DECOY_SEED; no list of
+    /// decoys exists. Never use and never trust a decoy.
+    Decoy {
+        #[command(subcommand)]
+        op: cmd::decoy::DecoyCmd,
+    },
     /// Publish synthetic samples to a topic. Default: trivial hello-
     /// world JSON at 1Hz. Pass `--format <.fds>` + `--message <Name>`
     /// to encode operator-supplied protobuf instead.
@@ -512,6 +519,7 @@ async fn run(cli: Cli) -> i32 {
         Cmd::Narrate(args) => cmd::narrate::run(&ctx, args).await,
         Cmd::Complete { op } => cmd::complete::run(&ctx, op).await,
         Cmd::Explain(args) => cmd::explain::run(&ctx, args).await,
+        Cmd::Decoy { op } => cmd::decoy::run(&ctx, op).await,
         Cmd::Mock(args) => cmd::mock::run(&ctx, args).await,
         Cmd::Admin { op } => {
             cmd::context::ensure_goatnet_facts(&ctx.profile).await;
@@ -620,7 +628,7 @@ fn maybe_exec_plugin() -> Option<i32> {
             "--narrate" | "--verbose" | "-v" => {}
             // non-flag → subcommand candidate
             x if !x.starts_with('-') => {
-                if cmd::plugin::is_builtin_or_flag(x) {
+                if is_builtin_verb(x) {
                     return None;
                 }
                 if let Some(path) = cmd::plugin::find_plugin(x) {
@@ -637,6 +645,16 @@ fn maybe_exec_plugin() -> Option<i32> {
     }
     // No subcommand → clap will show help.
     None
+}
+
+/// True when `name` is one of goat's own verbs, by the hand-kept list or by
+/// the clap command tree itself (names and aliases). A built-in verb never
+/// reaches PATH lookup, so a `goat-<verb>` executable can never receive the
+/// invocation, or the environment it carries (such as `GOAT_DECOY_SEED`
+/// resolved for `goat decoy check`), in the built-in's place.
+fn is_builtin_verb(name: &str) -> bool {
+    use clap::CommandFactory;
+    cmd::plugin::is_builtin_or_flag(name) || Cli::command().find_subcommand(name).is_some()
 }
 
 /// Hand control to a `goat-<name>` plugin executable.
@@ -670,6 +688,27 @@ fn run_plugin(path: &std::path::Path, args: &[String]) -> i32 {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    /// Every verb in the command tree, `decoy` included, is reserved: no
+    /// `goat-<verb>` executable on PATH runs in a built-in's place.
+    #[test]
+    fn every_builtin_verb_is_reserved_before_plugin_lookup() {
+        assert!(is_builtin_verb("decoy"));
+        for sc in Cli::command().get_subcommands() {
+            assert!(
+                is_builtin_verb(sc.get_name()),
+                "{} would be looked up on PATH",
+                sc.get_name()
+            );
+            for alias in sc.get_all_aliases() {
+                assert!(
+                    is_builtin_verb(alias),
+                    "alias {alias} would be looked up on PATH"
+                );
+            }
+        }
+        assert!(!is_builtin_verb("inmates-onboard"));
+    }
 
     /// `clap derive` builds a valid command — assert it before mutating.
     #[test]

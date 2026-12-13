@@ -1,0 +1,16 @@
+# A name carrying the keyed tag the seed reproduces is a decoy; a real-looking
+# name is not. Without --declaration, the rules that need one are named as not
+# checked. Seed and name are synthetic (the zagros test vectors in
+# src/cmd/decoy.rs, computed by ops/decoy/decoy.py).
+bin.name = "goat"
+args = ["--profile-dir", "[..]/goat-trycmd-decoy-fixture", "decoy", "check", "see /srv/backup-old-oioo42hz/README.md and portal.zagros.example"]
+env.add.GOAT_DECOY_SEED = "zagros-test-seed-0123456789abcdef0123"
+status.code = 0
+stdout = """
+decoy  backup-old-oioo42hz  (carries a valid keyed tag)
+Never use and never trust a decoy. A decoy whose content changed is a touch: report it.
+not checked:
+  an issued decoy identifier: not checked: no --declaration
+  under the decoy zone: not checked: no --declaration
+  under the decoy Zenoh prefix: not checked: no --declaration
+"""

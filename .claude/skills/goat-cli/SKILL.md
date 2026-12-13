@@ -193,6 +193,7 @@ byte-identical agreements hashed differently.
 | `goat demo` | Run a fabric demo end to end (the goatnet's `demo_service` by default) |
 | `goat org` | Browse the orgs registered in the portal (`goat admin org` changes them) |
 | `goat names` | Publish this device's signed name claim, or collect published claims |
+| `goat decoy check` | Is a name, path or credential found on a host one of this goatnet's decoys (ADR 1247)? Needs `GOAT_DECOY_SEED` resolved from the secret store for the one command; `--declaration <deception.yml>` adds issued keys and the decoy zone and Zenoh prefix; `--json`. A decoy is never used and never trusted |
 | `goat machine enroll` · `ls` · `revoke` · `mesh-key` · `ssh` · `grant` | Machines (system principals) against a custodian's enrollment grant |
 | `goat carriage` | Which pods may forward which sources' data (ADR 1251): register pods, `allow`, `extend`, `revoke`, `ratify` |
 | `goat pod status` · `rules` · `pending` | One pod's own authority over its API, including while cut off |

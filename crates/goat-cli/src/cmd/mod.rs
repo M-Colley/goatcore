@@ -18,6 +18,7 @@ pub mod compose;
 pub mod compose_context; // CONTEXT-PANE: delete this line to strip the compose v1 context pane
 pub mod context;
 pub mod decode;
+pub mod decoy;
 pub mod demo;
 pub mod docs;
 pub mod doctor;

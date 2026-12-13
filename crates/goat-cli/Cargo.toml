@@ -52,6 +52,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ciborium = "0.2"
 p256 = { version = "0.14", features = ["ecdsa", "pem", "pkcs8"] }
 sha2 = "0.10"
+hmac = "0.12"
 pem = "3"
 # Self-claims: leaf certs carry Ed25519 keys (signed by the P-256 CA) —
 # claim artifacts are signed/verified with the leaf key.

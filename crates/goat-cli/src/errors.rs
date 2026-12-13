@@ -197,6 +197,12 @@ pub enum GoatError {
     #[error("E_POD_NOT_NAMED")]
     PodNotNamed { hint: String },
 
+    /// `goat decoy check` has no decoy seed: GOAT_DECOY_SEED is unset or
+    /// shorter than a seed (ADR 1247). The seed is resolved from the
+    /// goatnet's secret store for one command and is never an argument.
+    #[error("E_DECOY_SEED_MISSING")]
+    DecoySeedMissing { hint: String },
+
     /// The pod's API could not be reached, or its certificate was refused
     /// (not chaining to the context's CA, or naming another slot).
     #[error("E_POD_UNREACHABLE")]
@@ -262,6 +268,7 @@ impl GoatError {
             Self::CarriageStateConflict { .. } => "E_CARRIAGE_STATE_CONFLICT",
             Self::CarriageUnknown { .. } => "E_CARRIAGE_UNKNOWN",
             Self::PodNotNamed { .. } => "E_POD_NOT_NAMED",
+            Self::DecoySeedMissing { .. } => "E_DECOY_SEED_MISSING",
             Self::PodUnreachable { .. } => "E_POD_UNREACHABLE",
             Self::PodNotSignedIn { .. } => "E_POD_NOT_SIGNED_IN",
             Self::PodRefused { .. } => "E_POD_REFUSED",
@@ -302,6 +309,7 @@ impl GoatError {
             | Self::CarriageStateConflict { .. }
             | Self::CarriageUnknown { .. } => exit_codes::EXIT_GENERIC,
             Self::PodNotNamed { .. } => exit_codes::EXIT_USAGE,
+            Self::DecoySeedMissing { .. } => exit_codes::EXIT_USAGE,
             Self::PodUnreachable { .. } | Self::PodNotSignedIn { .. } | Self::PodRefused { .. } => {
                 exit_codes::EXIT_GENERIC
             }
@@ -455,6 +463,9 @@ impl GoatError {
             }
             Self::CarriageUnknown { .. } => fl!(LANGUAGE_LOADER, "error-carriage-unknown-summary"),
             Self::PodNotNamed { .. } => fl!(LANGUAGE_LOADER, "error-pod-not-named-summary"),
+            Self::DecoySeedMissing { .. } => {
+                fl!(LANGUAGE_LOADER, "error-decoy-seed-missing-summary")
+            }
             Self::PodUnreachable { pod, .. } => {
                 fl!(
                     LANGUAGE_LOADER,
@@ -505,6 +516,7 @@ impl GoatError {
             | Self::CarriageStateConflict { hint, .. }
             | Self::CarriageUnknown { hint }
             | Self::PodNotNamed { hint }
+            | Self::DecoySeedMissing { hint }
             | Self::PodUnreachable { hint, .. }
             | Self::PodNotSignedIn { hint }
             | Self::PodRefused { hint, .. } => hint,
@@ -550,6 +562,7 @@ impl GoatError {
             | Self::CarriageStateConflict { hint, .. }
             | Self::CarriageUnknown { hint }
             | Self::PodNotNamed { hint }
+            | Self::DecoySeedMissing { hint }
             | Self::PodUnreachable { hint, .. }
             | Self::PodNotSignedIn { hint }
             | Self::PodRefused { hint, .. } => {

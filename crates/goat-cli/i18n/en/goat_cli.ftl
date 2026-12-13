@@ -42,6 +42,7 @@ error-carriage-not-authorized-summary = this identity may not make that carriage
 error-carriage-end-invalid-summary = the carriage rule's end date was refused
 error-carriage-state-conflict-summary = carriage rule `{ $rule }` is not in a state that allows this change
 error-carriage-unknown-summary = no such carriage rule, pod or live slot
+error-decoy-seed-missing-summary = no decoy seed, so nothing can be recognized as a decoy
 error-pod-not-named-summary = no pod named for `goat pod`
 error-pod-unreachable-summary = the pod API at `{ $pod }` could not be reached or its certificate was refused
 error-pod-not-signed-in-summary = the pod received no client certificate it accepts

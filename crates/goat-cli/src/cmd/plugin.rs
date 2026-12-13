@@ -220,6 +220,7 @@ pub const BUILTIN_SUBCOMMANDS: &[&str] = &[
     "services",
     "client",
     "plugin",
+    "decoy",
     "help",
 ];
 
@@ -271,6 +272,7 @@ mod tests {
             "help",
             "carriage",
             "pod",
+            "decoy",
         ]
         .into_iter()
         .collect();

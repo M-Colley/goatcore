@@ -70,6 +70,7 @@ for the same reason: **they act on the local machine**.
 | `init`, `tutor`, `hello`, `demo`, `mock` | Learning + synthetic-traffic tools; web analogs are the guide and the isolated zenoh-sandbox |
 | `update`, `completion`, `docs`, `plugin list\|which`, `explain`, `compose`, `ui` | Self-update (the `get.<site>` page is the web half), shell integration, hosted-docs browser, TUI hops |
 | `ca ls\|add\|rm` | The CA roots *this machine* trusts. Fetching roots for the operator would be deciding trust on their behalf, so it stays a deliberate local act — no server-side mirror |
+| `decoy check` | Recognizes the goatnet's decoys by recomputing their keyed tags from the decoy seed, which is resolved on the operator's machine for one command and never sent anywhere; a server-side mirror would have to hold the seed (ADR 1247) |
 
 ## 2. Connectivity diagnostics from the operator's vantage — CLI-ONLY
 

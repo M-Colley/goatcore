@@ -41,6 +41,7 @@ goat — operator-facing CLI composing panoscope-core into one tool: profile ini
 - [`goat presence`](#goat-presence) — Who is alive on the fabric right now — the native liveliness presence view (one-shot set or --watch join/leave edges)
 - [`goat microscope`](#goat-microscope) — Per-entity behavior lens (ADR 1090): spine + capability + merged activity timeline + per-source honesty, rendered from the mesh-side microscope service. Plain one-frame output; --json is the stable machine contract
 - [`goat who`](#goat-who) — Identity common operating picture (the top(1) of identities): a searchable roster browser — who is in the goatnet, what each may do, and what they're doing. Interactive screen is TTY-only; --once is the scriptable plain-text snapshot (ADR 1047)
+- [`goat decoy`](#goat-decoy) — Is a name, path or credential one of this goatnet's decoys (ADR 1247)? Computed from the decoy seed in GOAT_DECOY_SEED; no list of decoys exists. Never use and never trust a decoy
 - [`goat heal`](#goat-heal) — One-action mesh recovery: run the status probes, and when the mesh is down bounce the mesh client (netbird down → up, or goat-clientd disconnect/connect), wait for the router to come back, and re-probe — reports what it did and the verified end state, or explains why it couldn't heal
 - [`goat profile`](#goat-profile) — Manage the local goat profile (mTLS cert + portal token + endpoint set).
 - [`goat context`](#goat-context) — Manage contexts (`ls` / `use` / `show` / `rm`).
@@ -1363,6 +1364,32 @@ Identity common operating picture (the top(1) of identities): a searchable roste
 | `--filter <FILTER>` | Start with the roster filtered. Space-separated terms are AND-ed; a bare term is a case-insensitive substring of the name/anchor/display-name, and the facet prefixes `live:on\|off` / `use:on\|off` narrow by live/producing state. In the interactive screen `/` edits this live (htop idiom) |  |
 | `--site <SITE>` | Filter the presence roll-up to one site scope (matches the `<scope>` of `ops/presence/health/<scope>`) |  |
 | `--once` | Batch snapshot (the `top -bn1` analog): collect live state for one bounded window, render ONE plain-text roster frame (name / live / usage / band / registry-membership) to stdout, then exit. Allowed on a non-TTY. Permissions are NOT included in `--once` (an N-call-per-identity fetch) — the scriptable single-identity capability path stays `goat access who` |  |
+
+## `goat decoy`
+
+Is a name, path or credential one of this goatnet's decoys (ADR 1247)? Computed from the decoy seed in GOAT_DECOY_SEED; no list of decoys exists. Never use and never trust a decoy
+
+**Subcommands**
+
+- [`goat decoy check`](#goat-decoy-check) — Which names in a text are this goatnet's decoys. Reads TEXT, --file, or standard input; the seed comes from GOAT_DECOY_SEED, resolved from the goatnet's secret store for this one command
+
+## `goat decoy check`
+
+Which names in a text are this goatnet's decoys. Reads TEXT, --file, or standard input; the seed comes from GOAT_DECOY_SEED, resolved from the goatnet's secret store for this one command
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<TEXT>` | Text to check: names, paths, tokens, or a whole note. `-` or nothing reads standard input |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--file <FILE>` | Check the contents of this file instead |  |
+| `--declaration <DECLARATION>` | The goatnet's deception declaration (group_vars/<site>_hosts/ deception.yml). Adds the issued-identifier digests and the decoy zone and Zenoh prefix to the check |  |
+| `--json` | Machine output: the decoys found and which rules were checked |  |
 
 ## `goat heal`
 
