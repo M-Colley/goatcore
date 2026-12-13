@@ -16,7 +16,8 @@ What it follows:
     followed: in shell, a path at a command's position or after python3, bash,
     sh, exec or source, and every play on an `ansible-playbook`/`ansible` line;
     in Python, every .py or .sh path in the code, the files it loads by path
-    (`parents[N] / ...`, `os.path.join(HERE, ...)`) and its sibling imports.
+    (`parents[N] / ...`, `os.path.join(HERE, ...)`, and `HERE / ...` where
+    HERE is bound to the script's directory) and its sibling imports.
     Any other repository file the code names is an input but is not followed.
     Comments, docstrings and message lines (echo, printf, print, raise) are
     dropped first.
@@ -32,9 +33,9 @@ What it follows:
     and, out of converge.rs's `builtin`, follows only the steps a vm-types
     target names (`builtin:`).
   - goatbuilder's federate, which fed-peering drives through
-    ops/federation-e2e/live.sh (phases 1 to 14): every play and every
-    repository path a string literal names under
-    crates/goatbuilder/src/federate/, except in the backout and in tests.
+    ops/federation-e2e/live.sh (phases 1 to 14): its Rust sources under
+    crates/goatbuilder/src/federate/, and every play and every repository path
+    a string literal in them names, except in the backout and in tests.
   - Ansible. For every play reached: its roles (`roles:`, `include_role`,
     `import_role`, meta dependencies) with every file in them, task and
     playbook includes, and scripts built from `role_path`, `playbook_dir` or
@@ -120,6 +121,9 @@ CMD_RX = re.compile(
 )
 PARENTS_RX = re.compile(r"""parents\[(\d)\]((?:\s*/\s*["'][^"']+["'])+)""")
 JOIN_RX = re.compile(r"""os\.path\.join\(\s*[A-Za-z_]+\s*((?:,\s*["'][^"']+["'])+)\s*\)""")
+# A name bound to the script's directory (`HERE = Path(__file__).resolve().parent`),
+# and the files joined onto it (`HERE / "acceptance-tests.yaml"`).
+DIR_NAME_RX = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Path\(__file__\)(?:\.resolve\(\))?\.parent\s*$", re.M)
 TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*mod\s+\w+\s*\{")
 # Where a script finds the repository checkout on a host: live-host.sh runs
 # from /opt/goat and from a copy under $D/src.
@@ -271,6 +275,10 @@ class Closure:
                 continue  # a directory above the script, such as the repository root: a base, not an input
             p = base.joinpath(*parts)
             self.add_tree(p, True) if p.is_dir() else self.add(p, p.suffix in (".py", ".sh"))
+        for name in DIR_NAME_RX.findall(text):
+            for m in re.finditer(r"\b" + name + r"""((?:\s*/\s*["'][^"']+["'])+)""", text):
+                p = base.joinpath(*re.findall(r"""["']([^"']+)["']""", m.group(1)))
+                self.add_tree(p, True) if p.is_dir() else self.add(p, p.suffix in (".py", ".sh"))
         for mod in re.findall(r"^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M):
             self.add(self._file(base / f"{mod}.py"))
 
@@ -568,12 +576,14 @@ def derive(repo: Path) -> list[str]:
             for name in re.findall(r"play:\s*([A-Za-z0-9_.-]+\.yml)", tf.read_text()):
                 c.add(c._file(a / name))
 
-    # federate, for fed-peering: every play a string literal names, outside the
-    # backout and outside test modules.
+    # federate, for fed-peering: its sources, and every play a string literal in
+    # them names, outside the backout and outside test modules.
     for f in sorted((r / FEDERATE).rglob("*.rs")):
         if any(part.startswith("backout") for part in f.relative_to(r / FEDERATE).parts):
             continue
         code = strip_rust(TEST_MOD.split(f.read_text())[0])
+        c.current = "ops/federation-e2e/live.sh"
+        c.add(f, follow=False)
         c.current = c.rel(f)
         for name in sorted(set(re.findall(r'"([A-Za-z0-9_-]+\.yml)"', code))):
             c.add(c._file(a / name))

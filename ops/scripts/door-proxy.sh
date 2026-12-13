@@ -60,13 +60,15 @@ reopen() {
     sleep 1; waited=$((waited + 1))
   done
   echo $$ >"$LOCK/pid"
-  # The holder before this one may have reopened it already.
-  if door_alive; then rm -rf "$LOCK"; return 0; fi
-  echo "door-proxy: door ${ENV} (127.0.0.1:${PORT}) is not answering; reopening it with door-open.sh (log: ${LOG})" >&2
+  echo "door-proxy: door ${ENV} (127.0.0.1:${PORT}) is not answering; reopening it with door-open.sh unless it answers on a second look (log: ${LOG})" >&2
   # Detached, in its own process group and off this ssh's pipes, so the reopen
   # completes even when the ssh that started it times out and stops this script.
+  # The second look (the holder before this one may have reopened the door
+  # already) runs in the worker too: a door that accepts and sends nothing costs
+  # this script one 5 s read before the worker starts, which ssh's ConnectTimeout
+  # of 10 s (ansible.cfg) leaves time for, not two.
   set -m
-  ( "$HERE/door-open.sh" "$ENV"; rm -rf "$LOCK" ) </dev/null >>"$LOG" 2>&1 &
+  ( door_alive || "$HERE/door-open.sh" "$ENV"; rm -rf "$LOCK" ) </dev/null >>"$LOG" 2>&1 &
   echo $! >"$LOCK/pid"
   set +m
   while [ -d "$LOCK" ] && [ "$waited" -lt "$REOPEN_WAIT" ]; do sleep 1; waited=$((waited + 1)); done

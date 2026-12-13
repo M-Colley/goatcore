@@ -37,6 +37,11 @@ on:
       - 'ops/scripts/tap-endstate.py'
       - 'crates/goatbuilder/src/joinnode.rs'
       - 'crates/goatbuilder/src/joinnode/**'
+      # goatbuilder's federate, which fed-peering's live.sh runs (phases 1 to 14);
+      # its backout is not run there.
+      - 'crates/goatbuilder/src/federate/**'
+      - '!crates/goatbuilder/src/federate/backout.rs'
+      - '!crates/goatbuilder/src/federate/backout/**'
       - 'crates/goatbuilder/src/targets.rs'
       - 'crates/goatbuilder/src/source.rs'
       - 'crates/goatbuilder/src/services.rs'
@@ -164,6 +169,7 @@ on:
       - 'ops/secrets/off-when-empty.txt'
       - 'ops/validation/probes.py'
       - 'ops/validation/run-acceptance.py'
+      - 'ops/validation/acceptance-tests.yaml'
       - 'ops/ansible/roles/luks-unlock/defaults/main.yml'
       - 'ops/federation/roundtrip/responder-start.sh'
       - 'ops/federation/standup/acceptance.sh'
@@ -179,6 +185,7 @@ on:
       - 'ops/federation/standup/preflight_live.py'
       - 'ops/federation/standup/probe_leaf_material.py'
       - 'ops/goatbuilder/endstate/endstate.py'
+      - 'ops/goatbuilder/endstate/baseline.txt'
       - 'ops/scripts/goatnet-facts.py'
       - 'ops/scripts/netbird-policy-posture.py'
       - 'ops/scripts/served-payloads.py'

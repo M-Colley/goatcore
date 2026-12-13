@@ -54,6 +54,8 @@ class VmTypesInputs(unittest.TestCase):
             "ops/federation/standup/edge_trace_filter.py",  # federate phase 14
             "ops/scripts/spire-mesh-rule-check.py",      # network-jump's site-spire-agent step
             "ops/scripts/with-secrets",                  # the same step's spire gate (spire_agent.rs)
+            "crates/goatbuilder/src/federate/deploy.rs",  # federate's own source, fed-peering phase 14
+            "ops/validation/acceptance-tests.yaml",      # run-acceptance.py's default manifest (HERE / ...)
         ):
             self.assertIn(p, out)
         for p in (
@@ -64,6 +66,7 @@ class VmTypesInputs(unittest.TestCase):
             "ops/scripts/join-site-secrets.py",          # a phase 3 row
             "ops/federation-e2e/env",                    # live.sh's `sudo env`, a command
             "ops/federation-e2e/lib/engine.sh",          # the Docker federation e2e, not fed-peering
+            "crates/goatbuilder/src/federate/backout.rs",  # the backout, which fed-peering does not run
         ):
             self.assertNotIn(p, out)
 

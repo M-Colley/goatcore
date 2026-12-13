@@ -135,6 +135,32 @@ open_door() {
   ! kill -0 "$silent_listener" 2>/dev/null
 }
 
+@test "a silent door: the reopen starts within ssh's ConnectTimeout and finishes after ssh gives up" {
+  open_door
+  kill_forward
+  echo 1 > "$FIXTURE/silent-sessions"
+  set -m
+  nohup "$FIXTURE/ops/scripts/env-door.sh" zagros >/dev/null 2>&1 3>&- &
+  echo $! > "$FIXTURE/tmp/goat-doors/zagros.pid"
+  set +m
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 "$PORT" 2>/dev/null && break; sleep 0.5; done
+  [ "$(opens)" = 2 ]
+  # the script itself: HUP to a backgrounded proxy() reaches only its subshell
+  "$FIXTURE/ops/scripts/door-proxy.sh" zagros "$PORT" tester 100.127.0.9 22 3>&- > "$FIXTURE/out.first" 2>&1 &
+  first=$!
+  # The first 5 s read of the silent door is over; a second read in this script
+  # would still be running. ssh's ConnectTimeout is 10 s (ansible.cfg).
+  sleep 7
+  kill -KILL "$first"   # in place of ssh's HUP; see the case below
+  wait "$first" || true
+  for _ in $(seq 1 60); do [ ! -d "$FIXTURE/tmp/goat-doors/zagros.reopen.lock" ] && [ "$(opens)" = 3 ] && break; sleep 0.5; done
+  [ "$(opens)" = 3 ]
+  run proxy
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SSH-2.0-OpenSSH_stub"* ]]
+  [[ "$output" != *"reopening"* ]]
+}
+
 @test "many connections at once share one reopen" {
   open_door
   kill_forward
@@ -148,10 +174,14 @@ open_door() {
   open_door
   kill_forward
   export OPEN_DELAY=3
-  proxy > "$FIXTURE/out.first" 2>&1 &
+  # the script itself: HUP to a backgrounded proxy() reaches only its subshell
+  "$FIXTURE/ops/scripts/door-proxy.sh" zagros "$PORT" tester 100.127.0.9 22 3>&- > "$FIXTURE/out.first" 2>&1 &
   first=$!
   sleep 1
-  kill -HUP "$first"   # what ssh does to its ProxyCommand at ConnectTimeout
+  # ssh sends HUP to its ProxyCommand at ConnectTimeout. KILL stands in for it: a
+  # runner that starts jobs with HUP ignored passes that on, and bash cannot
+  # reset it, so a HUP here would stop nothing.
+  kill -KILL "$first"
   wait "$first" || true
   run proxy
   [ "$status" -eq 0 ]
