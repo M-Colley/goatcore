@@ -793,6 +793,84 @@ def test_lint_refuses_bad_listeners_and_bait():
     assert decoy.lint(DRAWN_DOC, "") == []
 
 
+def test_listener_kinds_that_share_a_candidate_port_are_refused():
+    doc = dict(DRAWN_DOC, deception_listeners=[{"kind": "ssh", "ports": [15432, 2222]}, {"kind": "postgres", "ports": [15432]}])
+    assert any("share candidate port 15432" in p for p in decoy.lint(doc, ""))
+    with pytest.raises(decoy.Refused, match="share candidate port 15432"):
+        decoy.draw_listeners(SEED, doc, RFACTS, "zagros-a/x", 700)
+    assert decoy.listener_pool_overlaps(DRAWN_DOC) == []   # the default pools are disjoint
+
+
+def _plan_r(epoch, rfacts, host="zagros-a"):
+    return decoy.plan(DRAWN_DOC, SEED, decoy.Templates(TDIR), "zagros_hosts", host, rfacts, epoch,
+                      {"host": "zagros-a", "facts": rfacts})
+
+
+def test_content_planted_with_a_port_a_real_service_took_later_is_not_a_touch():
+    first = _plan_r(700, RFACTS)
+    issued = first["issued_ports"]
+    p = issued["700"]["postgres"][0]
+    assert issued == {"700": {lst["kind"]: [lst["port"]] for lst in first["listeners"]}}
+    taken = dict(RFACTS, ports=RFACTS["ports"] + [p])
+    fixed = lambda pl: next(f for f in pl["plant"] if f["root"] is None)  # noqa: E731
+    # Later in the same period, and in the next period: the content planted with p still counts.
+    for epoch in (700, 701):
+        without = _plan_r(epoch, taken)
+        assert fixed(first)["sha256"] not in fixed(without)["accept"]      # a draw against today's ports misses it
+        later = _plan_r(epoch, dict(taken, issued_ports=issued))
+        assert fixed(first)["sha256"] in fixed(later)["accept"]
+        assert all(p not in lst["ports"] for lst in later["listeners"])   # the real service keeps p
+    # A drawn file planted earlier in this period with p is no touch either.
+    later = _plan_r(700, dict(taken, issued_ports=issued))
+    accept = {f["path"]: f["accept"] for f in later["plant"]}
+    for f in first["plant"]:
+        if f["root"] and f["path"] in accept:
+            assert f["sha256"] in accept[f["path"]], f["path"]
+
+
+def test_a_run_of_the_responder_alone_keeps_every_port_its_period_planted():
+    first = _plan_r(700, RFACTS)
+    p = first["issued_ports"]["700"]["postgres"][0]
+    taken = dict(RFACTS, ports=RFACTS["ports"] + [p])
+    # The responder host alone, after a real service took p: it moves to q and keeps p recorded.
+    alone = _plan_r(700, dict(taken, issued_ports=first["issued_ports"]))
+    q = next(lst["port"] for lst in alone["listeners"] if lst["kind"] == "postgres")
+    assert q != p and alone["issued_ports"]["700"]["postgres"] == sorted({p, q})
+    # The other host's unchanged file, planted with p, is still expected content in the next run.
+    other_first = _plan_r(700, RFACTS, host="zagros-b")
+    other = _plan_r(700, dict(taken, issued_ports=alone["issued_ports"]), host="zagros-b")
+    fixed = lambda pl: next(f for f in pl["plant"] if f["root"] is None)  # noqa: E731
+    assert fixed(other_first)["sha256"] in fixed(other)["accept"]
+    # Its drawn file with p is expected content too.
+    acc = {f["path"]: f["accept"] for f in other["plant"]}
+    for f in other_first["plant"]:
+        if f["root"]:
+            assert f["sha256"] in acc[f["path"]], f["path"]
+
+
+def test_lint_reports_a_malformed_port_and_does_not_crash():
+    doc = dict(DRAWN_DOC, deception_listeners=[{"kind": "ssh", "ports": [[2222], {"p": 1}, 2222]}, {"kind": "postgres"}])
+    text = "\n".join(decoy.lint(doc, ""))
+    assert "[2222]" in text and "is not 1024 to 65535" in text
+
+
+def test_the_issued_record_keeps_the_periods_a_reconstruction_reads():
+    rec = {}
+    for epoch in range(700, 710):
+        rec = _plan_r(epoch, dict(RFACTS, issued_ports=rec))["issued_ports"]
+    assert sorted(map(int, rec)) == list(range(709 - decoy.RETIRE_EPOCHS, 710))
+    assert _plan_r(709, RFACTS, host="zagros-b")["issued_ports"] == {}   # only the responder host keeps it
+
+
+def test_host_facts_read_the_issued_record(tmp_path):
+    f = tmp_path / "issued-ports.json"
+    f.write_text('{"700": {"ssh": 2200}}')
+    assert decoy.host_facts([], "", str(f))["issued_ports"] == {"700": {"ssh": 2200}}
+    f.write_text("not json")
+    assert decoy.host_facts([], "", str(f))["issued_ports"] == {}
+    assert decoy.host_facts([], "", str(tmp_path / "absent"))["issued_ports"] == {}
+
+
 def test_every_bait_url_parses_back_to_the_listener():
     import urllib.parse
     p = decoy.respond_key(SEED)

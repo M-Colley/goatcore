@@ -11,9 +11,19 @@
       {{ (deception_entry_points | selectattr('parents', 'defined') | map(attribute='parents') | flatten
           + ['/srv', '/opt', '/var/backups', '/var/lib', '/home']) | unique | list }}
 
+# Before host-facts reads the directory names: the state directory is then a name the draw
+# has seen from the first run on, so creating it moves no placement.
+- name: decoy | the role's state directory
+  ansible.builtin.file:
+    path: "{{ decoy_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
 - name: decoy | what a drawn placement imitates on this host
   ansible.builtin.script:
-    cmd: "{{ (playbook_dir ~ '/../decoy/decoy.py') | quote }} host-facts --parents {{ _decoy_parents | join(',') | quote }} --exclude-user {{ decoy_user | quote }}"
+    cmd: "{{ (playbook_dir ~ '/../decoy/decoy.py') | quote }} host-facts --parents {{ _decoy_parents | join(',') | quote }} --exclude-user {{ decoy_user | quote }} --issued-ports-file {{ (decoy_state_dir ~ '/issued-ports.json') | quote }}"
     executable: python3
   register: _decoy_facts_raw
   changed_when: false
@@ -140,6 +150,12 @@
     - _decoy_exposure is not skipped
     - _decoy_exposure.rc | default(0) != 0
 
+# One rotation period for every plan of this run, on every host, even across a period boundary.
+- name: decoy | the rotation period of this run
+  ansible.builtin.set_fact:
+    _decoy_plan_epoch: "{{ (now(utc=true).timestamp() // ((deception_rotation_days | default(30) | int) * 86400)) | int }}"
+  run_once: true
+
 - name: decoy | plan this host for this rotation period
   delegate_to: localhost
   become: false
@@ -154,6 +170,8 @@
       - "{{ _decoy_tmp.path }}/facts.json"
       - --host
       - "{{ inventory_hostname }}"
+      - --epoch
+      - "{{ _decoy_plan_epoch }}"
       - --host-group
       - "{{ item }}"
       - --templates
@@ -182,6 +200,9 @@
     _decoy_listeners: "{{ (_decoy_planned.results | map(attribute='stdout') | map('from_json') | map(attribute='listeners') | flatten | unique) }}"
     _decoy_retire_units: "{{ (_decoy_planned.results | map(attribute='stdout') | map('from_json') | map(attribute='retire_units') | flatten | unique) }}"
     _decoy_epoch: "{{ (_decoy_planned.results[0].stdout | from_json).epoch }}"
+    _decoy_issued_ports: >-
+      {{ _decoy_planned.results | map(attribute='stdout') | map('from_json')
+         | map(attribute='issued_ports', default={}) | select | first | default({}) }}
   no_log: true
 
 - name: decoy | read what is planted now, and what earlier periods planted
@@ -272,3 +293,14 @@
   loop_control:
     label: "{{ item.path }}"
   no_log: true
+
+# The ports this run planted, per period, kept on the responder host: the next run rebuilds an
+# earlier period's content from them, so a port a real service takes later is no false touch.
+- name: decoy | record the ports this run planted
+  ansible.builtin.copy:
+    dest: "{{ decoy_state_dir }}/issued-ports.json"
+    content: "{{ _decoy_issued_ports | to_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  when: _decoy_issued_ports | length > 0
