@@ -49,7 +49,6 @@ jobs:
           # 'stable' (latest patched Go) for the current stdlib +
           # govulncheck scan. Pattern parity with ci.yml / work-cli-test.
           go-version: 'stable'
-          cache-dependency-path: ops/goat-zenoh-portal/go.sum
 
       - name: go vet
         working-directory: ops/goat-zenoh-portal

@@ -79,7 +79,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version-file: ops/goat-id-console/go.mod
-          cache-dependency-path: ops/goat-id-console/go.sum
       - name: ansible-core
         run: python3 -m pip install --quiet 'ansible-core==2.20.11'
       - name: The recipe, end to end

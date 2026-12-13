@@ -36,8 +36,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.12'
-          # go.* not go.sum: the module has no dependencies and no go.sum.
-          cache-dependency-path: ops/goat-pod-api/go.*
       - run: test -z "$(gofmt -l .)"
       - name: Built-in Gatepost page matches ops/fieldkit/gatepost/gatepost.html
         run: |
@@ -80,7 +78,6 @@ jobs:
         with:
           # The release toolchain (goat-pod-api-release.yml).
           go-version: 'stable'
-          cache-dependency-path: ops/goat-pod-api/go.*
       - name: Build as the release does
         env:
           CGO_ENABLED: "0"

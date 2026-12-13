@@ -80,7 +80,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
-          cache-dependency-path: ops/wg-cp0-mesh-reach/go.sum
       - name: Install libpcsclite-dev (transitive piv-go cgo dep)
         timeout-minutes: 8
         working-directory: ${{ github.workspace }}
@@ -103,7 +102,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
-          cache-dependency-path: ops/wg-cp0-mesh-reach/go.sum
       - name: Verify wireguard kernel module present
         run: |
           if ! lsmod | grep -q wireguard; then
@@ -151,7 +149,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
-          cache-dependency-path: ops/wg-cp0-mesh-reach/go.sum
       - name: Verify wireguard kernel module present
         run: |
           if ! lsmod | grep -q wireguard; then

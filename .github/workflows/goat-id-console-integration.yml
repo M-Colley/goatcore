@@ -57,7 +57,6 @@ jobs:
           # Paths here are repo-root relative regardless of any later
           # working-directory, and this module's go.mod is not at the root.
           go-version-file: ops/goat-id-console/go.mod
-          cache-dependency-path: ops/goat-id-console/go.sum
 
       - name: Start Kratos stack
         working-directory: ops/goat-id-console/test/integration

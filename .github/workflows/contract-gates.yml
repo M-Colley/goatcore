@@ -227,7 +227,6 @@ jobs:
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           go-version-file: ops/enrollment/go.mod
-          cache-dependency-path: ops/enrollment/go.sum
       - name: HEAD reads every release's bundle, and the last release reads HEAD's (ADR 1315, gate 4)
         run: go test -count=1 -tags contractgates -run Compat ./bundle/
 

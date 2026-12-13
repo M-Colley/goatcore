@@ -77,7 +77,6 @@ jobs:
           # rationale — pinned numeric versions resolve to patchlevels
           # carrying stdlib CVEs that fail govulncheck.
           go-version: 'stable'
-          cache-dependency-path: ops/enrollment/go.sum
       - name: Install libpcsclite-dev (piv-go cgo dep, transitive)
         timeout-minutes: 8
         # The accessor library itself has zero cgo deps, but `go vet ./...`
@@ -117,7 +116,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
-          cache-dependency-path: ops/enrollment/go.sum
       - name: Build wg-cp0
         env:
           GOFIPS140: v1.0.0-c2097c7c
@@ -161,7 +159,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
-          cache-dependency-path: ops/enrollment/go.sum
       - name: Compute output filename
         id: outname
         run: |

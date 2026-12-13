@@ -72,7 +72,6 @@ jobs:
           # Match the patched Go pin in ci.yml. Go 1.27 export data is not
           # supported by the current linter.
           go-version: '1.26.12'
-          cache-dependency-path: ops/enrollment/go.sum
       - name: Install libpcsclite-dev (piv-go cgo dep)
         timeout-minutes: 8
         # github.com/go-piv/piv-go/v2 requires libpcsclite headers at
@@ -144,7 +143,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.12'
-          cache-dependency-path: ops/enrollment/go.sum
       - name: Install libpcsclite-dev (piv-go cgo dep)
         timeout-minutes: 8
         working-directory: ${{ github.workspace }}

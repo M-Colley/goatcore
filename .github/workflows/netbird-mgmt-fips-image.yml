@@ -65,7 +65,6 @@ jobs:
         if: matrix.arch == 'amd64'
         with:
           go-version: '1.26.12'
-          cache-dependency-path: ops/mgmt-host-bootstrap/go.sum
       - name: Management end to end on the fips image (service user, REST API)
         if: matrix.arch == 'amd64'
         working-directory: ops/mgmt-host-bootstrap

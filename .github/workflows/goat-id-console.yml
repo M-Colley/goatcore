@@ -63,7 +63,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version-file: ops/goat-id-console/go.mod
-          cache-dependency-path: ops/goat-id-console/go.sum
       - name: Verified-address backfill selection tests
         working-directory: ${{ github.workspace }}
         run: python3 ops/identity/test_backfill_verified_addresses.py

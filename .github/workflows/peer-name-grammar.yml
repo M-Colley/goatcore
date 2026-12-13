@@ -52,7 +52,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
-          cache-dependency-path: ops/goat-zenoh-portal/go.sum
       - name: Go conformance vectors
         working-directory: ops/goat-zenoh-portal
         run: go test ./internal/peername/...

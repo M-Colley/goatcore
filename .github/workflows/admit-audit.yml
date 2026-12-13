@@ -60,7 +60,6 @@ jobs:
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.12'
-          cache-dependency-path: ops/admit-audit/go.sum
       - run: go vet ./...
       - name: golangci-lint (Block 50A.3 — strict config)
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0

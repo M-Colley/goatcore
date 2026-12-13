@@ -101,7 +101,6 @@ jobs:
         if: matrix.language == 'go'
         with:
           go-version: '1.26.12'
-          cache-dependency-path: '**/go.sum'
 
       # What every tracked module needs to build, so none is missing from the
       # database: the PC/SC headers for the go-piv modules (ops/enrollment,

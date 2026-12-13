@@ -8,6 +8,11 @@
 # ci.yml's `rust` job: same job id, toolchain, workspaces and steps,
 # so the same Swatinem/rust-cache key. It restores main's cache, which keeps
 # the cache in use, and when the cache is gone it builds and saves it again.
+# The `go` job is the one saver of main's Go cache: one entry per Go release,
+# keyed on every go.mod and go.sum, which .github/actions/setup-go-main-cache
+# restores in every other job. It downloads and compiles every Go module
+# before the save, so the entry holds them all. A push to main that changes a
+# go.mod or go.sum runs it, so the new key is saved as soon as it exists.
 # The `budget` job fails when usage reaches 8 GB or main holds no Rust cache.
 name: actions-cache
 
@@ -15,11 +20,20 @@ on:
   schedule:
     - cron: '41 2 * * *'
   workflow_dispatch:
-  # Its own changes: on a pull request the rust job restores main's cache and
-  # saves nothing.
+  # A changed Go module: the go job saves the new key.
+  push:
+    branches: [main]
+    paths:
+      - '**/go.mod'
+      - '**/go.sum'
+      - '.github/actions/setup-go-main-cache/action.yml'
+      - '.github/workflows/actions-cache.yml'
+  # Its own changes: on a pull request the rust and go jobs restore main's
+  # caches and save nothing.
   pull_request:
     paths:
       - '.github/workflows/actions-cache.yml'
+      - '.github/actions/setup-go-main-cache/action.yml'
       - 'ops/ci/check-actions-cache-budget.py'
 
 permissions:
@@ -32,6 +46,8 @@ concurrency:
 jobs:
   rust:
     name: rust (main's cache, restored or rebuilt)
+    # A push runs for the Go cache alone.
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -60,10 +76,54 @@ jobs:
           cargo build --workspace --locked
           cargo test --workspace --locked --no-run
 
+  go:
+    name: go ${{ matrix.go }} (main's cache, restored or rebuilt)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # The releases the action's callers ask for on x64 Linux, except the
+        # jobs ops/ci/check-go-cache-savers.py lists as uncached on purpose; that
+        # check fails a pull request that adds a caller key with no saver.
+        go: ['1.26.12', 'stable']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/apt-failover
+      - uses: ./.github/actions/setup-go-main-cache
+        id: go
+        with:
+          go-version: ${{ matrix.go }}
+          save: 'true'
+      - name: libpcsclite for the go-piv modules (enrollment, wg-cp0-mesh-reach)
+        timeout-minutes: 8
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq libpcsclite-dev
+      # Every module's dependencies, and its packages and tests compiled, so
+      # the entry serves every caller. A module whose build needs generated
+      # code or a native library this job lacks keeps its downloads and is
+      # named; a failed download fails the job, which then saves nothing.
+      - name: download and compile every Go module
+        run: |
+          set -uo pipefail
+          rc=0
+          while IFS= read -r mod; do
+            dir=$(dirname "$mod")
+            ( cd "$dir" && go mod download ) || { echo "::error title=go cache::go mod download failed in $dir"; rc=1; continue; }
+            ( cd "$dir" && go test -count=1 -run '^$' ./... >/dev/null 2>&1 ) \
+              || echo "::notice title=go cache::$dir did not compile here; its downloads are cached, its build is not"
+          done < <(git ls-files -- ':(glob)**/go.mod')
+          echo "GOMODCACHE $(du -sh "$(go env GOMODCACHE)" | cut -f1), GOCACHE $(du -sh "$(go env GOCACHE)" | cut -f1)"
+          exit "$rc"
+
   budget:
     name: Actions cache under 8 GB, with a Rust cache on main
     needs: rust
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

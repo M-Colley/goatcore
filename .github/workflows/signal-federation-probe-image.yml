@@ -63,7 +63,6 @@ jobs:
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           go-version: '1.26.12'
-          cache-dependency-path: ops/signal-federation-probe/go.sum
       - name: go vet + build
         working-directory: ops/signal-federation-probe
         env:
@@ -101,7 +100,6 @@ jobs:
         with:
           # The image's toolchain (Dockerfile build stage).
           go-version: '1.26.12'
-          cache-dependency-path: ops/signal-federation-probe/go.sum
       - name: Build as the image build does
         env:
           GOFIPS140: v1.0.0-c2097c7c

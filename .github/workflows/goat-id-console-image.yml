@@ -84,7 +84,6 @@ jobs:
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           go-version-file: ops/goat-id-console/go.mod
-          cache-dependency-path: ops/goat-id-console/go.sum
       - name: go vet
         working-directory: ops/goat-id-console
         run: go vet ./...

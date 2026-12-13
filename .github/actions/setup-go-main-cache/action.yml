@@ -1,11 +1,13 @@
-name: setup Go, cache saved from main only
+name: setup Go, one shared cache saved from main
 description: >-
   actions/setup-go with its own cache off, and the Go module and build caches restored
-  under a key this action computes. A run on main restores and, when the key was missing,
-  saves at the end of the job; any other ref (a pull request, a merge-queue branch)
-  restores only. A cache saved on a pull request or a queue branch can be read from that
-  ref alone and pushes main's caches out of the repository's 10 GB budget
-  (docs/design/ci-discipline.md, "Actions cache").
+  from the one cache main keeps for this Go release. The key is the OS, the architecture,
+  the Go release and a hash of every go.mod and go.sum in the repository, so every job on
+  every ref asks for the same entry. Jobs restore only. The one saver is actions-cache.yml's
+  `go` job on main (save: 'true'), which downloads and compiles every module first, so the
+  entry holds them all (docs/design/ci-discipline.md, "Actions cache"). A job on a runner
+  or Go release that job does not save restores nothing; ops/ci/check-go-cache-savers.py
+  fails a pull request that adds one unless its UNCACHED table names it with the reason.
 
 inputs:
   go-version:
@@ -16,9 +18,14 @@ inputs:
     default: ''
   cache-dependency-path:
     description: >-
-      One pattern a line, relative to the workspace (go.sum, go.*, a ** glob): the files
-      whose contents key the cache. A pattern that matches nothing is skipped.
-    required: true
+      Accepted and ignored: the key covers every go.mod and go.sum in the repository. A
+      caller that still passes it keeps working.
+    default: ''
+  save:
+    description: >-
+      'true' saves the cache at the end of the job when the run is on main and the key was
+      missing. Only actions-cache.yml's go job sets it.
+    default: 'false'
 
 runs:
   using: composite
@@ -31,38 +38,19 @@ runs:
 
     - id: key
       shell: bash
-      env:
-        PATTERNS: ${{ inputs.cache-dependency-path }}
       run: |
         # Key: OS, architecture, the Go release setup-go installed, and a hash over the
-        # contents of every file the patterns match (sorted, so the order of the patterns
-        # does not change it). The prefix without the hash is the fallback: the nearest
-        # cache main saved for the same Go release.
-        shopt -s globstar nullglob
-        cd "$GITHUB_WORKSPACE"
-        files=()
-        while IFS= read -r pattern; do
-          pattern="${pattern#"${pattern%%[![:space:]]*}"}"
-          pattern="${pattern%"${pattern##*[![:space:]]}"}"
-          [ -n "$pattern" ] || continue
-          # The pattern is expanded as a glob on purpose; a name with no glob
-          # characters stays as written, so only files that exist are kept.
-          # shellcheck disable=SC2206
-          matched=( $pattern )
-          for f in "${matched[@]}"; do
-            if [ -f "$f" ]; then files+=( "$f" ); fi
-          done
-        done <<< "$PATTERNS"
-        if [ "${#files[@]}" -eq 0 ]; then
-          # As actions/setup-go does: a module with no dependencies has no go.sum,
-          # so no file means no cache, not a failure.
-          echo "::warning title=setup-go-main-cache::cache-dependency-path matches no file, so nothing is cached: $PATTERNS"
+        # blob ids git records for every go.mod and go.sum in the repository (from the
+        # index, so a sparse or partial checkout keys the same as a full one). The prefix
+        # without the hash is the fallback: the cache main saved for the same Go release
+        # before a go.mod or go.sum changed.
+        cd "$GITHUB_WORKSPACE" || exit 1
+        sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+        if ! listed=$(git ls-files -s -- ':(glob)**/go.mod' ':(glob)**/go.sum' 2>/dev/null) || [ -z "$listed" ]; then
+          echo "::warning title=setup-go-main-cache::no go.mod or go.sum is tracked in this checkout, so nothing is restored"
           exit 0
         fi
-        sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
-        hash=$(printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | while IFS= read -r f; do
-          printf '%s ' "$f"; sum < "$f"
-        done | sum | cut -c1-64)
+        hash=$(printf '%s\n' "$listed" | LC_ALL=C sort | sum | cut -c1-64)
         prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-$(go env GOVERSION)-"
         {
           echo "key=${prefix}${hash}"
@@ -73,16 +61,18 @@ runs:
           echo "GO_CACHE_PATHS"
         } >> "$GITHUB_OUTPUT"
 
-    - if: steps.key.outputs.key != '' && github.ref != 'refs/heads/main'
+    - if: steps.key.outputs.key != '' && !(inputs.save == 'true' && github.ref == 'refs/heads/main')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.paths }}
         key: ${{ steps.key.outputs.key }}
         restore-keys: ${{ steps.key.outputs.prefix }}
 
-    - if: steps.key.outputs.key != '' && github.ref == 'refs/heads/main'
+    # The saver restores the exact key only. On a new key it starts empty, so the
+    # entry holds today's modules and not every version an older go.sum named.
+    # actions/cache saves at the end of a job that succeeded, when the key was missing.
+    - if: steps.key.outputs.key != '' && inputs.save == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.key.outputs.paths }}
         key: ${{ steps.key.outputs.key }}
-        restore-keys: ${{ steps.key.outputs.prefix }}
