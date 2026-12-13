@@ -314,6 +314,30 @@ groups:
             /opt/relay-health/www/ingest/zenoh-health.json no longer running.
             See docs/project/fabric-instrument-repair.md.
 
+      # The two alerts above age a series that exists. When the textfile that
+      # carries it is removed (relay-health removes the probe's own
+      # zenoh-router-probe.prom once the bridge writes zenoh-health.prom), and
+      # nothing writes the series again, both match nothing and stay silent.
+      # Per router: a series seen in the last 6h that is not present now (the
+      # 6h window as ZenohTopicBudgetSourceAbsent's guard). absent() would fire
+      # only when every router's report is gone, not when one of several is.
+      - alert: ZenohHealthReportAbsent
+        expr: max_over_time(goat_zenoh_report_timestamp_seconds[6h]) unless goat_zenoh_report_timestamp_seconds
+        for: 15m
+        labels:
+          severity: warning
+          component: zenoh-router
+        annotations:
+          summary: "zenoh router {{ $labels.router }} health report DISAPPEARED (not stale — gone)"
+          description: |
+            goat_zenoh_report_timestamp_seconds for this router was published
+            within the last 6h and is now absent, so ZenohHealthReportStale and
+            ZenohHealthExporterStale have nothing to compare and stay silent.
+            No textfile on the Thor carries the goat_zenoh_* band: neither the
+            bridge's zenoh-health.prom nor the probe's zenoh-router-probe.prom.
+            Check zenoh-health-probe.service (the bridge runs after a probe
+            POST lands) and the ingest's zenoh-health.json.
+
       # ---- WEDGE PRECURSORS (fire BEFORE the restart-rate alarm) ----
       # docs/design/zenoh-wedge-instrumentation.md. Cardinality — not message
       # rate — is what grows the routing table the wedge contends on. These give

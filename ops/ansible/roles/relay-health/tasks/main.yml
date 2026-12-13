@@ -540,6 +540,16 @@
         state: started
         daemon_reload: true
 
+    # The reverse of the sunset's removal of zenoh-health.prom: here the bridge
+    # writes the goat_zenoh_* series and the probe's env no longer names
+    # ZENOH_PROM_OUT, so a zenoh-router-probe.prom left from a run without the
+    # bridge would serve stale samples of the same series beside the live ones.
+    - name: relay-health | remove the probe's own textfile, which the bridge replaces
+      when: (relay_health_textfile_out | default('') | length) > 0
+      ansible.builtin.file:
+        path: "{{ relay_health_textfile_out | dirname }}/zenoh-router-probe.prom"
+        state: absent
+
     # The shell sampler's full `**` walk is the heaviest read in the fleet —
     # exactly the crawl the single lazy crawler replaces
     # (zenoh-cardinality-budget-and-lazy-crawler.md §4). When the fabric-crawler

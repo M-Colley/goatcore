@@ -90,3 +90,50 @@ tests:
       - eval_time: 100m
         alertname: ZenohFabricSamplerAbsent
         exp_alerts: []
+
+  # Two routers report; one's report is published for 30m, then its textfile
+  # removed and nothing writing it again: ZenohHealthReportAbsent fires for that
+  # router while the other keeps reporting; ZenohHealthReportStale cannot. A
+  # router that never published stays silent.
+  - interval: 1m
+    input_series:
+      - series: 'goat_zenoh_report_timestamp_seconds{router="zagros-router"}'
+        values: '60+60x30'
+      - series: 'goat_zenoh_report_timestamp_seconds{router="zagros-router-b"}'
+        values: '60+60x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ZenohHealthReportAbsent
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ZenohHealthReportAbsent
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: ZenohHealthReportAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: zenoh-router
+              router: zagros-router
+            exp_annotations:
+              summary: "zenoh router zagros-router health report DISAPPEARED (not stale — gone)"
+              description: |
+                goat_zenoh_report_timestamp_seconds for this router was published
+                within the last 6h and is now absent, so ZenohHealthReportStale and
+                ZenohHealthExporterStale have nothing to compare and stay silent.
+                No textfile on the Thor carries the goat_zenoh_* band: neither the
+                bridge's zenoh-health.prom nor the probe's zenoh-router-probe.prom.
+                Check zenoh-health-probe.service (the bridge runs after a probe
+                POST lands) and the ingest's zenoh-health.json.
+      - eval_time: 55m
+        alertname: ZenohHealthReportStale
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'goat_zenoh_fabric_sampled_at_seconds{router="legacy-router"}'
+        values: '1000+60x120'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: ZenohHealthReportAbsent
+        exp_alerts: []
