@@ -1,3 +1,9 @@
 #!/bin/sh
-# Test stub for tests/refusal.yml: prints the rules in $GOAT_AUDITD_STUB_DIR/held.
-[ "$1" = "-l" ] && cat "$GOAT_AUDITD_STUB_DIR/held"
+# Test stub for tests/refusal.yml: -l prints the rules in $GOAT_AUDITD_STUB_DIR/held;
+# -D empties it, or exits 1 when refuse-flush is present (a locked kernel).
+d="$GOAT_AUDITD_STUB_DIR"
+case "$1" in
+  -l) cat "$d/held" ;;
+  -D) if [ -e "$d/refuse-flush" ]; then echo "Error deleting rule (Operation not permitted)" >&2; exit 1; fi
+      : > "$d/held"; echo "No rules" ;;
+esac

@@ -9,8 +9,10 @@
 #   refused, with no previous file -> the new file is removed, the play stops
 #   short count, no refusal        -> the play stops, the file is restored
 #   every rule held                -> no failure, the new file stays
-#   refused, and the reload keeps the accepted lines (no -D) -> the play stops and says
-#                                     the kernel may still hold part of the new set
+#   refused, and the previous file has no -D -> the rescue's auditctl -D clears the kernel
+#                                     first: the play says the kernel holds the previous set
+#   refused, the previous file has no -D, and auditctl -D is refused -> the play stops and
+#                                     says the kernel may still hold part of the new set
 - name: goat-auditd refusal path
   hosts: localhost
   connection: local
@@ -28,6 +30,7 @@
         - {name: refused-no-previous, previous: false, refuse: true, held: 1, fails: true, after: ABSENT}
         - {name: short-count, previous: true, refuse: false, held: 2, fails: true, after: OLD}
         - {name: all-held, previous: true, refuse: false, held: 3, fails: false, after: NEW}
-        - {name: refused-no-flush, previous: true, refuse: true, held: 1, keep: true, fails: true, after: OLD}
+        - {name: refused-previous-without-flush, previous: true, refuse: true, held: 1, reload: 2, keep: true, fails: true, after: OLD}
+        - {name: refused-flush-refused, previous: true, refuse: true, held: 1, reload: 2, keep: true, refuse_flush: true, fails: true, after: OLD}
       loop_control:
         loop_var: case

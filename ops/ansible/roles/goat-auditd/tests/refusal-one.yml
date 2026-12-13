@@ -32,6 +32,13 @@
     mode: "0644"
   when: case.keep | default(false)
 
+- name: "{{ case.name }} | the stub kernel refuses auditctl -D"
+  ansible.builtin.file:
+    path: "{{ base }}/{{ case.name }}/refuse-flush"
+    state: touch
+    mode: "0644"
+  when: case.refuse_flush | default(false)
+
 - name: "{{ case.name }} | the stub refuses the first load"
   ansible.builtin.file:
     path: "{{ base }}/{{ case.name }}/refuse"
@@ -114,6 +121,6 @@
       - _content == case.after
       - _backups.matched == 0
       - not (case.lock | default('') == 'written') or not (_lock_after.stat.exists)
-      - not case.fails or (case.keep | default(false)) or ('reload ok, the kernel holds the ' ~ (case.reload | default(0)) ~ ' rules' in _failed_msg)
-      - not (case.keep | default(false)) or ('may still hold part of the new set' in _failed_msg)
+      - not case.fails or (case.refuse_flush | default(false)) or ('reload ok, the kernel holds the ' ~ (case.reload | default(0)) ~ ' rules' in _failed_msg)
+      - not (case.refuse_flush | default(false)) or ('may still hold part of the new set' in _failed_msg)
     fail_msg: "{{ case.name }}: failed_msg={{ _failed_msg }} file={{ _content }}"

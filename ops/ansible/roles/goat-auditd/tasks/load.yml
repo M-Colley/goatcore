@@ -4,9 +4,10 @@
 # stay half loaded. A refused line in any rules file fails the load, even when
 # goat's own rules all loaded: a line after them may be the -e 2 lock. On any
 # failure the rescue undoes this run's rule and lock files, reloads, and stops
-# the play with the line auditctl refused. The rule file's -D makes the reload
-# replace the kernel's rules, and the rescue says the previous set is back only
-# when the kernel holds as many rules as the file augenrules built.
+# the play with the line auditctl refused. The rescue clears the kernel with
+# auditctl -D before it reloads, so the reload replaces the kernel's rules even
+# when the previous file has no -D of its own, and it says the previous set is
+# back only when the kernel holds as many rules as the file augenrules built.
 - name: goat-auditd | load the rule set, or put the previous one back
   block:
     # Loaded on every run: it is cheap, and it also restores a rule set someone
@@ -92,6 +93,17 @@
         group: "{{ 'root' if goat_auditd_files_owned | bool else omit }}"
         mode: "0640"
       when: _goat_auditd_lock_off is changed
+
+    # The restored file may predate the -D the rule file now carries; without
+    # this, its reload would add to the lines the refused load left and stop at
+    # the first duplicate. A refused -D (a locked kernel) is reported below as a
+    # count that does not match.
+    - name: goat-auditd | clear the kernel's rules before the reload
+      ansible.builtin.command:
+        cmd: auditctl -D
+      register: _goat_auditd_flush
+      changed_when: true
+      failed_when: false
 
     - name: goat-auditd | reload the previous rules
       ansible.builtin.command:
