@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Built: the practices in the rows marked built below, and a Scorecard run in CI (`.github/workflows/scorecard.yml`, weekly and on a push to `main` that changes a workflow) that publishes the score and the README badge. Measured: the result of 10 December 2026. Designed, not built: the reviewer App and the required-approval ruleset (sections below). Not built: the rows marked so.** |
 | Anchor ADR | [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) |
-| Related | [ci-discipline.md](ci-discipline.md) (the rules for writing a workflow) · [codeql-coverage.md](codeql-coverage.md) · [ADR 0707](../adr/0707-rust-toolchain-pinning.md) (advisories that stay open are listed with a reason) · [`CONTRIBUTING.md`](../../CONTRIBUTING.md) · [openssf-badge-answers.md](../security/openssf-badge-answers.md) · issues labelled [`scorecard`](https://github.com/USAREUR-AF/goatcore/issues?q=label%3Ascorecard) |
+| Related | [ci-discipline.md](ci-discipline.md) (the rules for writing a workflow) · [ADR 1334](../adr/1334-a-change-made-with-agents-is-committed-by-the-responsible-person-opened-by-an-app-and-approved-by-a-human-code-owner.md) (an automated review is not an approval; a human code owner approves) · [codeql-coverage.md](codeql-coverage.md) · [ADR 0707](../adr/0707-rust-toolchain-pinning.md) (advisories that stay open are listed with a reason) · [`CONTRIBUTING.md`](../../CONTRIBUTING.md) · [openssf-badge-answers.md](../security/openssf-badge-answers.md) · issues labelled [`scorecard`](https://github.com/USAREUR-AF/goatcore/issues?q=label%3Ascorecard) |
 | Audience | anyone who adds a workflow, a dependency or a release, and the maintainers |
 
 [OpenSSF Scorecard](https://github.com/ossf/scorecard) reads a public repository and scores 18 checks from 0 to 10. This page records the result for this repository per check, the work that raises it to 9, what is built for each check, and the rule a contributor follows so that a change keeps the result.
@@ -190,7 +190,7 @@ Designed, not built ([#3306](https://github.com/USAREUR-AF/goatcore/issues/3306)
 
 Today: 3 + 3 x 2/5 = 4.2, reported as 4. Code-owner review, now on, adds nothing while tier 2 is incomplete. One required approval and last-push approval complete tiers 2 and 3 and half of tier 4: 8.5, reported as 8. Two required approvals on every change would complete tier 4 and, with tier 5 already met, give 10 and need two independent reviewers per pull request, so 8 is the target.
 
-With these settings every merge needs an approval from someone other than the last pusher, so they follow the reviewer App ([#3305](https://github.com/USAREUR-AF/goatcore/issues/3305)) or approvals by the owners.
+With these settings every merge needs an approval from someone other than the last pusher. That approval comes from a human code owner ([ADR 1334](../adr/1334-a-change-made-with-agents-is-committed-by-the-responsible-person-opened-by-an-app-and-approved-by-a-human-code-owner.md)); the reviewer App's review does not count as one.
 
 Step 1, an evaluate-mode ruleset that blocks nothing and records under Rule insights whether each merge would have passed. Body (`scorecard-approval-probe.json`):
 
@@ -222,11 +222,11 @@ gh api repos/USAREUR-AF/goatcore/rulesets/26675757 --jq '.rules[]|select(.type==
 
 No bypass actor is added: Scorecard reads any bypass actor as "rules do not apply to administrators" and drops tier 5.
 
-## Code-Review: the automated reviewer's approval
+## Code-Review: the automated reviewer and the human approval
 
-Designed, not built ([#3305](https://github.com/USAREUR-AF/goatcore/issues/3305)).
+Designed, not built ([#3305](https://github.com/USAREUR-AF/goatcore/issues/3305)). The reviewer App's review is an automated review, not an approval. The approval comes from a human code owner ([ADR 1334](../adr/1334-a-change-made-with-agents-is-committed-by-the-responsible-person-opened-by-an-app-and-approved-by-a-human-code-owner.md)).
 
-Scorecard v5.7.0 (`probes/codeApproved/impl.go`) counts a changeset as reviewed when its pull request has a review in state `APPROVED` by a login other than the pull request's author; the score is the reviewed share of the changesets behind the newest ~30 commits. The probe does not test whether the approving login is a bot. Scorecard's check documentation says reviews by bots, AI-powered ones included, are not code review. An App's approval therefore raises the number while the check's text says it should not; the App's login ends in `[bot]`, so every approval shows that it is automated. If Scorecard adds a bot filter, Code-Review returns to 0. Approving reviews by a second owner raise the same check without that gap.
+Scorecard v5.7.0 (`probes/codeApproved/impl.go`) counts a changeset as reviewed when its pull request has a review in state `APPROVED` by a login other than the pull request's author; the score is the reviewed share of the changesets behind the newest ~30 commits. The probe does not test whether the approving login is a bot. Scorecard's check documentation says reviews by bots, AI-powered ones included, are not code review. An App's approval would raise the number while the check's text says it should not, so the App does not approve. Code-Review points come from the approving reviews of human code owners. The probe compares the approver with the pull request's author only. When the agent App opens a pull request and the person who directed the work approves it, Scorecard counts the changeset as reviewed, but it is a self-approval, not an independent review. This page reports Code-Review as Scorecard computes it, and does not present that score as independent review; an independent review is an approval by an owner who is neither an author nor a committer of the pull request's commits, which ADR 1334 requires, from a second member of the platform team, on the sensitive paths only.
 
 | Item | Design |
 |---|---|
@@ -237,10 +237,10 @@ Scorecard v5.7.0 (`probes/codeApproved/impl.go`) counts a changeset as reviewed 
 
 | Verdict | Review event | `review-verdict` status (built) |
 |---|---|---|
-| PASS | `APPROVE`, pinned to the reviewed head (`commit_id`) | `success` |
+| PASS | `COMMENT`, pinned to the reviewed head (`commit_id`) (designed; the script submits `APPROVE` today, built) | `success` |
 | FIX | `REQUEST_CHANGES` | `failure` |
 | Pending (code clean, checks running) | `COMMENT` | none |
 
-The review body is the review: the findings per file, the head and the rules checked. The script submits `APPROVE` only when the pull request's head is the head named (built, exit 3), every check run and status on it is green (built, exit 4), the writer is on the allowlist and is neither the pull request's author nor a commit author on it (built, exit 5), and the body names the head and at least one file of the pull request (designed, exit 6). `dismiss_stale_reviews_on_push` is on in `main-protection`, so a push after the approval dismisses it. Dependabot pull requests are reviewed the same way: Scorecard skips an approved bot-authored changeset and counts an unapproved one.
+The review body is the review: the findings per file, the head and the rules checked. The script reports PASS only when the pull request's head is the head named (built, exit 3), every check run and status on it is green (built, exit 4), the writer is on the allowlist and is neither the pull request's author nor a commit author on it (built, exit 5), and the body names the head and at least one file of the pull request (designed, exit 6). `dismiss_stale_reviews_on_push` is on in `main-protection`, so a push after a human approval dismisses it. Dependabot pull requests are reviewed the same way, and a human code owner approves them: Scorecard skips an approved bot-authored changeset and counts an unapproved one.
 
-The reviewer and the authoring sessions work for the same maintainer. The App separates their identities on GitHub and keeps the key out of authoring sessions; it does not make the reviewer a second person.
+The App separates the reviewer's identity on GitHub from the authoring identity and keeps its key out of authoring sessions. It is not a second person, which is why its review is never the approval.
