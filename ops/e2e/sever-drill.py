@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""The sever drill, its sever half (ADR 1205 D4 and D12; the gate doc's fast-follow
-row "The sever-and-restore drill", docs/design/goatbuilder-v1-gate.md).
+"""The sever drill (ADR 1205 D4 and D12; the gate doc's fast-follow row "The
+sever-and-restore drill", docs/design/goatbuilder-v1-gate.md).
 
 On a two-site goatnet on lab VMs, the hub severs the other site, and the drill
 checks that the site's writes stop reaching the hub and that the hub's sever list
-(ADR 1205 D11) names what the site committed before the sever. The rejoin half
-(rebuild the site, re-seed it from the hub, the hub's restore_site) is designed,
-not built.
+(ADR 1205 D11) names what the site committed before the sever. restore then
+issues the hub's restore_site with no rebuild, and checks that the site's writes
+reach the hub again and that what it wrote while severed does not. The rejoin
+with a rebuild (rebuild the site, re-seed it from the hub, then restore_site) is
+designed, not built.
 
     sever-drill.py preflight --drill FILE --record DIR
     sever-drill.py run       --drill FILE --record DIR [--sever-list-tool PATH]
+    sever-drill.py restore   --drill FILE --record DIR
 
 preflight checks the drill file and reads each site; it writes only DIR/drill.json.
 run is preflight, then the steps it allows, in order; the first step that fails
@@ -57,9 +60,30 @@ hub), which the hub-directives alert metric counts; a restore_site naming the si
 itself changes nothing even where its origin passed. The record names both markers
 so a reader of that metric can tell them. No DDL, nothing else written.
 
-After the drill the site stays severed: the record says so under left_on_goatnet.
-It returns only by rebuild, re-seed from the hub and the hub's restore_site
-(ADR 1205 D4). An ssh that loses the host (exit 255), a timed-out command or an
+After run the site stays severed: the record says so under left_on_goatnet.
+
+restore reads the run's DIR/drill.json (never writes it) and writes DIR/restore.json.
+It refuses (exit 2, no host touched) when that record is not readable, did not pass
+every step, or names another hub or site than the drill file. Its steps:
+  preflight       each container's Spock node is the one the file names; the hub
+                  applied the run's sever_site; in each of the hub's Spock databases
+                  (netbird, kratos, hydra) every hub subscription from the site's
+                  node is disabled; goat_hub_authorized(<site node>) reads
+                  false at the hub (exit 3 otherwise, nothing written).
+  restore         at the hub, a restore_site directive for the site's node (actor
+                  sever-drill). Recorded: its id and the hub's time.
+  restored        within timeout_s the hub's applier records it applied, the same
+                  subscriptions, in every database, are enabled again and each reads
+                  replicating, and
+                  goat_hub_authorized reads true. The rejoin rule (the site takes no
+                  writes until every re-created subscription reads replicating) is
+                  why the site writes nothing before this step passes.
+  write-restored  at the site, marker 3.
+  arrived         within timeout_s marker 3 is at the hub.
+  not-replayed    marker 2, written while severed, is not at the hub. Spock applies
+                  a provider's changes in commit order, so with marker 3 applied and
+                  marker 2 absent, marker 2 was never sent: restore_site re-creates
+                  each subscription from the provider's present position. An ssh that loses the host (exit 255), a timed-out command or an
 answer that does not parse is a failure, never a result."""
 import argparse
 import json
@@ -75,6 +99,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SEVER_LIST = ROOT / "ops/scripts/sever-list.py"
 STEPS = ["preflight", "write-before", "sever", "severed", "write-after", "not-arrived", "sever-list"]
+RESTORE_STEPS = ["preflight", "restore", "restored", "write-restored", "arrived", "not-replayed"]
 ACTOR = "sever-drill"
 NODE_RE = re.compile(r"[a-z][a-z0-9_]*")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -128,15 +153,16 @@ def load_drill(path):
     return doc
 
 
-def sql(drill, side, text):
+def sql(drill, side, text, db=None):
     """(rows, why): rows as lists of fields when psql answered, else None and why not.
-    The SQL goes over stdin; every value in it was checked by load_drill or made here."""
+    The SQL goes over stdin; every value in it was checked by load_drill or made here.
+    db is netbird unless named (the restore reads the hub's other Spock databases)."""
     s, t = drill[side], drill["ssh_timeout_s"]
     # The options every psql as postgres carries (ops/ci/check-postgres-psql-search-path.py); the SQL here
     # names each table by schema.
     cmd = ("sudo docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp "
            "-c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' "
-           "-u postgres %s psql -U postgres -X -qAt -v ON_ERROR_STOP=1 -d %s" % (s["container"], drill["db"]))
+           "-u postgres %s psql -U postgres -X -qAt -v ON_ERROR_STOP=1 -d %s" % (s["container"], db or drill["db"]))
     try:
         p = subprocess.run(list(drill["ssh"]) + [s["host"], cmd], input=text, capture_output=True, text=True, timeout=t)
     except subprocess.TimeoutExpired:
@@ -162,13 +188,14 @@ def lit(v):
     return "'" + str(v).replace("'", "''") + "'"
 
 
-def subs_from(drill, node):
-    """The hub's subscriptions from node in db: [(name, enabled, status)], or (None, why)."""
-    db = drill["db"]
+def subs_from(drill, node, db=None):
+    """The hub's subscriptions from node in db (netbird unless named): [(name, enabled, status)], or (None, why).
+    The node is <node> in netbird and <node>_<db> in kratos and hydra, as the hub's applier matches it."""
+    db = db or drill["db"]
     rows, why = sql(drill, "hub",
                     "SELECT s.sub_name, s.sub_enabled, coalesce((SELECT st.status FROM spock.sub_show_status(s.sub_name) st "
                     "LIMIT 1), '') FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin "
-                    f"WHERE n.node_name IN ({lit(node)}, {lit(node + '_' + db)}) ORDER BY 1;\n")
+                    f"WHERE n.node_name IN ({lit(node)}, {lit(node + '_' + db)}) ORDER BY 1;\n", db)
     if rows is None:
         return None, why
     if any(len(r) != 3 for r in rows):
@@ -176,7 +203,8 @@ def subs_from(drill, node):
     return [(r[0], r[1] == "t", r[2]) for r in rows], None
 
 
-def step_preflight(drill):
+def nodes_named(drill):
+    """None when each container's Spock node in netbird is the one the drill file names, else the step's result."""
     for side in ("hub", "site"):
         rows, why = sql(drill, side, "SELECT n.node_name FROM spock.local_node l JOIN spock.node n ON n.node_id = l.node_id;\n")
         if rows is None:
@@ -185,6 +213,13 @@ def step_preflight(drill):
         if found != drill[side]["node"]:
             return {"result": "stopped", "why": f"{side} {drill[side]['host']}: the Spock node in {drill['db']} is "
                                                 f"{found or 'none'}, not {drill[side]['node']} as the drill file names"}
+    return None
+
+
+def step_preflight(drill):
+    bad = nodes_named(drill)
+    if bad:
+        return bad
     subs, why = subs_from(drill, drill["site"]["node"])
     if subs is None:
         return {"result": "failed", "why": why}
@@ -220,20 +255,26 @@ def at_hub(drill, marker_id):
     return rows == [["1"]], None
 
 
+def arrives(drill, marker_id):
+    """(True, None) when the marker is at the hub within timeout_s, else (False, why the last read gave, if any)."""
+    seen = {}
+
+    def arrived():
+        here, why = at_hub(drill, marker_id)
+        seen["why"] = why
+        return here is True, here
+    ok, _ = wait(drill["timeout_s"], arrived)
+    return ok, seen.get("why")
+
+
 def step_write_before(drill, run):
     m, why = write_marker(drill, run, "before")
     if m is None:
         return {"result": "failed", "why": why}
-    seen = {}
-
-    def arrived():
-        here, why = at_hub(drill, m["id"])
-        seen["why"] = why
-        return here is True, here
-    ok, _ = wait(drill["timeout_s"], arrived)
+    ok, why = arrives(drill, m["id"])
     if not ok:
         return {"result": "failed", "marker": m, "why": f"marker 1 {m['id']} is not at the hub after {drill['timeout_s']} s"
-                + (f" ({seen['why']})" if seen.get("why") else "") + ": the site's writes do not reach the hub"}
+                + (f" ({why})" if why else "") + ": the site's writes do not reach the hub"}
     return {"result": "ok", "marker": m}
 
 
@@ -331,15 +372,177 @@ def step_sever_list(drill, tool, record_dir, since, before_id, after_id):
     return {"result": "ok", "list": str(out), "rows_listed": sum(len(d.get("rows") or []) for d in rec["databases"].values())}
 
 
+def sever_run(record_dir, drill):
+    """What the restore needs from the sever run's record (drill.json in the same directory), or raises DrillFileError."""
+    path = Path(record_dir) / "drill.json"
+    try:
+        rec = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise DrillFileError(f"{path}: the sever run's record is not readable ({e}); restore follows a run into the same --record")
+    left = rec.get("left_on_goatnet") or {}
+    after = (rec.get("markers") or {}).get("after")
+    if rec.get("stopped_at") is not None or any(s.get("result") != "ok" for s in rec.get("steps") or [{}]):
+        raise DrillFileError(f"{path}: the sever run did not pass every step (stopped at {rec.get('stopped_at')}); "
+                             "the restore checks a sever that held")
+    if (rec.get("hub"), rec.get("site")) != (drill["hub"]["node"], drill["site"]["node"]) or left.get("severed") != drill["site"]["node"]:
+        raise DrillFileError(f"{path}: the sever run severed {left.get('severed')} from {rec.get('hub')}, "
+                             f"not {drill['site']['node']} from {drill['hub']['node']} as the drill file names")
+    if not (UUID_RE.fullmatch(str(left.get("sever_directive"))) and UUID_RE.fullmatch(str(after)) and rec.get("run")):
+        raise DrillFileError(f"{path}: the sever run's record names no sever directive, marker 2 or run")
+    return {"run": rec["run"], "sever_directive": left["sever_directive"], "after": after}
+
+
+DB_RE = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def hub_subs_by_db(drill):
+    """{db: [(name, enabled, status)]} for each of the hub's databases with Spock that holds a
+    subscription from the site's node (the applier's netbird, kratos and hydra), or (None, why)."""
+    rows, why = sql(drill, "hub", "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1;\n",
+                    "postgres")
+    if rows is None:
+        return None, why
+    out = {}
+    for db in [r[0] for r in rows if len(r) == 1 and DB_RE.fullmatch(r[0])]:
+        has, why = sql(drill, "hub", "SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock';\n", db)
+        if has is None:
+            return None, why
+        if has != [["1"]]:
+            continue
+        subs, why = subs_from(drill, drill["site"]["node"], db)
+        if subs is None:
+            return None, why
+        if subs:
+            out[db] = subs
+    return out, None
+
+
+def authorized(drill):
+    """'t' / 'f' as the hub reads goat_hub_authorized(<site node>), or None and why."""
+    rows, why = sql(drill, "hub", f"SELECT public.goat_hub_authorized({lit(drill['site']['node'])});\n")
+    if rows is None:
+        return None, why
+    if rows not in ([["t"]], [["f"]]):
+        return None, f"hub: goat_hub_authorized answered {rows!r}"
+    return rows[0][0], None
+
+
+def step_restore_preflight(drill, sev):
+    bad = nodes_named(drill)
+    if bad:
+        return bad
+    rows, why = sql(drill, "hub", f"SELECT verdict FROM public.goat_hub_directive_applied WHERE id = {lit(sev['sever_directive'])};\n")
+    if rows is None:
+        return {"result": "failed", "why": why}
+    if rows != [["applied"]]:
+        return {"result": "stopped", "why": f"the hub has not applied the sever run's sever_site {sev['sever_directive']} "
+                                            f"(it reads {rows!r}): this goatnet is not the one the record names"}
+    by_db, why = hub_subs_by_db(drill)
+    if by_db is None:
+        return {"result": "failed", "why": why}
+    if not by_db.get(drill["db"]):
+        return {"result": "stopped", "why": f"the hub has no subscription from {drill['site']['node']} in {drill['db']}: "
+                                            "restore_site re-creates only a disabled subscription, so there is nothing to restore"}
+    on = [f"{db}: {n}" for db, subs in by_db.items() for n, e, _ in subs if e]
+    if on:
+        return {"result": "stopped", "why": f"the hub's subscriptions from the site are not all disabled (not severed, or "
+                                            f"restored already): enabled {', '.join(on)}"}
+    auth, why = authorized(drill)
+    if auth is None:
+        return {"result": "failed", "why": why}
+    if auth != "f":
+        return {"result": "stopped", "why": f"goat_hub_authorized({drill['site']['node']}) is already true at the hub: "
+                                            "a restore_site after the sever was applied before this run"}
+    return {"result": "ok", "disabled": {db: [n for n, _, _ in subs] for db, subs in by_db.items()}}
+
+
+def step_restore(drill, run):
+    node = drill["site"]["node"]
+    rows, why = sql(drill, "hub", "INSERT INTO public.goat_hub_directives (kind, subject, body, actor) VALUES "
+                                  f"('restore_site', {lit(node)}, {lit(json.dumps({'sever_drill': run, 'restore': True}))}::jsonb, "
+                                  f"{lit(ACTOR)}) RETURNING id, " + ISO_AT + ";\n")
+    if rows is None:
+        return {"result": "failed", "why": why}
+    if len(rows) != 1 or len(rows[0]) != 2 or not UUID_RE.fullmatch(rows[0][0]):
+        return {"result": "failed", "why": f"hub: the restore_site insert answered {rows!r}, not one id and time"}
+    return {"result": "ok", "directive": rows[0][0], "at": rows[0][1]}
+
+
+def step_restored(drill, directive, disabled):
+    """disabled: {db: [subscription]} the preflight found; each must come back enabled and replicating."""
+    seen = {}
+
+    def done():
+        rows, why = sql(drill, "hub", f"SELECT verdict, coalesce(detail, '') FROM public.goat_hub_directive_applied "
+                                      f"WHERE id = {lit(directive)};\n")
+        if rows is None:
+            seen["why"] = why
+            return False, None
+        if not rows:
+            seen["why"] = "the hub's applier has not acted on it"
+            return False, None
+        verdict, detail = rows[0][0], "|".join(rows[0][1:])
+        seen.update(verdict=verdict, detail=detail)
+        if verdict != "applied":
+            return True, None
+        got = {}
+        for db, want in sorted(disabled.items()):
+            subs, why = subs_from(drill, drill["site"]["node"], db)
+            if subs is None:
+                seen["why"] = why
+                return False, None
+            names = sorted(n for n, _, _ in subs)
+            if names != sorted(want):
+                seen["why"] = (f"{db}: the hub's subscriptions from the site are {', '.join(names) or 'none'}, "
+                               f"not {', '.join(sorted(want))}")
+                return False, None
+            got[db] = subs
+        off = [f"{db}: {n} ({'enabled' if e else 'disabled'}, {st or 'no status'})"
+               for db, subs in got.items() for n, e, st in subs if not e or st != "replicating"]
+        seen["why"] = "not yet replicating: " + ", ".join(off) if off else ""
+        if off:
+            return False, None
+        auth, why = authorized(drill)
+        if auth != "t":
+            seen["why"] = why or "goat_hub_authorized reads false at the hub"
+            return False, None
+        return True, got
+    ok, subs = wait(drill["timeout_s"], done)
+    if seen.get("verdict") not in (None, "applied"):
+        return {"result": "failed", "why": f"the hub's applier recorded {seen['verdict']} for {directive}: {seen['detail']}"}
+    if not ok:
+        return {"result": "failed", "why": f"after {drill['timeout_s']} s the restore is not in force at the hub: {seen.get('why')}"}
+    return {"result": "ok", "applier": seen.get("detail"), "replicating": {db: [n for n, _, _ in s] for db, s in subs.items()}}
+
+
+def step_arrived(drill, marker_id):
+    ok, why = arrives(drill, marker_id)
+    if not ok:
+        return {"result": "failed", "why": f"marker 3 {marker_id}, written after the restore, is not at the hub after "
+                                           f"{drill['timeout_s']} s" + (f" ({why})" if why else "") + ": the restore does not hold"}
+    return {"result": "ok"}
+
+
+def step_not_replayed(drill, marker_id):
+    here, why = at_hub(drill, marker_id)
+    if here is None:
+        return {"result": "failed", "why": why}
+    if here:
+        return {"result": "failed", "why": f"marker 2 {marker_id}, written while severed, is at the hub after the restore: "
+                                           "the site's writes while severed were replayed"}
+    return {"result": "ok"}
+
+
 def git_commit():
     return subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or None
 
 
 class Record:
-    def __init__(self, record_dir, drill=None):
+    def __init__(self, record_dir, drill=None, steps=STEPS, name="drill.json"):
         self.dir = Path(record_dir)
+        self.name = name
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.rec = {"goatcore": git_commit(), "stopped_at": None, "steps": [{"step": s, "result": "not run"} for s in STEPS]}
+        self.rec = {"goatcore": git_commit(), "stopped_at": None, "steps": [{"step": s, "result": "not run"} for s in steps]}
         if drill:
             self.rec.update(hub=drill["hub"]["node"], site=drill["site"]["node"], db=drill["db"])
         self.write()
@@ -355,19 +558,19 @@ class Record:
         return out["result"] == "ok"
 
     def write(self):
-        (self.dir / "drill.json").write_text(json.dumps(self.rec, indent=2) + "\n")
+        (self.dir / self.name).write_text(json.dumps(self.rec, indent=2) + "\n")
 
 
-def open_record(a):
+def open_record(a, steps=STEPS, name="drill.json"):
     try:
         drill = load_drill(a.drill)
     except DrillFileError as e:
-        rec = Record(a.record)
+        rec = Record(a.record, steps=steps, name=name)
         rec.rec["stopped_at"] = "drill file"
         rec.write()
         print(f"sever-drill: the drill file is not usable: {e}", file=sys.stderr)
         return None, None
-    return drill, Record(a.record, drill)
+    return drill, Record(a.record, drill, steps=steps, name=name)
 
 
 def preflight(a):
@@ -419,6 +622,45 @@ def run(a):
     return 0
 
 
+def restore(a):
+    drill, rec = open_record(a, RESTORE_STEPS, "restore.json")
+    if drill is None:
+        return 2
+    try:
+        sev = sever_run(a.record, drill)
+    except DrillFileError as e:
+        rec.rec["stopped_at"] = "sever record"
+        rec.write()
+        print(f"sever-drill: {e}", file=sys.stderr)
+        return 2
+    rec.rec.update(run=sev["run"], sever_directive=sev["sever_directive"], markers={"after": sev["after"]})
+    out = step_restore_preflight(drill, sev)
+    if not rec.put("preflight", out):
+        print(f"sever-drill: restore preflight {out['result']}: {out['why']}", file=sys.stderr)
+        return 3 if out["result"] == "stopped" else 1
+    res = step_restore(drill, sev["run"])
+    if not rec.put("restore", res):
+        return fail(rec)
+    rec.rec["left_on_goatnet"] = {"restore_directive": res["directive"],
+                                  "rule": "the site takes no writes until every subscription restore_site re-created reads replicating"}
+    if not rec.put("restored", step_restored(drill, res["directive"], out["disabled"])):
+        return fail(rec)
+    m3, why = write_marker(drill, sev["run"], "restored")
+    if m3:
+        rec.rec["markers"]["restored"] = m3["id"]
+    if not rec.put("write-restored", {"result": "failed", "why": why} if m3 is None else {"result": "ok", "marker": m3}):
+        return fail(rec)
+    if not rec.put("arrived", step_arrived(drill, m3["id"])):
+        return fail(rec)
+    if not rec.put("not-replayed", step_not_replayed(drill, sev["after"])):
+        return fail(rec)
+    rec.rec["left_on_goatnet"]["restored"] = drill["site"]["node"]
+    rec.write()
+    print(f"sever-drill: every restore step passed; {drill['site']['node']} replicates to the hub again "
+          f"(record {rec.dir / rec.name})", file=sys.stderr)
+    return 0
+
+
 def fail(rec):
     step = next(s for s in rec.rec["steps"] if s["step"] == rec.rec["stopped_at"])
     print(f"sever-drill: stopped at {step['step']}: {step.get('why')}", file=sys.stderr)
@@ -429,13 +671,17 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, help_text in (("preflight", "check the drill file and read each site; writes nothing to the goatnet"),
-                            ("run", "preflight, then sever the site and check its writes stop reaching the hub")):
+                            ("run", "preflight, then sever the site and check its writes stop reaching the hub"),
+                            ("restore", "after a run into the same --record: restore_site at the hub, with no rebuild, "
+                                        "and check the site's writes reach the hub again and its writes while severed do not")):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("--drill", required=True, help="the drill file")
-        p.add_argument("--record", required=True, help="directory for drill.json")
+        p.add_argument("--record", required=True, help="directory for drill.json (restore: holds the run's drill.json, writes restore.json)")
         if name == "run":
             p.add_argument("--sever-list-tool", default=str(SEVER_LIST), help="default: ops/scripts/sever-list.py")
     a = ap.parse_args(argv)
+    if a.cmd == "restore":
+        return restore(a)
     return run(a) if a.cmd == "run" else preflight(a)[0]
 
 
