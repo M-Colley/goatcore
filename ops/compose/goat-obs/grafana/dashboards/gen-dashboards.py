@@ -541,6 +541,101 @@ def d_edge():
 
 
 # ==========================================================================
+# Perimeter and anomalies (docs/design/intrusion-and-probing-observability.md)
+# ==========================================================================
+def d_perimeter():
+    L = Layout()
+    L.text("", (
+        "### Perimeter and anomalies\n"
+        "Who is probing this goatnet from outside, and what inside it is doing "
+        "something nothing declared. One panel per indicator in "
+        "`docs/design/intrusion-and-probing-observability.md`; an empty panel means "
+        "the indicator's collector does not run here. Probing from outside is a "
+        "warning; a decoy touch or an unmatched-session storm pages."), h=3)
+
+    L.table("Firing perimeter and anomaly alerts",
+            [('ALERTS{alertstate="firing",category=~"perimeter|anomaly"}', "")], w=24, h=5,
+            transformations=[{"id": "organize", "options": {"excludeByName": {
+                "Time": True, "Value": True, "alertstate": True, "__name__": True}}}])
+
+    # -- External ---------------------------------------------------------
+    L.text("", "#### External: the front door, relays, signal", h=2)
+    L.stat("Scanner paths, public entrypoint (24h)",
+           [('sum(increase(goat_http_probe_requests_total{entrypoint="enrollment",path_class="scanner"}[24h]))', "")],
+           w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 30}])
+    L.stat("401/403, public entrypoint (24h)",
+           [('sum(increase(goat_http_probe_requests_total{entrypoint="enrollment",status=~"401|403"}[24h]))', "")],
+           w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 20}])
+    L.stat("Relay rejects, probe reasons (now, 5m)",
+           [('sum(goat_relay_auth_reject_5m{reason=~"bad_signature|bad_token|malformed_frame|ws_upgrade_failed|tls_failed"})', "")],
+           w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 20}])
+    L.stat("Rejected relay sources (now, 5m)",
+           [('sum(goat_relay_reject_sources_5m)', "")],
+           w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 10}])
+
+    L.ts("Scanner-path requests by entrypoint (per 15m)",
+         [('sum by (entrypoint) (increase(goat_http_probe_requests_total{path_class="scanner"}[15m]))', "{{entrypoint}}")],
+         w=12, h=8)
+    L.ts("401 and 403 by entrypoint and router (per 15m)",
+         [('sum by (entrypoint, router, status) (increase(goat_http_probe_requests_total{status=~"401|403"}[15m]))',
+           "{{entrypoint}} {{router}} {{status}}")],
+         w=12, h=8, legend_table=True,
+         desc="401 on websecure is mostly the goatnet's own blackbox http_gate probes; "
+              "the alerts count 401/403 on enrollment and 403 on websecure only.")
+    L.ts("Unrouted requests by status (per 15m)",
+         [('sum by (entrypoint, status) (increase(goat_http_probe_requests_total{router="none"}[15m]))',
+           "{{entrypoint}} {{status}}")],
+         w=12, h=8,
+         desc="Requests no router claims. Health checks that request / by address land here too, "
+              "so this panel has no alert.")
+    L.ts("Relay rejects by reason (5m window)",
+         [('sum by (relay, reason) (goat_relay_auth_reject_5m{reason!="ws_handoff_eof"})', "{{relay}} {{reason}}")],
+         w=12, h=8, legend_table=True)
+    L.ts("Distinct rejected sources per relay (5m window)",
+         [('goat_relay_reject_sources_5m', "{{relay}}")], w=12, h=8)
+    L.ts("Signal calls to absent peers (notfound/s)",
+         [('sum by (node) (rate(signal_server_deliver_duration_seconds_count{outcome="notfound"}[10m]))', "{{node}}")],
+         unit="reqps", w=12, h=8)
+
+    # -- Internal ---------------------------------------------------------
+    L.text("", "#### Internal: the fabric, the mesh, decoys", h=2)
+    L.stat("Zenoh peers matching no ACL subject (24h)",
+           [('sum(goat_zenoh_acl_unmatched_peers_24h)', "")], w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 1}])
+    L.stat("Decoy touches (24h)",
+           [('sum(increase(goat_decoy_touches_total[24h]))', "")], w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}])
+    L.stat("Mesh membership reverts (24h)",
+           [('sum(increase(mesh_membership_reverted_total[24h]))', "")], w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 1}])
+    L.stat("Mesh allowlist refusals, 403 (24h)",
+           [('sum(increase(goat_http_probe_requests_total{entrypoint="websecure",status="403",origin="allowlist"}[24h]))', "")],
+           w=6, h=4, text_mode="value",
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 10}])
+
+    L.ts("Zenoh sessions matching no ACL subject (per 15m)",
+         [('sum by (router) (increase(goat_zenoh_acl_unmatched_sessions_total[15m]))', "{{router}}")],
+         w=12, h=8)
+    L.ts("Decoy touches by kind (per 15m)",
+         [('sum by (kind) (increase(goat_decoy_touches_total[15m]))', "{{kind}}")], w=12, h=8)
+    L.ts("Mesh allowlist refusing non-mesh sources (403 from the allowlist, per 15m)",
+         [('sum by (router) (increase(goat_http_probe_requests_total{entrypoint="websecure",status="403",origin="allowlist"}[15m]))', "{{router}}")],
+         w=12, h=8)
+    L.ts("Enrolment failures (per 1h)",
+         [('sum(increase(goat_netbird_enrol_failures_total[1h]))', "failures")], w=12, h=8)
+
+    return dashboard("perimeter-anomalies", "Perimeter and anomalies",
+                     ["goat-obs", "security", "perimeter"], L, links_to=True,
+                     time_from="now-24h",
+                     description="External probing and internal anomaly indicators "
+                                 "(docs/design/intrusion-and-probing-observability.md).")
+
+
+# ==========================================================================
 # 4. Postgres — Connections, Throughput & Storage  (postgres-exporter)
 # ==========================================================================
 def d_postgres():
@@ -1062,6 +1157,7 @@ def d_home():
             ("observability-self-health", "Observability Self-Health"),
             ("mesh-control-plane", "NetBird Mesh Control Plane"),
             ("capacity-forecast", "Capacity & Forecast (7d)"),
+            ("perimeter-anomalies", "Perimeter and anomalies"),
         ])
     L.text("", links_md, h=7)
 
@@ -1172,7 +1268,7 @@ def d_deception():
 
 DASHBOARDS = [
     d_relay, d_slo, d_edge, d_postgres, d_fabric_tenants, d_storage,
-    d_containers, d_meta, d_mesh, d_capacity, d_home, d_deception,
+    d_containers, d_meta, d_mesh, d_capacity, d_perimeter, d_home, d_deception,
 ]
 
 

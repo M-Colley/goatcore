@@ -970,7 +970,7 @@
       "title": "",
       "options": {
         "mode": "markdown",
-        "content": "### Detailed boards\n- **Relay Fleet Health** \u2192 `/d/relay-fleet-health`\n- **Service SLO & Uptime** \u2192 `/d/goatnet-service-slo`\n- **Edge HTTP \u2014 RED + Latency** \u2192 `/d/edge-http-red`\n- **Postgres** \u2192 `/d/postgres-health`\n- **Fabric Tenants & Silent-Denial** \u2192 `/d/fabric-tenants`\n- **Audit Integrity & MinIO** \u2192 `/d/audit-storage-integrity`\n- **Container Restart & OOM** \u2192 `/d/container-incident`\n- **Observability Self-Health** \u2192 `/d/observability-self-health`\n- **NetBird Mesh Control Plane** \u2192 `/d/mesh-control-plane`\n- **Capacity & Forecast (7d)** \u2192 `/d/capacity-forecast`"
+        "content": "### Detailed boards\n- **Relay Fleet Health** \u2192 `/d/relay-fleet-health`\n- **Service SLO & Uptime** \u2192 `/d/goatnet-service-slo`\n- **Edge HTTP \u2014 RED + Latency** \u2192 `/d/edge-http-red`\n- **Postgres** \u2192 `/d/postgres-health`\n- **Fabric Tenants & Silent-Denial** \u2192 `/d/fabric-tenants`\n- **Audit Integrity & MinIO** \u2192 `/d/audit-storage-integrity`\n- **Container Restart & OOM** \u2192 `/d/container-incident`\n- **Observability Self-Health** \u2192 `/d/observability-self-health`\n- **NetBird Mesh Control Plane** \u2192 `/d/mesh-control-plane`\n- **Capacity & Forecast (7d)** \u2192 `/d/capacity-forecast`\n- **Perimeter and anomalies** \u2192 `/d/perimeter-anomalies`"
       },
       "transparent": true,
       "gridPos": {

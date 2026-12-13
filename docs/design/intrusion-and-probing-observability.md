@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Designed. First slice: the Zenoh ACL unmatched-session counter (built), front-door probe counters from the Traefik access log (built), relay handshake-reject counters (built). Everything else in the indicator tables carries its own status. |
+| Status | Designed. First slice: the Zenoh ACL unmatched-session counter (built), front-door probe counters from the Traefik access log (built), relay handshake-reject counters (built). The Perimeter and anomalies dashboard (built). Everything else in the indicator tables carries its own status. |
 | Canon | [ADR 1336](../adr/1336-probing-and-intrusion-indicators-are-metrics-and-alerts-on-the-existing-observability-stack.md) |
 | Code | `ops/compose/goat-obs/prometheus/rules/` · `ops/compose/goat-obs/grafana/dashboards/gen-dashboards.py` · `ops/ansible/roles/goat-logship/templates/vector.yaml.j2` · `ops/relay/health/` · `ops/relay/metrics-publish.sh` |
 | Related | [deception-layer.md](deception-layer.md) · [threat-model.md](../security/threat-model.md) · [environment-health-surface.md](environment-health-surface.md) · [grafana-dashboard-suite.md](grafana-dashboard-suite.md) · [zenoh-brokerless-consequences.md](zenoh-brokerless-consequences.md) · [ADR 1022](../adr/1022-zenoh-denial-observability.md) · [ADR 1055](../adr/1055-relay-observability-logging-stats-anomaly-processor.md) · [ADR 1247](../adr/1247-decoys-are-a-detection-layer-generated-on-demand-from-a-seed.md) · [ADR 1333](../adr/1333-threat-indicators-travel-between-goatnets-as-a-released-fabric-topic-and-a-receiving-goatnet-treats-them-as-advice.md) |
@@ -95,6 +95,6 @@ The report is a script on the obs host, `ops/compose/goat-obs/perimeter-report/p
 | Decoys (I5), membership reverts (I3), expected vendors (I10), signal flood (E13), stale relay token (`RelayPeerAuthRejected`), enrol failure counters (I2, part) | Built |
 | Zenoh ACL unmatched sessions (I1) | Built; keeping a denied link that stays open in the gauge past 24 hours is designed, not built |
 | Front-door probe counters and alerts (E1, E2, E3, I9) | Built |
-| Relay handshake rejects (E8) | Built (counters, alerts); panels not built |
-| Perimeter and anomalies dashboard | Designed, first slice |
+| Relay handshake rejects (E8) | Built |
+| Perimeter and anomalies dashboard | Built (`perimeter-anomalies.json`) |
 | E4 to E7, E9 to E12, I2 rate alert, I4, I6 to I8, the weekly report, the `category` label on the rules that predate this design | Designed, not built |

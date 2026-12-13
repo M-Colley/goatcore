@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — first slice built: Zenoh ACL unmatched sessions, front-door probe counters, relay handshake rejects, the Perimeter and anomalies dashboard. Other indicators designed, not built ([design](../design/intrusion-and-probing-observability.md#status)). |
 | Date | 2026-12-12 |
 | Repo scope | goat core |
 | Supersedes | — |
@@ -31,7 +31,7 @@ A detection system can also be built as its own product: a SIEM, an IDS on a spa
 6. **One Perimeter and anomalies dashboard per goatnet and one weekly report.** The dashboard is generated with the rest of the suite. The weekly report is a script on the obs host that queries the local Prometheus and mails the goatnet's existing digest recipients.
 7. **Indicators advise; they do not act.** No indicator blocks an address, changes an access rule or removes a peer. Sharing an indicator with another goatnet follows [ADR 1333](1333-threat-indicators-travel-between-goatnets-as-a-released-fabric-topic-and-a-receiving-goatnet-treats-them-as-advice.md).
 
-Build state: designed, not built. The first slice is the Zenoh ACL unmatched-session counter, front-door probe counters from the Traefik access log, relay handshake-reject counters by reason, and the dashboard; each records its state in the design document when built.
+Build state: the first slice is built. It is the Zenoh ACL unmatched-session counter, front-door probe counters from the Traefik access log, relay handshake-reject counters by reason, and the dashboard. Each later indicator records its state in the design document when built.
 
 ## Alternatives considered
 
