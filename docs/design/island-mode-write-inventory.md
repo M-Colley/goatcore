@@ -575,6 +575,7 @@ issued to two subjects.
 | `kratos-c3-deactivate-by-api-at-a-edit-at-b` | C44, K4 | Inactive at both sites; the identity's credential rows the same at both |
 | `kratos-c3-delete-by-api-at-a-edit-at-b` | C45, K5 | Identity absent at both sites; one delete event in the ledger at each |
 | `kratos-c4-same-email-both-sides` | C41, K1, K9 | One queue entry |
+| `kratos-c4-created-site-both-sides` | C41, K1, K9 | Each identity has the `metadata_admin.created_site` of the site that created it at both sites, after the hub's `transfer_owner`, the new owner's re-issue and a Kratos edit of `metadata_admin` (ADR 1237, [phoenix-provenance.md](phoenix-provenance.md) §2) |
 | `kratos-c5-bulk-backfill-hub-only` | K7, K8, K13 | Runs at the hub only |
 | `kratos-c5-tools-off-hub-refused` | K7, K8, K13 | The real `ory-group-mirror.sh`, the four `ops/identity` backfills and the ory role's `bootstrap-admin.yml`, each run at the site that is not the hub, exit with GB-562 and leave its identity tables unchanged; run at the hub, each writes, and both sites hold the result |
 | `kratos-x6-group-remove-at-a-edit-at-b` | C43, K6 | Group stays removed |

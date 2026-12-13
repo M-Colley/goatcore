@@ -367,6 +367,7 @@ jobs:
           kratos-c2-reset-2fa-at-a-save-at-b
           kratos-c2-transfer-at-a-group-remove-at-b
           kratos-c2-transfer-owner-by-hub
+          kratos-c4-created-site-both-sides
           kratos-c5-tools-off-hub-refused
           hydra-c5-clients-off-hub-refused
           netbird-c5-tools-off-hub-refused

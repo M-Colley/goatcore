@@ -285,8 +285,15 @@ ALTER TABLE public.identities ENABLE ALWAYS TRIGGER goat_platform_admin_ceiling;
 --
 --   goat_owner_stamp      BEFORE INSERT: a new identity gets this site's
 --                         name as owner_site, whatever the insert named (D5:
---                         the creating site owns it).
---   goat_owner_only       BEFORE UPDATE: at the owner, owner_site moves only
+--                         the creating site owns it), and as created_site,
+--                         the site that created it (ADR 1237 provenance,
+--                         docs/design/phoenix-provenance.md §2). A re-issue
+--                         re-inserts under replica role, so neither is
+--                         stamped again: the copied row carries both.
+--   goat_owner_only       BEFORE UPDATE: at every site, created_site never
+--                         changes: an update that changes, drops or adds it
+--                         gets the old value, or none, back. At the owner,
+--                         owner_site moves only
 --                         through goat_transfer_owner (D5: the hub's
 --                         transfer_owner directive, which the owner's
 --                         spock-hub-directives carries out); an update that
@@ -400,7 +407,8 @@ BEGIN
       RETURN NEW;  -- no Spock node here: a goatnet of one site
     END IF;
     NEW.metadata_admin := goat_meta_object(NEW.metadata_admin::jsonb)
-                          || jsonb_build_object('owner_site', goat_this_site());
+                          || jsonb_build_object('owner_site', goat_this_site(),
+                                                'created_site', goat_this_site());
     RETURN NEW;
   END $f$;
   DROP TRIGGER IF EXISTS goat_owner_stamp ON public.identities;
@@ -422,6 +430,16 @@ BEGIN
   BEGIN
     IF goat_local_node() IS NULL THEN
       RETURN NEW;  -- no Spock node here: a goatnet of one site
+    END IF;
+    IF (na -> 'created_site') IS DISTINCT FROM (oa -> 'created_site') THEN
+      -- created_site is written once, at insert; nothing moves it. An identity
+      -- created before it was recorded keeps none: no value is guessed.
+      IF oa ? 'created_site' THEN
+        na := na || jsonb_build_object('created_site', oa -> 'created_site');
+      ELSE
+        na := na - 'created_site';
+      END IF;
+      NEW.metadata_admin := na;
     END IF;
     owner := goat_identity_owner(oa);
     IF owner IS NOT NULL AND goat_is_this_node(owner) THEN

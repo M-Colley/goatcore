@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part.** §3, the site a mesh peer enrolled at, is built: `goat_peer_provenance` and its triggers in `ops/postgres/spock/network-serial/netbird.sql`, a `netbird_mgmt` member installed by `spock-mesh-peering`, the backfill in `ops/ansible/roles/spock-mesh-peering/tasks/peer-provenance-backfill.yml`, unit cases in `ops/postgres/spock/tests/network-serial/peer-provenance.sh` and the harness scenario `netbird-c1-peer-provenance-both-sides`. §5, the site that claimed a portal slot, is built: `slots.claimed_site` in `ops/goat-zenoh-portal/internal/registry/migrations/0030_slot_claimed_site.sql`, written by `allocateSlot`, with unit cases in `slot_claimed_site_test.go`, and read by `goatbuilder extract` as the slot's `created_site`. §2 and §4 are designed, not built. It designs the provenance records that [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) lists under its consequences ("Identities need provenance"). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted; ADR 1319's passkey ceremony record is designed, not built |
+| Status | **Built in part.** §3, the site a mesh peer enrolled at, is built: `goat_peer_provenance` and its triggers in `ops/postgres/spock/network-serial/netbird.sql`, a `netbird_mgmt` member installed by `spock-mesh-peering`, the backfill in `ops/ansible/roles/spock-mesh-peering/tasks/peer-provenance-backfill.yml`, unit cases in `ops/postgres/spock/tests/network-serial/peer-provenance.sh` and the harness scenario `netbird-c1-peer-provenance-both-sides`. §2, a person's creating site, is built in the store: `metadata_admin.created_site`, written by `goat_owner_stamp` and kept by `goat_owner_only` in `ops/postgres/spock/hub-authority/kratos.sql`, unit cases in `ops/postgres/spock/tests/hub-authority/unit.sh` and the harness scenario `kratos-c4-created-site-both-sides`; `goatbuilder extract` does not read it yet. §5, the site that claimed a portal slot, is built: `slots.claimed_site` in `ops/goat-zenoh-portal/internal/registry/migrations/0030_slot_claimed_site.sql`, written by `allocateSlot`, with unit cases in `slot_claimed_site_test.go`, and read by `goatbuilder extract` as the slot's `created_site`. §4 is designed, not built. It designs the provenance records that [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) lists under its consequences ("Identities need provenance"). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted; ADR 1319's passkey ceremony record is designed, not built |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | [`phoenix-architecture.md`](phoenix-architecture.md); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (the write classes every new write below must fit) |
 | Audience | Whoever builds the records below, whoever designs `goatbuilder extract` and `goatbuilder import`, and the reviewer of the island-mode classes they use |
@@ -17,8 +17,8 @@ The facts the checks read (ADR 1237 D4 indicators), by kind:
 
 | Fact | People | Machines: portal slot | Machines: mesh peer |
 |---|---|---|---|
-| Owner site | built: `metadata_admin.owner_site`, stamped at insert (`ops/postgres/spock/hub-authority/kratos.sql:396`) | built: the site whose `slot_ranges` row holds `slots.idx` | built: `goat_peer_provenance.created_site` (§3) |
-| Site that created it | **not recorded**: §2 | built: `slots.claimed_site` (§5) | built: `goat_peer_provenance.created_site` (§3) |
+| Owner site | built: `metadata_admin.owner_site`, stamped at insert (`ops/postgres/spock/hub-authority/kratos.sql:403`) | built: the site whose `slot_ranges` row holds `slots.idx` | built: `goat_peer_provenance.created_site` (§3) |
+| Site that created it | built: `metadata_admin.created_site` (§2) | built: `slots.claimed_site` (§5) | built: `goat_peer_provenance.created_site` (§3) |
 | Sponsor | built: `onboard_proposals.sponsor` (`ops/goat-id-console/internal/onboardstore/schema.sql:23`) | built: `slots.enrolled_by` | built: `peers.user_id` |
 | Last activity | **at the hub only**: §4 | n/a | built: `peers.peer_status_last_seen`, replicated |
 | Certificate or key | built: passkey public keys in `identity_credentials` | built: `slot_leaves.serial` (`ops/goat-zenoh-portal/internal/registry/leaves.go:46`) | built: `peers.key` |
@@ -34,27 +34,31 @@ writing it, so no site can claim another's work.
 
 ## 2. A person's creating site
 
-**Plain.** Each new identity records the site where it was created, and that value never changes. Today
-only its owner is recorded, and the owner can move.
+**Status: built** in the store (`ops/postgres/spock/hub-authority/kratos.sql`). The extract does not
+read it yet: it shows every person's `created_site` as unrecorded.
+
+**Plain.** Each new identity records the site where it was created, and that value never changes. The
+owner is recorded too, and the owner can move.
 
 **Detail.**
 
 - **Where:** `metadata_admin.created_site` on the Kratos identity, beside `owner_site`.
 - **Writer, first insert only:** `goat_owner_stamp`, the `BEFORE INSERT` trigger on `public.identities`
-  (`hub-authority/kratos.sql:396`), sets it to `goat_this_site()`, whatever the insert named, in the same
+  (`hub-authority/kratos.sql:403`), sets it to `goat_this_site()`, whatever the insert named, in the same
   statement that sets `owner_site`. The stamp is not `ENABLE ALWAYS`, so it fires only for an insert made in
   the default replication role, which is how Kratos creates an identity. Every re-insert of an existing
   identity runs with `session_replication_role = replica`: `goat_identity_reissue` sets it
   (`revocation-guard/kratos.sql:606`) before it deletes and re-inserts the row (`:619-620`), and both
   re-issue paths go through it, the owner's resave (`:596`) and the owner's re-assert after heal
-  (`hub-authority/kratos.sql:1157`). A re-issue at a new owner therefore carries `created_site` in the
+  (`hub-authority/kratos.sql:1175`). A re-issue at a new owner therefore carries `created_site` in the
   copied row and the stamp does not run. Any later path that re-inserts an identity must run the same way;
   the build adds the tests below.
 - **One-site goatnet:** `goat_owner_stamp` returns at once when `goat_local_node()` is NULL
-  (`hub-authority/kratos.sql:399`), so no `created_site` is written where there is one site and no
+  (`hub-authority/kratos.sql:406`), so no `created_site` is written where there is one site and no
   provenance question.
-- **Kept:** `goat_owner_only`, the `BEFORE UPDATE` trigger (`hub-authority/kratos.sql:410`), puts the old
-  value back on any update that changes or drops it, at every site. Today it already keeps `owner_site`
+- **Kept:** `goat_owner_only`, the `BEFORE UPDATE` trigger (`hub-authority/kratos.sql:418`), puts the old
+  value back on any update that changes or drops it, at every site, before its owner checks. An update
+  that adds a `created_site` to an identity that has none loses it, since none is guessed. Today it already keeps `owner_site`
   when an update drops it, such as a Kratos `PUT` without `metadata_admin`; for `created_site` it keeps
   the value on every change, since no directive ever moves it.
 - **Replication:** neither trigger is `ENABLE ALWAYS`, so neither fires when Spock applies a change from

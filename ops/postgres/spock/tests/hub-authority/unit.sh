@@ -235,6 +235,43 @@ check "non-owner: refused"  "$(try "SELECT goat_owner_assert('$X', 'a resave');"
 mk "$X" zagros_b
 check "owner: allowed"      "$(try "SELECT goat_owner_assert('$X', 'a resave');")" allowed
 
+echo "== created_site: the site that created the identity, never changed (phoenix-provenance.md §2)"
+cs() { q "SELECT coalesce(metadata_admin->>'created_site', 'none') || ' ' || coalesce(metadata_admin->>'owner_site', 'none') FROM identities WHERE id = '$1';"; }
+reissue() { # reissue <id>   goat_identity_reissue's delete and re-insert of the identities row, under replica role
+  q "BEGIN; SET LOCAL session_replication_role = replica;
+     CREATE TEMP TABLE r_i ON COMMIT DROP AS SELECT * FROM identities WHERE id = '$1';
+     DELETE FROM identities WHERE id = '$1'; INSERT INTO identities SELECT * FROM r_i; COMMIT;" >/dev/null
+}
+node zagros_b_kratos
+q "SET session_replication_role = replica; DELETE FROM identities WHERE id = '$N';" >/dev/null
+q "INSERT INTO identities (id, traits) VALUES ('$N', '{}');"
+check "a local create is stamped with this site as created_site" "$(cs "$N")" "zagros_b zagros_b"
+q "SET session_replication_role = replica; DELETE FROM identities WHERE id = '$N';" >/dev/null
+q "INSERT INTO identities (id, traits, metadata_admin) VALUES ('$N', '{}', '{\"created_site\":\"zagros_c\",\"k\":1}');"
+check "a local create naming another created_site gets this site's" "$(cs "$N")" "zagros_b zagros_b"
+check "owner: created_site changed by an update is put back" \
+  "$(try "UPDATE identities SET metadata_admin = metadata_admin || '{\"created_site\":\"zagros_c\"}' WHERE id = '$N';") $(cs "$N")" "allowed zagros_b zagros_b"
+check "owner: metadata_admin dropped (a PUT without it) keeps created_site" \
+  "$(try "UPDATE identities SET metadata_admin = NULL WHERE id = '$N';") $(cs "$N")" "allowed zagros_b zagros_b"
+check "owner: goat_transfer_owner moves owner_site, not created_site" \
+  "$(try "SELECT goat_transfer_owner('$N', 'zagros_c');") $(cs "$N")" "allowed zagros_b zagros_c"
+check "non-owner (the creator): created_site changed by an update is put back" \
+  "$(try "UPDATE identities SET metadata_admin = metadata_admin || '{\"created_site\":\"zagros_a\"}' WHERE id = '$N';") $(cs "$N")" "allowed zagros_b zagros_c"
+node zagros_c_kratos
+reissue "$N"
+check "owner, not the creator: a re-issue (resave, re-assert) keeps created_site" "$(cs "$N")" "zagros_b zagros_c"
+check "owner, not the creator: created_site removed by an update is put back" \
+  "$(try "UPDATE identities SET metadata_admin = metadata_admin - 'created_site' WHERE id = '$N';") $(cs "$N")" "allowed zagros_b zagros_c"
+mk "$X" zagros_c
+check "an identity created before created_site: an update adding one is stripped" \
+  "$(try "UPDATE identities SET metadata_admin = '{\"owner_site\":\"zagros_c\",\"created_site\":\"zagros_c\"}' WHERE id = '$X';") $(cs "$X")" "allowed none zagros_c"
+check "an identity created before created_site: a re-issue leaves none" "$(reissue "$X"; cs "$X")" "none zagros_c"
+q "SELECT spock.node_drop(node_name, true) FROM spock.node;" >/dev/null
+q "SET session_replication_role = replica; DELETE FROM identities WHERE id = '$N';" >/dev/null
+q "INSERT INTO identities (id, traits) VALUES ('$N', '{}');"
+check "no Spock node (a goatnet of one site): no created_site is written" "$(cs "$N")" "none none"
+node zagros_b_kratos
+
 echo "== a role without access to schema spock, and an empty search_path (M4)"
 q "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'unit_app') THEN CREATE ROLE unit_app; END IF; END \$\$;
    GRANT USAGE ON SCHEMA public TO unit_app;
