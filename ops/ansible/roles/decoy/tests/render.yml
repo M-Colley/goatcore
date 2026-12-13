@@ -67,6 +67,7 @@
         _alerts: "{{ lookup('file', '../files/decoy-alerts.yml') | from_yaml }}"
         _lunit: "{{ lookup('template', '../templates/goat-decoy-listener.service.j2') }}"
         _lenv: "{{ lookup('template', '../templates/listen.env.j2') }}"
+        _lenv6: "{{ lookup('template', '../templates/listen.env.j2', template_vars={'decoy_listener_address': '2001:db8::1'}) }}"
     - name: the rule's pattern
       ansible.builtin.set_fact:
         _rx: "{{ _route.http.routers['goat-decoy'].rule[12:-2] }}"
@@ -123,4 +124,5 @@
           - "'CapabilityBoundingSet=\n' in _lunit"
           - "'ExecStart=@/opt/goat-decoy/bin/sshd \"sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\"' in _lunit"
           - "'DECOY_LISTEN=100.127.0.1:2222,100.127.0.1:22022' in _lenv"
+          - "'DECOY_LISTEN=[2001:db8::1]:2222,[2001:db8::1]:22022' in _lenv6"
           - "'DECOY_METRICS_FILE=/var/lib/node_exporter/textfile/goat_decoy_listen_ssh.prom' in _lenv"
