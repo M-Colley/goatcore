@@ -88,6 +88,7 @@ on:
       - 'ops/compose/mgmt-host/monitoring/alertmanager.yml'
       - 'ops/ci/test_zenoh_admission_routing.py'
       - 'ops/ci/test_spock_ceiling_refused_routing.py'
+      - 'ops/ci/test_edr_alert_routing.py'
       # The mgmt host's node-exporter reads the textfile directory spock-drift-watch writes.
       - 'ops/compose/mgmt-host/docker-compose.obs.yml'
       - 'ops/ansible/roles/spock-drift-watch/defaults/main.yml'
@@ -242,6 +243,8 @@ jobs:
         run: python3 ops/ci/test_zenoh_admission_routing.py
       - name: a platform-admin grant refused away from the hub pages the critical receivers
         run: python3 ops/ci/test_spock_ceiling_refused_routing.py
+      - name: an endpoint finding or a silent sensor pages the critical receivers at once, one page per peer
+        run: python3 ops/ci/test_edr_alert_routing.py
       - name: every alert rule's severity is one the pager delivers — previously run by nothing
         run: python3 ops/ci/check-alert-severity-deliverable.py
 

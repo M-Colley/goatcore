@@ -1294,9 +1294,113 @@ def d_deception():
                      description="Decoy touches over time by kind, source and decoy, and captures (ADR 1247)")
 
 
+# ==========================================================================
+# 13. Endpoint detection  (ADR 1338; docs/design/endpoint-detection.md)
+# ==========================================================================
+# Findings and each sensor's last event come from goat-edr's node-exporter
+# textfile (goat_edr.prom) on each host; the tier from
+# ops/ansible/tasks/host-detection-capability.yml, run by every role that
+# measures it. goat-edr writes a goat_edr_adapter_untranslated_total line for
+# every sensor it is configured to read, and rewrites the file on every poll.
+# A host lacks runtime detection when it reports a tier and no running goat-edr
+# reads a runtime sensor (Falco, or goat's own sensor): a no-BTF kernel, a
+# skipped or undeployed Falco and a stopped goat-edr all land there, each with
+# its tier. A stopped Falco unit pages EdrSensorStopped. A sensor's last event
+# is not a liveness signal: a quiet host writes none.
+EDR_FINDINGS = "goat_edr_findings_total"
+EDR_ADAPTER_AGE = '(time() - node_textfile_mtime_seconds{file=~".*goat_edr\\\\.prom"})'
+EDR_RUNTIME_READ = ('goat_edr_adapter_untranslated_total{sensor=~"falco|goat-sensor"}'
+                    f' and on (instance) ({EDR_ADAPTER_AGE} < 300)')
+EDR_LACKING = f"(goat_host_detection_tier == 1) unless on (instance) ({EDR_RUNTIME_READ})"
+
+
+def d_endpoint():
+    L = Layout()
+    L.text("", (
+        "### Endpoint detection\n"
+        "A **finding** is a goat rule matching a sensor's event on a host. A finding of an "
+        "**active** rule at high or critical severity pages (`EdrFindingPage`), grouped by peer; "
+        "a **detect-only** rule's findings are counted here and never page. A host whose "
+        "goat-edr stops writing its metrics for five minutes pages (`EdrAdapterStalled`). "
+        "The finding's events and the "
+        "workload's SPIFFE ID are in OpenObserve, OCSF class 2004. "
+        "Design: `docs/design/endpoint-detection.md`."), h=3)
+
+    red_at_one = [{"color": "green", "value": None}, {"color": "red", "value": 1}]
+    L.stat("Paging findings in range",
+           [(touches(EDR_FINDINGS + '{mode="active", severity=~"high|critical"}', '', '$__range')
+             + ' or vector(0)', "")],
+           w=4, h=4, decimals=0, text_mode="value", thresholds=red_at_one,
+           desc="Findings of active rules at high or critical severity")
+    L.stat("All findings in range",
+           [(touches(EDR_FINDINGS, '', '$__range') + ' or vector(0)', "")],
+           w=4, h=4, decimals=0, text_mode="value",
+           desc="Every severity, active and detect-only rules")
+    L.stat("Detect-only findings in range",
+           [(touches(EDR_FINDINGS + '{mode="detect-only"}', '', '$__range') + ' or vector(0)', "")],
+           w=4, h=4, decimals=0, text_mode="value",
+           desc="Findings of rules not yet made active; a rule is made active by a reviewed change")
+    L.stat("Hosts measured",
+           [('count(goat_host_detection_tier == 1) or vector(0)', "")],
+           w=4, h=4, decimals=0, text_mode="value",
+           desc="Hosts whose kernel was measured for a detection tier at their last deploy")
+    L.stat("Hosts without runtime detection",
+           [(f'count({EDR_LACKING}) or vector(0)', "")],
+           w=4, h=4, decimals=0, text_mode="value", thresholds=red_at_one,
+           desc="Measured hosts where no running goat-edr reads Falco or goat's sensor")
+    L.stat("goat-edr stalled",
+           [(f'count({EDR_ADAPTER_AGE} > 300) or vector(0)', "")],
+           w=4, h=4, decimals=0, text_mode="value", thresholds=red_at_one,
+           desc="Hosts whose goat-edr has not written its metrics for five minutes; "
+                "each pages EdrAdapterStalled")
+
+    L.ts("Findings by severity",
+         [(touches(EDR_FINDINGS, 'severity', '$__rate_interval'), "{{severity}}")],
+         w=12, h=8, draw="bars", fill=80, stack=True, minz=0, decimals=0,
+         desc="All rules, active and detect-only")
+    L.ts("Findings by peer",
+         [(touches(EDR_FINDINGS, 'peer', '$__rate_interval'), "{{peer}}")],
+         w=12, h=8, draw="bars", fill=80, stack=True, minz=0, decimals=0, legend_table=True,
+         desc="The mesh peer the finding is about. `goat who <peer>` names its owner")
+
+    L.table("Hosts without runtime detection", [(EDR_LACKING, "")], w=12, h=8,
+            desc="tier no-btf: the kernel has no BTF, so Falco's eBPF probe cannot run; the host "
+                 "keeps auditd and osquery. tier ebpf: Falco can run here and no running goat-edr "
+                 "reads it: Falco not deployed or skipped, or goat-edr stopped",
+            transformations=[{"id": "organize", "options": {
+                "excludeByName": {"Time": True, "Value": True, "__name__": True, "job": True},
+                "renameByName": {"instance": "host"}}}])
+    L.table("Findings in range", [
+        (touches(EDR_FINDINGS, 'peer, rule, severity, mode', '$__range') + ' > 0', ""),
+    ], w=12, h=8, desc="Findings per peer, rule, severity and rule mode over the dashboard's time range",
+       transformations=[{"id": "organize", "options": {"excludeByName": {"Time": True},
+                         "renameByName": {"Value": "findings"}}}])
+
+    L.table("Sensor last event", [
+        ('time() - goat_edr_sensor_last_event_timestamp_seconds', ""),
+    ], w=12, h=8, desc="Seconds since goat-edr last read a record from each sensor. A quiet host writes "
+            "none, so a large value alone is not a fault and does not page",
+       overrides=[{"matcher": {"id": "byName", "options": "Value"},
+                   "properties": [{"id": "unit", "value": "s"}]}],
+       transformations=[{"id": "organize", "options": {
+           "excludeByName": {"Time": True, "job": True},
+           "renameByName": {"instance": "host"}}}])
+    L.table("Endpoint alerts firing", [
+        ('ALERTS{component="edr", alertstate="firing"}', ""),
+    ], w=12, h=8, desc="EdrFindingPage and EdrAdapterStalled, both critical",
+       transformations=[{"id": "organize", "options": {"excludeByName": {
+           "Time": True, "Value": True, "alertstate": True, "__name__": True}}}])
+
+    return dashboard("endpoint-detection", "Endpoint detection",
+                     ["goat-obs", "security", "edr"], L, links_to=True, time_from="now-24h",
+                     description="Endpoint findings, each sensor's last event and the hosts without "
+                                 "runtime detection (ADR 1338)")
+
+
 DASHBOARDS = [
     d_relay, d_slo, d_edge, d_postgres, d_fabric_tenants, d_storage,
     d_containers, d_meta, d_mesh, d_capacity, d_perimeter, d_home, d_deception,
+    d_endpoint,
 ]
 
 

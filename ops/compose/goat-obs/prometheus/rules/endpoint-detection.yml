@@ -1,0 +1,66 @@
+# Endpoint detection (ADR 1338, docs/design/endpoint-detection.md).
+#
+# Series come from goat-edr's node-exporter textfile (goat_edr.prom) on each
+# host it runs on: goat_edr_findings_total{rule,severity,mode,peer}, and
+# node-exporter's node_textfile_mtime_seconds for that file. Where goat-edr has
+# not run the series do not exist and every expr is an empty vector: nothing
+# uses absent(), so nothing false-fires. Every alert carries component="edr";
+# Alertmanager routes that component on its own route, grouped by site, peer
+# and instance, so the findings about one peer arrive as one page.
+groups:
+  - name: endpoint-detection
+    interval: 30s
+    rules:
+      # A finding of an active rule at high or critical severity pages. A
+      # detect-only rule's findings are counted and shown on the Endpoint
+      # dashboard and never page. goat-edr's rule engine writes each loaded
+      # rule's series at 0 from its first poll and keeps the counts across its
+      # restarts (endpoint-detection.md, contract), so a finding is an
+      # increase. A count that rose while the series was not scraped (a host
+      # reboot, a Prometheus restart) pages when the series returns above its
+      # last value; one that returns unchanged does not. The increase is
+      # filtered to > 0 before the or, so a 0 does not hide the second branch.
+      - alert: EdrFindingPage
+        # The finding's own severity moves to finding_severity: the alert's
+        # severity label is the pager tier and replaces it.
+        expr: |
+          label_replace(
+            sum by (instance, peer, rule, severity) (
+                (increase(goat_edr_findings_total{mode="active", severity=~"high|critical"}[5m]) > 0)
+              or
+                (goat_edr_findings_total{mode="active", severity=~"high|critical"}
+                  > last_over_time(goat_edr_findings_total{mode="active", severity=~"high|critical"}[1d] offset 5m))
+            ) > 0,
+            "finding_severity", "$1", "severity", "(.*)")
+        labels:
+          severity: critical
+          component: edr
+        annotations:
+          summary: "{{ $labels.peer }}: endpoint finding {{ $labels.rule }} ({{ $labels.finding_severity }})"
+          description: >-
+            goat-edr on {{ $labels.instance }} recorded a finding of the
+            active rule {{ $labels.rule }} in the last five minutes. The finding, its
+            events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004,
+            peer {{ $labels.peer }}). Decide whether to isolate the peer from the
+            mesh; the response ladder is in docs/design/endpoint-detection.md
+            (Contract 3).
+      # goat-edr rewrites goat_edr.prom on every poll, whether or not a sensor
+      # wrote anything, so a file older than five minutes means goat-edr has
+      # stopped or hung. A sensor's own last-event age is not paged: a quiet
+      # host writes no osquery differences and no Falco matches. A stopped
+      # sensor unit pages EdrSensorStopped (stage 1).
+      - alert: EdrAdapterStalled
+        expr: (time() - node_textfile_mtime_seconds{file=~".*goat_edr\\.prom"}) > 300
+        labels:
+          severity: critical
+          component: edr
+        annotations:
+          summary: "{{ $labels.instance }}: goat-edr has not written its metrics for over five minutes"
+          description: >-
+            goat-edr on {{ $labels.instance }} has stopped reading its sensors'
+            files and writing its metrics. Stopping detection is an intruder's
+            early step, so treat it as an intrusion until explained: systemctl
+            status goat-edr on the host, and who stopped it (journalctl, last).
+            The sensors keep writing and goat-edr resumes from its file offsets,
+            so no record is lost; goat-logship's auditd source keeps shipping the
+            audit record meanwhile.

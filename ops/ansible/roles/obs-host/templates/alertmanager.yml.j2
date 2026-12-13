@@ -105,6 +105,20 @@ route:
       group_interval: 30s
       continue: false
 
+    # Endpoint detection (ADR 1338, rules/endpoint-detection.yml). A runtime
+    # finding can be an intrusion's first step, so its first firing is delivered
+    # at once. Grouped by site, peer and instance: every finding about one peer
+    # is one page, and each host whose goat-edr stalls is its own page.
+    - matchers:
+        - component = "edr"
+        - severity = "critical"
+      receiver: {% if critical_fanout_active %}critical-fanout{% else %}webhook-noop{% endif %}
+
+      group_by: ["site", "peer", "instance"]
+      group_wait: 0s
+      group_interval: 1m
+      continue: false
+
     # critical → PagerDuty + ntfy (peer fan-out; both fire when both configured)
     - matchers:
         - severity = "critical"

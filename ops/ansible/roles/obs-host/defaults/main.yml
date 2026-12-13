@@ -244,6 +244,10 @@ obs_rule_files:
   # auditd stopped, rules missing, records lost (ADR 0800, role goat-auditd).
   # Safe where the role has not run: no series, no absent(), silence.
   - host-audit.yml
+  # Endpoint detection pages: an active rule's high or critical finding, a
+  # stalled goat-edr (ADR 1338). Safe where goat-edr has not run: no series,
+  # no absent(), silence.
+  - endpoint-detection.yml
   - mesh-path-quality.yml
   # Watches the monitoring itself. F-289: 4 of 5 targets down for 24h+ and
   # nothing said so, because a broken collection makes its dependent alerts go

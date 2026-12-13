@@ -1,0 +1,172 @@
+# promtool unit tests for rules/endpoint-detection.yml.
+#   promtool test rules ops/compose/goat-obs/prometheus/tests/endpoint-detection.test.yml
+
+rule_files:
+  - ../rules/endpoint-detection.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A goatnet where goat-edr has not run: none of its series exist, nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'goat_host_detection_tier{instance="core-a", tier="ebpf"}'
+        values: '1x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: EdrFindingPage, exp_alerts: []}
+      - {eval_time: 15m, alertname: EdrAdapterStalled, exp_alerts: []}
+
+  # The first finding of an active high-severity rule pages: its series is
+  # written at 0 from goat-edr's first poll and rises to 1. The same finding
+  # from a detect-only rule, and an active rule's medium-severity finding, are
+  # counted and do not page.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="spire-socket-open", severity="high", mode="active"}'
+        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="mesh-key-read", severity="high", mode="detect-only"}'
+        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="new-listener", severity="medium", mode="active"}'
+        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: EdrFindingPage
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, finding_severity: high, instance: core-a, peer: zagros-core-a, rule: spire-socket-open}
+            exp_annotations:
+              summary: "zagros-core-a: endpoint finding spire-socket-open (high)"
+              description: "goat-edr on core-a recorded a finding of the active rule spire-socket-open in the last five minutes. The finding, its events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004, peer zagros-core-a). Decide whether to isolate the peer from the mesh; the response ladder is in docs/design/endpoint-detection.md (Contract 3)."
+      # Five minutes with no new finding: the page resolves.
+      - {eval_time: 12m, alertname: EdrFindingPage, exp_alerts: []}
+
+  # A further finding on a series that already exists pages again.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_findings_total{instance="obs-a", peer="zagros-obs-a", rule="decoy-file-read", severity="critical", mode="active"}'
+        values: '1x5 2x10'
+    alert_rule_test:
+      # At 5 m its first finding (at 0 m) is five minutes old and no new one has come.
+      - {eval_time: 5m, alertname: EdrFindingPage, exp_alerts: []}
+      - eval_time: 8m
+        alertname: EdrFindingPage
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, finding_severity: critical, instance: obs-a, peer: zagros-obs-a, rule: decoy-file-read}
+            exp_annotations:
+              summary: "zagros-obs-a: endpoint finding decoy-file-read (critical)"
+              description: "goat-edr on obs-a recorded a finding of the active rule decoy-file-read in the last five minutes. The finding, its events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004, peer zagros-obs-a). Decide whether to isolate the peer from the mesh; the response ladder is in docs/design/endpoint-detection.md (Contract 3)."
+      - {eval_time: 14m, alertname: EdrFindingPage, exp_alerts: []}
+
+  # A scrape gap from 11 m to 15 m (host reboot, Prometheus restart); the
+  # series returns unchanged at 16 m and does not page again.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="spire-socket-open", severity="high", mode="active"}'
+        values: '1x10 _x5 1x10'
+    alert_rule_test:
+      - {eval_time: 16m, alertname: EdrFindingPage, exp_alerts: []}
+      - {eval_time: 17m, alertname: EdrFindingPage, exp_alerts: []}
+      - {eval_time: 20m, alertname: EdrFindingPage, exp_alerts: []}
+
+  # A finding recorded during a scrape gap (11 m to 17 m): the series returns
+  # at 2 and pages.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="spire-socket-open", severity="high", mode="active"}'
+        values: '1x10 _x7 2x10'
+    alert_rule_test:
+      - {eval_time: 17m, alertname: EdrFindingPage, exp_alerts: []}
+      - eval_time: 18m
+        alertname: EdrFindingPage
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, finding_severity: high, instance: core-a, peer: zagros-core-a, rule: spire-socket-open}
+            exp_annotations:
+              summary: "zagros-core-a: endpoint finding spire-socket-open (high)"
+              description: "goat-edr on core-a recorded a finding of the active rule spire-socket-open in the last five minutes. The finding, its events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004, peer zagros-core-a). Decide whether to isolate the peer from the mesh; the response ladder is in docs/design/endpoint-detection.md (Contract 3)."
+
+  # goat-edr restarts with its counts kept (the contract) and returns at the
+  # old count, 3: no page. A later finding takes it to 4 and pages.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="spire-socket-open", severity="high", mode="active"}'
+        values: '3x10 _x5 3x4 4x10'
+    alert_rule_test:
+      - {eval_time: 17m, alertname: EdrFindingPage, exp_alerts: []}
+      - eval_time: 21m
+        alertname: EdrFindingPage
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, finding_severity: high, instance: core-a, peer: zagros-core-a, rule: spire-socket-open}
+            exp_annotations:
+              summary: "zagros-core-a: endpoint finding spire-socket-open (high)"
+              description: "goat-edr on core-a recorded a finding of the active rule spire-socket-open in the last five minutes. The finding, its events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004, peer zagros-core-a). Decide whether to isolate the peer from the mesh; the response ladder is in docs/design/endpoint-detection.md (Contract 3)."
+
+  # goat-edr restarts above the old count: a finding while it started. Pages.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="spire-socket-open", severity="high", mode="active"}'
+        values: '3x10 _x5 4x10'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: EdrFindingPage
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, finding_severity: high, instance: core-a, peer: zagros-core-a, rule: spire-socket-open}
+            exp_annotations:
+              summary: "zagros-core-a: endpoint finding spire-socket-open (high)"
+              description: "goat-edr on core-a recorded a finding of the active rule spire-socket-open in the last five minutes. The finding, its events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004, peer zagros-core-a). Decide whether to isolate the peer from the mesh; the response ladder is in docs/design/endpoint-detection.md (Contract 3)."
+      - eval_time: 20m
+        alertname: EdrFindingPage
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, finding_severity: high, instance: core-a, peer: zagros-core-a, rule: spire-socket-open}
+            exp_annotations:
+              summary: "zagros-core-a: endpoint finding spire-socket-open (high)"
+              description: "goat-edr on core-a recorded a finding of the active rule spire-socket-open in the last five minutes. The finding, its events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004, peer zagros-core-a). Decide whether to isolate the peer from the mesh; the response ladder is in docs/design/endpoint-detection.md (Contract 3)."
+      - {eval_time: 22m, alertname: EdrFindingPage, exp_alerts: []}
+
+  # goat-edr restarts below the old count: its state was lost, so the series
+  # starts again at 0 (written from its first poll) and a finding takes it to
+  # 1. The reset is an increase: it pages.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_findings_total{instance="core-a", peer="zagros-core-a", rule="spire-socket-open", severity="high", mode="active"}'
+        values: '3x10 _x5 0x2 1x10'
+    alert_rule_test:
+      - {eval_time: 17m, alertname: EdrFindingPage, exp_alerts: []}
+      - eval_time: 19m
+        alertname: EdrFindingPage
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, finding_severity: high, instance: core-a, peer: zagros-core-a, rule: spire-socket-open}
+            exp_annotations:
+              summary: "zagros-core-a: endpoint finding spire-socket-open (high)"
+              description: "goat-edr on core-a recorded a finding of the active rule spire-socket-open in the last five minutes. The finding, its events and the workload's SPIFFE ID are in OpenObserve (OCSF class 2004, peer zagros-core-a). Decide whether to isolate the peer from the mesh; the response ladder is in docs/design/endpoint-detection.md (Contract 3)."
+
+  # A quiet host: goat-edr keeps rewriting goat_edr.prom while no sensor writes
+  # (osquery's and falco's last events stay at 0 s). Nothing pages.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{instance="core-a", file="/textfile/goat_edr.prom"}'
+        values: '0+60x20'
+      - series: 'goat_edr_sensor_last_event_timestamp_seconds{instance="core-a", sensor="osquery"}'
+        values: '0x20'
+      - series: 'goat_edr_sensor_last_event_timestamp_seconds{instance="core-a", sensor="falco"}'
+        values: '0x20'
+    alert_rule_test:
+      - {eval_time: 20m, alertname: EdrAdapterStalled, exp_alerts: []}
+
+  # goat-edr stops at 60 s: its file keeps that mtime. Stalled from 360 s.
+  # Another host's goat-edr keeps writing and does not page.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{instance="core-a", file="/textfile/goat_edr.prom"}'
+        values: '0 60x20'
+      - series: 'node_textfile_mtime_seconds{instance="obs-a", file="/textfile/goat_edr.prom"}'
+        values: '0+60x20'
+      - series: 'node_textfile_mtime_seconds{instance="core-a", file="/textfile/goat_auditd.prom"}'
+        values: '0x20'
+    alert_rule_test:
+      - {eval_time: 6m, alertname: EdrAdapterStalled, exp_alerts: []}
+      - eval_time: 7m
+        alertname: EdrAdapterStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, instance: core-a, file: /textfile/goat_edr.prom}
+            exp_annotations:
+              summary: "core-a: goat-edr has not written its metrics for over five minutes"
+              description: "goat-edr on core-a has stopped reading its sensors' files and writing its metrics. Stopping detection is an intruder's early step, so treat it as an intrusion until explained: systemctl status goat-edr on the host, and who stopped it (journalctl, last). The sensors keep writing and goat-edr resumes from its file offsets, so no record is lost; goat-logship's auditd source keeps shipping the audit record meanwhile."
