@@ -15,6 +15,8 @@ tests:
     alert_rule_test:
       - {eval_time: 15m, alertname: EdrFindingPage, exp_alerts: []}
       - {eval_time: 15m, alertname: EdrAdapterStalled, exp_alerts: []}
+      - {eval_time: 15m, alertname: EdrSensorStopped, exp_alerts: []}
+      - {eval_time: 15m, alertname: EdrSensorCheckStalled, exp_alerts: []}
 
   # The first finding of an active high-severity rule pages: its series is
   # written at 0 from goat-edr's first poll and rises to 1. The same finding
@@ -170,3 +172,50 @@ tests:
             exp_annotations:
               summary: "core-a: goat-edr has not written its metrics for over five minutes"
               description: "goat-edr on core-a has stopped reading its sensors' files and writing its metrics. Stopping detection is an intruder's early step, so treat it as an intrusion until explained: systemctl status goat-edr on the host, and who stopped it (journalctl, last). The sensors keep writing and goat-edr resumes from its file offsets, so no record is lost; goat-logship's auditd source keeps shipping the audit record meanwhile."
+
+  # Falco's unit stops at 3 m; its health timer keeps writing 0. Pages after
+  # five minutes at 0 (8 m). auditd's unit stays active and does not page.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_sensor_unit_active{instance="core-a", sensor="falco", unit="falco-modern-bpf.service"}'
+        values: '1 1 1 0x12'
+      - series: 'goat_edr_sensor_unit_active{instance="core-a", sensor="auditd", unit="auditd.service"}'
+        values: '1x15'
+    alert_rule_test:
+      - {eval_time: 7m, alertname: EdrSensorStopped, exp_alerts: []}
+      - eval_time: 8m
+        alertname: EdrSensorStopped
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, instance: core-a, sensor: falco, unit: falco-modern-bpf.service}
+            exp_annotations:
+              summary: "core-a: EDR sensor falco (falco-modern-bpf.service) is not running"
+              description: "falco-modern-bpf.service on core-a has not been active for five minutes, so falco records nothing there. Stopping detection is an intruder's early step, so treat it as an intrusion until explained: systemctl status falco-modern-bpf.service on the host, and who stopped it (journalctl, last)."
+
+  # A unit that restarts (0 for two minutes) does not page.
+  - interval: 1m
+    input_series:
+      - series: 'goat_edr_sensor_unit_active{instance="core-a", sensor="osquery", unit="osqueryd.service"}'
+        values: '1 1 0 0 1x10'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: EdrSensorStopped, exp_alerts: []}
+      - {eval_time: 10m, alertname: EdrSensorStopped, exp_alerts: []}
+
+  # osquery's health timer stops at 60 s: its file keeps that mtime. Pages from
+  # 360 s. auditd's timer keeps writing, and goat_edr.prom is not a sensor file.
+  - interval: 1m
+    input_series:
+      - series: 'node_textfile_mtime_seconds{instance="core-a", file="/textfile/goat_edr_sensor_osquery.prom"}'
+        values: '0 60x20'
+      - series: 'node_textfile_mtime_seconds{instance="core-a", file="/textfile/goat_edr_sensor_auditd.prom"}'
+        values: '0+60x20'
+      - series: 'node_textfile_mtime_seconds{instance="obs-a", file="/textfile/goat_edr.prom"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - {eval_time: 6m, alertname: EdrSensorCheckStalled, exp_alerts: []}
+      - eval_time: 7m
+        alertname: EdrSensorCheckStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, component: edr, instance: core-a, sensor: osquery, file: /textfile/goat_edr_sensor_osquery.prom}
+            exp_annotations:
+              summary: "core-a: the health check of EDR sensor osquery has not written for over five minutes"
+              description: "The timer that writes whether osquery's unit is active on core-a has stopped, so EdrSensorStopped cannot fire for it. Treat it as an intrusion until explained: systemctl list-timers on the host, and who stopped it (journalctl, last)."

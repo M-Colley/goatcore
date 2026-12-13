@@ -49,6 +49,40 @@ groups:
       # stopped or hung. A sensor's own last-event age is not paged: a quiet
       # host writes no osquery differences and no Falco matches. A stopped
       # sensor unit pages EdrSensorStopped (stage 1).
+      # Each sensor role's health timer writes goat_edr_sensor_unit_active
+      # {sensor, unit} to goat_edr_sensor_<sensor>.prom every 60 s: 1 when the
+      # sensor's systemd unit is active. A host that runs no instance of a
+      # sensor has no file for it, so nothing fires there.
+      - alert: EdrSensorStopped
+        expr: goat_edr_sensor_unit_active == 0
+        for: 5m
+        labels:
+          severity: critical
+          component: edr
+        annotations:
+          summary: "{{ $labels.instance }}: EDR sensor {{ $labels.sensor }} ({{ $labels.unit }}) is not running"
+          description: >-
+            {{ $labels.unit }} on {{ $labels.instance }} has not been active for
+            five minutes, so {{ $labels.sensor }} records nothing there. Stopping
+            detection is an intruder's early step, so treat it as an intrusion
+            until explained: systemctl status {{ $labels.unit }} on the host, and
+            who stopped it (journalctl, last).
+      # The health timer stopped writing its file: the unit's state is unknown.
+      - alert: EdrSensorCheckStalled
+        expr: |
+          label_replace(
+            (time() - node_textfile_mtime_seconds{file=~".*goat_edr_sensor_[^/]+\\.prom"}) > 300,
+            "sensor", "$1", "file", ".*goat_edr_sensor_([^/]+)\\.prom")
+        labels:
+          severity: critical
+          component: edr
+        annotations:
+          summary: "{{ $labels.instance }}: the health check of EDR sensor {{ $labels.sensor }} has not written for over five minutes"
+          description: >-
+            The timer that writes whether {{ $labels.sensor }}'s unit is active
+            on {{ $labels.instance }} has stopped, so EdrSensorStopped cannot
+            fire for it. Treat it as an intrusion until explained: systemctl
+            list-timers on the host, and who stopped it (journalctl, last).
       - alert: EdrAdapterStalled
         expr: (time() - node_textfile_mtime_seconds{file=~".*goat_edr\\.prom"}) > 300
         labels:

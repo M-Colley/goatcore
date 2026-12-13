@@ -22,6 +22,10 @@ SERIES = {
     "EdrFindingPage": {"instance": "core-a", "peer": "zagros-core-a", "rule": "spire-socket-open",
                        "finding_severity": "high", "site": "zagros-a"},
     "EdrAdapterStalled": {"instance": "core-a", "file": "/textfile/goat_edr.prom", "site": "zagros-a"},
+    "EdrSensorStopped": {"instance": "core-a", "sensor": "falco", "unit": "falco-modern-bpf.service",
+                         "site": "zagros-a"},
+    "EdrSensorCheckStalled": {"instance": "core-a", "sensor": "falco",
+                              "file": "/textfile/goat_edr_sensor_falco.prom", "site": "zagros-a"},
 }
 ROLES = ["obs-host", "observability"]
 
