@@ -866,9 +866,224 @@ def test_host_facts_read_the_issued_record(tmp_path):
     f = tmp_path / "issued-ports.json"
     f.write_text('{"700": {"ssh": 2200}}')
     assert decoy.host_facts([], "", str(f))["issued_ports"] == {"700": {"ssh": 2200}}
-    f.write_text("not json")
-    assert decoy.host_facts([], "", str(f))["issued_ports"] == {}
     assert decoy.host_facts([], "", str(tmp_path / "absent"))["issued_ports"] == {}
+
+
+@pytest.mark.parametrize("text", ["not json", "[1, 2]"])
+def test_a_record_that_exists_and_cannot_be_read_stops_the_run(tmp_path, text):
+    f = tmp_path / "issued-placements.json"
+    f.write_text(text)
+    with pytest.raises(decoy.Refused, match="record"):
+        decoy.host_facts([], "", issued_placements_file=str(f))
+
+
+def _plant_dirs(plan, facts):
+    """The host's directory listing after the plan's drawn directories are planted."""
+    dirs = {k: list(v) for k, v in facts["dirs"].items()}
+    for f in plan["plant"]:
+        if f["root"]:
+            parent, name = f["root"].rsplit("/", 1)
+            dirs.setdefault(parent, []).append(name)
+    return dict(facts, dirs=dirs)
+
+
+def test_a_rerun_after_planting_draws_the_same_placements():
+    first = _plan()
+    again = _plan(facts=_plant_dirs(first, RFACTS))
+    assert [f["path"] for f in again["plant"]] == [f["path"] for f in first["plant"]]
+
+
+def test_a_rotation_retires_what_was_placed_even_when_the_host_names_changed():
+    first = _plan(epoch=700)
+    rec = first["issued_placements"]
+    assert {f["path"] for f in rec["700"]} == {f["path"] for f in first["plant"] if f["root"]}
+    # A real directory appears under every parent: the draw for period 700 no longer reproduces it.
+    changed = dict(RFACTS, dirs={p: ["billing", "ledger-db", "media"] for p in decoy.DIR_PARENTS + ["/home"]})
+    redrawn = {f["path"] for f in _plan(epoch=700, facts=changed)["plant"] if f["root"]}
+    assert not {f["path"] for f in rec["700"]} <= redrawn
+    # Without the record the rotation misses them; with it, each is retired with its planted content.
+    miss = {r["path"] for r in _plan(epoch=701, facts=changed)["retire"]}
+    assert not miss >= {f["path"] for f in rec["700"]}
+    later = _plan(epoch=701, facts=dict(changed, issued_placements=rec))
+    retired = {r["path"]: r["sha256"] for r in later["retire"]}
+    for f in rec["700"]:
+        assert retired[f["path"]] == f["sha256"]
+    # A rerun in the same period retires the placement the earlier run made.
+    rerun = _plan(epoch=700, facts=dict(changed, issued_placements=rec))
+    assert {f["path"] for f in rec["700"]} <= {r["path"] for r in rerun["retire"]}
+    assert sorted(map(int, later["issued_placements"])) == [700, 701]
+
+
+def test_a_recorded_placement_is_retired_only_inside_a_marked_directory():
+    first = _plan(epoch=700)
+    good = first["issued_placements"]["700"][0]
+    bad = [{"path": "/etc/passwd", "root": "/etc", "sha256": "0" * 64},
+           {"path": "/srv/x/../../etc/shadow", "root": "/srv/x", "sha256": "0" * 64},
+           {"path": "/srv/backups/a", "root": "/srv/backups", "sha256": "0" * 64},
+           {"path": good["path"], "root": good["root"] + "/..", "sha256": good["sha256"]},
+           {"path": "/", "root": "/", "sha256": "0" * 64}]
+    later = _plan(epoch=701, facts=dict(RFACTS, issued_placements={"700": bad + [good]}))
+    roots = {r["root"] for r in later["retire"]}
+    assert good["root"] in roots
+    assert not roots & {"/etc", "/srv/x", "/srv/backups", "/", good["root"] + "/.."}
+    assert all(f["root"] != "/etc" for f in later["issued_placements"].get("700", []))
+
+
+def test_planted_directories_never_displace_a_real_name_from_the_draw(tmp_path):
+    parent = tmp_path / "opt"
+    parent.mkdir()
+    for i in range(200):
+        (parent / f"n{i:03d}").mkdir()
+    rkey, words = decoy.recognition_key(SEED), decoy.Templates(TDIR).words
+    stems = lambda: decoy._stems(decoy.host_facts([str(parent)], ""), str(parent), words, rkey)  # noqa: E731
+    before = stems()
+    # A planted directory whose name sorts ahead of every real one.
+    os.mkdir(decoy.draw_dir(decoy.Draw(SEED, "zagros-a/x", 700), rkey, "0:0", [str(parent)], {"dirs": {}}, ["aaa"]))
+    assert stems() == before
+
+
+def test_one_plan_reserves_directories_across_every_group_of_the_host():
+    t = decoy.Templates(TDIR)
+    t.words = ["archive"]
+    eps = [{"kind": "false-documentation", "hosts": g, "count": 40, "parents": ["/opt"], "names": ["README.md"]}
+           for g in ("ga", "gb")]
+    doc = {"deception_service_zone": ZONE, "deception_entry_points": eps}
+    facts = dict(RFACTS, dirs={"/opt": []})
+    collided = False
+    for epoch in range(700, 704):
+        apart = [f["root"] for g in ("ga", "gb") for f in decoy.plan(doc, SEED, t, g, "zagros-a", facts, epoch)["plant"]]
+        collided = collided or len(set(apart)) < len(apart)
+        together = [f["root"] for f in decoy.plan(doc, SEED, t, ["ga", "gb"], "zagros-a", facts, epoch)["plant"]]
+        assert len(together) == len(set(together)) == 80
+    assert collided                # planned one group at a time, two groups do share a directory
+
+
+def test_a_recorded_placement_is_checked_against_its_recorded_content():
+    f = next(x for x in _plan(epoch=700)["plant"] if x["root"])
+    rec = {"700": [dict(f, sha256="f" * 64)]}
+    retired = {r["path"]: r for r in _plan(epoch=701, facts=dict(RFACTS, issued_placements=rec))["retire"]}
+    assert retired[f["path"]]["accept"] == ["f" * 64]
+
+
+def test_a_file_whose_directory_is_still_planted_is_retired_by_itself_and_kept_on_record():
+    now = _plan(epoch=701)
+    root = next(x["root"] for x in now["plant"] if x["root"])
+    old = {"path": root + "/OLD.md", "root": root, "sha256": "a" * 64}
+    again = _plan(epoch=701, facts=dict(RFACTS, issued_placements={"701": [old]}))
+    r = next(x for x in again["retire"] if x["path"] == old["path"])
+    assert r["keep_root"] is True
+    assert old in again["issued_placements"]["701"]
+    assert not any(x["keep_root"] for x in again["retire"] if x["root"] != root)
+
+
+def test_a_rewrite_stopped_before_its_copy_keeps_the_content_still_on_disk_acceptable():
+    f = next(x for x in _plan(epoch=700)["plant"] if x["root"])
+    on_disk = dict(f, sha256="a" * 64)        # what an earlier run in this period planted at the path
+    again = _plan(epoch=700, facts=dict(RFACTS, issued_placements={"700": [on_disk]}))
+    rec = again["issued_placements"]["700"]
+    assert {x["sha256"] for x in rec if x["path"] == f["path"]} == {f["sha256"], "a" * 64}
+    assert "a" * 64 in next(x for x in again["plant"] if x["path"] == f["path"])["accept"]
+    # The run stopped before the copy; at the rotation the file is retired with either content.
+    later = _plan(epoch=701, facts=dict(RFACTS, issued_placements={"700": rec}))
+    r = next(x for x in later["retire"] if x["path"] == f["path"])
+    assert set(r["accept"]) == {f["sha256"], "a" * 64}
+
+
+def test_one_directory_written_two_ways_is_reserved_once():
+    t = decoy.Templates(TDIR)
+    t.words = ["archive"]
+    eps = [{"kind": "false-documentation", "hosts": "zagros_hosts", "count": 10, "parents": [p], "names": ["README.md"]}
+           for p in ("/opt", "/opt/.")]
+    doc = {"deception_service_zone": ZONE, "deception_entry_points": eps}
+    facts = dict(RFACTS, dirs={"/opt": [], "/opt/.": []})
+    for epoch in range(700, 706):
+        roots = [f["root"] for f in decoy.plan(doc, SEED, t, "zagros_hosts", "zagros-a", facts, epoch)["plant"]]
+        assert len(roots) == len(set(roots)) == 20
+        assert all(r.startswith("/opt/") and "/./" not in r for r in roots)
+
+
+def test_an_earlier_period_that_no_longer_draws_in_full_never_stops_this_periods_plan(monkeypatch):
+    real = decoy.draw_dir
+    # Today's host facts leave the earlier period one directory name: every slot draws it.
+    monkeypatch.setattr(decoy, "draw_dir", lambda draw, *a: "/opt/" + decoy.marked(
+        decoy.recognition_key(SEED), "full", "hex", "-") if draw.epoch < 701 else real(draw, *a))
+    p = _plan(epoch=701)
+    assert [f for f in p["plant"] if f["root"]]
+    with pytest.raises(decoy.Refused, match="no free directory"):
+        _plan(epoch=700)
+
+
+@pytest.mark.parametrize("bad", [{"700": {"path": "/opt/x/a"}}, {"700": ["not a placement"]}, {"x": []}])
+def test_a_damaged_placement_record_stops_the_plan(bad):
+    with pytest.raises(decoy.Refused, match="placement record"):
+        _plan(epoch=701, facts=dict(RFACTS, issued_placements=bad))
+
+
+def test_the_filesystem_root_is_not_a_parent():
+    t = decoy.Templates(TDIR)
+    ep = {"kind": "false-documentation", "hosts": "zagros_hosts", "count": 1, "parents": ["/"]}
+    doc = {"deception_service_zone": ZONE, "deception_entry_points": [ep]}
+    with pytest.raises(decoy.Refused, match="not a parent"):
+        decoy.plan(doc, SEED, t, "zagros_hosts", "zagros-a", RFACTS, 700)
+
+
+def test_a_path_a_later_period_draws_again_accepts_what_the_earlier_period_recorded_there():
+    f = next(x for x in _plan(epoch=701)["plant"] if x["root"])
+    earlier = dict(f, sha256="b" * 64)        # period 700 planted other content at the same path
+    p = _plan(epoch=701, facts=dict(RFACTS, issued_placements={"700": [earlier]}))
+    assert "b" * 64 in next(x for x in p["plant"] if x["path"] == f["path"])["accept"]
+    assert f["path"] not in {r["path"] for r in p["retire"]}
+
+
+def test_host_facts_leave_the_roles_own_directory_out_however_the_parent_is_written(tmp_path):
+    parent = tmp_path / "lib"
+    for n in ("goat-decoy", "docker"):
+        (parent / n).mkdir(parents=True)
+    written = "/" + str(parent) + "/."          # //tmp/.../lib/.
+    got = decoy.host_facts([written], "", exclude_dirs=[str(parent / "goat-decoy")])["dirs"][written]
+    assert got == ["docker"]
+
+
+def test_host_facts_leave_the_roles_own_directory_out_of_the_names_a_draw_imitates(tmp_path):
+    parent = tmp_path / "lib"
+    for n in ("goat-decoy", "postgresql", "docker"):
+        (parent / n).mkdir(parents=True)
+    got = decoy.host_facts([str(parent)], "", exclude_dirs=[str(parent / "goat-decoy")])["dirs"][str(parent)]
+    assert got == ["docker", "postgresql"]
+
+
+def test_a_retained_port_answers_for_one_listener_kind_only():
+    rec = {"700": {"ssh": [30000], "postgres": [30000]}}
+    p = _plan_r(701, dict(RFACTS, issued_ports=rec))
+    owners = [lst["kind"] for lst in p["listeners"] if 30000 in lst["ports"]]
+    assert owners == ["ssh"]                     # the first kind declared keeps it
+    ports = [x for lst in p["listeners"] for x in lst["ports"]]
+    assert len(ports) == len(set(ports))
+
+
+def test_two_slots_never_write_the_same_file():
+    t = decoy.Templates(TDIR)
+    t.words = ["archive"]          # a small name space, so slots draw the same directory
+    ep = {"kind": "false-documentation", "hosts": "zagros_hosts", "count": 40, "parents": ["/opt"], "names": ["README.md"]}
+    doc = {"deception_service_zone": ZONE, "deception_entry_points": [ep]}
+    facts, rkey = dict(RFACTS, dirs={"/opt": []}), decoy.recognition_key(SEED)
+    collided = False
+    for epoch in range(700, 706):
+        draw = decoy.Draw(SEED, "zagros-a/" + facts["machine_id"], epoch)
+        roots = [decoy.draw_dir(draw, rkey, f"0:{c}", ["/opt"], facts, t.words) for c in range(40)]
+        collided = collided or len(set(roots)) < len(roots)
+        paths = [f["path"] for f in decoy.plan(doc, SEED, t, "zagros_hosts", "zagros-a", facts, epoch)["plant"]]
+        assert len(paths) == len(set(paths)) == 40
+    assert collided                # the draw alone does give two slots one directory
+
+
+def test_a_slot_with_no_free_directory_is_refused():
+    t = decoy.Templates(TDIR)
+    t.words = ["archive"]
+    ep = {"kind": "false-documentation", "hosts": "zagros_hosts", "count": 1000, "parents": ["/opt"], "names": ["README.md"]}
+    with pytest.raises(decoy.Refused, match="no free directory"):
+        decoy.plan({"deception_service_zone": ZONE, "deception_entry_points": [ep]}, SEED, t, "zagros_hosts", "zagros-a",
+                   dict(RFACTS, dirs={"/opt": []}), 700)
 
 
 def test_every_bait_url_parses_back_to_the_listener():

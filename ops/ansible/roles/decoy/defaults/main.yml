@@ -48,8 +48,9 @@ deception_page_period_seconds: 3600
 decoy_user: goat-decoy
 decoy_install_dir: /opt/goat-decoy
 decoy_config_dir: /etc/goat-decoy
-# A directory the role owns (root, 0700), never a shared one: it holds the record of the
-# ports the responder host was planted with, per rotation period (see tasks/plant.yml).
+# A directory the role owns (root, 0700), never a shared one: it holds the records of the
+# ports the responder host and the drawn files each host were planted with, per rotation
+# period (see tasks/plant.yml).
 decoy_state_dir: /var/lib/goat-decoy
 decoy_listen_port: 8642
 # The address Traefik reaches the responder on. Empty: the gateway address of
