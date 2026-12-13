@@ -64,6 +64,9 @@ on:
       - 'ops/relay/metrics-publish.sh'
       - 'ops/relay/health/host-net-publish.sh'
       - 'ops/relay/health/test_publishers_first_run.py'
+      # The relay handshake-reject reasons feed rules/relay-probing.yml.
+      - 'ops/relay/health/relay-health-to-prom.py'
+      - 'ops/relay/health/test_relay_health_to_prom_rejects.py'
       # The peer-names writer carries each peer's owner (peer-identity-resolution.md).
       - 'ops/relay/health/relay-peer-names.py'
       - 'ops/relay/health/test_relay_peer_names_owner.py'
@@ -280,6 +283,12 @@ jobs:
         run: |
           python -m compileall -q .
           python -W error::ResourceWarning -m unittest discover -v
+
+      - name: relay-health-to-prom (handshake-reject reasons)
+        working-directory: ops/relay/health
+        run: |
+          python -m py_compile relay-health-to-prom.py
+          python -W error::ResourceWarning -m unittest test_relay_health_to_prom_rejects -v
 
       - name: zenoh-router-signals
         working-directory: ops/relay/health

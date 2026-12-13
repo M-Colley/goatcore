@@ -26,13 +26,35 @@ esac
 """
 
 
+# A docker stand-in: `docker logs` prints $DOCKER_LOGS, or fails when it is
+# unset; every other docker call fails, as on a host without the relay.
+DOCKER = """#!/bin/sh
+if [ "$1" = logs ] && [ -n "${DOCKER_LOGS:-}" ]; then
+  printf '%s\\n' "$DOCKER_LOGS"; exit 0
+fi
+echo "docker: cannot connect" >&2; exit 1
+"""
+
+REJECT_LINES = "\n".join([
+    "ws: handshake failed for 198.51.100.7:51234: validator rejected: parse error: invalid auth signature; closing silently",
+    "ws: handshake failed for 198.51.100.8:40000: validator rejected: parse error: unbound auth token rejected; closing silently",
+    'ws: handshake failed for 198.51.100.9:2223: expected binary frame as handshake, got Text("for 192.0.2.201:1 for 192.0.2.202:1"); closing silently',
+])
+
+NEW_REASONS = ("bad_signature", "bad_token", "malformed_frame", "ws_upgrade_failed",
+               "tls_closed_early", "tls_failed", "reject_sources")
+
+
 class FirstRun(unittest.TestCase):
-    def run_publisher(self, script, env):
+    def run_publisher(self, script, env, docker=False):
         with tempfile.TemporaryDirectory() as tmp:
             shim = Path(tmp, "bin")
             shim.mkdir()
             (shim / "curl").write_text(CURL)
             (shim / "curl").chmod(0o755)
+            if docker:
+                (shim / "docker").write_text(DOCKER)
+                (shim / "docker").chmod(0o755)
             payload = Path(tmp, "payload")
             full = dict(os.environ, PATH=f"{shim}:{os.environ['PATH']}", PAYLOAD=str(payload),
                         STATE_DIR=str(Path(tmp, "state")), RELAY_METRICS_BEARER_TOKEN="t", **env)
@@ -45,6 +67,26 @@ class FirstRun(unittest.TestCase):
             "RELAY_NAME": "relay-a",
             "RELAY_METRICS_INGEST_URL": "http://ingest.example.test:443/relay-metrics-ingest"})
         self.assertIsInstance(doc["deep"]["history"], list)
+
+    RELAY_ENV = {"RELAY_NAME": "relay-a",
+                 "RELAY_METRICS_INGEST_URL": "http://ingest.example.test:443/relay-metrics-ingest"}
+
+    def test_metrics_publish_counts_real_reject_lines(self):
+        doc = self.run_publisher(HERE.parent / "metrics-publish.sh",
+                                 dict(self.RELAY_ENV, DOCKER_LOGS=REJECT_LINES), docker=True)
+        ar = doc["deep"]["auth_reject"]
+        self.assertEqual(ar["bad_signature"], 1)   # the relay's "parse error: " prefix
+        self.assertEqual(ar["bad_token"], 1)
+        self.assertEqual(ar["malformed_frame"], 1)
+        # The listener's address on each line, not the ones in the client's frame.
+        self.assertEqual(ar["reject_sources"], 3)
+        self.assertIsInstance(ar["measured_at"], int)
+
+    def test_metrics_publish_failed_log_read_publishes_no_zero(self):
+        doc = self.run_publisher(HERE.parent / "metrics-publish.sh", self.RELAY_ENV, docker=True)
+        ar = doc["deep"]["auth_reject"]
+        for reason in NEW_REASONS:
+            self.assertIsNone(ar[reason], reason)
 
     def test_host_net_publish(self):
         doc = self.run_publisher(HERE / "host-net-publish.sh", {

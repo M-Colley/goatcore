@@ -186,6 +186,20 @@ var (
 	authRejectEOFRe       = regexp.MustCompile(`hand-off failed.*eof`)
 	authOffenderIPRe      = regexp.MustCompile(`for ([0-9]+(?:\.[0-9]+){3})`)
 
+	// Handshake rejects a client without the relay secret produces
+	// (intrusion-and-probing-observability.md E8), byte-identical to
+	// metrics-publish.sh's arsig/artok/armal/arupg/artls/arsrc.
+	authRejectSigRe       = regexp.MustCompile(`validator rejected: (parse error: )?invalid auth signature`)
+	authRejectValidatorRe = regexp.MustCompile(`validator rejected: `)
+	authRejectTokNotRe    = regexp.MustCompile(`expired auth token|invalid auth signature`)
+	authRejectMalformedRe = regexp.MustCompile(`handshake parse:|expected binary frame|deprecated Hello`)
+	authRejectUpgradeRe   = regexp.MustCompile(`WS upgrade failed`)
+	authRejectEarlyNotRe  = regexp.MustCompile(`Handshake not finished`)
+	authRejectEarlyRe     = regexp.MustCompile(`WS upgrade failed.*Handshake not finished`)
+	authRejectTLSRe       = regexp.MustCompile(`TLS handshake.*failed`)
+	authRejectAnyRe       = regexp.MustCompile(`handshake failed|handshake timed out|WS upgrade (failed|timed out)|hand-off failed`)
+	authRejectSourceRe    = regexp.MustCompile(`for (\[[0-9a-fA-F:.]+\]|[0-9.]+):[0-9]+`)
+
 	deliveryWriterDeathRe = regexp.MustCompile(`send_datagram failed.*closing connection|writer exiting`)
 	deliveryEvictionsRe   = regexp.MustCompile(`routing: evicted`)
 	deliveryTooLargeRe    = regexp.MustCompile(`datagram too large`)
@@ -214,9 +228,46 @@ func authRejectBlockFromLogs(al string, windowMin int) AuthReject {
 		ExpiredToken:     countMatchingLines(al, authRejectExpiredRe),
 		WSUpgradeTimeout: countMatchingLines(al, authRejectWSTimeoutRe),
 		WSHandoffEOF:     countMatchingLines(al, authRejectEOFRe),
+		BadSignature:     countMatchingLines(al, authRejectSigRe),
+		BadToken:         countLinesExcept(al, authRejectValidatorRe, authRejectTokNotRe),
+		MalformedFrame:   countMatchingLines(al, authRejectMalformedRe),
+		WSUpgradeFailed:  countLinesExcept(al, authRejectUpgradeRe, authRejectEarlyNotRe),
+		TLSClosedEarly:   countMatchingLines(al, authRejectEarlyRe),
+		TLSFailed:        countLinesExcept(al, authRejectTLSRe, authRejectEOFRe),
+		RejectSources:    rejectSources(al),
 		WindowMin:        windowMin,
 		TopOffenders:     topAuthOffenders(al),
 	}
+}
+
+// countLinesExcept counts lines matching re and not matching not, the bash
+// `grep -E re | grep -cvE not`.
+func countLinesExcept(text string, re, not *regexp.Regexp) int {
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		if re.MatchString(line) && !not.MatchString(line) {
+			n++
+		}
+	}
+	return n
+}
+
+// rejectSources counts distinct source addresses on reject lines (any
+// handshake, upgrade or TLS failure except the benign hand-off EOF). Only the
+// first address on a line counts: the listener writes the peer's address
+// first ("... failed for <peer>: <error>"), and the error text after it can
+// carry bytes the client sent. The bash publisher's awk match() is the same.
+func rejectSources(al string) int {
+	seen := map[string]bool{}
+	for _, line := range strings.Split(al, "\n") {
+		if !authRejectAnyRe.MatchString(line) || authRejectEOFRe.MatchString(line) {
+			continue
+		}
+		if m := authRejectSourceRe.FindStringSubmatch(line); m != nil {
+			seen[m[1]] = true
+		}
+	}
+	return len(seen)
 }
 
 // topAuthOffenders extracts the source IP from each expired-token rejection
@@ -308,6 +359,7 @@ func setDeliveryMeasurements(deep *Deep, logs string, logErr error, stats *relay
 		return
 	}
 	ar := authRejectBlockFromLogs(logs, windowMin)
+	ar.MeasuredAt = time.Now().Unix()
 	dv := deliveryBlock(logs, stats, windowMin)
 	deep.AuthReject, deep.Delivery = &ar, &dv
 }

@@ -56,8 +56,18 @@ type AuthReject struct {
 	ExpiredToken     int            `json:"expired_token"`
 	WSUpgradeTimeout int            `json:"ws_upgrade_timeout"`
 	WSHandoffEOF     int            `json:"ws_handoff_eof"`
+	BadSignature     int            `json:"bad_signature"`
+	BadToken         int            `json:"bad_token"`
+	MalformedFrame   int            `json:"malformed_frame"`
+	WSUpgradeFailed  int            `json:"ws_upgrade_failed"`
+	TLSClosedEarly   int            `json:"tls_closed_early"`
+	TLSFailed        int            `json:"tls_failed"`
+	RejectSources    int            `json:"reject_sources"`
 	WindowMin        int            `json:"window_min"`
 	TopOffenders     []AuthOffender `json:"top_offenders"`
+	// MeasuredAt is when the window was read (unix seconds). The bridge drops
+	// counts measured longer ago than WindowMin before the report it renders.
+	MeasuredAt int64 `json:"measured_at"`
 }
 
 // AuthOffender is one source IP's expired-auth-token rejection count in the

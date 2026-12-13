@@ -999,6 +999,9 @@ export DOCKER=""
 # .github/workflows/_image-build.yml
 export DOCKERFILE=""
 
+# ops/relay/health/test_publishers_first_run.py
+export DOCKER_LOGS=""
+
 # ops/scripts/door-open.sh
 export DOOR_BANNER_TIMEOUT=""
 

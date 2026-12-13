@@ -22,6 +22,8 @@ on:
   pull_request:
     paths:
       - 'ops/relay-probe/**'
+      # deep_test.go checks the bash rollback publisher carries the same reject patterns.
+      - 'ops/relay/metrics-publish.sh'
       - '.github/workflows/relay-probe.yml'
   workflow_dispatch:
 

@@ -157,11 +157,33 @@ def main():
             # rejections", not "no data"). ws_handoff_eof is a benign QUIC-race
             # reason — carried for context, not alerted on.
             ar = deep.get("auth_reject")
+            # Counts measured longer ago than their own window before this
+            # report are not the last window: a relay that stopped publishing
+            # would otherwise repeat its last counts for up to the ingest age
+            # cap and hold the rejection alerts on one old reading. Drop the
+            # block; the alerts see no sample. A publisher without
+            # measured_at is written as before.
+            measured = ar.get("measured_at") if isinstance(ar, dict) else None
+            generated = data.get("generated")
+            if isinstance(measured, (int, float)) and isinstance(generated, (int, float)):
+                if generated - measured > (ar.get("window_min") or 5) * 60:
+                    ar = None
             if isinstance(ar, dict):
-                for reason in ("expired_token", "ws_upgrade_timeout", "ws_handoff_eof"):
+                # bad_signature to tls_failed are the reasons a client without
+                # the relay secret produces (intrusion-and-probing-observability.md
+                # E8). tls_closed_early is TLS then close with no HTTP, which the
+                # obs host's own blackbox tls_connect probe writes every scrape.
+                # A publisher that predates them omits the key; num(None)
+                # writes no sample rather than a false zero.
+                for reason in ("expired_token", "ws_upgrade_timeout", "ws_handoff_eof",
+                               "bad_signature", "bad_token", "malformed_frame",
+                               "ws_upgrade_failed", "tls_failed", "tls_closed_early"):
                     metric(lines, "goat_relay_auth_reject_5m", num(ar.get(reason)),
                            {"relay": name, "reason": reason},
                            help_text="relay auth/handshake rejections in the last 5m of goat-relay logs, by reason")
+                metric(lines, "goat_relay_reject_sources_5m", num(ar.get("reject_sources")),
+                       {"relay": name},
+                       help_text="distinct source addresses with a rejected relay handshake in the last 5m")
                 for off in (ar.get("top_offenders") or []):
                     if isinstance(off, dict) and off.get("ip"):
                         metric(lines, "goat_relay_auth_reject_top_offender_5m", num(off.get("count")),

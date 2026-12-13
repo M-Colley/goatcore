@@ -15,4 +15,5 @@ ops/identity
 ops/lifecycle
 ops/operators
 ops/permissions
+ops/relay/metrics-publish.sh
 ops/scripts/ory-group-mirror.sh

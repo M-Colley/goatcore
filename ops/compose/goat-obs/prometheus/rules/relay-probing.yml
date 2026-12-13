@@ -1,0 +1,65 @@
+# Relay handshake rejects a client without the relay secret produces
+# (docs/design/intrusion-and-probing-observability.md E8).
+#
+# Metrics, from the on-relay publisher (ops/relay/metrics-publish.sh or
+# `relay-probe publish`) through the relay-health ingest and
+# ops/relay/health/relay-health-to-prom.py (node-exporter textfile):
+#   goat_relay_auth_reject_5m{relay,reason}  rejects in the last 5m by reason
+#   goat_relay_reject_sources_5m{relay}      distinct source addresses rejected
+#
+# The reasons counted here are the ones a valid NetBird client does not
+# produce: bad_signature (token signed with the wrong secret), bad_token (does
+# not parse, unbound, unsupported algorithm), malformed_frame (not a handshake),
+# ws_upgrade_failed (an HTTP request that is not a WebSocket upgrade, typically
+# a scanner), tls_failed (TLS failure other than the benign hand-off EOF).
+#
+# Not counted: tls_closed_early, a client that completes TLS and closes before
+# sending any HTTP. The obs host's blackbox tls_connect probe (job
+# blackbox-relay-tls, every 15 s) writes one such line per scrape, measured on a
+# goat-relay built from this tree: 20 lines per 5 minutes per probed relay,
+# which alone would meet this file's threshold.
+# expired_token is one device with a stale token: RelayPeerAuthRejected in
+# relay-auth-reject.yml owns it.
+#
+# The relays face the internet on 33073, so source addresses are real. They are
+# in the relay's log: docker logs goat-relay 2>&1 | grep 'handshake failed'.
+#
+# Safe on a goatnet without the publisher: positive conditions only, no
+# absent(). Asserted by tests/relay-probing.test.yml case 5.
+groups:
+  - name: relay-probing
+    rules:
+      - alert: RelayHandshakeRejects
+        expr: >-
+          sum by (relay) (
+            goat_relay_auth_reject_5m{reason=~"bad_signature|bad_token|malformed_frame|ws_upgrade_failed|tls_failed"}
+          ) >= 20
+        for: 10m
+        labels:
+          severity: warning
+          component: relay
+          category: perimeter
+        annotations:
+          summary: 'relay {{ $labels.relay }}: {{ $value }} handshake rejects in 5m that a valid client does not produce'
+          description: >-
+            Something is connecting to relay {{ $labels.relay }} with a wrong
+            or malformed relay token, non-handshake frames, plain HTTP, or
+            broken TLS, and has for 10 minutes. A NetBird client with the
+            goatnet's relay secret produces none of these. By reason:
+            goat_relay_auth_reject_5m{relay="{{ $labels.relay }}"}. Sources are
+            in the relay log (grep 'handshake failed').
+
+      - alert: RelayRejectSourcesMany
+        expr: goat_relay_reject_sources_5m >= 10
+        for: 15m
+        labels:
+          severity: warning
+          component: relay
+          category: perimeter
+        annotations:
+          summary: 'relay {{ $labels.relay }}: {{ $value }} distinct sources rejected in 5m'
+          description: >-
+            Rejected handshakes on relay {{ $labels.relay }} come from many
+            addresses at once, for 15 minutes: a spray or a scan rather than
+            one misconfigured device. Compare with the other relays: the same
+            count everywhere is a sweep of the goatnet's public relay names.

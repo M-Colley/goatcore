@@ -331,6 +331,11 @@ obs_rule_files:
   # test above: positive conditions only, no absent();
   # tests/front-door-probing.test.yml case 6 feeds no input and requires silence.
   - front-door-probing.yml
+  # Relay handshake rejects a client without the relay secret produces
+  # (intrusion-and-probing-observability.md E8). Passes the fitness test above:
+  # positive conditions over goat_relay_auth_reject_5m / goat_relay_reject_sources_5m,
+  # no absent(); tests/relay-probing.test.yml case 5 requires silence on no input.
+  - relay-probing.yml
 
 # -- Blackbox probing (active HTTPS probes + TLS certificate observability) ---
 #

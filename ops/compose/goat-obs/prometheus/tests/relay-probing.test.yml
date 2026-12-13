@@ -1,0 +1,116 @@
+# promtool unit tests for rules/relay-probing.yml.
+#
+# Run by .github/workflows/goat-obs-checks.yml; locally with
+#   promtool test rules ops/compose/goat-obs/prometheus/tests/relay-probing.test.yml
+#
+# Cases 1 and 5 must not fire: one device with a stale token (that is
+# RelayPeerAuthRejected's), and a goatnet without the publisher.
+
+rule_files:
+  - ../rules/relay-probing.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Case 1: a stale-token device hammers one relay (expired_token 40/5m) and
+  # the benign hand-off EOF trickles. Neither is a probe reason.
+  - interval: 1m
+    input_series:
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="expired_token"}'
+        values: '40x40'
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="ws_handoff_eof"}'
+        values: '6x40'
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="bad_signature"}'
+        values: '0x40'
+      - series: 'goat_relay_reject_sources_5m{relay="relay-a"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RelayHandshakeRejects
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: RelayRejectSourcesMany
+        exp_alerts: []
+
+  # Case 1b: the obs host's own blackbox-relay-tls probe, one TLS connect and
+  # close per 15 s scrape = 20 tls_closed_early per 5m (measured). Must not fire.
+  - interval: 1m
+    input_series:
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="tls_closed_early"}'
+        values: '20x40'
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="ws_upgrade_failed"}'
+        values: '0x40'
+      - series: 'goat_relay_reject_sources_5m{relay="relay-a"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RelayHandshakeRejects
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: RelayRejectSourcesMany
+        exp_alerts: []
+
+  # Case 2: wrong-secret tokens and scanners on one relay, summed across reasons.
+  - interval: 1m
+    input_series:
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="bad_signature"}'
+        values: '12x30'
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="ws_upgrade_failed"}'
+        values: '9x30'
+      - series: 'goat_relay_auth_reject_5m{relay="relay-b",reason="bad_signature"}'
+        values: '2x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RelayHandshakeRejects
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: relay
+              category: perimeter
+              relay: relay-a
+            exp_annotations:
+              summary: 'relay relay-a: 21 handshake rejects in 5m that a valid client does not produce'
+              description: >-
+                Something is connecting to relay relay-a with a wrong or malformed relay token, non-handshake frames, plain HTTP, or broken TLS, and has for 10 minutes. A NetBird client with the goatnet's relay secret produces none of these. By reason: goat_relay_auth_reject_5m{relay="relay-a"}. Sources are in the relay log (grep 'handshake failed').
+
+  # Case 3: a spray from many addresses.
+  - interval: 1m
+    input_series:
+      - series: 'goat_relay_reject_sources_5m{relay="relay-b"}'
+        values: '14x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RelayRejectSourcesMany
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: relay
+              category: perimeter
+              relay: relay-b
+            exp_annotations:
+              summary: 'relay relay-b: 14 distinct sources rejected in 5m'
+              description: >-
+                Rejected handshakes on relay relay-b come from many addresses at once, for 15 minutes: a spray or a scan rather than one misconfigured device. Compare with the other relays: the same count everywhere is a sweep of the goatnet's public relay names.
+
+  # Case 4: a short burst (two 5m windows) is under the 10m hold.
+  - interval: 1m
+    input_series:
+      - series: 'goat_relay_auth_reject_5m{relay="relay-a",reason="bad_token"}'
+        values: '0x10 30x8 0x20'
+    alert_rule_test:
+      - eval_time: 38m
+        alertname: RelayHandshakeRejects
+        exp_alerts: []
+
+  # Case 5: no publisher on this goatnet. Nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="prometheus"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: RelayHandshakeRejects
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: RelayRejectSourcesMany
+        exp_alerts: []

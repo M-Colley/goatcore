@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -214,5 +216,81 @@ func TestDockerLogsPreservesFailure(t *testing.T) {
 	setDeliveryMeasurements(&d, logs, err, nil, 5)
 	if d.AuthReject != nil || d.Delivery != nil {
 		t.Fatal("docker failure published measured zeros")
+	}
+}
+
+// Real goat-relay line shapes (goat-relay/src/listener/ws.rs, quic.rs) for the
+// rejects a client without the relay secret produces
+// (docs/design/intrusion-and-probing-observability.md E8).
+const probeRejectLogFixture = `ws: handshake failed for 198.51.100.7:51234: validator rejected: parse error: invalid auth signature; closing silently
+ws: handshake failed for 198.51.100.7:51235: validator rejected: parse error: invalid auth signature; closing silently
+quic: handshake failed for 198.51.100.8:40000: validator rejected: parse error: too short for HMAC-SHA256 signature; closing connection
+ws: handshake failed for [2001:db8::5]:443: validator rejected: parse error: unbound auth token rejected; closing silently
+ws: handshake failed for 192.0.2.10:1111: validator rejected: parse error: expired auth token; closing silently
+ws: handshake failed for 198.51.100.9:2222: handshake parse: buffer too short; closing silently
+ws: handshake failed for 198.51.100.9:2223: expected binary frame as handshake, got Text("for 192.0.2.201:1 for 192.0.2.202:1"); closing silently
+ws: WS upgrade failed for 203.0.113.20:3333: WebSocket protocol error: No "Connection: upgrade" header
+ws: WS upgrade failed for 192.0.2.50:6000: WebSocket protocol error: Handshake not finished
+ws: WS upgrade failed for 192.0.2.50:6001: WebSocket protocol error: Handshake not finished
+ws: TLS handshake / kTLS hand-off failed for 203.0.113.21:4444: received corrupt message
+ws: TLS handshake / kTLS hand-off failed for 203.0.113.22:5555: eof
+relay: peer registered PeerId("abc")`
+
+func TestAuthRejectBlock_ProbeReasonsAndSources(t *testing.T) {
+	got := authRejectBlockFromLogs(probeRejectLogFixture, 5)
+	checks := []struct {
+		name      string
+		got, want int
+	}{
+		{"BadSignature", got.BadSignature, 2},
+		{"BadToken", got.BadToken, 2}, // too short + unbound; expired is its own reason
+		{"ExpiredToken", got.ExpiredToken, 1},
+		{"MalformedFrame", got.MalformedFrame, 2},
+		{"WSUpgradeFailed", got.WSUpgradeFailed, 1},
+		// The obs host's blackbox tls_connect: TLS, then close before any HTTP.
+		{"TLSClosedEarly", got.TLSClosedEarly, 2},
+		{"TLSFailed", got.TLSFailed, 1}, // the eof hand-off is benign and excluded
+		{"WSHandoffEOF", got.WSHandoffEOF, 1},
+		// 198.51.100.7, .8, .9, [2001:db8::5], 192.0.2.10, 192.0.2.50,
+		// 203.0.113.20, .21; not .22 (benign eof), not the addresses inside
+		// the client's Text frame, and a port is never part of the address.
+		{"RejectSources", got.RejectSources, 8},
+	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Errorf("%s = %d, want %d", c.name, c.got, c.want)
+		}
+	}
+}
+
+// The bash rollback publisher must count with the same patterns, or a relay's
+// counts change with the publisher it runs.
+func TestProbeRejectPatternsMatchBashPublisher(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "relay", "metrics-publish.sh"))
+	if err != nil {
+		t.Fatalf("read metrics-publish.sh: %v", err)
+	}
+	for _, re := range []*regexp.Regexp{authRejectSigRe, authRejectValidatorRe, authRejectTokNotRe,
+		authRejectMalformedRe, authRejectUpgradeRe, authRejectEarlyNotRe, authRejectEarlyRe,
+		authRejectTLSRe, authRejectAnyRe, authRejectSourceRe} {
+		if !strings.Contains(string(src), "'"+re.String()+"'") {
+			t.Errorf("metrics-publish.sh does not carry the pattern '%s'", re.String())
+		}
+	}
+}
+
+func TestDeep_ProbeReasonKeysInJSON(t *testing.T) {
+	body, err := json.Marshal(AuthReject{})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(body, &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	for _, key := range []string{"bad_signature", "bad_token", "malformed_frame", "ws_upgrade_failed", "tls_closed_early", "tls_failed", "reject_sources", "measured_at"} {
+		if _, ok := m[key]; !ok {
+			t.Errorf("auth_reject missing key %q (bash field name)", key)
+		}
 	}
 }
