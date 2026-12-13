@@ -304,6 +304,29 @@ print("200")
         # A delivery record the probe could not measure reads unmeasured, as the probe's does.
         self.assertIn('goat_zenoh_log_tail_ok{router="fixture"} 0', self.bridge({}, delivery=None))
 
+    def test_a_malformed_delivery_record_stays_with_its_router(self):
+        # One accepted report whose delivery fields have the wrong shape must not
+        # stop the file: that router reads unmeasured, every other series is written.
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            routers = {
+                "bad": {"received_at": 1000, "zenoh": {"container": {"health": "healthy"}, "admission": {},
+                                                       "delivery": {"log_tail_ok": True, "recent_close_zids": [1]}}},
+                "good": {"received_at": 1000, "zenoh": {"container": {"health": "healthy"}, "admission": {},
+                                                        "delivery": self.DELIVERY}},
+            }
+            (p / "health.json").write_text(json.dumps({"routers": routers}))
+            r = subprocess.run([sys.executable, str(HERE / "zenoh-health-to-prom.py"),
+                                "--health", str(p / "health.json"), "--out", str(p / "bridge.prom")],
+                               text=True, capture_output=True, timeout=10)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = (p / "bridge.prom").read_text()
+        self.assertIn('goat_zenoh_healthy{router="bad"} 1', out)
+        self.assertIn('goat_zenoh_log_tail_ok{router="bad"} 0', out)
+        self.assertNotIn('goat_zenoh_slow_consumer_closes_total{router="bad"}', out)
+        self.assertIn('goat_zenoh_acl_unmatched_sessions_total{router="good"} 4', out)
+        self.assertIn("goat_zenoh_prom_last_run_timestamp_seconds", out)
+
     def test_both_exporters_write_the_same_delivery_series(self):
         payload, direct = self.direct("OK 10 ok")
         prefixes = ("goat_zenoh_acl_", "goat_zenoh_slow_", "goat_zenoh_orphan_", "goat_zenoh_sessions",

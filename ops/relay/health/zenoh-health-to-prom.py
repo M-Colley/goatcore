@@ -130,13 +130,21 @@ def main() -> int:
         # them (rules/zenoh-wedge.yml, rules/zenoh-acl-unmatched.yml) have
         # series in both wirings. A report from a probe that predates the
         # delivery record carries no "delivery" key and gets no series.
+        # A record whose shape the series cannot be built from is this router's
+        # alone: it reads unmeasured (log_tail_ok 0) and every other series in
+        # the file is still written. The probe's next valid report restores it.
         if "delivery" in z:
             expected = fabric_wide_expected if name == local_router else ""
-            series = list(signals.prom_series(z.get("delivery"), expected)) if signals else [
-                ("goat_zenoh_log_tail_ok", 0, {},
-                 "1 if the router log was readable this run (0 = delivery counters unmeasured)", "gauge")]
+            try:
+                if signals is None:
+                    raise ValueError("zenoh-router-signals.py not loaded")
+                series = list(signals.prom_series(z.get("delivery"), expected))
+            except Exception:
+                series = [("goat_zenoh_log_tail_ok", 0, {},
+                           "1 if the router log was readable this run (0 = delivery counters unmeasured)", "gauge")]
             for sname, value, labels, help_text, mtype in series:
-                metric(L, sname, num(value), {**lab, **labels}, mtype=mtype, help_text=help_text)
+                metric(L, sname, num(value), {**lab, **{k: str(v) for k, v in labels.items()}},
+                       mtype=mtype, help_text=help_text)
     # Fabric cardinality/load leading indicators (zenoh-fabric-sampler.sh, wedge
     # instrumentation). Cardinality — NOT message rate — is the axis that wedges the
     # router; these are the precursor signals so an alarm can fire before the stall.
