@@ -7,13 +7,21 @@
     msg: >-
       goat-falco: goat_falco_enabled is false for {{ inventory_hostname }}: Falco, if
       installed, is stopped and disabled (the package stays); goat-edr's file for
-      it and its health series are removed.
+      it, its skip series and its health series are removed.
   when: not goat_falco_enabled | bool
 
 # A host turned off runs no Falco, gives goat-edr no Falco file, and has no
 # unit-state series, which EdrSensorStopped would read as a stopped sensor.
 - name: goat-falco | Falco off where it is turned off
   ansible.builtin.include_tasks: off.yml
+  when: not goat_falco_enabled | bool
+
+# The skip series names a host skipped for its tier; a host turned off has
+# none. (A skipped host keeps it: the run below rewrites it.)
+- name: goat-falco | no skip series where it is turned off
+  ansible.builtin.file:
+    path: "{{ goat_falco_textfile_dir }}/goat_falco.prom"
+    state: absent
   when: not goat_falco_enabled | bool
 
 - name: goat-falco | run

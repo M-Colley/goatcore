@@ -15,12 +15,16 @@
 #
 # Roll back: systemctl disable --now falco-modern-bpf.service; apt-get remove
 # falco; delete /etc/falco/config.d/goat.yaml, /etc/falco/rules.d/goat.yaml,
-# /etc/logrotate.d/goat-falco and /etc/goat-edr/sensors.d/falco.json.
-# Its health series: systemctl disable --now goat-falco-health.timer; delete
-# {goat_falco_health_script}, /etc/systemd/system/goat-falco-health.{service,timer} and
-# <textfile dir>/goat_edr_sensor_falco.prom (or rerun with goat_falco_enabled: false,
-# which does all of this but the package removal). Its apt source and key:
-# delete {{goat_falco_apt_sources_list}} and {{goat_falco_apt_keyring}}.
+# /etc/logrotate.d/goat-falco, /etc/goat-edr/sensors.d/falco.json and
+# <textfile dir>/goat_falco.prom. Its health series: systemctl disable --now
+# goat-falco-health.timer; delete the health script (goat_falco_health_script),
+# /etc/systemd/system/goat-falco-health.{service,timer} and
+# <textfile dir>/goat_edr_sensor_falco.prom. A rerun with goat_falco_enabled:
+# false stops and disables Falco and the health timer and removes
+# sensors.d/falco.json and both textfiles; it keeps the package, Falco's
+# configuration and rules files, the logrotate file and the health units.
+# Its apt source and key: delete goat_falco_apt_sources_list and
+# goat_falco_apt_keyring.
 
 - name: Falco, modern eBPF, goat rules, detect-only
   hosts: "{{ target | mandatory }}"
