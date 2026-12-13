@@ -104,13 +104,13 @@ class Layout:
 
     def ts(self, title, exprs, unit="short", w=12, h=8, stack=False,
            desc="", legend_table=False, fill=10, minz=None, decimals=None,
-           draw="line"):
+           draw="line", span_nulls=True):
         custom = {
             "drawStyle": draw,
             "lineWidth": 2,
             "fillOpacity": fill,
             "showPoints": "never",
-            "spanNulls": True,
+            "spanNulls": span_nulls,
         }
         if stack:
             custom["stacking"] = {"mode": "normal", "group": "A"}
@@ -630,11 +630,12 @@ def d_perimeter():
     # so the panel reads it as is; increase() over it would overcount. A run
     # that cannot read the logs leaves the file as it was, so a value from a
     # watcher that last ran over 3 h ago (the EnrolmentWatchStale threshold)
-    # is left out and shows as a gap, not as a current count.
+    # is left out and shows as a gap, not as a current count; span_nulls=False
+    # keeps the line from joining across that gap.
     L.ts("Enrolment failures (enrolment-watch window, 60m by default)",
          [('sum(goat_netbird_enrol_failures_total and on(instance) '
            '(time() - goat_netbird_enrol_watch_last_run_timestamp_seconds < 10800))', "failures")],
-         w=12, h=8)
+         w=12, h=8, span_nulls=False)
 
     return dashboard("perimeter-anomalies", "Perimeter and anomalies",
                      ["goat-obs", "security", "perimeter"], L, links_to=True,
