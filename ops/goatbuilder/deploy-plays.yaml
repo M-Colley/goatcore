@@ -25,6 +25,7 @@ unreached:
 # is done when this list is empty.
 owed:
   goat-auditd-deploy.yml: "J28: auditd with the STIG audit rules belongs on every host, so standup and join-node (every type) should run the goat-auditd role in their baseline phase; until then it is run per host group by hand"
+  goat-edr-deploy.yml: "J28: goat-edr belongs on every Linux host after its sensor roles, so standup and join-node (every type) should run the goat-edr role in their baseline phase, after goat-auditd; until then it is run per host group by hand"
 
 # The other public repositories with deploy plays, each read at a full commit
 # (--fetch DIR, or --sibling NAME=DIR). A play there is reached by a component of

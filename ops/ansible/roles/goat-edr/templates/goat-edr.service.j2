@@ -1,0 +1,48 @@
+# {{ ansible_managed | default('Managed by ops/ansible/roles/goat-edr') }}
+# goat-edr: reads the sensors' files, writes goat events and its metrics
+# textfile (docs/design/endpoint-detection.md).
+[Unit]
+Description=goat-edr endpoint event adapter
+After=local-fs.target
+Documentation=https://github.com/USAREUR-AF/goatcore/blob/main/docs/design/endpoint-detection.md
+
+[Service]
+Type=simple
+ExecStart={{ goat_edr_bin }} run --config {{ goat_edr_config }}
+Restart=on-failure
+RestartSec=5
+# Exit 2 is a configuration goat-edr refuses (X-EDR-001): restarting cannot fix it.
+RestartPreventExitStatus=2
+
+# Root, for the sensors' root-only files (auditd's log); no capabilities and no
+# network. It writes only its state, its event file and the metrics textfile.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ReadWritePaths={{ goat_edr_state_dir }} {{ goat_edr_output | dirname }} {{ goat_edr_textfile_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# 0022: node-exporter reads goat_edr.prom as a user other than root. The event
+# file is created 0640 by the role, and the state directory is 0700.
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

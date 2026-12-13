@@ -1,0 +1,76 @@
+---
+# Renders goat-edr's configuration, unit and logrotate file from fixture sensor
+# declarations (sensors.d/) and checks them.
+#   ansible-playbook -i 'localhost,' -c local ops/ansible/roles/goat-edr/tests/render.yml
+- name: goat-edr templates render
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_dir: "{{ playbook_dir }}/.."
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-edr-render"
+    site_id: zagros-a
+  tasks:
+    - name: role defaults
+      ansible.builtin.include_vars:
+        file: "{{ role_dir }}/defaults/main.yml"
+
+    - name: fixture identity and sensors, as the role's tasks would set them
+      ansible.builtin.set_fact:
+        _goat_edr_peer: "zagros-core-a "
+        _goat_edr_mesh_address: "100.127.0.10"
+        _goat_edr_sensors: >-
+          {{ query('file', *(query('fileglob', playbook_dir ~ '/sensors.d/*.json') | sort))
+             | map('from_json') | map('combine', {'extra': 'dropped'}) | list }}
+
+    - name: output directory
+      ansible.builtin.file:
+        path: "{{ out_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: render
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/{{ item }}.j2"
+        dest: "{{ out_dir }}/{{ item }}"
+        mode: "0644"
+      loop: [config.json, goat-edr.service, goat-edr.logrotate]
+
+    - name: read the configuration back
+      ansible.builtin.set_fact:
+        cfg: "{{ lookup('file', out_dir ~ '/config.json') | from_json }}"
+        unit: "{{ lookup('file', out_dir ~ '/goat-edr.service') }}"
+        rot: "{{ lookup('file', out_dir ~ '/goat-edr.logrotate') }}"
+
+    - name: the configuration is goat-edr's shape, with only its keys
+      ansible.builtin.assert:
+        that:
+          - "cfg.host == {'id': 'localhost', 'site': 'zagros-a', 'peer': 'zagros-core-a', 'mesh_address': '100.127.0.10'}"
+          - "cfg.sensors | map(attribute='name') | list == ['auditd', 'falco']"
+          - "cfg.sensors | map('list') | map('sort') | list == [['name', 'path', 'version'], ['name', 'path', 'version']]"
+          - "cfg.sensors[1].path == '/var/log/falco/events.json'"
+          - "cfg.output == '/var/log/goat-edr/events.jsonl'"
+          - "cfg.state_dir == '/var/lib/goat-edr'"
+          - "cfg.textfile_dir == '/var/lib/node_exporter/textfile'"
+          - "cfg.poll_interval_ms == 1000"
+          - "cfg | list | sort == ['host', 'output', 'poll_interval_ms', 'sensors', 'state_dir', 'textfile_dir']"
+        quiet: true
+
+    - name: the unit runs goat-edr with no capabilities and no network, writing only its paths
+      ansible.builtin.assert:
+        that:
+          - "'ExecStart=/usr/local/bin/goat-edr run --config /etc/goat-edr/config.json' in unit"
+          - "'CapabilityBoundingSet=\n' in unit"
+          - "'PrivateNetwork=yes' in unit"
+          - "'ProtectSystem=strict' in unit"
+          - "'ReadWritePaths=/var/lib/goat-edr /var/log/goat-edr /var/lib/node_exporter/textfile' in unit"
+          - "'RestartPreventExitStatus=2' in unit"
+          - "'UMask=0022' in unit"
+        quiet: true
+
+    - name: a rotated event file is recreated readable by the log group
+      ansible.builtin.assert:
+        that:
+          - "rot is search('^/var/log/goat-edr/events.jsonl \\{', multiline=True)"
+          - "'create 0640 root adm' in rot"
+        quiet: true

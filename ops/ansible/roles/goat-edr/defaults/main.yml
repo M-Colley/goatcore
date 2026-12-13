@@ -1,0 +1,53 @@
+---
+# ops/ansible/roles/goat-edr — goat-edr on every Linux host
+# (docs/design/endpoint-detection.md, ADR 1338).
+#
+# goat-edr tails each sensor's file, writes goat events (goat.edr.event/v1) to
+# goat_edr_output for goat-logship's edr:goat source, and writes its metrics
+# textfile (goat_edr.prom) for node-exporter, which goat-obs alerts on
+# (EdrAdapterStalled). The sensors are whatever sensor roles ran on this host:
+# each writes one file in goat_edr_sensors_dir naming its name, version and
+# output path.
+
+# -- The binary --------------------------------------------------------------
+# The release goat-edr/v<version> of goatcore, built and signed by
+# .github/workflows/goat-edr-release.yml. Empty until the first release is cut;
+# the role refuses to run with it empty.
+goat_edr_version: ""
+# The sha256 of goat-edr-linux-<arch> in that release's SHA256SUMS, for each
+# architecture this goatnet runs (amd64, arm64). Pinned with the version, after
+# the signature over SHA256SUMS is verified (the release notes give the
+# command). The download fails on any other bytes.
+goat_edr_sha256: {}
+# Where the binary is fetched from: the release of the goatcore repository the
+# goatnet deploys from. A goatnet without internet access points this at its
+# own mirror of the release; the pinned digest still applies.
+goat_edr_release_repo: "{{ source_repo }}"
+goat_edr_release_base_url: "https://github.com/{{ goat_edr_release_repo }}/releases/download"
+goat_edr_bin: /usr/local/bin/goat-edr
+
+# -- Configuration -------------------------------------------------------------
+goat_edr_config_dir: /etc/goat-edr
+goat_edr_config: "{{ goat_edr_config_dir }}/config.json"
+# One JSON file per sensor, each exactly goat-edr's SensorConfig
+# ({"name", "version", "path"}), written by the sensor roles. A host with no
+# file here has no sensor for goat-edr to read, and the role stops.
+goat_edr_sensors_dir: "{{ goat_edr_config_dir }}/sensors.d"
+goat_edr_state_dir: /var/lib/goat-edr
+goat_edr_output: /var/log/goat-edr/events.jsonl
+# The group that may read goat_edr_output. goat-logship reads each log by its
+# owning group and refuses one only root can read.
+goat_edr_log_group: adm
+goat_edr_poll_interval_ms: 1000
+goat_edr_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
+# How long goat_edr_output is kept on the host, in daily rotations. goat-logship
+# ships it as it is written.
+goat_edr_output_rotate_days: 7
+
+# -- This host -----------------------------------------------------------------
+goat_edr_host_id: "{{ inventory_hostname }}"
+goat_edr_site: "{{ site_id | mandatory }}"
+# Empty: read on the host from `netbird status --json` (the peer is the first
+# label of the host's mesh FQDN, the mesh address its NetBird address).
+goat_edr_peer: ""
+goat_edr_mesh_address: ""

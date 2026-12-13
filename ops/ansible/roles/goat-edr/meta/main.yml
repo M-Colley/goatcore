@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: goat_edr
+  author: goat-maintainer
+  description: |
+    goat-edr on every Linux host (ADR 1338): reads the sensors' files, writes
+    goat events for goat-logship and a metrics textfile for node-exporter.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions: ["22.04", "24.04"]
+    - name: Debian
+      versions: ["trixie"]
+dependencies: []

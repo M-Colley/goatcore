@@ -1,0 +1,19 @@
+{#- goat-edr's configuration (crates/goat-edr/src/config.rs). Each sensor keeps
+    only the keys goat-edr reads: it refuses any other. -#}
+{%- set sensors = [] -%}
+{%- for s in _goat_edr_sensors -%}
+{%-   set _ = sensors.append({'name': s.name, 'version': s.version, 'path': s.path}) -%}
+{%- endfor -%}
+{{ {
+  'host': {
+    'id': goat_edr_host_id,
+    'site': goat_edr_site,
+    'peer': _goat_edr_peer | trim,
+    'mesh_address': _goat_edr_mesh_address | trim,
+  },
+  'sensors': sensors,
+  'output': goat_edr_output,
+  'state_dir': goat_edr_state_dir,
+  'textfile_dir': goat_edr_textfile_dir,
+  'poll_interval_ms': goat_edr_poll_interval_ms | int,
+} | to_nice_json(indent=2) }}

@@ -1,0 +1,203 @@
+---
+# ops/ansible/roles/goat-edr. Order: preconditions, this host's identity, the
+# sensors the sensor roles declared, the binary, the configuration, the unit.
+
+- name: goat-edr | the architecture's release name
+  ansible.builtin.set_fact:
+    _goat_edr_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] | default('') }}"
+
+- name: goat-edr | a release is pinned for this architecture
+  ansible.builtin.assert:
+    that:
+      - _goat_edr_arch | length > 0
+      - goat_edr_version | length > 0
+      - (goat_edr_sha256[_goat_edr_arch] | default('')) is match('^[0-9a-f]{64}$')
+    fail_msg: >-
+      goat-edr is not pinned for {{ ansible_facts['architecture'] }} on {{ inventory_hostname }}.
+      Set goat_edr_version to a goatcore release goat-edr/v<version>, and
+      goat_edr_sha256.{{ _goat_edr_arch | default('<arch>', true) }} to the digest of
+      goat-edr-linux-{{ _goat_edr_arch | default('<arch>', true) }} in that release's SHA256SUMS
+      (amd64 and arm64 are built). Nothing was changed on the host.
+    quiet: true
+
+# -- This host's identity -------------------------------------------------------
+- name: goat-edr | read this host's mesh identity
+  ansible.builtin.command: netbird status --json
+  # The CLI bounds only its dial to the daemon, not the status call.
+  timeout: 30
+  register: _goat_edr_netbird
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: goat_edr_peer | length == 0 or goat_edr_mesh_address | length == 0
+
+- name: goat-edr | this host's peer and mesh address
+  ansible.builtin.set_fact:
+    _goat_edr_peer: >-
+      {{ goat_edr_peer if goat_edr_peer | length > 0
+         else ((_goat_edr_status.fqdn | default('')).split('.') | first) }}
+    _goat_edr_mesh_address: >-
+      {{ goat_edr_mesh_address if goat_edr_mesh_address | length > 0
+         else ((_goat_edr_status.netbirdIp | default('')).split('/') | first) }}
+  vars:
+    _goat_edr_status: >-
+      {{ (_goat_edr_netbird.stdout | default('{}', true) | from_json)
+         if (_goat_edr_netbird.rc | default(1)) == 0 else {} }}
+
+- name: goat-edr | the host is on the mesh
+  ansible.builtin.assert:
+    that:
+      - _goat_edr_peer | trim | length > 0
+      - _goat_edr_mesh_address | trim | length > 0
+    fail_msg: >-
+      goat-edr cannot name {{ inventory_hostname }} on the mesh: `netbird status --json`
+      gave {{ 'no answer (rc ' ~ (_goat_edr_netbird.rc | default('none')) ~ ')'
+              if (_goat_edr_netbird.rc | default(1)) != 0 else 'no FQDN or NetBird address' }}.
+      Enrol the host first (mesh-enroll-host.yml), or set goat_edr_peer and
+      goat_edr_mesh_address for it. Nothing was changed on the host.
+    quiet: true
+
+# -- The sensors ----------------------------------------------------------------
+- name: goat-edr | find the sensors the sensor roles declared
+  ansible.builtin.find:
+    paths: "{{ goat_edr_sensors_dir }}"
+    patterns: "*.json"
+    file_type: file
+  register: _goat_edr_sensor_files
+
+- name: goat-edr | read each sensor's declaration
+  ansible.builtin.slurp:
+    src: "{{ item.path }}"
+  loop: "{{ _goat_edr_sensor_files.files | sort(attribute='path') }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  register: _goat_edr_sensor_slurp
+
+- name: goat-edr | the sensors goat-edr reads
+  ansible.builtin.set_fact:
+    _goat_edr_sensors: >-
+      {{ _goat_edr_sensor_slurp.results | default([])
+         | map(attribute='content') | map('b64decode') | map('from_json') | list }}
+
+- name: goat-edr | at least one sensor, each declared in full
+  ansible.builtin.assert:
+    that:
+      - _goat_edr_sensors | length > 0
+      - _goat_edr_sensors | rejectattr('name', 'defined') | list | length == 0
+      - _goat_edr_sensors | rejectattr('version', 'defined') | list | length == 0
+      - _goat_edr_sensors | rejectattr('path', 'defined') | list | length == 0
+    fail_msg: >-
+      {{ 'No sensor is declared in ' ~ goat_edr_sensors_dir ~ ' on ' ~ inventory_hostname
+         ~ ': run the sensor roles (goat-auditd, and the Falco and osquery roles) on this host first.'
+         if _goat_edr_sensors | length == 0
+         else 'A file in ' ~ goat_edr_sensors_dir ~ ' lacks name, version or path: '
+              ~ (_goat_edr_sensors | to_json) }}
+      Nothing was changed on the host.
+    quiet: true
+
+# -- Directories ------------------------------------------------------------------
+- name: goat-edr | configuration and state directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ goat_edr_config_dir }}", mode: "0755"}
+    - {path: "{{ goat_edr_state_dir }}", mode: "0700"}
+
+# The shared directory every textfile writer creates the same way.
+- name: goat-edr | node-exporter textfile directory
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ goat_edr_textfile_dir }}"
+
+# The file's group is the directory's (setgid), so goat-logship reads it by
+# that group; goat-edr keeps the group read bit and never adds one.
+- name: goat-edr | the event file's directory, readable by goat_edr_log_group
+  ansible.builtin.file:
+    path: "{{ goat_edr_output | dirname }}"
+    state: directory
+    owner: root
+    group: "{{ goat_edr_log_group }}"
+    mode: "2750"
+
+- name: goat-edr | the event file, readable by goat_edr_log_group
+  ansible.builtin.file:
+    path: "{{ goat_edr_output }}"
+    state: touch
+    owner: root
+    group: "{{ goat_edr_log_group }}"
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve
+
+- name: goat-edr | rotate the event file daily, recreating it readable by the group
+  ansible.builtin.template:
+    src: goat-edr.logrotate.j2
+    dest: /etc/logrotate.d/goat-edr
+    owner: root
+    group: root
+    mode: "0644"
+
+# -- The binary -------------------------------------------------------------------
+- name: goat-edr | install the pinned binary
+  ansible.builtin.get_url:
+    url: "{{ goat_edr_release_base_url }}/goat-edr/v{{ goat_edr_version }}/goat-edr-linux-{{ _goat_edr_arch }}"
+    checksum: "sha256:{{ goat_edr_sha256[_goat_edr_arch] }}"
+    dest: "{{ goat_edr_bin }}"
+    owner: root
+    group: root
+    mode: "0755"
+    timeout: 120
+  register: _goat_edr_download
+  until: _goat_edr_download is succeeded
+  retries: 3
+  delay: 5
+  notify: goat-edr | restart
+
+- name: goat-edr | the installed binary is the pinned version
+  ansible.builtin.command:
+    argv: ["{{ goat_edr_bin }}", "--version"]
+  register: _goat_edr_installed
+  changed_when: false
+  failed_when: _goat_edr_installed.stdout | trim != ('goat-edr ' ~ goat_edr_version)
+  when: not ansible_check_mode
+
+# -- Configuration and unit ---------------------------------------------------------
+- name: goat-edr | configuration
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: "{{ goat_edr_config }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-edr | restart
+
+- name: goat-edr | unit
+  ansible.builtin.template:
+    src: goat-edr.service.j2
+    dest: /etc/systemd/system/goat-edr.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-edr | restart
+
+# In check mode on a host where the unit is not written yet, systemd has no
+# unit to report on; the dry run shows the unit file's diff above instead.
+- name: goat-edr | starts at boot and runs
+  ansible.builtin.systemd:
+    name: goat-edr.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: goat-edr | what was deployed
+  ansible.builtin.debug:
+    msg: >-
+      goat-edr {{ goat_edr_version }} on {{ inventory_hostname }} (peer {{ _goat_edr_peer }},
+      {{ _goat_edr_mesh_address }}) reads {{ _goat_edr_sensors | map(attribute='name') | join(', ') }};
+      events to {{ goat_edr_output }} (group {{ goat_edr_log_group }}), metrics to
+      {{ goat_edr_textfile_dir }}/goat_edr.prom.

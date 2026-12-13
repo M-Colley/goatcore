@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# goat-edr on every Linux host (ADR 1338, docs/design/endpoint-detection.md).
+#
+#   ansible-playbook -i <inventory> goat-edr-deploy.yml -e target=<group> [--check --diff]
+#
+# Run after the sensor roles: goat-edr reads the sensors they declared in
+# /etc/goat-edr/sensors.d, and the play stops on a host with none. It installs
+# the pinned goat-edr release (goat_edr_version, goat_edr_sha256), renders
+# /etc/goat-edr/config.json with this host's mesh peer and address, and runs
+# goat-edr.service. Turn on goat-logship's edr:goat source
+# (logship_source_goat_edr) to ship the events.
+#
+# Verify after (on the host):
+#   systemctl is-active goat-edr                          # active
+#   sudo cat <textfile dir>/goat_edr.prom                 # one untranslated line per sensor
+#   stat -c '%a %G' /var/log/goat-edr/events.jsonl        # 640 adm
+#
+# Roll back: systemctl disable --now goat-edr; the sensors keep running and
+# their files keep growing. Turn logship_source_goat_edr off first.
+
+- name: goat-edr on the host
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: true
+  roles:
+    - role: goat-edr

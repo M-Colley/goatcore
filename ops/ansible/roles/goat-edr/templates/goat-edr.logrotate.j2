@@ -1,0 +1,13 @@
+# {{ ansible_managed | default('Managed by ops/ansible/roles/goat-edr') }}
+# goat-edr's event file. goat-edr opens it for each write, so after the rename
+# it appends to the file created here, which keeps the group goat-logship
+# reads it by. goat-logship follows the renamed file to its end.
+{{ goat_edr_output }} {
+    daily
+    rotate {{ goat_edr_output_rotate_days }}
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root {{ goat_edr_log_group }}
+}
