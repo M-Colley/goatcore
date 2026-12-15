@@ -112,7 +112,7 @@ async fn probe(host: &str, frame: Vec<u8>) -> Result<bool, String> {
         .await
         .map_err(|e| format!("ws upgrade: {e}"))?;
 
-    ws.send(Message::Binary(frame))
+    ws.send(Message::Binary(frame.into()))
         .await
         .map_err(|e| format!("send: {e}"))?;
 
