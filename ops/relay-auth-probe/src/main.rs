@@ -34,7 +34,7 @@ fn make_token(
     bind_peer: Option<&[u8; PEER_ID_SIZE]>,
     expiry: i64,
 ) -> Vec<u8> {
-    use ring::{digest, hmac};
+    use aws_lc_rs::{digest, hmac};
     let hashed = digest::digest(&digest::SHA256, secret);
     let key = hmac::Key::new(hmac::HMAC_SHA256, hashed.as_ref());
     let payload = expiry.to_string().into_bytes();
@@ -90,7 +90,7 @@ impl rustls::client::danger::ServerCertVerifier for NoVerify {
 /// Returns Ok(true) if the relay ACCEPTED (valid AuthResponse), Ok(false) if it
 /// REJECTED (close/error/timeout/no valid response).
 async fn probe(host: &str, frame: Vec<u8>) -> Result<bool, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("tls versions: {e}"))?

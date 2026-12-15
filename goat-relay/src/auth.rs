@@ -48,7 +48,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ring::{digest, hmac};
+use aws_lc_rs::{digest, hmac};
 
 use goat_relay_protocol::error::{ProtocolError, Result};
 use goat_relay_protocol::handshake::Validator;
@@ -172,7 +172,7 @@ impl TimedHmacValidator {
         signature: &[u8],
         token_payload: &[u8],
     ) -> Result<()> {
-        // ring recomputes the MAC over `mac_msg` and compares in constant
+        // aws-lc-rs recomputes the MAC over `mac_msg` and compares in constant
         // time per key (matches Go's `hmac.Equal`). The token is valid if
         // it verifies against ANY held key — normally just the current
         // secret, or {current, previous} during a rotation window.

@@ -748,8 +748,8 @@ fn main() -> ExitCode {
 }
 
 /// Load the cert chain (PEM) and private key (PEM) from disk and build a
-/// rustls [`ServerConfig`] backed by the ring crypto provider (ADR 0709
-/// D8). The config is **QUIC-compatible**: TLS 1.3 only and
+/// rustls [`ServerConfig`] backed by the aws-lc-rs crypto provider (ADR
+/// 1344). The config is **QUIC-compatible**: TLS 1.3 only and
 /// `max_early_data_size = u32::MAX`. The same config drives both the WS
 /// listener (which is happy with TLS 1.3 only) and the QUIC listener
 /// (which requires TLS 1.3 + the early-data-size constraint).
@@ -757,7 +757,7 @@ fn build_server_config(
     cert_path: &std::path::Path,
     key_path: &std::path::Path,
 ) -> Result<Arc<ServerConfig>, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let certs = load_certs(cert_path)?;
     if certs.is_empty() {

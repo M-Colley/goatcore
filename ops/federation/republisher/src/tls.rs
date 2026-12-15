@@ -10,20 +10,20 @@ use anyhow::{bail, Result};
 use rustls::crypto::{aws_lc_rs, CryptoProvider};
 
 /// The provider the router links use: aws-lc-rs, SecP256r1MLKEM768 first,
-/// X25519MLKEM768 second, then the provider's classical groups. Both hybrids
-/// are placed explicitly: without rustls's `prefer-post-quantum` feature the
-/// default list puts X25519MLKEM768 last, and a TLS 1.3 server picks the
-/// first group in the client's order that it supports.
+/// X25519MLKEM768 second, then X25519, secp256r1 and secp384r1. Every group
+/// is placed explicitly, because a TLS 1.3 server picks the first group in the
+/// client's order that it supports and the provider's default order differs
+/// between rustls releases: a classical router negotiates X25519.
 pub fn router_link_provider() -> CryptoProvider {
-    let hybrids = [
-        aws_lc_rs::kx_group::SECP256R1MLKEM768,
-        aws_lc_rs::kx_group::X25519MLKEM768,
-    ];
+    use aws_lc_rs::kx_group;
     let mut provider = aws_lc_rs::default_provider();
-    let classical = std::mem::take(&mut provider.kx_groups)
-        .into_iter()
-        .filter(|g| hybrids.iter().all(|h| h.name() != g.name()));
-    provider.kx_groups = hybrids.into_iter().chain(classical).collect();
+    provider.kx_groups = vec![
+        kx_group::SECP256R1MLKEM768,
+        kx_group::X25519MLKEM768,
+        kx_group::X25519,
+        kx_group::SECP256R1,
+        kx_group::SECP384R1,
+    ];
     provider
 }
 
@@ -195,6 +195,7 @@ mod tests {
     /// open a zenoh session.
     #[test]
     #[ignore = "run in its own process by installed_first_the_provider_outlasts_zenohs_ring_install"]
+    #[allow(deprecated)] // zenoh-link-tls still installs ring; this test reproduces it
     fn installed_alone() {
         if std::env::var_os("REPUBLISHER_TLS_INSTALL_CHILD").is_none() {
             return;
@@ -234,6 +235,7 @@ mod tests {
     /// opens before `main` installs ours) is refused, not run classical.
     #[test]
     #[ignore = "run in its own process by installed_second_the_install_is_refused"]
+    #[allow(deprecated)] // zenoh-link-tls still installs ring; this test reproduces it
     fn ring_first() {
         if std::env::var_os("REPUBLISHER_TLS_INSTALL_CHILD").is_none() {
             return;

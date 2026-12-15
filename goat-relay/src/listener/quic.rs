@@ -7,7 +7,7 @@
 //! datagrams have no inter-message ordering guarantees.
 //!
 //! Per ADR 0709 D9: quinn is the QUIC library (tokio-native; matches
-//! D7's tokio runtime; uses rustls + ring per D8). Datagram bytes
+//! D7's tokio runtime; uses rustls + aws-lc-rs per ADR 1344). Datagram bytes
 //! ride directly as relay-message-layer frames (header + peer_id +
 //! payload, exactly the same wire format as the WS path's binary
 //! frames per spec §1).
@@ -755,7 +755,7 @@ mod tests {
         certs: Vec<CertificateDer<'static>>,
         key: PrivateKeyDer<'static>,
     ) -> Arc<rustls::ServerConfig> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut config =
             rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
                 .with_no_client_auth()
@@ -770,7 +770,7 @@ mod tests {
     }
 
     fn quic_client_config(server_cert: CertificateDer<'static>) -> quinn::ClientConfig {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut roots = rustls::RootCertStore::empty();
         roots.add(server_cert).expect("add cert to root store");
         let client_crypto =
@@ -1442,8 +1442,8 @@ mod tests {
     /// quinn client that skips cert verification + advertises the relay's
     /// `nb-quic` ALPN (QUIC mandates a matching ALPN).
     fn insecure_quic_client() -> quinn::ClientConfig {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut crypto =
             rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
                 .dangerous()

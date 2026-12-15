@@ -25,7 +25,7 @@ fn profile_with_daemon(
     std::fs::write(context.join("profile.toml"), profile).unwrap();
     std::fs::write(context.join("portal.token"), "test-token").unwrap();
 
-    let key = rcgen::KeyPair::generate().unwrap();
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
         .unwrap()
         .self_signed(&key)

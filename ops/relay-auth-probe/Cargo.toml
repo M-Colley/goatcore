@@ -12,8 +12,9 @@ description = "Live behavioral probe for deployed goat-relay instances: drives t
 goat-relay-protocol = { path = "../../goat-relay-protocol" }
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = "0.30"
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
-rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
-ring = "0.17"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "aws-lc-rs", "tls12"] }
+# Same crypto provider as goat-relay (ADR 1344): TLS and the auth token HMAC.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 bytes = "1"
 futures-util = "0.3"

@@ -90,8 +90,9 @@ pub fn resolve_pqc_mode() -> (PqcMode, String) {
 /// The aws-lc-rs provider with the key-exchange groups for `mode`.
 ///
 /// [`PqcMode::Pq`] offers SecP256r1MLKEM768 first (ADR 1305 decision 5 step
-/// 2: goat's clients offer it first), followed by the provider's defaults
-/// (X25519MLKEM768, X25519, secp256r1, secp384r1). A TLS 1.3 server picks
+/// 2: goat's clients offer it first), then X25519MLKEM768, X25519, secp256r1
+/// and secp384r1, each placed explicitly because the provider's default order
+/// differs between rustls releases. A TLS 1.3 server picks
 /// the client's first group it supports, so every server today still
 /// connects: a router that accepts SecP256r1MLKEM768 negotiates it; a router
 /// without it (an X25519MLKEM768 image) or a classical router answers with one
@@ -101,7 +102,15 @@ pub fn pq_crypto_provider(mode: PqcMode) -> rustls::crypto::CryptoProvider {
     use rustls::crypto::aws_lc_rs::kx_group;
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     match mode {
-        PqcMode::Pq => provider.kx_groups.insert(0, kx_group::SECP256R1MLKEM768),
+        PqcMode::Pq => {
+            provider.kx_groups = vec![
+                kx_group::SECP256R1MLKEM768,
+                kx_group::X25519MLKEM768,
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::SECP384R1,
+            ]
+        }
         PqcMode::Classical => {
             provider.kx_groups = vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1]
         }

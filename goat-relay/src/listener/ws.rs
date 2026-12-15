@@ -29,8 +29,7 @@
 //! - Per-connection state is `!Send` by virtue of the routing table's
 //!   `Rc<RefCell<...>>` (D7 layer 2).
 //!
-//! TLS provider per ADR 0709 D8: rustls + ring. `aws-lc-rs` migration is
-//! deferred per the trigger conditions in the ADR.
+//! TLS provider per ADR 1344: rustls + aws-lc-rs.
 //!
 //! # Step 4 status
 //!
@@ -1164,7 +1163,7 @@ mod tests {
         certs: Vec<CertificateDer<'static>>,
         key: PrivateKeyDer<'static>,
     ) -> Arc<ServerConfig> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut config = ServerConfig::builder()
             .with_no_client_auth()
             .with_single_cert(certs, key)
@@ -1177,7 +1176,7 @@ mod tests {
     }
 
     fn test_client_config(server_cert: CertificateDer<'static>) -> Arc<rustls::ClientConfig> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut roots = rustls::RootCertStore::empty();
         roots.add(server_cert).expect("add cert to root store");
         let config = rustls::ClientConfig::builder()

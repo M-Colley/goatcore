@@ -68,7 +68,7 @@ Modern Xeons have AES-NI + AVX-512 + VAES (vector AES) instruction paths that, w
 - **rustls + ring**: ring uses AES-NI on x86_64 when `target_cpu` selects Haswell+. Default `target_cpu = generic` in `cargo build --release` does NOT enable the AES-NI path; the AEAD runs in software.
 - **rustls + aws-lc-rs**: aws-lc-rs auto-detects CPU at runtime and switches to AES-NI / VAES paths. Faster than ring on modern x86, also FIPS 140-3 validated.
 
-For the goat-relay, today we use ring (per ADR 0709 D8). Per-byte AEAD throughput is bottlenecked by software AES if the binary isn't compiled with `-C target-cpu=native` or similar.
+The goat-relay uses aws-lc-rs ([ADR 1344](../adr/1344-goat-relay-uses-the-aws-lc-rs-crypto-provider-in-place-of-ring.md)), which selects the AES-NI / VAES paths at runtime without `-C target-cpu`. Its throughput on aws-lc-rs is unmeasured; the Block 33C numbers were taken on ring.
 
 ### Spike scope
 
