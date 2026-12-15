@@ -305,15 +305,15 @@ The script detects there's no USB keyfile and switches to **passphrase mode** au
 
 The time scales with the partition's size: about 5 h for a 1.8 TB NVMe at PCIe Gen 3 (see *Time* below). Do not power off. While the script runs it resumes an interrupted reencryption itself (its verification loop catches the case where a portion of the disk would silently stay plaintext). The script runs in your SSH session: if that session drops, the script stops with it, and you resume the reencryption as *The reencrypt is resumable* below says.
 
-After auto-reboot, Pi drops back to busybox. Unlock with the passphrase:
+After auto-reboot, the initramfs asks for the passphrase, because `03-prepare-encryption.sh` wrote the root's line to `/etc/crypttab` (`rootfs /dev/nvme0n1p2 none luks,discard,initramfs`). Type it at the console, or answer it over the dropbear SSH session of step 03b:
 
 ```sh
-cryptsetup luksOpen /dev/nvme0n1p2 rootfs
+cryptroot-unlock
 # enter the passphrase you set
-exit
 ```
 
-Pi continues into Ubuntu.
+Pi continues into Ubuntu. `cryptroot-unlock` can print `Timeout reached while waiting for PID` and exit 1 even when the unlock worked: the boot continuing, and the SSH session closing as the initramfs ends, is the success.
+A `cryptsetup luksOpen` typed into the busybox shell over SSH does not continue the boot: the boot is waiting in the console's shell, not in the SSH session.
 
 ### 6. Enroll YubiKey for tap-to-boot (optional — skip if passphrase-only)
 

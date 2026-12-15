@@ -295,8 +295,14 @@ The mechanism lives in [`ops/rpi-base-image/`](../../ops/rpi-base-image/),
 the Pi 5 base-image builder. Two scripts, run over SSH on the Pi:
 
 1. **`03-prepare-encryption.sh`** (the builder's) — installs `cryptsetup` + initramfs
-   hooks, points `/etc/fstab` at `/dev/mapper/rootfs`, and rewrites
-   `cmdline.txt` to `cryptdevice=/dev/nvme0n1p2:rootfs`.
+   hooks, points `/etc/fstab` at `/dev/mapper/rootfs`, rewrites
+   `cmdline.txt` to `cryptdevice=/dev/nvme0n1p2:rootfs`, and writes the
+   `/etc/crypttab` line `rootfs /dev/nvme0n1p2 none luks,discard,initramfs`.
+   The initramfs asks for the passphrase only for a crypttab line it carries;
+   it does not read `cryptdevice=`. With no line, `cryptroot-unlock` has nothing
+   to answer and the boot drops to the initramfs shell.
+   `cryptroot-unlock` can print `Timeout reached while waiting for PID` and exit 1
+   after a good passphrase; the boot continuing is the success.
 2. **`03b-headless-dropbear-unlock.sh`** (the
    headless layer) — installs `dropbear-initramfs`, drops the operator
    pubkey into `/etc/dropbear/initramfs/authorized_keys`, writes a static
@@ -310,7 +316,8 @@ headless node with no working dropbear that is a **brick**. So `03b`, before it
 declares success, runs `lsinitramfs` against the initramfs the bootloader
 actually loads (`/boot/firmware/initrd.img`, per `initramfs initrd.img
 followkernel` in `config.txt`) and confirms it contains `dropbear`,
-`authorized_keys`, the NIC driver, and `cryptsetup` — and refuses to exit clean
+`authorized_keys`, the NIC driver, `cryptsetup` and a `rootfs` line in its
+`cryptroot/crypttab` — and refuses to exit clean
 if any is missing. Do not reboot until that verify passes.
 
 After the reboot the box drops to the initramfs with dropbear listening;

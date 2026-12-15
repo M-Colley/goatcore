@@ -203,6 +203,26 @@ check_component "authorized_keys"        'dropbear/initramfs/authorized_keys$' '
 check_component "NIC driver (${NICDRV})" "/${NICDRV}\.ko"                      || fail=1
 check_component "cryptsetup"             'sbin/cryptsetup$'                    || fail=1
 
+# cryptsetup alone unlocks nothing: the boot script asks for a passphrase only for
+# a line in the initramfs's cryptroot/crypttab (cryptdevice= is not read). The file
+# is there even when empty, so read its content, not the listing.
+UNPACK="$(mktemp -d)"
+trap 'rm -rf "$UNPACK"' EXIT   # removed even when a later step stops the script
+if unmkinitramfs "$LOADED_INITRD" "$UNPACK" >/dev/null 2>&1; then
+    TAB="$(find "$UNPACK" -path '*/cryptroot/crypttab' -type f | head -1)"
+    if [ -n "$TAB" ] && grep -qE '^rootfs[[:space:]]' "$TAB"; then
+        ok "present: crypttab line for rootfs ($(grep -m1 -E '^rootfs[[:space:]]' "$TAB"))"
+    else
+        error "MISSING from ${LOADED_INITRD}: a cryptroot/crypttab line for rootfs"
+        error "  /etc/crypttab needs 'rootfs <partition> none luks,discard,initramfs' (03-prepare-encryption.sh writes it)"
+        fail=1
+    fi
+else
+    error "Could not unpack ${LOADED_INITRD} to read its cryptroot/crypttab"
+    fail=1
+fi
+rm -rf "$UNPACK"
+
 if [ "$fail" -ne 0 ]; then
     echo ""
     error "Fail-closed verify FAILED. The loaded initramfs is not safe to boot."

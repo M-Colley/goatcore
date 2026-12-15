@@ -86,6 +86,17 @@ ok "luks_hooks created"
 step "Phase 2: Detect root device + update fstab/cmdline.txt"
 
 ROOT_SOURCE=$(findmnt -n -o SOURCE /)
+# A run after encryption finds / on /dev/mapper/rootfs: detect from the partition under
+# it, or the SD branch below would point crypttab at the SD card.
+if [[ "$ROOT_SOURCE" == /dev/mapper/* ]]; then
+    BACKING=$(lsblk -nrpso NAME,TYPE "$ROOT_SOURCE" | awk '$2=="part" {print $1; exit}')
+    if [ -z "$BACKING" ]; then
+        error "/ is on ${ROOT_SOURCE} and no partition under it was found (lsblk -s)"
+        exit 1
+    fi
+    info "/ is on ${ROOT_SOURCE}, on ${BACKING} (a run after encryption)"
+    ROOT_SOURCE="$BACKING"
+fi
 if [[ "$ROOT_SOURCE" == *"nvme"* ]]; then
     ROOT_PART="/dev/nvme0n1p2"
     BOOT_PART="/dev/nvme0n1p1"
@@ -122,7 +133,26 @@ if ! grep -q 'cryptdevice=' "$CMDLINE"; then
 fi
 ok "cmdline.txt updated"
 
+# The initramfs unlocks only what /etc/crypttab names: the cryptsetup hook copies
+# into the initramfs the root's line and every line with the 'initramfs' option, and
+# the boot script reads that copy or a cryptopts= word. It does not read
+# cryptdevice=. The root is not LUKS yet when this rebuild runs, so the hook cannot
+# find it as the root; 'initramfs' makes it copy the line anyway. Without the line
+# nothing asks for the passphrase, cryptroot-unlock has nothing to answer, and the
+# boot waits for /dev/mapper/rootfs and drops to the initramfs shell.
+info "Writing /etc/crypttab..."
+CRYPTTAB_LINE="rootfs ${ROOT_PART} none luks,discard,initramfs"
+touch /etc/crypttab
+if grep -qE '^rootfs[[:space:]].*keyscript=' /etc/crypttab; then
+    ok "crypttab keeps its rootfs keyscript line (04-enroll-yubikey.sh ran)"
+else
+    sed -i '/^rootfs[[:space:]]/d' /etc/crypttab
+    echo "$CRYPTTAB_LINE" >> /etc/crypttab
+    ok "crypttab: ${CRYPTTAB_LINE}"
+fi
+
 step "Phase 3: Rebuild initramfs"
+info "before encryption, expect 'cryptsetup: ERROR: rootfs: Source mismatch': the crypttab line is still copied in"
 update-initramfs -u
 ok "initramfs rebuilt"
 
@@ -138,9 +168,9 @@ printf "       ${CYAN}sh /mnt/boot/encrypt-rootfs.sh${NC}\n"
 echo "    3. encrypt-rootfs.sh prompts for a passphrase (use a strong one"
 echo "       — you only need it for the build window; YubiKey replaces it)"
 echo "    4. ~40 min encryption, then auto-reboot"
-echo "    5. At (initramfs) again, manually unlock with the passphrase:"
-printf "       ${CYAN}cryptsetup luksOpen ${ROOT_PART} rootfs${NC}\n"
-printf "       ${CYAN}exit${NC}\n"
+echo "    5. The initramfs asks for the passphrase (crypttab's rootfs line):"
+echo "       type it at the console, or over dropbear (03b) run:"
+printf "       ${CYAN}cryptroot-unlock${NC}\n"
 echo "    6. Pi boots Ubuntu. Then enroll YubiKey:"
 printf "       ${CYAN}sudo bash /boot/firmware/04-enroll-yubikey.sh${NC}\n"
 printf "${GREEN}${BOLD}=========================================${NC}\n"
