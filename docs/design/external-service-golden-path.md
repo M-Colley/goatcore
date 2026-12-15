@@ -344,7 +344,7 @@ A declaration is merged with `enabled: false` while its backend is not yet servi
 
 ```bash
 python3 ops/dns/generate-mesh-hosts.py          # renders the record from the declaration
-(cd ops/enrollment && go run ./cmd/name-snapshot-sign \
+(cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/name-snapshot-sign \
   --snapshot ../dns/zagros/name-snapshot.json --root-key <this goatnet's CA key> --age-identity ~/.config/age/keys.txt)
 bash ops/ci/check-name-snapshot-sig.sh          # commit mesh-hosts, name-snapshot.json and the .sig
 ```
@@ -370,7 +370,7 @@ With `state=absent`, after the owner has set `enabled: false` and regenerated th
 A service withdrawn with `enabled: false` comes back with the same file and the same play. Four steps, from a current checkout:
 
 1. **Edit the declaration.** Set `enabled: true`. If the host re-enrolled, its mesh address changed: update `backend_url` (edge) or `mesh_ip` (partner) and `mesh_peer` to the peer the management API lists now (`goat --context <site> who --once`, or the NetBird dashboard). If `retire_after` is in the past the play refuses `present`; move the date or remove the field.
-2. **Regenerate and re-sign the zone.** `python3 ops/dns/generate-mesh-hosts.py`, then `cd ops/enrollment && go run ./cmd/name-snapshot-sign --snapshot ../dns/<site>/name-snapshot.json --root-key <this goatnet's CA key> --age-identity ~/.config/age/keys.txt`, then `bash ops/ci/check-name-snapshot-sig.sh`. Records are being added, so the mesh-DNS drift guard has nothing to refuse; no `zone_record_removal_allow` is needed in this direction.
+2. **Regenerate and re-sign the zone.** `python3 ops/dns/generate-mesh-hosts.py`, then `cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/name-snapshot-sign --snapshot ../dns/<site>/name-snapshot.json --root-key <this goatnet's CA key> --age-identity ~/.config/age/keys.txt`, then `bash ops/ci/check-name-snapshot-sig.sh`. Records are being added, so the mesh-DNS drift guard has nothing to refuse; no `zone_record_removal_allow` is needed in this direction.
 3. **Run `present`.** The command in "The command" above with `-e service=<name> -e state=present`. Its pre-flight proves the host answers on `health_path` over the mesh and holds `EXTERNAL-INFRA`, re-creates the Hydra client from the `client:` block when there is one (so the `secret_env` variable must still be exported), re-renders the edge, pushes the zone and re-renders the status page. Partner-mode services get their `_acme-challenge` delegation CNAMEs back in the same run.
 4. **Commit the three files** (declaration, `mesh-hosts`, `name-snapshot.json` + `.sig`) in one PR.
 

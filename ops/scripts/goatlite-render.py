@@ -329,7 +329,8 @@ def tool(name: str) -> str:
         if not shutil.which("go"):
             raise Refuse(f"{name} is not on PATH and go is not installed to build ops/enrollment/cmd/{name}")
         print(f"goatlite-render: {name} not on PATH — building from ops/enrollment/cmd/{name}", file=sys.stderr)
-        r = subprocess.run(["go", "build", "-o", str(built), f"./cmd/{name}"], cwd=REPO / "ops/enrollment",
+        r = subprocess.run(["env", "GOFIPS140=v1.0.0-c2097c7c", "go", "build", "-o", str(built), f"./cmd/{name}"],
+                           cwd=REPO / "ops/enrollment",
                            capture_output=True, text=True)
         if r.returncode != 0:
             raise Refuse(f"building {name} failed:\n{r.stderr.strip()[-800:]}")

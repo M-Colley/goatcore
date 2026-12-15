@@ -43,8 +43,8 @@ On the air-gapped issuing workstation:
 - [ ] **Build the CLIs:**
   ```
   cd ops/enrollment
-  go build -o cmd/ca-init/ca-init ./cmd/ca-init
-  go build -o cmd/bundle-create/bundle-create ./cmd/bundle-create
+  GOFIPS140=v1.0.0-c2097c7c go build -o cmd/ca-init/ca-init ./cmd/ca-init
+  GOFIPS140=v1.0.0-c2097c7c go build -o cmd/bundle-create/bundle-create ./cmd/bundle-create
   go test ./...
   ```
   All software tests must be green. Hardware tests cleanly skip without `GOAT_YUBIKEY_HARDWARE_TESTS=1`.

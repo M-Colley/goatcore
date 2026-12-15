@@ -21,7 +21,7 @@
 2. Operator has aws-vault usareur-af access + dev-CA age identity (or YubiKey-PIV per ADR 0406).
 3. `bundle-create` binary is built locally:
    ```bash
-   cd ops/enrollment && go build -o cmd/bundle-create/bundle-create ./cmd/bundle-create
+   cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go build -o cmd/bundle-create/bundle-create ./cmd/bundle-create
    ```
 4. `inventory/wg-cp0-prod.ini` `[wg_cp0_relay_hosts:vars]` `wg_cp0_active_forwarder_tier` is the value you want to fail OVER FROM.
 
@@ -123,7 +123,7 @@ Same procedure, reversed:
 | Symptom | Likely cause | Recovery |
 |---|---|---|
 | Pass 1 "wg-cp0-pub.key: No such file" on a relay | wg-cp0-bootstrap.yml never ran on that tier | Run `wg-cp0-bootstrap.yml --limit <tier>_hosts` first, then retry rotate |
-| Pass 3 "bundle-create: ... no such file or directory" | bundle-create binary not built locally | `cd ops/enrollment && go build ./cmd/bundle-create` |
+| Pass 3 "bundle-create: ... no such file or directory" | bundle-create binary not built locally | `cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go build ./cmd/bundle-create` |
 | Pass 3 bundle-create returns exit 1 | age identity wrong / ca_key_path wrong | Verify `age --decrypt -i ~/.config/age/keys.txt $(pwd)/../enrollment/ca/ca.key.age` decrypts cleanly |
 | Pass 3 wg-cp0-bundle-apply fails on a peer | binary missing on peer (Block 22K bundle-apply not deployed) OR ca.pub mismatch | Run `wg-cp0-bootstrap.yml --limit <peer>` to refresh the apply binary + ca.pub |
 | Step 3 verify: peer reports old tier as forwarder | wg-cp0.conf not reloaded after apply | Check `/etc/wireguard/wg-cp0.conf` mtime; manual `sudo wg-quick down wg-cp0 && sudo wg-quick up wg-cp0` if needed |

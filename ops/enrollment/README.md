@@ -40,7 +40,7 @@ RECIPIENT=$(grep '# public key:' ~/.config/age/dev-ca.key | cut -d: -f2 | tr -d 
 BREAK_GLASS=<break-glass-age-public-key>
 
 mkdir -p ca/dev public-keys
-go run ./cmd/ca-init \
+GOFIPS140=v1.0.0-c2097c7c go run ./cmd/ca-init \
     --mode dev \
     --out ca/dev/ca.key.age \
     --recipients "$RECIPIENT,$BREAK_GLASS" \
@@ -48,7 +48,7 @@ go run ./cmd/ca-init \
 
 # Check an existing CA without minting (recipient count, root CN, and that
 # the public key is the root's):
-go run ./cmd/ca-init --verify \
+GOFIPS140=v1.0.0-c2097c7c go run ./cmd/ca-init --verify \
     --out ca/dev/ca.key.age \
     --root-cert ca/dev/root-cert.pem \
     --public-key public-keys/<ca_id>.pem

@@ -526,7 +526,7 @@ def do_prepare(a, st, facts):
             else:
                 note("signing ops/dns/%s/name-snapshot.json with the %s CA key (age may ask for a passphrase)"
                      % (facts["zone_dir"], facts["site_id"]))
-                run(["go", "run", "./cmd/name-snapshot-sign", "--snapshot", "../dns/%s/name-snapshot.json" % facts["zone_dir"],
+                run(["env", "GOFIPS140=v1.0.0-c2097c7c", "go", "run", "./cmd/name-snapshot-sign", "--snapshot", "../dns/%s/name-snapshot.json" % facts["zone_dir"],
                      "--root-key", a.root_key, "--age-identity", a.age_identity,
                      "--audit-log", CA_AUDIT_LOG],
                     cwd=os.path.join(tmp, "ops", "enrollment"), capture=False, write=True)

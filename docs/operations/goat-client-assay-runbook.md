@@ -265,7 +265,7 @@ Ed25519; see the drift table in §6.)
 ```
 mkdir -p ~/.goat/state/assay-ca
 cd ops/enrollment
-go run ./cmd/ca-init --mode dev \
+GOFIPS140=v1.0.0-c2097c7c go run ./cmd/ca-init --mode dev \
   --id assay-ca-ecdsa-$(date +%Y-%m-%d) \
   --out ~/.goat/state/assay-ca/ca.key.age \
   --recipients "$(grep '# public key:' ~/.config/age/keys.txt | cut -d: -f2 | tr -d ' ')" \
@@ -307,7 +307,7 @@ export ASSAY_SETUP_KEY='<plaintext from Phase 4>'
 export ASSAY_CA_ID="dev-assay-ca-ecdsa-$(date +%Y-%m-%d)"
 
 for i in 0 1 2; do
-  go run ./cmd/bundle-create --mode dev \
+  GOFIPS140=v1.0.0-c2097c7c go run ./cmd/bundle-create --mode dev \
     --ca-id "$ASSAY_CA_ID" \
     --ca-key ~/.goat/state/assay-ca/ca.key.age \
     --age-identity ~/.config/age/keys.txt \

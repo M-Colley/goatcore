@@ -1714,6 +1714,8 @@
       ansible.builtin.command:
         cmd: "go build -o {{ observer_tmp.path }}/{{ item }} ./cmd/{{ item }}"
         chdir: "{{ repo_root }}/ops/enrollment"
+      environment:
+        GOFIPS140: v1.0.0-c2097c7c
       changed_when: true
       loop:
         - cert-sign

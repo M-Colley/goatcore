@@ -29,7 +29,8 @@ def build_tools(dest, env):
     None when both build; otherwise why not. Both import piv-go, which compiles only
     with cgo and the PC/SC headers (libpcsclite-dev); CI's python-tests-shards job installs them."""
     for tool in ("ca-init", "cert-sign"):
-        p = subprocess.run(["go", "build", "-o", os.path.join(dest, tool), f"./cmd/{tool}"], cwd=ENROLL,
+        p = subprocess.run(["env", "GOFIPS140=v1.0.0-c2097c7c", "go", "build", "-o", os.path.join(dest, tool),
+                            f"./cmd/{tool}"], cwd=ENROLL,
                            capture_output=True, text=True, env=env)
         if p.returncode:
             return (f"{tool} does not build here (it needs cgo and libpcsclite-dev for piv-go): "

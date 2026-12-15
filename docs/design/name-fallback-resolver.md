@@ -115,7 +115,7 @@ serial + `generated_at` update → the old signature no longer verifies →
 the operator re-signs:
 
 ```bash
-go run ./ops/enrollment/cmd/name-snapshot-sign \
+GOFIPS140=v1.0.0-c2097c7c go run ./ops/enrollment/cmd/name-snapshot-sign \
     --snapshot ops/dns/zagros/name-snapshot.json \
     --root-key ~/.goat/state/nova-ca/ca.key.age \
     --age-identity ~/.config/age/keys.txt
