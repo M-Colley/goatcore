@@ -293,7 +293,8 @@ var ReplicatedTables = []string{
 // this site's owner re-assert writes again after heal (schema version 25),
 // the bundle download tokens this site minted (schema version 27), and the
 // probation entries of kind peer this site measured, with their history
-// (schema version 29).
+// (schema version 29), and the re-enrolment intents this site redeemed
+// (schema version 31).
 var LocalTables = []string{
 	"portal_site",
 	"portal_apply_refused",
@@ -305,10 +306,11 @@ var LocalTables = []string{
 	"vendor_progress",
 	"trashgoat_specs",
 	"vendor_topic_activity",
-	"carriage_pod_visits",   // migration 23: what this site saw of each pod's pulls and ledger
-	"portal_bundle_tokens",  // migration 27: an org's bundle token, at the minting site (MarkBundle)
-	"probation_peer",        // migration 29: a peer fault this site measured (ReconcilePeerReading)
-	"probation_peer_events", // migration 29: each peer entry's history
+	"carriage_pod_visits",    // migration 23: what this site saw of each pod's pulls and ledger
+	"portal_bundle_tokens",   // migration 27: an org's bundle token, at the minting site (MarkBundle)
+	"probation_peer",         // migration 29: a peer fault this site measured (ReconcilePeerReading)
+	"probation_peer_events",  // migration 29: each peer entry's history
+	"portal_intent_redeemed", // migration 31: an intent's nonce, spent at its owner site (RedeemIntent)
 }
 
 // Tables are every table at the current version: each has a multi-writer

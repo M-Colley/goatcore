@@ -406,6 +406,7 @@ spock_mesh_admin_local_tables:
     - portal_bundle_tokens
     - probation_peer
     - probation_peer_events
+    - portal_intent_redeemed
     - vendor_topic_activity
   # onboardstore.LocalTables: an installer's reports on an ssh key, at the
   # site the host reached (inventory C24, rule X9); an offboard's claim, at

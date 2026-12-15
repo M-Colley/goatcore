@@ -99,15 +99,17 @@ setup key whose groups are the intent's `groups`, as the mesh-key re-mint does t
 born-as class (`ops/goat-zenoh-portal/internal/api/machine_mesh_key.go`).
 
 Redemption happens only at the owner site, so the nonce table needs no replication to stay single-use:
-one portal is the only place an intent can be spent. The table replicates like the rest of the
-registry, so the other sites can see what was spent.
+one portal is the only place an intent can be spent. The table, `portal_intent_redeemed` (schema
+version 31), is site-local, a local table in no replication set (`registry.LocalTables`); the
+validation record and the slot's leaves are what the other sites read.
 
 ## 6. What the build needs
 
 | Part | Status |
 |---|---|
 | The intent document, its signer, sign and verify against the pinned signer, and the checks of §5 that need no database (custodian, goatnet, site, expiry) | built: `ops/goat-zenoh-portal/internal/intent/intent.go`, tested in `intent_test.go` (a leaf of the same root that is not pinned, a widened group list, an unknown field, a reader who is not the custodian, another site, expiry) |
-| The redeemed-nonce table and the generation check in the mint's transaction, and the routes that issue and redeem | designed here, not built |
+| The redeemed-nonce table and the generation check: `RedeemIntent` spends the nonce under the registry write lock only while the slot is at the intent's generation | built: `ops/goat-zenoh-portal/internal/registry/intent_redeemed.go`, migration `0031_intent_redeemed_site_local.sql`, tested in `intent_redeemed_test.go` (spent once, an earlier generation, a slot moved on, an unknown slot) |
+| The routes that issue and redeem, and their row in `island-mode-write-inventory.md` | designed here, not built |
 | A mint of a fabric leaf for a public key the device made. Today the portal makes the private key and hands it out in the bundle (`ops/goat-zenoh-portal/internal/certmint/certmint.go`) | designed here, not built |
 | The import asking for intents after the validation record is written | designed here, not built; needs the import of `phoenix-import.md` |
 | The console's custodian view of an intent | designed here, not built |
