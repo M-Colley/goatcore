@@ -20,7 +20,8 @@ One line per step or alternative:
 ```text
 run goat-edr-sensor as root, then start it again
 mount bpffs: mount -t bpf bpf /sys/fs/bpf
-on a kernel without BTF or without the named member, run Falco and auditd alone: goat-edr reads them without goat-edr-sensor
+on a kernel without BTF (the no-btf tier), run auditd and osquery: goat-edr reads them without goat-edr-sensor, and Falco's modern probe needs BTF too
+on a kernel with BTF that lacks the named member or function, run Falco, auditd and osquery: goat-edr reads them without goat-edr-sensor
 install the eBPF object from the same build as the goat-edr-sensor binary
 ```
 

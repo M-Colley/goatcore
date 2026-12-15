@@ -174,7 +174,10 @@ pub struct Record {
     /// `Connect`, `Accept`: the local and remote ports, host byte order.
     pub local_port: u16,
     pub remote_port: u16,
-    pub _pad2: u32,
+    /// The low 32 bits of the task's `self_exec_id`, which each exec
+    /// increments: an `Exit` whose value differs from its process's last
+    /// `Exec` record followed an exec whose record was lost. 0 when unread.
+    pub exec_id: u32,
     /// `Open`: the inode the watched-inodes map matched.
     pub inode: InodeKey,
     /// `Connect`, `Accept`: addresses; IPv4 in the first four bytes.
@@ -218,6 +221,14 @@ pub struct Offsets {
     /// of its return value among an fexit program's arguments. User space
     /// picks the accept program by it; the programs do not read it.
     pub accept_ret_index: u32,
+    /// `task_struct.signal` and `signal_struct.live` (an `atomic_t`, its
+    /// counter first): the exit program reports a process when its last
+    /// thread exits, as `live` reaches 0. [`ABSENT`] falls back to the
+    /// thread group leader's exit.
+    pub task_signal: u32,
+    pub signal_live: u32,
+    /// `task_struct.self_exec_id`, for [`Record::exec_id`].
+    pub task_self_exec_id: u32,
 }
 
 // SAFETY: each type is #[repr(C)], plain old data, with every byte a named
@@ -238,10 +249,11 @@ mod tests {
     fn layouts_are_the_same_on_every_target() {
         assert_eq!(size_of::<SpiffeId>(), 256);
         assert_eq!(size_of::<InodeKey>(), 16);
-        assert_eq!(size_of::<Offsets>(), 16 * 4);
+        assert_eq!(size_of::<Offsets>(), 19 * 4);
         assert_eq!(offset_of!(Record, boot_ns), 8);
         assert_eq!(offset_of!(Record, cgroup_id), 16);
         assert_eq!(offset_of!(Record, local_port), 40);
+        assert_eq!(offset_of!(Record, exec_id), 44);
         assert_eq!(offset_of!(Record, inode), 48);
         assert_eq!(offset_of!(Record, local_addr), 64);
         assert_eq!(offset_of!(Record, comm), 96);

@@ -1,8 +1,11 @@
-{"time_ns":1767225600123456789,"kind":"exec","pid":4242,"ppid":1,"uid":998,"comm":"portal","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal","exe":"/usr/local/bin/portal"}
+{"time_ns":1767225600123456789,"kind":"exec","pid":4242,"ppid":1,"uid":998,"comm":"portal","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal","exe":"/usr/local/bin/portal","exec_id":3}
 {"time_ns":1767225601000000000,"kind":"open","pid":4242,"uid":998,"comm":"portal","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal","path":"/etc/goat/goatnet.toml","flags":["read","write"]}
 {"time_ns":1767225602000000000,"kind":"connect","pid":4300,"ppid":4242,"uid":0,"comm":"curl","cgroup_id":555,"local":{"address":"100.127.0.10","port":51000},"remote":{"address":"192.0.2.9","port":443}}
 {"time_ns":1767225603000000000,"kind":"accept","pid":4242,"uid":998,"comm":"portal","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal","local":{"address":"100.127.0.10","port":8443},"remote":{"address":"2001:db8::7","port":40000}}
-{"time_ns":1767225604000000007,"kind":"exit","pid":4242,"uid":998,"comm":"portal","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal"}
+{"time_ns":1767225604000000007,"kind":"exit","pid":4242,"uid":998,"comm":"portal","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal","exec_id":3}
 {"time_ns":1767225605000000000,"kind":"exit","pid":4242,"uid":998,"comm":"portal","cgroup_id":9876}
 {"time_ns":1767225606000000000,"kind":"ptrace","pid":1,"uid":0,"comm":"x","cgroup_id":1}
 not json
+{"time_ns":1767225607000000000,"kind":"exec","pid":5000,"ppid":1,"uid":0,"comm":"sh","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal","exe":"/bin/sh","exec_id":7}
+{"time_ns":1767225608000000000,"kind":"exit","pid":5000,"uid":0,"comm":"curl","cgroup_id":9876,"spiffe_id":"spiffe://zagros.example/portal","exec_id":8}
+{"time_ns":1767225609000000000,"kind":"connect","pid":5001,"uid":0,"comm":"curl","cgroup_id":9876,"spiffe_id":"spiffe:///portal","local":{"address":"100.127.0.10","port":51001},"remote":{"address":"192.0.2.9","port":443}}

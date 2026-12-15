@@ -1,24 +1,28 @@
 //! `goat-edr-sensor run --config <file>`: loads the kernel half, keeps
 //! `SPIFFE_BY_CGROUP` in step with the cgroup tree, and appends each record
 //! the kernel half submits to the output file as one JSON line. Runs as root
-//! (CAP_BPF, CAP_PERFMON, CAP_SYS_RESOURCE). When it exits its programs
-//! detach; the pinned maps stay for the next start, which reconciles them.
+//! (CAP_BPF, CAP_PERFMON, CAP_SYS_RESOURCE). SIGTERM or SIGINT stops it
+//! after the records already read are written and the metrics rewritten.
+//! When it exits its programs detach; the pinned maps stay for the next
+//! start, which reconciles them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use aya::maps::{Array, HashMap as BpfHashMap, MapData, PerCpuArray, RingBuf};
+use aya::maps::{Array, HashMap as BpfHashMap, MapData, MapError, PerCpuArray, RingBuf};
 use aya::programs::{FEntry, FExit, TracePoint};
+use aya::sys::SyscallError;
 use aya::{Btf as AyaBtf, Ebpf, EbpfLoader};
 
-use goat_edr_sensor::cgroups::{self, Change, Watch};
+use goat_edr_sensor::cgroups::{is_cgroup2, still_there, Change, Watch};
 use goat_edr_sensor::config::{Config, CONFIG_ERROR, LOAD_ERROR};
 use goat_edr_sensor::metrics::{self, Counters};
 use goat_edr_sensor::spiffe::{FileSource, SpiffeSource};
@@ -28,6 +32,31 @@ use goat_edr_sensor_common::{
 };
 
 const USAGE: &str = "usage: goat-edr-sensor run --config <file>";
+
+/// The most ring buffer records one pass of the loop writes; the rest wait
+/// for the next pass, so cgroup changes are read between them.
+const RECORDS_PER_PASS: usize = 4096;
+
+/// Set by SIGTERM or SIGINT.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_stop(_: libc::c_int) {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+/// SIGTERM and SIGINT set [`STOP`]; without SA_RESTART, so `poll` returns.
+fn stop_on_signals() {
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: a zeroed sigaction with a handler that only stores an
+        // atomic is valid; sa_mask is emptied before use.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = on_stop as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+    }
+}
 
 fn parse_args(args: &[String]) -> Result<PathBuf> {
     match args {
@@ -62,41 +91,96 @@ struct Identities {
     map: SpiffeMap,
     source: FileSource,
     counters: Counters,
+    /// The cgroup v2 root, to check that a waiting cgroup still exists.
+    cgroup_root: PathBuf,
+    /// Cgroups refused because the map was full: id -> path below the
+    /// root. Each removal that frees an entry inserts the next one that
+    /// still exists and is not already mapped.
+    waiting: BTreeMap<u64, String>,
+}
+
+/// What [`Identities::add`] did with a cgroup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admitted {
+    Inserted,
+    AlreadyPresent,
+    /// No identity to write: unmapped, too long or invalid.
+    NotWritten,
+    /// Refused by a full map (or another insert error); now waiting.
+    Waiting,
 }
 
 impl Identities {
-    fn add(&mut self, id: u64, cgroup: &str) {
+    fn add(&mut self, id: u64, cgroup: &str) -> Admitted {
         let Some(spiffe) = self.source.spiffe_id(cgroup) else {
             self.counters.unmapped += 1;
-            return;
+            return Admitted::NotWritten;
         };
         if spiffe.len() > SPIFFE_ID_MAX {
             self.counters.refused_too_long += 1;
-            return;
+            return Admitted::NotWritten;
         }
         let Some(value) = SpiffeId::new(&spiffe) else {
-            return;
+            return Admitted::NotWritten;
         };
         if self.counters.map_entries >= u64::from(SPIFFE_MAP_ENTRIES) {
             self.counters.refused_full += 1;
-            return;
+            self.waiting.insert(id, cgroup.to_string());
+            return Admitted::Waiting;
         }
-        match self.map.insert(id, value, 0) {
-            Ok(()) => self.counters.map_entries += 1,
-            Err(_) => self.counters.refused_full += 1,
+        // An entry is never replaced, only inserted and, once its cgroup is
+        // removed, deleted: the kernel half copies the value out of the
+        // element it looked up, and a replaced element goes back to the
+        // map's free list, where another write could reuse it mid-copy.
+        match self.map.insert(id, value, BPF_NOEXIST) {
+            Ok(()) => {
+                self.counters.map_entries += 1;
+                Admitted::Inserted
+            }
+            Err(e) if already_present(&e) => Admitted::AlreadyPresent,
+            Err(_) => {
+                self.counters.refused_full += 1;
+                self.waiting.insert(id, cgroup.to_string());
+                Admitted::Waiting
+            }
         }
     }
 
     fn remove(&mut self, id: u64) {
+        self.waiting.remove(&id);
         if self.map.remove(&id).is_ok() {
             self.counters.map_entries = self.counters.map_entries.saturating_sub(1);
+            self.admit_next_waiting();
+        }
+    }
+
+    /// Gives a freed entry to the first waiting cgroup that still exists
+    /// and is not already mapped. Stops at the first insert, or at a
+    /// refusal (which puts that cgroup back to wait), so it never loops
+    /// on one cgroup.
+    fn admit_next_waiting(&mut self) {
+        while let Some((id, cgroup)) = self.waiting.pop_first() {
+            if !still_there(&self.cgroup_root, &cgroup, id) {
+                continue;
+            }
+            match self.add(id, &cgroup) {
+                Admitted::AlreadyPresent | Admitted::NotWritten => continue,
+                Admitted::Inserted | Admitted::Waiting => break,
+            }
         }
     }
 
     /// Brings a pinned map left by an earlier run in step with the tree:
     /// every entry is rewritten from the source, and entries for cgroups
     /// that are gone are removed.
+    ///
+    /// Must run before the programs attach. Then nothing reads the map, so
+    /// removing every key is safe, and rewriting them is how an identity
+    /// the source changed since the last run takes effect (`BPF_NOEXIST`
+    /// would keep the old one). After attach, entries are only added for
+    /// new cgroups and removed for deleted ones.
     fn reconcile(&mut self, tree: &HashMap<u64, String>) {
+        self.waiting.clear();
         let stale: Vec<u64> = self.map.keys().filter_map(Result::ok).collect();
         for id in stale {
             let _ = self.map.remove(&id);
@@ -106,6 +190,15 @@ impl Identities {
             self.add(*id, cg);
         }
     }
+}
+
+/// `bpf_map_update_elem`'s flag that refuses to replace an existing key.
+const BPF_NOEXIST: u64 = 1;
+
+/// The map already holds the key: `BPF_NOEXIST` refused the write with `EEXIST`.
+fn already_present(e: &MapError) -> bool {
+    matches!(e, MapError::SyscallError(SyscallError { io_error, .. })
+        if io_error.raw_os_error() == Some(libc::EEXIST))
 }
 
 fn load_error(what: &str, e: impl std::fmt::Display) -> anyhow::Error {
@@ -187,6 +280,17 @@ fn run(cfg: &Config) -> Result<()> {
     raise_memlock();
     let source =
         FileSource::load(&cfg.spiffe_map).map_err(|e| anyhow::anyhow!("{CONFIG_ERROR}: {e:#}"))?;
+    match is_cgroup2(&cfg.cgroup_root) {
+        Ok(true) => {}
+        Ok(false) => bail!(
+            "{CONFIG_ERROR}: cgroup_root {} is not on a cgroup v2 file system",
+            cfg.cgroup_root.display()
+        ),
+        Err(e) => bail!(
+            "{CONFIG_ERROR}: cgroup_root {}: {e}",
+            cfg.cgroup_root.display()
+        ),
+    }
     let blob = std::fs::read("/sys/kernel/btf/vmlinux")
         .map_err(|e| load_error("to read its BTF (/sys/kernel/btf/vmlinux)", e))?;
     let kbtf = btf::Btf::parse(&blob).map_err(|e| load_error("BTF parsing", e))?;
@@ -211,9 +315,9 @@ fn run(cfg: &Config) -> Result<()> {
         Array::try_from(bpf.map_mut("OFFSETS").context("no map OFFSETS")?)?;
     off_map.set(0, offs, 0)?;
 
-    let (inodes, missing) = watched::resolve(&cfg.watched_paths);
-    for m in &missing {
-        eprintln!("goat-edr-sensor: watched path {m} does not exist; not watched");
+    let (inodes, not_watched) = watched::resolve(&cfg.watched_paths);
+    for m in &not_watched {
+        eprintln!("goat-edr-sensor: watched path {m}; not watched");
     }
     let mut wmap: BpfHashMap<_, InodeKey, u8> = BpfHashMap::try_from(
         bpf.map_mut("WATCHED_INODES")
@@ -229,14 +333,24 @@ fn run(cfg: &Config) -> Result<()> {
         bpf.take_map("SPIFFE_BY_CGROUP")
             .context("no map SPIFFE_BY_CGROUP")?,
     )?;
+    // One resolved root for the watcher and for the waiting list's checks,
+    // so removing or moving a symlinked cgroup_root later changes neither.
+    let cgroup_root = std::fs::canonicalize(&cfg.cgroup_root)
+        .with_context(|| format!("{CONFIG_ERROR}: cgroup_root {}", cfg.cgroup_root.display()))?;
     let mut ids = Identities {
         map,
         source,
         counters: Counters::default(),
+        cgroup_root: cgroup_root.clone(),
+        waiting: BTreeMap::new(),
     };
-    let mut watch = Watch::new(&cfg.cgroup_root)?;
-    let tree = cgroups::scan(&cfg.cgroup_root);
-    watch.add_all(&tree);
+    let mut watch = Watch::new(&cgroup_root)?;
+    let tree = watch.start();
+    for e in watch.take_errors() {
+        eprintln!("goat-edr-sensor: cgroup {e}");
+    }
+    // Before attach: reconcile rewrites every entry, safe only while no
+    // program reads the map.
     ids.reconcile(&tree);
 
     let drops: PerCpuArray<MapData, u64> =
@@ -263,8 +377,21 @@ fn run(cfg: &Config) -> Result<()> {
         cfg.output.display()
     );
 
+    stop_on_signals();
+    let write_metrics = |counters: &mut Counters, watch: &Watch| {
+        let Some(dir) = &cfg.metrics_dir else { return };
+        for a in AREAS {
+            if let Ok(v) = drops.get(&(a as u32), 0) {
+                counters.dropped[a as usize] = v.iter().sum();
+            }
+        }
+        counters.cgroup_watch = watch.stats;
+        if let Err(e) = metrics::write(dir, counters) {
+            eprintln!("goat-edr-sensor: {e:#}");
+        }
+    };
     let mut last_metrics = Instant::now() - Duration::from_secs(60);
-    loop {
+    while !STOP.load(Ordering::Relaxed) {
         let mut fds = [
             libc::pollfd {
                 fd: ring.as_raw_fd(),
@@ -281,12 +408,18 @@ fn run(cfg: &Config) -> Result<()> {
         unsafe { libc::poll(fds.as_mut_ptr(), 2, 1000) };
         for c in watch.read() {
             match c {
-                Change::Added(id, cg) => ids.add(id, &cg),
+                Change::Added(id, cg) => {
+                    ids.add(id, &cg);
+                }
                 Change::Removed(id) => ids.remove(id),
             }
         }
+        for e in watch.take_errors() {
+            eprintln!("goat-edr-sensor: cgroup {e}");
+        }
         let offset = boot_to_unix_ns();
-        while let Some(item) = ring.next() {
+        for _ in 0..RECORDS_PER_PASS {
+            let Some(item) = ring.next() else { break };
             let Some(r) = record::from_bytes(&item) else {
                 ids.counters.unreadable += 1;
                 continue;
@@ -301,20 +434,15 @@ fn run(cfg: &Config) -> Result<()> {
             writeln!(out, "{v}")?;
         }
         out.flush()?;
-        if let Some(dir) = &cfg.metrics_dir {
-            if last_metrics.elapsed() >= Duration::from_secs(15) {
-                for a in AREAS {
-                    if let Ok(v) = drops.get(&(a as u32), 0) {
-                        ids.counters.dropped[a as usize] = v.iter().sum();
-                    }
-                }
-                if let Err(e) = metrics::write(dir, &ids.counters) {
-                    eprintln!("goat-edr-sensor: {e:#}");
-                }
-                last_metrics = Instant::now();
-            }
+        if last_metrics.elapsed() >= Duration::from_secs(15) {
+            write_metrics(&mut ids.counters, &watch);
+            last_metrics = Instant::now();
         }
     }
+    out.flush()?;
+    write_metrics(&mut ids.counters, &watch);
+    eprintln!("goat-edr-sensor: stopped by signal");
+    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -346,6 +474,19 @@ mod tests {
         assert_eq!(accept_program(2), Some("accept2"));
         assert_eq!(accept_program(4), Some("accept4"));
         assert_eq!(accept_program(3), None);
+    }
+
+    #[test]
+    fn only_eexist_means_the_key_is_already_present() {
+        let err = |code| {
+            MapError::SyscallError(SyscallError {
+                call: "bpf_map_update_elem",
+                io_error: std::io::Error::from_raw_os_error(code),
+            })
+        };
+        assert!(already_present(&err(libc::EEXIST)));
+        assert!(!already_present(&err(libc::E2BIG)));
+        assert!(!already_present(&err(libc::ENOMEM)));
     }
 
     #[test]

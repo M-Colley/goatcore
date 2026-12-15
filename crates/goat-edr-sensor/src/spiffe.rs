@@ -32,6 +32,14 @@ struct FileDoc {
     entries: Vec<Entry>,
 }
 
+/// Whether `id` is `spiffe://<trust domain>` with an optional path, and a
+/// trust domain that is not empty.
+pub fn is_spiffe_id(id: &str) -> bool {
+    id.strip_prefix("spiffe://")
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(|domain| !domain.is_empty())
+}
+
 /// The file source: `{"entries": [{"cgroup": "...", "spiffe_id": "spiffe://..."}]}`.
 /// The longest matching cgroup path wins.
 #[derive(Debug, Default)]
@@ -48,7 +56,7 @@ impl FileSource {
             if cg.is_empty() {
                 bail!("an entry names the cgroup root; name a cgroup below it");
             }
-            if !e.spiffe_id.starts_with("spiffe://") || e.spiffe_id.len() <= "spiffe://".len() {
+            if !is_spiffe_id(&e.spiffe_id) {
                 bail!("entry for {cg}: {:?} is not a SPIFFE ID", e.spiffe_id);
             }
             if e.spiffe_id.len() > goat_edr_sensor_common::SPIFFE_ID_MAX {
@@ -113,6 +121,15 @@ mod tests {
     }
 
     #[test]
+    fn a_spiffe_id_needs_a_trust_domain() {
+        assert!(is_spiffe_id("spiffe://zagros.example/portal"));
+        assert!(is_spiffe_id("spiffe://zagros.example"));
+        assert!(!is_spiffe_id("spiffe:///portal"));
+        assert!(!is_spiffe_id("spiffe://"));
+        assert!(!is_spiffe_id("https://zagros.example/portal"));
+    }
+
+    #[test]
     fn a_path_that_only_shares_a_prefix_of_characters_does_not_match() {
         let s = FileSource::parse(DOC).unwrap();
         assert_eq!(s.spiffe_id("goat.slice2/x"), None);
@@ -128,6 +145,14 @@ mod tests {
             FileSource::parse(r#"{"entries":[{"cgroup":"/","spiffe_id":"spiffe://x"}]}"#).is_err()
         );
         assert!(FileSource::parse(r#"{"entries":[],"extra":1}"#).is_err());
+        assert!(
+            FileSource::parse(r#"{"entries":[{"cgroup":"a","spiffe_id":"spiffe:///portal"}]}"#)
+                .is_err(),
+            "no trust domain"
+        );
+        assert!(
+            FileSource::parse(r#"{"entries":[{"cgroup":"a","spiffe_id":"spiffe://"}]}"#).is_err()
+        );
         let long = format!(
             "spiffe://x/{}",
             "a".repeat(goat_edr_sensor_common::SPIFFE_ID_MAX)

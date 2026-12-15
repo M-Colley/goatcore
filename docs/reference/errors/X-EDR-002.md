@@ -12,6 +12,7 @@ goat-edr-sensor run reads one JSON configuration file (--config): the eBPF objec
 - ebpf_object or spiffe_map is missing, or a path (ebpf_object, output, metrics_dir, cgroup_root, spiffe_map, a watched path) is not absolute
 - the SPIFFE map file is missing, is not JSON, names the cgroup root, or holds a value that is not a SPIFFE ID or is longer than the kernel map holds (254 bytes)
 - the file holds a field goat-edr-sensor does not know, or is not JSON
+- cgroup_root does not exist or is not on a cgroup v2 file system (a cgroup v1 or hybrid mount, or a plain directory)
 
 ## What to do
 
@@ -20,6 +21,7 @@ One line per step or alternative:
 ```text
 correct the value the message names, then start goat-edr-sensor again
 check each file parses: python3 -m json.tool <file>
+point cgroup_root at the cgroup v2 mount: stat -f -c %T <path> prints cgroup2fs
 ```
 
 ## Read more

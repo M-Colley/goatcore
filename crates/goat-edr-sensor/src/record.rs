@@ -9,6 +9,7 @@
 //! | `ppid` | when the kernel half read it | the parent's process id |
 //! | `spiffe_id` | when the cgroup has an entry in `SPIFFE_BY_CGROUP` | the workload's SPIFFE ID, stamped in the kernel |
 //! | `exe` | `exec` | the file the process executed |
+//! | `exec_id` | `exec`, `exit`, when the kernel half read it | the low 32 bits of the process's exec count (`self_exec_id`): an `exit` whose `exec_id` differs from its process's last `exec` followed an exec whose record was lost |
 //! | `path`, `flags` | `open` | the watched file, and `read`/`write` from its access mode |
 //! | `local`, `remote` | `connect`, `accept` | `{address, port}` of each end |
 
@@ -94,6 +95,9 @@ pub fn to_json(
     if !id.is_empty() {
         m.insert("spiffe_id".into(), json!(String::from_utf8_lossy(id)));
     }
+    if matches!(kind, Kind::Exec | Kind::Exit) && r.exec_id != 0 {
+        m.insert("exec_id".into(), json!(r.exec_id));
+    }
     match kind {
         Kind::Exec => {
             m.insert("exe".into(), json!(c_str(&r.path)));
@@ -143,7 +147,7 @@ pub(crate) mod tests {
             _pad: 0,
             local_port: 40000,
             remote_port: 443,
-            _pad2: 0,
+            exec_id: 3,
             inode: InodeKey {
                 dev: (8 << 20) | 1,
                 _pad: 0,
@@ -179,6 +183,7 @@ pub(crate) mod tests {
         assert_eq!(v["spiffe_id"], "spiffe://zagros.example/portal");
         assert_eq!(v["cgroup_id"], 4242);
         assert_eq!(v["ppid"], 1);
+        assert_eq!(v["exec_id"], 3);
         assert!(v.get("path").is_none());
     }
 
@@ -187,7 +192,9 @@ pub(crate) mod tests {
         let mut r = record(Kind::Exit);
         r.spiffe.len = 0;
         r.ppid = 0;
+        r.exec_id = 0;
         let v = to_json(&r, 0, &HashMap::new()).unwrap();
+        assert!(v.get("exec_id").is_none(), "0: not read on this kernel");
         assert!(v.get("spiffe_id").is_none());
         assert!(v.get("ppid").is_none());
         assert!(v.get("exe").is_none());
@@ -206,6 +213,7 @@ pub(crate) mod tests {
     #[test]
     fn a_connect_has_both_ends_and_a_v4_mapped_v6_address_reads_as_v4() {
         let v = to_json(&record(Kind::Connect), 0, &HashMap::new()).unwrap();
+        assert!(v.get("exec_id").is_none(), "only exec and exit carry it");
         assert_eq!(v["local"], json!({"address": "192.0.2.1", "port": 40000}));
         assert_eq!(v["remote"], json!({"address": "198.51.100.7", "port": 443}));
         let mut r = record(Kind::Accept);

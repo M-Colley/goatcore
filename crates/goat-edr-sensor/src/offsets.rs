@@ -64,6 +64,9 @@ pub fn from_btf(btf: &Btf) -> Result<Offsets> {
         sb_dev: get("super_block", "s_dev")?,
         exec_filename_loc: ABSENT,
         accept_ret_index: accept,
+        task_signal: opt("task_struct", "signal"),
+        signal_live: opt("signal_struct", "live"),
+        task_self_exec_id: opt("task_struct", "self_exec_id"),
     })
 }
 
@@ -143,8 +146,14 @@ format:
             false,
             "task_struct",
             4096,
-            &[("real_parent", u32t, 2440 * 8), ("tgid", u32t, 2400 * 8)],
+            &[
+                ("real_parent", u32t, 2440 * 8),
+                ("tgid", u32t, 2400 * 8),
+                ("signal", u32t, 3000 * 8),
+                ("self_exec_id", u32t, 3100 * 8),
+            ],
         );
+        b.composite(false, "signal_struct", 1024, &[("live", u32t, 4 * 8)]);
         b.composite(
             false,
             "file",
@@ -173,6 +182,8 @@ format:
         assert_eq!(o.sb_dev, 16);
         assert_eq!(o.accept_ret_index, 2);
         assert_eq!(o.exec_filename_loc, ABSENT);
+        assert_eq!((o.task_signal, o.signal_live), (3000, 4));
+        assert_eq!(o.task_self_exec_id, 3100);
         // Before 6.10: inet_csk_accept(sk, flags, err, kern).
         assert_eq!(from_btf(&kernel(true, 4)).unwrap().accept_ret_index, 4);
     }

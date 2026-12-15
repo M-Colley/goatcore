@@ -117,7 +117,12 @@ fn emit(kind: Kind, o: &Offsets, d: &Detail, exec_name: *const u8) {
         .and_then(|parent| read::<u32>(parent, o.task_tgid))
         .unwrap_or(0);
     let comm = bpf_get_current_comm().unwrap_or([0; 16]);
-    // SAFETY: the map is only read here; user space replaces whole values.
+    // SAFETY: the element stays this cgroup's for the whole copy below.
+    // User space never replaces an entry (it inserts with BPF_NOEXIST), and
+    // deletes one only after the cgroup's directory is removed, which the
+    // kernel allows only once no task is in it; the current task is still
+    // in its cgroup here, even in sched_process_exit (cgroup_exit runs
+    // later in do_exit). So no write can free or reuse the element mid-copy.
     let spiffe = unsafe { SPIFFE_BY_CGROUP.get(&cgroup_id) };
 
     let Some(mut entry) = EVENTS.reserve::<Record>(0) else {
@@ -139,7 +144,7 @@ fn emit(kind: Kind, o: &Offsets, d: &Detail, exec_name: *const u8) {
         (*r)._pad = 0;
         (*r).local_port = d.local_port;
         (*r).remote_port = d.remote_port;
-        (*r)._pad2 = 0;
+        (*r).exec_id = read::<u32>(task, o.task_self_exec_id).unwrap_or(0);
         (*r).inode = d.inode;
         (*r).local_addr = d.local_addr;
         (*r).remote_addr = d.remote_addr;
@@ -181,14 +186,32 @@ pub fn exec(ctx: TracePointContext) -> u32 {
     0
 }
 
+/// Whether the exiting thread ends its process. do_exit decrements
+/// `signal->live` before this tracepoint, so the last thread out reads 0,
+/// even when the leader called pthread_exit earlier. Threads that exit
+/// together can each read 0; the adapter names the first such exit and
+/// leaves the rest untranslated. Without the offsets, the leader's exit
+/// stands for the process.
+#[inline(always)]
+fn group_dead(o: &Offsets) -> bool {
+    // SAFETY: a helper without arguments.
+    let task = unsafe { gen::bpf_get_current_task() } as *const u8;
+    match read::<*const u8>(task, o.task_signal).and_then(|s| read::<i32>(s, o.signal_live)) {
+        Some(live) => live == 0,
+        None => {
+            let pid_tgid = bpf_get_current_pid_tgid();
+            pid_tgid as u32 == (pid_tgid >> 32) as u32
+        }
+    }
+}
+
 #[tracepoint]
 pub fn exit(_ctx: TracePointContext) -> u32 {
-    let pid_tgid = bpf_get_current_pid_tgid();
+    let Some(o) = OFFSETS.get(0) else { return 0 };
     // A thread's exit is not the process's.
-    if pid_tgid as u32 != (pid_tgid >> 32) as u32 {
+    if !group_dead(o) {
         return 0;
     }
-    let Some(o) = OFFSETS.get(0) else { return 0 };
     emit(Kind::Exit, o, &NO_DETAIL, core::ptr::null());
     0
 }

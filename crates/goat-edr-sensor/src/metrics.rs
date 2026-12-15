@@ -8,6 +8,8 @@ use anyhow::{Context, Result};
 
 use goat_edr_sensor_common::AREAS;
 
+use crate::cgroups::WatchStats;
+
 /// Counters since start, and the map's size.
 #[derive(Debug, Default, Clone)]
 pub struct Counters {
@@ -26,6 +28,8 @@ pub struct Counters {
     pub refused_too_long: u64,
     /// Writes refused because the map was full.
     pub refused_full: u64,
+    /// What the cgroup watch could not do.
+    pub cgroup_watch: WatchStats,
 }
 
 pub fn render(c: &Counters) -> String {
@@ -67,6 +71,19 @@ pub fn render(c: &Counters) -> String {
             ("{reason=\"full\"}".into(), c.refused_full),
         ],
     );
+    counter(
+        "goat_edr_sensor_cgroup_watch_errors_total",
+        "Cgroup watch failures, by reason: a directory inotify refused to watch, \
+         an inotify queue overflow (each rescans the tree), a directory that could not be read.",
+        &[
+            ("{reason=\"add_watch\"}".into(), c.cgroup_watch.add_failed),
+            (
+                "{reason=\"queue_overflow\"}".into(),
+                c.cgroup_watch.overflows,
+            ),
+            ("{reason=\"unreadable\"}".into(), c.cgroup_watch.unreadable),
+        ],
+    );
     let _ = writeln!(
         s,
         "# HELP goat_edr_sensor_spiffe_map_entries Entries in SPIFFE_BY_CGROUP."
@@ -94,6 +111,10 @@ mod tests {
             dropped: [3, 0, 1],
             refused_full: 2,
             map_entries: 7,
+            cgroup_watch: WatchStats {
+                overflows: 4,
+                ..WatchStats::default()
+            },
             ..Counters::default()
         };
         let t = render(&c);
@@ -105,5 +126,9 @@ mod tests {
         assert!(t.contains("goat_edr_sensor_dropped_total{area=\"network\"} 0\n"));
         assert!(t.contains("goat_edr_sensor_spiffe_map_refused_total{reason=\"full\"} 2\n"));
         assert!(t.contains("goat_edr_sensor_spiffe_map_entries 7\n"));
+        assert!(
+            t.contains("goat_edr_sensor_cgroup_watch_errors_total{reason=\"queue_overflow\"} 4\n")
+        );
+        assert!(t.contains("goat_edr_sensor_cgroup_watch_errors_total{reason=\"add_watch\"} 0\n"));
     }
 }

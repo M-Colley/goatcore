@@ -389,10 +389,13 @@ fn goat_sensor_lines_become_events_with_the_kernel_stamped_identity() {
             "process/exit",
             "untranslated",
             "untranslated",
-            "untranslated"
+            "untranslated",
+            "process/exec",
+            "untranslated",
+            "network/connect"
         ]
     );
-    assert_eq!(ctx.untranslated, 3);
+    assert_eq!(ctx.untranslated, 4);
     let exec = &ev[0];
     assert_eq!(exec["time"], "2026-01-01T00:00:00.123456789Z");
     assert_eq!(exec["sensor"]["name"], "goat-sensor");
@@ -430,5 +433,14 @@ fn goat_sensor_lines_become_events_with_the_kernel_stamped_identity() {
     assert_eq!(
         ev[5]["raw"]["kind"], "exit",
         "a second exit of the pid has no exec to name it"
+    );
+    assert_eq!(
+        ev[9]["raw"]["exec_id"], 8,
+        "an exit after a lost exec does not name the earlier exec's file"
+    );
+    assert_eq!(
+        ev[10]["workload"],
+        serde_json::json!({"cgroup_id": 9876, "identity_source": "none"}),
+        "a SPIFFE ID with no trust domain is not an identity"
     );
 }
