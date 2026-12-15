@@ -415,7 +415,7 @@ wire hydra   ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/hydra.sql"
 for s in a b; do
   peer=b; [[ "$s" == b ]] && peer=a
   live=$(q "$s" netbird "SELECT goat_revocation_kinds_reconcile(jsonb_build_array('$(q "$peer" netbird "SELECT goat_revocation_kinds_report();")'::jsonb));")
-  [[ "$live" == "{netbird.hold,netbird.subject,netbird.user.role,netbird.user.role.admin,netbird.user.role.auditor,netbird.user.role.network_admin}" ]] \
+  [[ "$live" == "{netbird.hold,netbird.rebuild_hold,netbird.subject,netbird.user.role,netbird.user.role.admin,netbird.user.role.auditor,netbird.user.role.network_admin}" ]] \
     || { echo "::error::site $s: staged revocation kinds not live: $live"; exit 1; }
   live=$(q "$s" kratos "SELECT goat_revocation_kinds_reconcile(jsonb_build_array('$(q "$peer" kratos "SELECT goat_revocation_kinds_report();")'::jsonb));")
   [[ "$live" == "{kratos.identity.group,kratos.identity.rebuild_hold,kratos.sessions}" ]] \
