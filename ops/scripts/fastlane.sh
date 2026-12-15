@@ -400,7 +400,7 @@ PY
     This goatnet's root key is not on this laptop, or its store does not follow
     <deploy.state_dir>/<ca-name>/ca.key.age. Point $CA_OVERRIDE at the file."
   fi
-  ( cd "$REPO/ops/enrollment" && go run ./cmd/intent-sign \
+  ( cd "$REPO/ops/enrollment" && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign \
       --intent "$INTENT" --root-key "$KEY" --age-identity "$HOME/.config/age/keys.txt" \
       --audit-log "$AUDIT_LOG" ) \
     | sed 's/^/    /'

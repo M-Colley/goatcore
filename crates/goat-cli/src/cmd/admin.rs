@@ -10230,6 +10230,10 @@ async fn client_onboard(
         );
     }
 
+    // The build carries the Go Cryptographic Module
+    // (docs/design/validated-encryption-every-hop.md row 8). Set in the child's
+    // environment rather than through `env`, which Windows does not have.
+    let fips_env = "GOFIPS140=v1.0.0-c2097c7c";
     let mut argv: Vec<String> = vec![
         "run".into(),
         "./cmd/bundle-create".into(),
@@ -10293,21 +10297,26 @@ async fn client_onboard(
 
     if args.dry_run {
         eprintln!(
-            "dry-run: (cwd {}) go {}",
+            "dry-run: (cwd {}) {} go {}",
             enrollment_dir.display(),
+            fips_env,
             argv.join(" "),
         );
         eprintln!("  output bundle would land at: {}", out_path.display());
         return Ok(());
     }
 
+    let (fips_key, fips_value) = fips_env.split_once('=').expect("KEY=value");
     let mut child = Command::new("go")
         .args(&argv)
+        .env(fips_key, fips_value)
         .current_dir(&enrollment_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| anyhow::anyhow!("spawn `go run ./cmd/bundle-create`: {e}"))?;
+        .map_err(|e| {
+            anyhow::anyhow!("spawn `GOFIPS140=v1.0.0-c2097c7c go run ./cmd/bundle-create`: {e}")
+        })?;
 
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");

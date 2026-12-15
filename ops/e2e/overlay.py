@@ -251,7 +251,7 @@ def ca(clone, home, env):
     pem = os.path.join(pubdir, f"{CA_ID}.pem")
     if os.path.exists(pem):
         os.remove(pem)
-    sh(["go", "run", "./cmd/ca-init", "--mode", "dev", "--out", key, "--recipients", pub, "--allow-single-recipient", "--id", "e2e-ca",
+    sh(["env", "GOFIPS140=v1.0.0-c2097c7c", "go", "run", "./cmd/ca-init", "--mode", "dev", "--out", key, "--recipients", pub, "--allow-single-recipient", "--id", "e2e-ca",
         "--public-key-dir", os.path.join(clone, "ops/enrollment/public-keys")], cwd=os.path.join(clone, "ops/enrollment"), env=env)
     return key, ident
 
@@ -287,7 +287,7 @@ def intents(clone, home, env, key, ident):
     sh([sys.executable, "ops/pins/generate-pins.py"], cwd=clone, env=env)
     for g in GOATNETS:
         intent = os.path.join(idir, g, "intent.json")
-        sh(["go", "run", "./cmd/intent-sign", "--intent", intent, "--root-key", key, "--age-identity", ident],
+        sh(["env", "GOFIPS140=v1.0.0-c2097c7c", "go", "run", "./cmd/intent-sign", "--intent", intent, "--root-key", key, "--age-identity", ident],
            cwd=os.path.join(clone, "ops/enrollment"), env=env)
     sh([sys.executable, "ops/pins/generate-pins.py", "--check"], cwd=clone, env=env)
     sh([sys.executable, "ops/release/graduate.py", "check"], cwd=clone, env=env)

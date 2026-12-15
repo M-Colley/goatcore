@@ -73,7 +73,7 @@ class ThePortalInstallsBundleCreate(unittest.TestCase):
     @unittest.skipUnless(shutil.which("go"), "needs go")
     def test_that_build_compiles(self):
         with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run(["go", "build", "-tags", "nopiv", "-o", str(Path(d) / "bundle-create"), "./cmd/bundle-create"],
+            r = subprocess.run(["env", "GOFIPS140=v1.0.0-c2097c7c", "go", "build", "-tags", "nopiv", "-o", str(Path(d) / "bundle-create"), "./cmd/bundle-create"],
                                cwd=ROOT / "ops/enrollment", env={**__import__("os").environ, "CGO_ENABLED": "0", "GOOS": "linux"},
                                capture_output=True, text=True, timeout=600)
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])

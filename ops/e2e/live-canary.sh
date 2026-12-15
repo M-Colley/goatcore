@@ -115,7 +115,7 @@ PY
   # shellcheck disable=SC2088  # matching the literal "~/" of a declared path
   case "$S" in "~/"*) S="$HOME/${S#\~/}" ;; esac
   K="$S/$N/ca.key.age"; [ -f "$K" ] || { echo "live-canary: CA key for $ENV not at $K" >&2; exit 1; }
-  (cd "$WT/ops/enrollment" && go run ./cmd/intent-sign --intent "$I" --root-key "$K" --age-identity "$HOME/.config/age/keys.txt" --audit-log "$(dirname "$S")/ca-audit.jsonl" >/dev/null)
+  (cd "$WT/ops/enrollment" && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign --intent "$I" --root-key "$K" --age-identity "$HOME/.config/age/keys.txt" --audit-log "$(dirname "$S")/ca-audit.jsonl" >/dev/null)
   python3 "$WT/ops/pins/generate-pins.py" --check >/dev/null
   python3 "$WT/ops/release/graduate.py" check >/dev/null
   B="$(mktemp)"; printf 'The live canary moves to the image CI built from main@%s (docs/design/deployment-e2e.md §Live canary). %s only.\n' "$MAIN" "$GOATNET" > "$B"

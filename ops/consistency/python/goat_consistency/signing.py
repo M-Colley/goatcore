@@ -38,7 +38,7 @@ import tempfile
 from .paths import PUBKEY_DIR, rel
 
 SIGNER_HINT = ("re-sign with ops/enrollment/cmd/intent-sign "
-               "(cd ops/enrollment && go run ./cmd/intent-sign "
+               "(cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign "
                "--intent <path> --root-key <ca.key.age> --age-identity <keys.txt>) "
                "and commit intent.json and intent.json.sig together")
 

@@ -2590,7 +2590,7 @@ phases:
   by_hand: >-
     edit components.<component>.fleet in ops/pins/fleet-pins.yaml,
     then goatbuilder pins;
-    cd ops/enrollment && go run ./cmd/intent-sign --intent <intent.json> --root-key <key>
+    cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign --intent <intent.json> --root-key <key>
   read: docs/design/fastlane.md#why-fleet-and-not-a-deviation
   failed_because: a goatnet's root key is not on this machine
   then: run where that goatnet's root key is (the refusal names the path it looked at)

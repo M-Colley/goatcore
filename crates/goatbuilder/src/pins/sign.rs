@@ -97,7 +97,7 @@ pub fn sign_intent(repo: &Path, intent: &Path, key: &str) -> Result<Vec<String>>
     let out = sign_intent_cmd(repo, intent, key).output().map_err(|e| {
         goat_errors::coded(
             "GB-320",
-            format!("could not start go run ./cmd/intent-sign: {e}"),
+            format!("could not start env GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign: {e}"),
         )
     })?;
     if !out.status.success() {
@@ -122,8 +122,12 @@ pub fn sign_intent(repo: &Path, intent: &Path, key: &str) -> Result<Vec<String>>
 pub fn sign_intent_cmd(repo: &Path, intent: &Path, key: &str) -> Cmd {
     let home = std::env::var("HOME").unwrap_or_default();
     let audit = crate::settings::ca_audit_log_abs_global();
-    let mut c = Cmd::new("go");
+    // Through `env` so the build carries the Go Cryptographic Module
+    // (docs/design/validated-encryption-every-hop.md row 8).
+    let mut c = Cmd::new("env");
     c.current_dir(repo.join("ops/enrollment")).args([
+        "GOFIPS140=v1.0.0-c2097c7c",
+        "go",
         "run",
         "./cmd/intent-sign",
         "--intent",

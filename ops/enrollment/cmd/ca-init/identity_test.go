@@ -67,8 +67,7 @@ func TestWritePublicKeyNeverOverwrites(t *testing.T) {
 func TestDevCeremonyPersistsKeyAndNamesRoot(t *testing.T) {
 	work := t.TempDir()
 	bin := filepath.Join(work, "ca-init")
-	build := command(t, "go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
+	if out, err := goBuild(t, bin).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	identity, err := age.GenerateX25519Identity()
@@ -142,7 +141,7 @@ func TestDevCeremonyPersistsKeyAndNamesRoot(t *testing.T) {
 func TestNoFlagWritesNothing(t *testing.T) {
 	work := t.TempDir()
 	bin := filepath.Join(work, "ca-init")
-	if out, err := command(t, "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := goBuild(t, bin).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	identity, err := age.GenerateX25519Identity()
@@ -168,6 +167,15 @@ func TestNoFlagWritesNothing(t *testing.T) {
 	if len(after) != len(before) {
 		t.Errorf("a run without --public-key-dir changed %s (%d -> %d entries)", keysDir, len(before), len(after))
 	}
+}
+
+// goBuild builds this package's binary into bin with GOFIPS140 set, as every
+// build of an enrollment binary is (docs/design/validated-encryption-every-hop.md
+// row 8), so the binary under test runs on the Go Cryptographic Module.
+func goBuild(t *testing.T, bin string) *exec.Cmd {
+	cmd := command(t, "go", "build", "-o", bin, ".")
+	cmd.Env = append(os.Environ(), "GOFIPS140=v1.0.0-c2097c7c")
+	return cmd
 }
 
 // command runs `go build` or the binary this test just built, bound to the

@@ -25,7 +25,7 @@ OUT="$WORK/out"
 mkdir -p "$BIN" "$OUT"
 
 echo "== build the real binaries"
-(cd "$ROOT/ops/enrollment" && go build -o "$BIN" ./cmd/cert-sign ./cmd/ca-init && go build -o "$BIN" filippo.io/age/cmd/age-keygen)
+(cd "$ROOT/ops/enrollment" && GOFIPS140=v1.0.0-c2097c7c go build -o "$BIN" ./cmd/cert-sign ./cmd/ca-init && go build -o "$BIN" filippo.io/age/cmd/age-keygen)
 (cd "$ROOT/ops/grant-crypto" && go build -o "$BIN" ./cmd/gce)
 
 echo "== mint a real portal cert (certmint.Mint -> cert-sign) and assert P-256"

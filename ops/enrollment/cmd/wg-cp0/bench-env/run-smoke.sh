@@ -44,7 +44,7 @@ ok()   { printf '\033[1;32m[bench-env OK]\033[0m %s\n' "$*"; }
 # Phase 0: build
 # ---------------------------------------------------------------------
 step "Building wg-cp0 binary"
-go build -o "${WORK}/wg-cp0" ./cmd/wg-cp0
+GOFIPS140=v1.0.0-c2097c7c go build -o "${WORK}/wg-cp0" ./cmd/wg-cp0
 WGCP0="${WORK}/wg-cp0"
 
 FIXTURE="$(pwd)/peerset/testdata/v1-flat.json"

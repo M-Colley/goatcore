@@ -14,7 +14,7 @@ import (
 func buildCAInit(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "ca-init")
-	if out, err := command(t, "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := goBuild(t, bin).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	return bin

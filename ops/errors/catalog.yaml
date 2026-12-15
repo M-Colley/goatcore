@@ -1146,7 +1146,7 @@ entries:
       - the CA key passphrase was wrong or age could not decrypt it
       - the enrollment Go module is not at ops/enrollment
     fixes:
-      - "cd ops/enrollment && go run ./cmd/intent-sign …   (the fix line names the goatnet)"
+      - "cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign …   (the fix line names the goatnet)"
     read: docs/design/consistency-foundation.md
     matches:
       - "intent-sign for .* failed"

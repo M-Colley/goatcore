@@ -5,6 +5,9 @@ v1.0.0 (docs/design/validated-encryption-every-hop.md row 8): each is built with
 GOFIPS140=v1.0.0-c2097c7c. A build or `go run` of one of them is a site, and so
 is a build of `./cmd/$name` or a loop over `cmd/*/` that enters ops/enrollment
 (on the same line, or in a file that sets `working-directory: ops/enrollment`).
+In a Go file under ops/enrollment/cmd/<binary>/, a `"go", "build"` of `"."` builds
+that binary and is a site, unless a `.Dir =` within the next three lines moves
+the build to another directory (a stand-in under testdata/).
 A site carries GOFIPS140 when a line within 25 lines of it sets GOFIPS140 to
 v1.0.0-c2097c7c (the step's env, the task's environment, or the command line
 itself); in a YAML file the lines stop at the step or task that holds the site
@@ -42,6 +45,9 @@ TARGET = re.compile(
 TARGET_GLOB = re.compile(r"\bin\s+cmd/\*/")
 ENTERS_IN_FILE = re.compile(r"^\s*working-directory:\s*[\"']?ops/enrollment[\"']?\s*$", re.M)
 STEP = re.compile(r"^\s*-\s+name:")
+PKG_DIR = re.compile(r"^ops/enrollment/cmd/(?:%s)/[^/]+\.go$" % "|".join(re.escape(b) for b in BINARIES))
+PKG_BUILD = re.compile(r'"go",\s*"build",.*"\."\s*\)')
+MOVES_DIR = re.compile(r"\.Dir\s*=")
 TARGET_VAR = re.compile(r"(?<![\w/])\./cmd/\$\{?[A-Za-z_]\w*\}?(?![\w/-])")
 ASSIGNS = re.compile(r"\bGOFIPS140\s*[=:]")
 SETTING = re.compile(r"\bGOFIPS140\s*[=:]\s*[\"']?v1\.0\.0-c2097c7c\b")
@@ -57,32 +63,7 @@ SKIP_PREFIXES = ("ops/enrollment/tests/", "tests/test_enrollment_builds_carry_go
 # (path, line number when listed, stripped line text). Matched on path and text, as a multiset;
 # the line number is for the reader. Emptied by the change that puts these callers on GOFIPS140.
 KNOWN_UNSET = [
-    ("crates/goat-cli/src/cmd/admin.rs", 10107, "\"./cmd/bundle-create\".into(),"),
-    ("crates/goat-cli/src/cmd/admin.rs", 10182, ".map_err(|e| anyhow::anyhow!(\"spawn `go run ./cmd/bundle-create`: {e}\"))?;"),
-    ("crates/goatbuilder/src/pins.rs", 94, "pub const SIGNER_HINT: &str = \"re-sign with ops/enrollment/cmd/intent-sign (cd ops/enrollment && go run ./cmd/intent-sign --intent <path> --root-key <ca.key.age> --age-identity <keys.txt>) and commit intent.json and intent.json.sig together\";"),
-    ("crates/goatbuilder/src/pins/sign.rs", 100, "format!(\"could not start go run ./cmd/intent-sign: {e}\"),"),
-    ("crates/goatbuilder/src/pins/sign.rs", 128, "\"./cmd/intent-sign\","),
-    ("crates/goatbuilder/src/standup/plan.rs", 417, "\"if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '{r}/ops/ansible/group_vars/{g}/vars.yml' 2>/dev/null; then      python3 '{r}/ops/dns/generate-mesh-hosts.py';      if [ -f {ca_key} ]; then        ( cd '{r}/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '{r}/ops/dns/{site}/name-snapshot.json' --root-key {ca_key} --age-identity ~/.config/age/keys.txt --audit-log {audit} );      else echo {no_key}; fi;    else echo 'name_snapshot_enabled not true for {g} — skipping (ADR 1082)'; fi\")));"),
-    ("crates/goatbuilder/tests/legibility.rs", 2449, ".any(|l| l.starts_with(\"go run ./cmd/intent-sign\")),"),
-    ("ops/ansible/roles/wg-cp0-client/tests/role-fixture.sh", 86, "go build -o \"$WORKDIR/bundle-create\" ./cmd/bundle-create"),
-    ("ops/ansible/roles/wg-cp0-client/tests/role-fixture.sh", 87, "go build -o \"$WORKDIR/ca-init\" ./cmd/ca-init"),
-    ("ops/ansible/roles/wg-cp0-client/tests/role-fixture.sh", 102, "-o \"$WORKDIR/wg-cp0-bundle-apply\" ./cmd/wg-cp0-bundle-apply"),
-    ("ops/consistency/python/goat_consistency/signing.py", 41, "\"(cd ops/enrollment && go run ./cmd/intent-sign \""),
-    ("ops/e2e/live-canary.sh", 118, "(cd \"$WT/ops/enrollment\" && go run ./cmd/intent-sign --intent \"$I\" --root-key \"$K\" --age-identity \"$HOME/.config/age/keys.txt\" --audit-log \"$(dirname \"$S\")/ca-audit.jsonl\" >/dev/null)"),
-    ("ops/e2e/overlay.py", 254, "sh([\"go\", \"run\", \"./cmd/ca-init\", \"--mode\", \"dev\", \"--out\", key, \"--recipients\", pub, \"--allow-single-recipient\", \"--id\", \"e2e-ca\","),
-    ("ops/e2e/overlay.py", 290, "sh([\"go\", \"run\", \"./cmd/intent-sign\", \"--intent\", intent, \"--root-key\", key, \"--age-identity\", ident],"),
-    ("ops/enrollment/cmd/wg-cp0-bundle-apply/integration_test.go", 73, "{\"./cmd/bundle-create\", bundleCreatePath},"),
-    ("ops/enrollment/cmd/wg-cp0-bundle-apply/integration_test.go", 314, "cmd := exec.Command(\"go\", \"build\", \"-o\", bundleCreatePath, \"./cmd/bundle-create\")"),
-    ("ops/enrollment/cmd/wg-cp0-bundle-apply/integration_test.go", 415, "cmd := exec.Command(\"go\", \"build\", \"-o\", bundleCreatePath, \"./cmd/bundle-create\")"),
-    ("ops/enrollment/cmd/wg-cp0/bench-env/run-smoke.sh", 47, "go build -o \"${WORK}/wg-cp0\" ./cmd/wg-cp0"),
-    ("ops/errors/catalog.yaml", 1148, "- \"cd ops/enrollment && go run ./cmd/intent-sign …   (the fix line names the goatnet)\""),
-    ("ops/grant-crypto/conformance/portal-mint/run.sh", 28, "(cd \"$ROOT/ops/enrollment\" && go build -o \"$BIN\" ./cmd/cert-sign ./cmd/ca-init && go build -o \"$BIN\" filippo.io/age/cmd/age-keygen)"),
-    ("ops/phases/catalog.yaml", 2585, "cd ops/enrollment && go run ./cmd/intent-sign --intent <intent.json> --root-key <key>"),
     ("ops/scripts/external-service-finish.py", 529, "run([\"go\", \"run\", \"./cmd/name-snapshot-sign\", \"--snapshot\", \"../dns/%s/name-snapshot.json\" % facts[\"zone_dir\"],"),
-    ("ops/scripts/fastlane.sh", 401, "( cd \"$REPO/ops/enrollment\" && go run ./cmd/intent-sign \\"),
-    ("ops/scripts/goat-standup.sh", 1251, "( cd '$REPO/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '$REPO/ops/dns/${SITE}/name-snapshot.json' --root-key ${CA_KEY_WORD} --age-identity ~/.config/age/keys.txt --audit-log ${AUDIT_WORD} ); \\"),
-    ("ops/scripts/rc.sh", 516, "run bash -c \"cd '$WT/ops/enrollment' && go run ./cmd/intent-sign --intent '$I' --root-key '$K' --age-identity '$HOME/.config/age/keys.txt' --audit-log '$AUDIT_LOG' >/dev/null\""),
-    ("tests/test_portal_installs_bundle_create.py", 76, "r = subprocess.run([\"go\", \"build\", \"-tags\", \"nopiv\", \"-o\", str(Path(d) / \"bundle-create\"), \"./cmd/bundle-create\"],"),
 ]
 
 NEGATIVE_CONTROL = [
@@ -98,7 +79,9 @@ def sites(root=ROOT):
     """Yield (path, line number, stripped text, carries GOFIPS140) for each site."""
     files = subprocess.run(["git", "-C", str(root), "grep", "-lIE", r"cmd/(%s|\$|\*/)" % "|".join(BINARIES)],
                            capture_output=True, text=True).stdout.split("\n")
-    for rel in files:
+    files += subprocess.run(["git", "-C", str(root), "grep", "-lIE", r'"go",\s*"build"', "--", "ops/enrollment/cmd/"],
+                            capture_output=True, text=True).stdout.split("\n")
+    for rel in dict.fromkeys(files):
         if not rel or rel.endswith(SKIP_SUFFIXES) or rel.startswith(SKIP_PREFIXES):
             continue
         try:
@@ -110,6 +93,10 @@ def sites(root=ROOT):
         named = [bool(TARGET.search(x) or ((TARGET_VAR.search(x) or TARGET_GLOB.search(x))
                                             and ("ops/enrollment" in x or (TARGET_GLOB.search(x) and enters))))
                  and not COMMENT.match(x) for x in lines]
+        if PKG_DIR.match(rel):
+            for i, x in enumerate(lines):
+                if PKG_BUILD.search(x) and not COMMENT.match(x) and not any(MOVES_DIR.search(y) for y in lines[i + 1:i + 4]):
+                    named[i] = True
         yaml = rel.endswith((".yml", ".yaml"))
         for i, line in enumerate(lines):
             if not named[i] or NOT_A_BUILD.search(line):
@@ -171,6 +158,7 @@ class EnrollmentBuildsCarryGofips140(unittest.TestCase):
             ("ops/ansible/operator-tier-onboard.yml", "./cmd/cert-sign"),
             ("ops/scripts/mint-site-certs.sh", "./cmd/$name"),
             ("ops/ansible/roles/snitch-bundle/tasks/bundle-extract.yml", "./cmd/bundle-extract"),
+            ("ops/enrollment/cmd/ca-init/identity_test.go", 'command(t, "go", "build", "-o", bin, ".")'),
         ):
             self.assertTrue(any(r == rel and fragment in t for r, t in carried), "%s: no site found carrying GOFIPS140" % rel)
 
@@ -178,14 +166,14 @@ class EnrollmentBuildsCarryGofips140(unittest.TestCase):
 class ScanRefusesAnUnsetSite(unittest.TestCase):
     """The scan sees a new site without GOFIPS140 and passes the same site with it."""
 
-    def _tree(self, body, name="new.sh"):
+    def _tree(self, body, name="new.sh", where="ops/scripts"):
         import tempfile
         import shutil
         d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
         subprocess.run(["git", "init", "-q", str(d)], check=True)
-        (d / "ops/scripts").mkdir(parents=True)
-        (d / "ops/scripts" / name).write_text(body)
+        (d / where).mkdir(parents=True)
+        (d / where / name).write_text(body)
         subprocess.run(["git", "-C", str(d), "add", "-A"], check=True)
         return d
 
@@ -234,6 +222,19 @@ class ScanRefusesAnUnsetSite(unittest.TestCase):
 
     def test_a_path_in_another_tree_and_a_package_pattern_are_not_sites(self):
         d = self._tree('mkdir -p "$FAKE/ops/enrollment/cmd/cert-sign"\ngo build ./cmd/wg-cp0/...\n')
+        self.assertEqual(list(sites(d)), [])
+
+    def test_a_package_build_in_a_binarys_own_directory_is_a_site(self):
+        build = '\tcmd := exec.Command("go", "build", "-o", bin, ".")\n'
+        d = self._tree(build, name="x_test.go", where="ops/enrollment/cmd/ca-init")
+        self.assertEqual([(r, c) for r, _, _, c in sites(d)], [("ops/enrollment/cmd/ca-init/x_test.go", False)])
+        d = self._tree(build + '\tcmd.Env = append(os.Environ(), "GOFIPS140=v1.0.0-c2097c7c")\n',
+                       name="x_test.go", where="ops/enrollment/cmd/ca-init")
+        self.assertEqual([(r, c) for r, _, _, c in sites(d)], [("ops/enrollment/cmd/ca-init/x_test.go", True)])
+
+    def test_a_package_build_moved_to_another_directory_is_not_a_site(self):
+        d = self._tree('\tcmd := exec.Command("go", "build", "-o", bin, ".")\n\tcmd.Dir = src\n',
+                       name="x_test.go", where="ops/enrollment/cmd/wg-cp0")
         self.assertEqual(list(sites(d)), [])
 
 

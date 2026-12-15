@@ -75,6 +75,7 @@ func TestCeremony_EndToEnd(t *testing.T) {
 	} {
 		cmd := exec.Command("go", "build", "-o", b.out, b.cmd)
 		cmd.Dir = moduleRoot
+		cmd.Env = append(os.Environ(), "GOFIPS140=v1.0.0-c2097c7c")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("go build %s: %v\n%s", b.cmd, err, out)
 		}
@@ -313,6 +314,7 @@ func TestCeremony_RotationOverwritesAllowlistEntry(t *testing.T) {
 	bundleCreatePath := filepath.Join(binDir, "bundle-create")
 	cmd := exec.Command("go", "build", "-o", bundleCreatePath, "./cmd/bundle-create")
 	cmd.Dir = moduleRoot
+	cmd.Env = append(os.Environ(), "GOFIPS140=v1.0.0-c2097c7c")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
@@ -414,6 +416,7 @@ func TestCeremony_BareReissueFailsLoud(t *testing.T) {
 	bundleCreatePath := filepath.Join(work, "bundle-create")
 	cmd := exec.Command("go", "build", "-o", bundleCreatePath, "./cmd/bundle-create")
 	cmd.Dir = moduleRoot
+	cmd.Env = append(os.Environ(), "GOFIPS140=v1.0.0-c2097c7c")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}

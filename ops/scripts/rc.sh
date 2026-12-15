@@ -516,7 +516,7 @@ regen_sign_check() {
       [ "$DRY" = 1 ] && { note "DRY: CA key for $g not at $K — a real run signs $g's intent with it and refuses without it"; continue; }
       die "CA key for $g not at $K"
     fi
-    run bash -c "cd '$WT/ops/enrollment' && go run ./cmd/intent-sign --intent '$I' --root-key '$K' --age-identity '$HOME/.config/age/keys.txt' --audit-log '$AUDIT_LOG' >/dev/null"
+    run bash -c "cd '$WT/ops/enrollment' && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign --intent '$I' --root-key '$K' --age-identity '$HOME/.config/age/keys.txt' --audit-log '$AUDIT_LOG' >/dev/null"
   done
   run python3 "$WT/ops/release/graduate.py" check
   run python3 "$WT/ops/pins/generate-pins.py" --check

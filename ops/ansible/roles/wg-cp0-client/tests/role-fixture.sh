@@ -83,8 +83,8 @@ echo "wg-cp0-client role-fixture: workdir $WORKDIR" >&2
 cd "$ENROLLMENT_DIR"
 # bundle-create + ca-init run on the controller (host) for the test —
 # native arch is fine.
-go build -o "$WORKDIR/bundle-create" ./cmd/bundle-create
-go build -o "$WORKDIR/ca-init" ./cmd/ca-init
+GOFIPS140=v1.0.0-c2097c7c go build -o "$WORKDIR/bundle-create" ./cmd/bundle-create
+GOFIPS140=v1.0.0-c2097c7c go build -o "$WORKDIR/ca-init" ./cmd/ca-init
 # wg-cp0-bundle-apply runs INSIDE the container (Linux). Cross-compile
 # to match the container's arch — detect via `docker image inspect`.
 CONTAINER_ARCH="$(docker image inspect --format '{{.Architecture}}' "$CONTAINER_IMAGE" 2>/dev/null || true)"
@@ -98,7 +98,7 @@ case "$CONTAINER_ARCH" in
   arm64)  GOARCH=arm64 ;;
   *)      fail "unsupported container arch: $CONTAINER_ARCH" ;;
 esac
-GOOS=linux GOARCH="$GOARCH" CGO_ENABLED=0 go build \
+GOOS=linux GOARCH="$GOARCH" CGO_ENABLED=0 GOFIPS140=v1.0.0-c2097c7c go build \
   -o "$WORKDIR/wg-cp0-bundle-apply" ./cmd/wg-cp0-bundle-apply
 cd "$REPO_ROOT"
 

@@ -24812,7 +24812,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
+      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
     },
     {
       "name": "phase",
@@ -25233,6 +25233,11 @@
       "name": "input",
       "ok": true,
       "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "GOFIPS140=v1.0.0-c2097c7c  default: the name-snapshot step builds name-snapshot-sign on the Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8)"
     },
     {
       "name": "input",
@@ -26088,7 +26093,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
+      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
     },
     {
       "name": "phase",
@@ -26633,6 +26638,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "GOFIPS140=v1.0.0-c2097c7c  default: the name-snapshot step builds name-snapshot-sign on the Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "acl_site=zagros  derived from the site 'zagros' by the site itself (a founder)"
     },
     {
@@ -27090,6 +27100,11 @@
       "name": "input",
       "ok": true,
       "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "GOFIPS140=v1.0.0-c2097c7c  default: the name-snapshot step builds name-snapshot-sign on the Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8)"
     },
     {
       "name": "input",
@@ -27810,7 +27825,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
+      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros/name-snapshot.json' --root-key ~/.goat/state/zagros-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_hosts — skipping (ADR 1082)'; fi"
     },
     {
       "name": "phase",
@@ -28191,6 +28206,11 @@
       "name": "input",
       "ok": true,
       "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "GOFIPS140=v1.0.0-c2097c7c  default: the name-snapshot step builds name-snapshot-sign on the Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8)"
     },
     {
       "name": "input",
@@ -28906,7 +28926,7 @@
     {
       "name": "cmd",
       "ok": true,
-      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_d_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-d-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros-d/name-snapshot.json' --root-key ~/.goat/state/zagros-d-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-d-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_d_hosts — skipping (ADR 1082)'; fi"
+      "detail": "if grep -qE 'name_snapshot_enabled:[[:space:]]*true' '<repo>/ops/ansible/group_vars/zagros_d_hosts/vars.yml' 2>/dev/null; then      python3 '<repo>/ops/dns/generate-mesh-hosts.py';      if [ -f ~/.goat/state/zagros-d-ca/ca.key.age ]; then        ( cd '<repo>/ops/enrollment' && GOFIPS140=v1.0.0-c2097c7c go run ./cmd/name-snapshot-sign --snapshot '<repo>/ops/dns/zagros-d/name-snapshot.json' --root-key ~/.goat/state/zagros-d-ca/ca.key.age --age-identity ~/.config/age/keys.txt --audit-log ~/.goat/ca-audit.jsonl );      else echo 'name_snapshot: no ~/.goat/state/zagros-d-ca/ca.key.age — generate ran, SIGN manually with ops/enrollment/cmd/name-snapshot-sign'; fi;    else echo 'name_snapshot_enabled not true for zagros_d_hosts — skipping (ADR 1082)'; fi"
     },
     {
       "name": "phase",
@@ -29287,6 +29307,11 @@
       "name": "input",
       "ok": true,
       "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "GOFIPS140=v1.0.0-c2097c7c  default: the name-snapshot step builds name-snapshot-sign on the Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8)"
     },
     {
       "name": "input",

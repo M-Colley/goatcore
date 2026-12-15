@@ -182,6 +182,11 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         )),
     }
     v.push(Input::new("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES", Source::default("set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere")));
+    v.push(Input::new(
+        "GOFIPS140",
+        "v1.0.0-c2097c7c",
+        Source::default("the name-snapshot step builds name-snapshot-sign on the Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8)"),
+    ));
     if s.ansible_pre.contains("GOAT_AWS_MODE=none") {
         v.push(Input::new(
             "GOAT_AWS_MODE",
