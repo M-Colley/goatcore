@@ -88,5 +88,12 @@ class GoatOsquery(unittest.TestCase):
         self.assertEqual(self.d["goat_osquery_pack_set"], "auto")
 
 
+    def test_a_start_in_the_same_second_as_the_newest_write_counts_as_stale(self):
+        # ActiveEnterTimestamp and stat %Y are whole seconds: osqueryd started
+        # in the second the newest file was written may not have loaded it.
+        tasks = (ROLE / "tasks/install.yml").read_text()
+        self.assertIn('if [ "$newest" -ge "$started" ]; then echo stale;', tasks)
+        self.assertNotIn('"$newest" -gt "$started"', tasks)
+
 if __name__ == "__main__":
     unittest.main()

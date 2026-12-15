@@ -107,8 +107,8 @@ goat_osquery_queries:
   # ctime and size, not sha256: the event log carries no fingerprint that would
   # let a guessed secret be checked. Its group's members are not known here, so
   # only the others digit allows a hash. ctime is whole seconds: a second write
-  # of the same size within the second a run read the file shows at its next
-  # ctime change.
+  # of the same size within the second a run read the file is not reported;
+  # the next change to the file, if there is one, is reported as that change.
   - name: goat_config_files
     query: >-
       SELECT f.path, f.mode, f.uid, f.gid,

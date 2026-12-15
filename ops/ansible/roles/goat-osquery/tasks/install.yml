@@ -130,7 +130,9 @@
 # A run cut off after writing these files and before the restart leaves
 # osqueryd on what it loaded; the next run finds the files unchanged. So a
 # running osqueryd that started before the newest of them was written is
-# restarted, whatever this run changed.
+# restarted, whatever this run changed. Both times are whole seconds, so a
+# start in the same second as the newest write counts as stale: a spare
+# restart, never a daemon left on files it did not load.
 - name: goat-osquery | whether the running osqueryd loaded the current files
   ansible.builtin.shell:
     cmd: |
@@ -138,7 +140,7 @@
       [ "$(systemctl is-active {{ goat_osquery_service | quote }})" = active ] || { echo not-running; exit 0; }
       started=$(date -d "$(systemctl show -p ActiveEnterTimestamp --value {{ goat_osquery_service | quote }})" +%s) || { echo unknown; exit 0; }
       newest=$(stat -c %Y {{ goat_osquery_flags_path | quote }} {{ goat_osquery_config_path | quote }} {{ (goat_osquery_packs_dir ~ '/goat-host.conf') | quote }} | sort -n | tail -1)
-      if [ "$newest" -gt "$started" ]; then echo stale; else echo current; fi
+      if [ "$newest" -ge "$started" ]; then echo stale; else echo current; fi
     executable: /bin/sh
   register: _goat_osquery_loaded
   changed_when: _goat_osquery_loaded.stdout == 'stale'
