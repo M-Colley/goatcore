@@ -1131,7 +1131,7 @@ dependencies = [
  "aes-gcm",
  "aws-lc-fips-sys",
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "hex",
  "hkdf 0.12.4",
  "ml-kem",
