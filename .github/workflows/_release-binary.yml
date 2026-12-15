@@ -635,7 +635,7 @@ jobs:
   update-gate:
     name: earlier releases update to this one
     needs: [build, checksums]
-    if: ${{ !cancelled() && inputs.update_gate && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' }}
+    if: ${{ !cancelled() && inputs.update_gate && github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -705,7 +705,9 @@ jobs:
     name: attach the assets to the release
     needs: [build, docs, checksums, update-gate]
     # update-gate is skipped only for a binary that does not ask for it.
-    if: ${{ !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' && (needs.update-gate.result == 'success' || (!inputs.update_gate && needs.update-gate.result == 'skipped')) }}
+    # Only a tag push publishes: a workflow_dispatch run against a tag ref also
+    # has github.ref_type tag, and builds and signs without publishing.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' && (needs.update-gate.result == 'success' || (!inputs.update_gate && needs.update-gate.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
