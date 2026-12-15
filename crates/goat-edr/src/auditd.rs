@@ -17,10 +17,15 @@
 //!   type: the login records (`USER_LOGIN`, `USER_AUTH`, `LOGIN` and PAM's
 //!   `USER_ACCT`, `USER_START`, `USER_END`, `CRED_*`), `USER_CMD`,
 //!   `CONFIG_CHANGE` and auditd's own `DAEMON_*` records, and the account
-//!   management records;
-//! - everything else (`BPF`, `SERVICE_START`, ...) is untranslated.
+//!   management records; a `BPF` record with `op=LOAD` or `op=UNLOAD`
+//!   (`bpf_load`, `bpf_unload`, with `audit.bpf_prog_id`); `SERVICE_START`
+//!   and `SERVICE_STOP` (`service_start`, `service_stop`, with `audit.unit`);
+//!   and `TRUSTED_APP` (`app_report`, with `audit.message`);
+//! - everything else, such as a `BPF` record with another `op`, is
+//!   untranslated.
 //!
-//! Every event from this adapter carries `audit.type` and `audit.key`.
+//! Every event from this adapter carries `audit.type` and `audit.key`, and
+//! `audit.result` when the record has a `res` or `success` field.
 //! System call numbers are embedded only for the calls the adapter maps, on
 //! x86_64 (`arch=c000003e`) and aarch64 (`arch=c00000b7`).
 

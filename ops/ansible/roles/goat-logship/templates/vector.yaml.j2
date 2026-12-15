@@ -646,6 +646,8 @@ transforms:
       action = to_string(e.action) ?? ""
       kind = to_string(e.kind) ?? ""
       sensor = to_string(e.sensor.name) ?? ""
+      atype = to_string(e.audit.type) ?? ""
+      akey = to_string(e.audit.key) ?? ""
       class = 0
       cname = "Base Event"
       if area == "process" {
@@ -666,9 +668,15 @@ transforms:
       } else if area == "audit" && action == "privilege" {
         class = 3005
         cname = "User Access Management"
-      } else if area == "audit" && action == "config_change" {
+      } else if area == "audit" && action == "config_change" && (includes(["ADD_USER", "DEL_USER", "ADD_GROUP", "DEL_GROUP", "USER_MGMT", "GRP_MGMT", "USER_CHAUTHTOK", "GRP_CHAUTHTOK", "CHUSER_ID", "CHGRP_ID"], atype) || akey == "usergroup_modification") {
         class = 3001
         cname = "Account Change"
+      } else if area == "audit" && ((action == "config_change" && includes(["modules", "module_chng"], akey)) || action == "bpf_load" || action == "bpf_unload") {
+        class = 1002
+        cname = "Kernel Extension Activity"
+      } else if area == "audit" && action == "config_change" && includes(["perm_chng", "perm_mod", "perm_access", "delete"], akey) {
+        class = 1001
+        cname = "File System Activity"
       } else if area == "audit" {
         class = 5019
         cname = "Device Config State Change"

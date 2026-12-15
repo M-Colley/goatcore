@@ -63,7 +63,7 @@ One JSON object per event, identified as `goat.edr.event/v1`. Every sensor's out
 | `severity` | string | no | The sensor's own rating of the record: `info`, `low`, `medium`, `high` or `critical`. A finding's severity comes from its rule, not from this field |
 | `sensor.name` | string | yes | `falco`, `auditd`, `osquery` or `goat-sensor` |
 | `sensor.version` | string | yes | The sensor's version |
-| `sensor.adapter` | string | yes | The adapter's version, raised when a mapping changes what an adapter emits for the same record and with every action added to the schema: `1` before goat-edr 0.1.2, `2` from 0.1.2 (the `audit` actions `bpf_load` to `app_report`, and `audit.result`) |
+| `sensor.adapter` | string | yes | The adapter's version, raised when a mapping changes what an adapter emits for the same record and with every action added to the schema: `1` before goat-edr 0.1.2, `2` from 0.1.2 (the `audit` actions `bpf_load` to `app_report`, and `audit.result`). Adapter `1` covers 0.1.0 and 0.1.1: 0.1.1 translated more auditd records without raising it, and the two releases' schema files are identical, so a strict reader of adapter `1` may use either |
 | `host.id` | string | yes | The host's name in the deployment's configuration |
 | `host.site` | string | yes | The site's name |
 | `host.peer` | string | yes | The host's mesh peer name |
@@ -132,7 +132,7 @@ Example, as the Falco adapter would emit it on the synthetic goatnet `zagros`:
   "kind": "event",
   "area": "file",
   "action": "open",
-  "sensor": {"name": "falco", "version": "0.45.0", "adapter": "1"},
+  "sensor": {"name": "falco", "version": "0.45.0", "adapter": "2"},
   "host": {"id": "zagros-core-01", "site": "zagros-a", "peer": "zagros-core-01",
            "mesh_address": "100.127.0.10", "kernel": "6.8.0-generic"},
   "workload": {"spiffe_id": "spiffe://zagros.example.org/svc/portal",

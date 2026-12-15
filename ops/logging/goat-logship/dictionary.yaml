@@ -103,7 +103,13 @@ events:
     source: goat-edr
     au_controls: [AU-12, SI-4]
     phase: 3
-    description: goat-edr's goat events (goat.edr.event/v1). The class follows the event's area (process 1007, file 1001, network 4001, state 5019, audit login 3002, privilege 3005, config_change 3001, other audit 5019); Base Event 0 is the fallback.
+    description: >-
+      goat-edr's goat events (goat.edr.event/v1). The class follows the
+      event's area (process 1007, file 1001, network 4001, state 5019, audit
+      login 3002, privilege 3005; config_change by its record type or key:
+      account records and usergroup_modification 3001, the module keys 1002,
+      the permission and deletion keys 1001; bpf_load and bpf_unload 1002;
+      other audit 5019); Base Event 0 is the fallback.
 
   # --- Non-Zenoh application plane (chokepoint-observable, unlike the P2P
   #     fabric): the web/API surfaces sit behind Traefik + oauth2-proxy. ---

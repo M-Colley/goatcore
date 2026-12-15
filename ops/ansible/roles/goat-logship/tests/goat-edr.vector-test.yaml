@@ -23,6 +23,72 @@ tests:
         conditions:
           - type: vrl
             source: '.class_uid == 3002 && .severity_id == 1 && .unmapped.audit.type == "USER_LOGIN"'
+  - name: an account change maps to Account Change
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:04Z","kind":"event","area":"audit","action":"config_change","sensor":{"name":"auditd"},"audit":{"type":"ADD_USER"}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 3001'
+  - name: a write to the account files maps to Account Change
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:04Z","kind":"event","area":"audit","action":"config_change","sensor":{"name":"auditd"},"audit":{"type":"SYSCALL","key":"usergroup_modification"}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 3001'
+  - name: a refused truncate maps to File System Activity, not Account Change
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:04Z","kind":"event","area":"audit","action":"config_change","sensor":{"name":"auditd"},"audit":{"type":"SYSCALL","key":"perm_access","result":"failed"}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 1001'
+  - name: a module rule maps to Kernel Extension Activity
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:04Z","kind":"event","area":"audit","action":"config_change","sensor":{"name":"auditd"},"audit":{"type":"SYSCALL","key":"module_chng"}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 1002'
+  - name: an eBPF program load maps to Kernel Extension Activity
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:04Z","kind":"event","area":"audit","action":"bpf_load","sensor":{"name":"auditd"},"audit":{"type":"BPF","bpf_prog_id":57}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 1002'
+  - name: an audit record of no other class maps to Device Config State Change
+    inputs:
+      - insert_at: goat_edr_ocsf
+        type: log
+        log_fields:
+          message: '{"schema":"goat.edr.event/v1","time":"2026-01-01T00:00:04Z","kind":"event","area":"audit","action":"config_change","sensor":{"name":"auditd"},"audit":{"type":"SYSCALL","key":"fdisk"}}'
+    outputs:
+      - extract_from: goat_edr_ocsf
+        conditions:
+          - type: vrl
+            source: '.class_uid == 5019'
   - name: an untranslated record is a base event that says so
     inputs:
       - insert_at: goat_edr_ocsf
