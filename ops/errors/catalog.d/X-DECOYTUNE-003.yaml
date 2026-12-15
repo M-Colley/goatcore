@@ -1,0 +1,16 @@
+code: X-DECOYTUNE-003
+tool: decoy_tune.py
+title: a model provider was refused for its key or its spend budget
+what: "A provider other than replay needs a key given by reference and a spend budget above 0 (ADR 1342 decision 6). The provider named in the message has a key value written into the campaign file, no budget, a budget of 0, or not enough budget left for the next run's ceiling. No call was made to it."
+causes:
+  - "providers.<name>.budget_usd is absent or 0: no spend has been approved for this provider"
+  - "providers.<name>.key holds the key itself instead of { env = \"NAME\" } or { file = \"/path\" }"
+  - "the campaign has spent all but less than one run's ceiling of the provider's budget"
+  - "the environment variable the key reference names is empty"
+fixes:
+  - "get the spend approved, then set providers.<name>.budget_usd"
+  - "move the key into an environment variable or a file and reference it"
+  - "lower campaign.limits.tokens, or raise the budget once approved"
+read: docs/design/deception-tuning-harness.md
+matches:
+  - "X-DECOYTUNE-003"

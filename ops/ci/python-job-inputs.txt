@@ -156,6 +156,7 @@ ops/conftest.py
 ops/consistency/**
 ops/deadman-watch/deadman-check.sh
 ops/deadman-watch/deadman-receive.py
+ops/decoy-tune/decoy_tune.py
 ops/decoy/decoy.py
 ops/decoy/listen/**
 ops/decoy/templates/example/**

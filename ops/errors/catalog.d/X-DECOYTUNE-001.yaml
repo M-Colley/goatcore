@@ -1,0 +1,15 @@
+code: X-DECOYTUNE-001
+tool: decoy_tune.py
+title: the tuning campaign file is missing a field or holds a value the harness cannot use
+what: "decoy_tune.py read the campaign file (ADR 1342) and found a required field missing, or a field whose value is not one it accepts. The message names the field. Nothing ran."
+causes:
+  - "a required field of [campaign] (range, tasks, limits) or of a provider (models, prices) is missing"
+  - "a task, adapter, tuned variable or listener or bait kind is not one the harness knows"
+  - "a deployment scorer's score is not declared as objective, constraint or report, or takes a name the harness measures or another scorer declares"
+  - "the file is not valid TOML, a table is given as a plain value, or a number is not finite (nan, inf)"
+fixes:
+  - "add or correct the field the message names; docs/design/deception-tuning-harness.md section 6 shows each field"
+  - "run decoy_tune.py check-config <file> until it prints config ok"
+read: docs/design/deception-tuning-harness.md
+matches:
+  - "X-DECOYTUNE-001"

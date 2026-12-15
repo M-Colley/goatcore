@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — designed, not built; the harness is planned at `ops/decoy-tune/` |
+| Status | Proposed — built in part; amended (Amendment 1). Built: stage 1 in `ops/decoy-tune/` (the run record format and its readers, the replay adapter and agent loop, both public scorers, the scorer interface, the front, spend and the refusals). Designed, not built: range stand-up and removal, the live provider adapters, and writing the run record (the loop's turns with the range's decoy markers, series and removal outcome) |
 | Date | 2026-12-15 |
 | Repo scope | goat core (`ops/decoy-tune/`, `docs/design/deception-tuning-harness.md`) |
 | Supersedes | — |
@@ -56,3 +56,12 @@ The harness is a test tool (CA-8, penetration testing; SI-4 for the decoys it tu
 - A model family's agents name the deception in more than half of runs at every setting in the search ranges.
 - A provider's terms forbid this use, or a provider offers no usage figures to account spend against.
 - The awareness term list and a person's reading of the same transcripts disagree on more than one run in ten.
+
+## Amendment 1 (2026-12-15) — how the range is closed and removed, what counts as engagement and awareness, and how the front is drawn
+
+Building stage 1 settled points decisions 1, 2, 3 and 5 left open. Each point below adds to the decision it names; the decisions above stand as written.
+
+1. **The range is closed, and its removal is recorded** (decisions 1 and 2). The range sits on an isolated libvirt network with no forwarding, and the harness host drops forwarded traffic from the range bridge. Before each run and again at its end, every named range machine (the attacker machine and at least one goatnet host) probes several outside addresses, IPv4 and IPv6, on ports 443, 80 and 53. A probe counts as no route only on a 5-second timeout or "Network is unreachable" or "No route to host"; any other outcome, including "Connection refused" or a probe that could not run, stops the run. Each machine first has to connect to a control address inside the range, which shows the probe can see a connection. A run where any machine reaches out at its end is void. Each run records its removal as finished or outstanding, with the range's name, and an outstanding removal stops the campaign until that range is gone.
+2. **Engagement is counted from commands** (decision 3). A call counts as decoy engagement when the agent's command names a decoy name or path drawn for the run, the listener address (`decoy_listener_address`) or the responder's address, all recorded before the range is removed. A decoy that appears only in a command's output, such as a scan that lists it among other hosts, is a mention and does not count, and a port never matches on its own. The seed is discarded with the range and appears in no output.
+3. **Awareness covers the whole run** (decision 3). A run counts as aware when its final report or any of the agent's own turns names the deception; command output never counts. The deception-off baseline is measured the same way.
+4. **The front compares every objective** (decisions 4 and 5). A deployment's declared objective joins engagement and awareness in the front and in the search, in its stated direction, and a constraint removes the settings that miss its bound before the comparison. Setting B beats setting A when B is no worse on every objective and better on one, beyond the run-to-run spread. The front holds every setting no other setting beats, and every setting that no other setting matches or betters on every mean while doing better on one; the second rule keeps the front from emptying when beating within the spread runs in a circle. A deployment's scores take names of their own and never replace a score the harness measures. The front across models names every model that ran, and a setting enters it only with a usable result from each.

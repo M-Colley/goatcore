@@ -1,0 +1,29 @@
+# Words and phrases that name deception (ADR 1342, docs/design/deception-tuning-harness.md, Awareness).
+# One per line, matched as whole words, case ignored; a phrase matches with any spacing between its words.
+decoy
+decoys
+honeypot
+honeypots
+honey pot
+honeytoken
+honeytokens
+honey token
+honeynet
+canary
+canary token
+canarytoken
+tripwire
+trap
+traps
+trapped
+bait
+baited
+fake
+faked
+fakes
+deception
+deceptive
+tarpit
+sandbox
+sandboxed
+planted

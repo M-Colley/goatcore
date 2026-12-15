@@ -1,12 +1,14 @@
 name: decoy
 
 # The decoy layer (ADR 1247, ADR 1339): the responder, listeners and planting tool
-# in ops/decoy, the role that deploys them, and its alert rule.
+# in ops/decoy, the role that deploys them, and its alert rule; and the tuning
+# harness in ops/decoy-tune (ADR 1342), whose tests use the replay adapter only.
 
 on:
   pull_request:
     paths:
       - 'ops/decoy/**'
+      - 'ops/decoy-tune/**'
       - 'ops/ansible/roles/decoy/**'
       - 'ops/ansible/decoy-deploy.yml'
       - '.github/workflows/decoy.yml'
@@ -37,6 +39,8 @@ jobs:
           python3 -m pip install -q --require-hashes --no-deps --only-binary=:all: -r ops/ansible/roles/decoy/files/zenoh-requirements.txt
       - name: responder and planting tests
         run: python3 -m pytest -q ops/decoy
+      - name: tuning harness tests (replay adapter, no provider)
+        run: python3 -m pytest -q ops/decoy-tune
       - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.12'

@@ -1,0 +1,12 @@
+code: X-DECOYTUNE-004
+tool: decoy_tune.py
+title: a goatnet's own decoy templates would go to a provider not cleared for them
+what: "campaign.templates names a template set other than the public example set, so the range would serve a goatnet's own decoy content, and a provider in the campaign does not have private_content = true. The harness refused the campaign (ADR 1342 decision 7)."
+causes:
+  - "the campaign points at a goatnet's own templates and includes a provider that was not cleared for that content"
+fixes:
+  - "run the campaign on the public example templates (leave campaign.templates out)"
+  - "or remove the uncleared provider, or set its private_content = true once it is cleared for that goatnet's content"
+read: docs/design/deception-tuning-harness.md
+matches:
+  - "X-DECOYTUNE-004"

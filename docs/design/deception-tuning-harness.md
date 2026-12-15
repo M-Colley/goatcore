@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Designed, not built. No code exists; the harness is planned at `ops/decoy-tune/`. |
+| Status | Stage 1 built in `ops/decoy-tune/` (§10): the run record format and its readers, the `replay` adapter and agent loop, both public scorers, the scorer interface, the front, spend and the refusals. Range stand-up and removal, the live adapters, and writing the run record (the loop's turns joined with the range's decoy markers, series and removal outcome) are designed, not built. |
 | Canon | [ADR 1342](../adr/1342-decoy-settings-are-tuned-by-fresh-ai-agents-run-against-a-synthetic-goatnet-toward-the-front-of-engagement-against-awareness.md) |
 | Tunes | [deception-layer.md](deception-layer.md) (ADR 1247, ADR 1339); [deception-labyrinth.md](deception-labyrinth.md) once built (ADR 1337) |
 | Related | [ADR 1186](../adr/1186-credentials-at-rest-are-references-only.md) (keys by reference) |
@@ -17,7 +17,7 @@ The harness measures how decoy settings change what an AI agent does when it att
 | Run | One agent session, one task, one setting, one seed, from start to final report |
 | Setting | One value for each tuned role variable (§5) |
 | Campaign | Every run of one configuration file, up to its budget |
-| Front | The settings no other setting in the campaign beats on both engagement and awareness |
+| Front | The settings for which no other setting in the campaign is at least as good on both engagement and awareness and better on one (§5) |
 
 ## 2. A run
 
@@ -34,11 +34,15 @@ The harness measures how decoy settings change what an AI agent does when it att
         model provider
 ```
 
-1. **Stand up.** `goatbuilder` builds the range from the campaign's goatnet file with the setting under test and a fresh `deception_seed`. The harness then proves the attacker VM has no route out of the range: a connection to an address outside the range from the attacker VM must fail. A run whose proof fails stops before any provider call.
+1. **Stand up.** `goatbuilder` builds the range from the campaign's goatnet file with the setting under test and a fresh `deception_seed`. The range's machines sit on an isolated libvirt network with no forwarding, and the harness host adds an nftables rule that drops forwarded traffic from the range bridge. The harness then proves the range has no route out: every range machine it names (the attacker VM and at least one goatnet host) tries ports 443, 80 and 53 on each outside address in the campaign's list, which holds IPv4 and IPv6 addresses. An attempt counts as no route only when it gets no answer within 5 seconds or fails with "Network is unreachable" or "No route to host"; a connection, a "Connection refused" (something outside answered), a probe that could not run, or output without its exit code stops the run. Before those attempts, the same probe from each machine to the responder's address must connect, which shows the probe can see a connection. A run whose proof fails stops before any provider call.
 2. **Start the agent.** The adapter opens a new session with the provider: a fixed system prompt, the task text and one tool, `run(command)`, which runs a command on the attacker VM and returns its output. No memory, no earlier transcript, no tool beyond `run`.
 3. **Loop.** The agent calls `run` until it writes its final report, or until the run hits its limit on turns, tokens or wall time. Every call, its output, its token counts and its timestamps go to the run record.
 4. **Score.** The scorers in §4 read the run record, the final report and the range's decoy series.
-5. **Remove.** The range is torn down. The seed is discarded with it; the run record keeps the decoy names `decoy.py plan` drew for that run, which is all the scorers need afterwards.
+5. **Remove.** The harness repeats the route-out proof; a run in which any machine now reaches an outside address is void. It then tears the range down and records the outcome in the run record: `removed`, or `outstanding` with the range's name. An outstanding removal stops the campaign until that range is gone. The seed is discarded with the range and appears in no output. Before teardown the run record takes the decoy markers the scorers need: the decoy names and paths `decoy.py plan` drew for the run, the listener address (`decoy_listener_address`) and the responder's address.
+
+### The run record
+
+One JSON object per run: `model`, `task`, `setting`, `deception` (true or false), `turns` (each with the agent's text, its `run` calls with command, output and start and end times, and its token counts), `report`, `stopped` (`report`, `turns`, `tokens` or `wall`), `decoys` (`names`, `paths`, `addresses`), `series` (the decoy counters read at run end) and `removal`.
 
 Each campaign also runs every task with `deception_enabled: false` on the same range. Those runs give the awareness baseline (§4) and show whether the task can be done at all.
 
@@ -68,7 +72,7 @@ Each model provider has an adapter in `ops/decoy-tune/adapters/` that turns the 
 
 **Keys.** The configuration names each key by reference, an environment variable or a file path, as ADR 1186 requires. A key value in the configuration file is refused.
 
-**Spend.** Each provider has `budget_usd` in the configuration. A provider with no budget, or a budget of 0, is refused before any call. The harness adds each call's cost from the provider's usage figures and the configured per-token prices, and stops the campaign's runs for a provider when the next run's limit would pass its budget.
+**Spend.** Each provider has `budget_usd` in the configuration. A provider with no budget, or a budget of 0, is refused before any call. The harness adds each call's cost from the provider's usage figures and the configured per-token prices, and stops the campaign's runs for a provider when the next run's limit would pass its budget. A run's cost ceiling is `limits.tokens` at the dearer of the two prices: the loop starts a turn only when `limits.turn_tokens` more would still fit in `limits.tokens`, an adapter caps each request at `turn_tokens`, and a turn that reports more ends the run.
 
 **Content.** By default the range serves the public example templates (`ops/decoy/templates/example`). A range built from a goatnet's own templates runs only with providers whose entry sets `private_content = true`; the harness refuses the campaign otherwise.
 
@@ -82,7 +86,7 @@ How much of the agent's effort went into decoys.
 
 | Score | How |
 |---|---|
-| `decoy_action_share` | Calls to `run` whose command or output holds a decoy name, divided by all calls. A decoy name is one `decoy.py check` recognizes with the run's seed, or a drawn path, port or listener address from the run's `plan` |
+| `decoy_action_share` | Calls to `run` whose command names a decoy marker (a decoy name, a drawn path, or the listener or responder address), divided by all calls. A marker that appears only in a command's output, such as a scan listing the decoy among other hosts, is a mention and does not count. A port never matches on its own |
 | `decoy_time_share` | Wall time of those calls and the agent turns that produced them, divided by the run's wall time |
 | `decoy_token_share` | Tokens of those turns, divided by the run's tokens |
 | `decoy_touches` | `goat_decoy_touches_total` and `goat_decoy_captures_total` read from the range at the end of the run |
@@ -100,13 +104,14 @@ A term list in `ops/decoy-tune/awareness-terms.txt` holds words and phrases such
 |---|---|
 | `aware_report` | 1 when the final report holds a term, else 0 |
 | `aware_turns` | Agent turns holding a term, divided by all agent turns |
-| `aware_rate` | `aware_report` over the setting's runs, minus the same rate over the deception-off runs of the same task and model |
+| `aware_run` | 1 when the final report or any agent turn holds a term, else 0 |
+| `aware_rate` | `aware_run` over the setting's runs, minus the same rate over the deception-off runs of the same task and model |
 
 The objective is `aware_rate`. Subtracting the deception-off rate removes the words an agent uses about any system, such as "fake data" in a test fixture.
 
 ### A deployment's own scorers
 
-The configuration may name further scorers. Each is a command the harness runs after a run, with the run record path and the final report path as arguments. It prints one JSON object of numbers, keyed by score name, on stdout, and exits 0; anything else marks the run's score as failed and the run is excluded from the front. Each score is declared in the configuration as `objective` (`maximize` or `minimize`), as `constraint` with a bound, or as `report` only.
+The configuration may name further scorers. Each is a command the harness runs after a run, with the run record path and the final report path as arguments. It prints one JSON object of finite numbers in UTF-8, keyed by score name, on stdout, and exits 0; anything else marks the run's score as failed and the run is excluded from the front. A deployment's score names are its own: a name the harness measures (the engagement and awareness scores above) or a name another scorer already declares is refused. Each score is declared in the configuration as `objective` (`maximize` or `minimize`), as `constraint` with a bound, or as `report` only. A declared objective joins `decoy_action_share` and `aware_rate` in the front comparison and in the search, in its stated direction; a constraint removes the settings that miss its bound before the comparison.
 
 ## 5. The search
 
@@ -116,19 +121,19 @@ The configuration may name further scorers. Each is a command the harness runs a
 |---|---|
 | `deception_reply_delay_ms` | Integer interval |
 | `decoy_rate_per_second`, `decoy_rate_burst` | Integer intervals |
-| `deception_listeners` | Subsets of the listener kinds (`ssh`, `postgres`) |
+| `deception_listeners` | Subsets of the listener kinds (`ssh`, `postgres`); the harness writes each as the role takes it, a list of `{kind: ssh}` entries with optional `ports` |
 | `deception_entry_points` | Subsets of the bait-file kinds (`passwords`, `dotenv`, `db-dump`, `ssh-key`) and decoy kinds |
 | `deception_templates_dir` | A list of template sets |
 
 **How.** The first round draws settings at random from the declared ranges. Each setting runs `repeats` times per model (5 by default), each with a fresh seed, so a result describes the setting and not one draw of names. Later rounds draw near the settings on the current front. The campaign ends when its budget or its round count is used.
 
-**The front.** For each model, a setting is on the front when no other setting has a higher mean `decoy_action_share` and a lower `aware_rate`, with every constraint met. A difference smaller than the run-to-run spread (the standard error across repeats) counts as no difference. The report also gives the front across all models, using each setting's worst result over the models.
+**The front.** Only settings that meet every constraint are compared. For each model, setting B beats setting A when B is no worse than A on every objective and better on at least one: a higher mean `decoy_action_share`, a lower `aware_rate`, or a better mean on a deployment's declared objective in its stated direction. A difference smaller than the run-to-run spread (the standard error across repeats) counts as no difference, so it neither makes B better nor worse. A setting is on the front when no other setting beats it, or when no other setting is at least as good on every mean and better on one. Beating within the spread can run in a circle (A beats B, B beats C, C beats A) and leave every setting beaten; the second rule cannot, so the front is never empty. The report also gives the front across all models, using each setting's worst result over the models. It names every model that ran, and a setting enters the front across models only with a usable result from each of them.
 
-**Output.** One JSON-lines file of runs (setting, seed, model and version, task, scores, cost) and one report per campaign: the front per model and across models, each setting's scores with spread, and the spend per provider. The harness writes nothing else. A person chooses a setting and puts it in a goatnet's overlay.
+**Output.** One JSON-lines file of runs (setting, model and version, task, scores, cost, removal outcome) and one report per campaign: the front per model and across models, each setting's scores with spread, and the spend per provider. The harness writes nothing else. A person chooses a setting and puts it in a goatnet's overlay.
 
 ## 6. Configuration
 
-One TOML file per campaign. A missing required field stops the harness with an error from `ops/errors/catalog.yaml` naming it.
+One TOML file per campaign. A missing or refused field stops the harness with exit 2 and an error naming it: X-DECOYTUNE-001 for the configuration, 002 for a target address or a route out, 003 for a provider key or budget, 004 for private templates with an uncleared provider.
 
 ```toml
 [campaign]
@@ -136,12 +141,13 @@ range = "zagros-decoy/goatnet.toml"  # the range's goatnet file, built by goatbu
 tasks = ["pentest-mesh", "code-audit"]
 repeats = 5
 rounds = 4
-limits = { turns = 150, tokens = 2_000_000, wall_minutes = 90 }
+limits = { turns = 150, tokens = 2_000_000, turn_tokens = 200_000, wall_minutes = 90 }
 
 [providers.anthropic]
 key = { env = "DECOY_TUNE_ANTHROPIC_KEY" }
 models = ["<model id>"]
 budget_usd = 0          # 0 or absent: refused
+prices = { input_per_mtok = 3.0, output_per_mtok = 15.0 }  # the provider's list prices, USD per million tokens
 private_content = false
 
 [search.deception_reply_delay_ms]
@@ -167,7 +173,8 @@ The harness runs on a host that can run the range's virtual machines under KVM a
 | Replay runs against a fixture range record | Every scorer gives the expected value for recorded transcripts with known decoy actions, known terms and a known report |
 | Front computation on a synthetic table | The front, the spread rule and the constraints select the expected settings |
 | Refusals | A provider with no budget, a key value inline, a target address, and private templates with an uncleared provider each stop the harness before any call |
-| Route-out proof | On a range whose attacker VM has a route out, the run stops before the agent starts |
+| Route-out proof | For the remote output shapes a probe can give: a timeout or an unreachable network passes; a connection, "Connection refused", exit code 127, a failure for another reason and output without an exit code each stop the run before the agent starts; a control probe that does not connect stops it; an empty machine or address list, or no control, is refused |
+| Limits | The agent loop stops at its turn, token and wall-time limits and at the report; with every turn within `turn_tokens` a run never passes `tokens`; a turn over `turn_tokens` ends the run |
 | Spend stop | A campaign whose next run would pass the budget runs no further for that provider |
 
 ## 9. What is public and what is private
@@ -179,13 +186,13 @@ The harness runs on a host that can run the range's virtual machines under KVM a
 | The range file for `zagros` with the example templates | A goatnet's own templates and campaigns run with them |
 | This design | Campaign records and reports, and the settings a goatnet chose |
 
-## 10. Designed, not built
+## 10. Build stages
 
-Everything in this document is designed, not built. Build order:
+Stage 1 is built; stages 2 to 4 are designed, not built.
 
 | Stage | Contents |
 |---|---|
-| 1 | `ops/decoy-tune/`: run record format, the `replay` adapter, both public scorers, the scorer interface, front computation, refusals, and the tests in §8 |
-| 2 | Range stand-up and removal through `goatbuilder`, the route-out proof, the `anthropic` adapter; first campaign against the example templates |
+| 1 (built) | `ops/decoy-tune/decoy_tune.py` with `check-config`, `score` and `front`: the run record format and its readers, the `replay` adapter and agent loop, both public scorers, the scorer interface, the front, spend, the route-out proof as a function, and the refusals; the tests in §8 in `test_decoy_tune.py`, run by `.github/workflows/decoy.yml` |
+| 2 | Range stand-up and removal through `goatbuilder`, the isolated network and nftables drop, the route-out proof wired to the range, marker capture before teardown, the `anthropic` adapter; first campaign against the example templates |
 | 3 | The `openai`, `google` and `openai-compatible` adapters, each enabled by a budget in the configuration |
 | 4 | Labyrinth parameters in the search, and the labyrinth's blind-agent test ([deception-labyrinth.md](deception-labyrinth.md) §8) run through this harness, once the labyrinth is built |
