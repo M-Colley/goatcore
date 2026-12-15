@@ -48,12 +48,12 @@ func New(dsn string) (*Ledger, error) {
 	return &Ledger{pool: pool}, nil
 }
 
-// poolConfig is the ledger's pool configuration. pgx reads sslcert, sslkey
-// and sslrootcert when it parses a DSN, and the pool reuses that parse for
-// every connection it opens. The SPIFFE helper rewrites those files each time
-// the SVID rotates, so the pool parses the DSN again before each new
-// connection and takes its TLS settings: a connection opened after a rotation
-// presents the current certificate and trusts the current bundle.
+// poolConfig is the ledger's pool configuration. pgx reads sslrootcert when it
+// parses a DSN, and the pool reuses that parse for every connection it opens.
+// The SPIFFE helper rewrites the SVID and bundle files each time the SVID
+// rotates, so the pool parses the DSN again before each new connection and
+// takes the connection settings of that parse: a connection opened after a
+// rotation presents the current certificate and trusts the current bundle.
 func poolConfig(dsn string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -65,8 +65,16 @@ func poolConfig(dsn string) (*pgxpool.Config, error) {
 		if err != nil {
 			return fmt.Errorf("NetBird ledger: reading the TLS files named in PORTAL_NETBIRD_LEDGER_DSN: %w", err)
 		}
-		cc.TLSConfig = fresh.TLSConfig
-		cc.Fallbacks = fresh.Fallbacks
+		// pgx keeps the sslcert and sslkey loader beside the TLS settings it
+		// belongs to, inside pgconn.Config, so the whole of it is taken: the TLS
+		// settings alone would connect without a client certificate. The
+		// pool's connect timeout stays, and so do its runtime parameters:
+		// pgxpool.ParseConfig removes the pool_* options from them and
+		// pgx.ParseConfig does not, and PostgreSQL refuses a connection that
+		// sends one.
+		timeout, params := cc.ConnectTimeout, cc.RuntimeParams
+		cc.Config = fresh.Config
+		cc.ConnectTimeout, cc.RuntimeParams = timeout, params
 		return nil
 	}
 	return cfg, nil

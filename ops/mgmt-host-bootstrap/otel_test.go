@@ -305,6 +305,13 @@ func TestWithSpan_AlreadyApplied(t *testing.T) {
 // BatchSpanProcessor leaves behind on shutdown.
 func TestInitOTel_LiveSDKShutdown(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1") // unreachable on purpose
+	// otlptracehttp retries a refused connection until the export timeout
+	// (10 s by default) ends; a short one lets the export, and the goroutine
+	// that waits between tries, finish inside the shutdown below. The
+	// trace-specific variable takes precedence, so an inherited one is
+	// overridden too.
+	t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "500")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "500")
 
 	prev := otel.GetTracerProvider()
 	t.Cleanup(func() { otel.SetTracerProvider(prev) })

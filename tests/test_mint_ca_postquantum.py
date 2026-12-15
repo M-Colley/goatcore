@@ -79,8 +79,10 @@ class MintCAWithEitherKey(unittest.TestCase):
     def mint(self, pq):
         t = self.tmp
         identity = t / "keys.txt"
-        if pq:  # the identity age-keygen 1.4.0 makes by default
-            subprocess.run([os.path.join(self.bins.name, "age-keygen"), "-pq", "-o", str(identity)],
+        # A post-quantum identity is what age-keygen 1.4.0 makes by default, so the
+        # script makes it (--mint-ca-if-missing); a classic one is made here first.
+        if not pq:
+            subprocess.run([os.path.join(self.bins.name, "age-keygen"), "-pq=false", "-o", str(identity)],
                            check=True, capture_output=True)
         manifest = t / "zagros-certs.yaml"
         manifest.write_text(

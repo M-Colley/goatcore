@@ -3,11 +3,11 @@ module github.com/usareur-af/goatcore/ops/enrollment
 go 1.26.12
 
 require (
-	filippo.io/age v1.3.1
-	github.com/fxamacker/cbor/v2 v2.9.1
+	filippo.io/age v1.4.0
+	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/go-piv/piv-go/v2 v2.6.0
 	go.uber.org/goleak v1.3.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
 )

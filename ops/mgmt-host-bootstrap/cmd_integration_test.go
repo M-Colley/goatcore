@@ -50,6 +50,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	dockercontainer "github.com/moby/moby/api/types/container"
+	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	tcnetwork "github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -166,16 +167,12 @@ func startStack(t *testing.T) *testStack {
 			wait.ForExec([]string{"pg_isready", "-U", "postgres"}).
 				WithStartupTimeout(60*time.Second).
 				WithPollInterval(2*time.Second),
-			wait.ForSQL("5432/tcp", "pgx", func(host string, port string) string {
-				// testcontainers' wait.ForSQL passes Port.String() which
-				// includes the proto suffix ("5432/tcp"); strip it for the
-				// keyword/value DSN (libpq syntax, which pgx also parses).
-				if i := strings.IndexByte(port, '/'); i >= 0 {
-					port = port[:i]
-				}
+			wait.ForSQL("5432/tcp", "pgx", func(host string, port dockernetwork.Port) string {
+				// port.Port() is the number without the "/tcp" suffix, as the
+				// keyword/value DSN (libpq syntax, which pgx also parses) needs.
 				return fmt.Sprintf(
 					"host=%s port=%s user=postgres password=testdata dbname=netbird sslmode=disable",
-					host, port)
+					host, port.Port())
 			}).
 				WithStartupTimeout(180 * time.Second).
 				WithPollInterval(1 * time.Second),

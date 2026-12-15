@@ -295,6 +295,25 @@ func TestPlainDSNKeepsTLSOff(t *testing.T) {
 	}
 }
 
+// A pool option in the DSN configures the pool and is not sent to PostgreSQL,
+// which refuses a connection carrying a parameter it does not know.
+func TestPoolOptionsStayOffTheConnection(t *testing.T) {
+	cfg, err := poolConfig("postgres://portal@127.0.0.1:5432/netbird?sslmode=disable&pool_max_conn_lifetime=5m&application_name=portal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := cfg.ConnConfig.Copy()
+	if err := cfg.BeforeConnect(context.Background(), cc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cc.RuntimeParams["pool_max_conn_lifetime"]; ok {
+		t.Fatalf("pool option sent as a runtime parameter: %v", cc.RuntimeParams)
+	}
+	if cc.RuntimeParams["application_name"] != "portal" {
+		t.Fatalf("application_name lost: %v", cc.RuntimeParams)
+	}
+}
+
 // A certificate file that has gone missing fails the new connection with an
 // error naming the ledger.
 func TestMissingCertificateFailsConnection(t *testing.T) {
