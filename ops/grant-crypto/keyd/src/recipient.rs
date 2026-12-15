@@ -234,15 +234,19 @@ mod tests {
     #[test]
     fn resolves_a_p256_certificate_pem() {
         let dir = tmpdir();
-        let ck = rcgen::generate_simple_self_signed(vec!["member-b".to_string()]).unwrap();
-        std::fs::write(dir.join("member-b.pem"), ck.cert.pem()).unwrap();
+        let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["member-b".to_string()])
+            .unwrap()
+            .self_signed(&signing_key)
+            .unwrap();
+        std::fs::write(dir.join("member-b.pem"), cert.pem()).unwrap();
 
         let provider = CertDirRecipientKeys::new(&dir);
         let key = provider.key("member-b").expect("resolve cert");
 
         // The key extracted from the cert's SPKI equals the cert's own public key.
         let expected = PublicKey::from_public_key_der(
-            rcgen::PublicKeyData::subject_public_key_info(&ck.signing_key).as_slice(),
+            rcgen::PublicKeyData::subject_public_key_info(&signing_key).as_slice(),
         )
         .expect("rcgen key is P-256");
         assert_eq!(key, expected);

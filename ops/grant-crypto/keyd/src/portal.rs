@@ -412,7 +412,7 @@ mod tests {
         p
     }
     fn portal_leaf(ca: &Ca, anchor: &str) -> String {
-        let key = KeyPair::generate().unwrap(); // ECDSA-P256, rcgen's default
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         leaf_params(anchor)
             .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
             .unwrap()
@@ -453,7 +453,7 @@ mod tests {
     /// GHSA-rr3p: a slot leaf's CN carries its generation, `<anchor>.g<N>`;
     /// the binding is to the anchor before it, and the URI-SAN stays exact.
     fn generation_leaf(ca: &Ca, anchor: &str, cn: &str) -> String {
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = leaf_params(anchor);
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, cn);
@@ -494,7 +494,7 @@ mod tests {
         // CN matches but the identity URI-SAN names a different anchor: forged
         // or mis-minted — refused.
         let ca = root();
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = leaf_params("acme");
         p.subject_alt_names = vec![SanType::URI(
             format!("{PREFIX}other-org").try_into().unwrap(),
@@ -525,14 +525,14 @@ mod tests {
         // The F-090 shape: Ed25519 root → ECDSA-P256 intermediate → leaf. The
         // member file carries leaf + intermediate; the root is the anchor.
         let ca = root();
-        let int_key = KeyPair::generate().unwrap();
+        let int_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut int_p = CertificateParams::new(vec![]).unwrap();
         int_p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let intermediate = int_p
             .signed_by(&int_key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
             .unwrap();
 
-        let leaf_key = KeyPair::generate().unwrap();
+        let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let leaf = leaf_params("acme")
             .signed_by(&leaf_key, &rcgen::Issuer::from_params(&int_p, &int_key))
             .unwrap();

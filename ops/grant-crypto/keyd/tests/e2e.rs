@@ -147,7 +147,7 @@ fn daemon_publishes_with_validated_svids() {
     let domain = "zagros.zagros.example";
 
     // A CA standing in for the SPIRE root, and its bundle PEM.
-    let ca_key = KeyPair::generate().unwrap();
+    let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let mut ca_p = CertificateParams::new(vec![]).unwrap();
     ca_p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca = ca_p.self_signed(&ca_key).unwrap();
@@ -155,7 +155,7 @@ fn daemon_publishes_with_validated_svids() {
 
     // The member's SVID (spiffe://<domain>/coalition-air/a), written to the cert dir;
     // retain its private key to open the bundle.
-    let leaf_key = KeyPair::generate().unwrap();
+    let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let member_secret = SecretKey::from_pkcs8_der(leaf_key.serialized_der()).unwrap();
     let mut leaf_p = CertificateParams::new(vec![]).unwrap();
     leaf_p.subject_alt_names = vec![SanType::URI(

@@ -939,9 +939,13 @@ impl ResolvesServerCert for OfferedGroups {
 /// Loopback suite: the router provider against each client the fleet holds
 /// during the rollout. Self-signed P-256, the same curve as the goat CA chain.
 fn loopback_suite() {
-    let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let cert = vec![CertificateDer::from(ck.cert.der().to_vec())];
-    let key = PrivateKeyDer::try_from(ck.signing_key.serialize_der()).unwrap();
+    let signing_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let self_signed = rcgen::CertificateParams::new(vec!["localhost".into()])
+        .unwrap()
+        .self_signed(&signing_key)
+        .unwrap();
+    let cert = vec![CertificateDer::from(self_signed.der().to_vec())];
+    let key = PrivateKeyDer::try_from(signing_key.serialize_der()).unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(cert[0].clone()).unwrap();
 

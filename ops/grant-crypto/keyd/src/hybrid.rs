@@ -335,7 +335,7 @@ mod tests {
         key: KeyPair,
     }
     fn ca() -> Ca {
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
@@ -347,7 +347,7 @@ mod tests {
     }
     /// An SVID valid for one hour from T0, and its signing key.
     fn svid(ca: &Ca, spiffe_id: &str) -> (String, SigningKey) {
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.subject_alt_names = vec![SanType::URI(spiffe_id.try_into().unwrap())];
         p.extended_key_usages = vec![
@@ -581,7 +581,7 @@ mod tests {
     /// A portal-shaped leaf for `anchor` (CN = anchor, URI-SAN = PREFIX+anchor,
     /// clientAuth, P-256), valid over `[from, to]` (Unix seconds), and its key.
     fn portal_leaf_between(ca: &Ca, anchor: &str, from: u64, to: u64) -> (String, SigningKey) {
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         let mut dn = rcgen::DistinguishedName::new();
         dn.push(rcgen::DnType::CommonName, anchor);
@@ -808,7 +808,7 @@ mod tests {
         let (pp, portal_seed) = package(&leaf, &format!("{PREFIX}{ANCHOR}"), now - 60, 7 * DAY);
         write(dir.path(), ANCHOR, &pp);
         // The SPIRE member: an SVID valid now.
-        let svid_key = KeyPair::generate().unwrap();
+        let svid_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut sp = CertificateParams::new(vec![]).unwrap();
         sp.subject_alt_names = vec![SanType::URI(SPIFFE.try_into().unwrap())];
         sp.extended_key_usages = vec![

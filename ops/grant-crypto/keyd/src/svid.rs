@@ -393,7 +393,7 @@ mod tests {
         key: KeyPair,
     }
     fn ca() -> Ca {
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
@@ -405,7 +405,7 @@ mod tests {
     }
     // A leaf SVID with the given SPIFFE ID, signed by `ca`.
     fn svid(ca: &Ca, spiffe_id: &str) -> String {
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.subject_alt_names = vec![SanType::URI(spiffe_id.try_into().unwrap())];
         p.extended_key_usages = vec![
@@ -533,7 +533,7 @@ mod tests {
         use time::OffsetDateTime;
         let ca = ca();
         // A leaf whose validity window is entirely in the past (2020–2021).
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.subject_alt_names = vec![SanType::URI(ID.try_into().unwrap())];
         p.extended_key_usages = vec![
@@ -555,7 +555,7 @@ mod tests {
     fn an_expired_svid_validates_as_issued_but_only_under_the_real_root() {
         use time::OffsetDateTime;
         let expired = |ca: &Ca| {
-            let key = KeyPair::generate().unwrap();
+            let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
             let mut p = CertificateParams::new(vec![]).unwrap();
             p.subject_alt_names = vec![SanType::URI(ID.try_into().unwrap())];
             p.extended_key_usages = vec![
@@ -655,7 +655,7 @@ mod tests {
         let ks_id = "spiffe://zagros.zagros.example/goat/key-service";
 
         // The key-service SVID, and the signing key that matches its leaf key.
-        let ks_key = KeyPair::generate().unwrap();
+        let ks_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let signer = SigningKey::from(SecretKey::from_pkcs8_der(ks_key.serialized_der()).unwrap());
         let mut leaf_p = CertificateParams::new(vec![]).unwrap();
         leaf_p.subject_alt_names = vec![SanType::URI(ks_id.try_into().unwrap())];
@@ -693,7 +693,7 @@ mod tests {
         // A key-service SVID from an untrusted root → refused (before any signature).
         let rogue = ca();
         let rogue_svid = {
-            let k = KeyPair::generate().unwrap();
+            let k = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
             let mut p = CertificateParams::new(vec![]).unwrap();
             p.subject_alt_names = vec![SanType::URI(ks_id.try_into().unwrap())];
             p.extended_key_usages = vec![
@@ -717,7 +717,7 @@ mod tests {
 
         let root = ca();
         let ks_id = "spiffe://zagros.zagros.example/goat/key-service";
-        let ks_key = KeyPair::generate().unwrap();
+        let ks_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let signer = SigningKey::from(SecretKey::from_pkcs8_der(ks_key.serialized_der()).unwrap());
         let mut leaf_p = CertificateParams::new(vec![]).unwrap();
         leaf_p.subject_alt_names = vec![SanType::URI(ks_id.try_into().unwrap())];

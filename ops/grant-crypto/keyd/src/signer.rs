@@ -143,7 +143,7 @@ mod tests {
         key: KeyPair,
     }
     fn ca() -> Ca {
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
@@ -156,7 +156,7 @@ mod tests {
     // An SVID for `ID` that expired in 2021, with its key as PKCS#8 PEM.
     fn expired_svid(ca: &Ca) -> (String, String) {
         use time::OffsetDateTime;
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.subject_alt_names = vec![SanType::URI(ID.try_into().unwrap())];
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
