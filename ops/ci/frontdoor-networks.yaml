@@ -53,11 +53,9 @@ networks:
     members: [traefik, selfservice-ui]
   fd-dashboard:
     subnet: 192.168.240.80/28
-    state: declared
     members: [traefik, oauth2-proxy-dashboard, dashboard]
   fd-dashboard-admin:
     subnet: 192.168.240.96/28
-    state: declared
     members: [traefik, oauth2-proxy-dashboard-admin, dashboard-admin]
   fd-goat-id-console:
     subnet: 192.168.240.112/28
@@ -226,13 +224,11 @@ networks:
     call: mail to the SMTP relay, and upstream identity providers
   egress-oauth2-proxy-dashboard:
     subnet: 192.168.243.80/28
-    state: declared
     egress: true
     members: [oauth2-proxy-dashboard]
     call: the OIDC issuer by its public name
   egress-oauth2-proxy-dashboard-admin:
     subnet: 192.168.243.96/28
-    state: declared
     egress: true
     members: [oauth2-proxy-dashboard-admin]
     call: the OIDC issuer by its public name
@@ -308,8 +304,6 @@ mgmt:
     - admit-audit
     - alertmanager
     - aws-sigv4-proxy-compliance
-    - dashboard
-    - dashboard-admin
     - federation-proxy
     - hydra
     - hydra-migrate
@@ -320,8 +314,6 @@ mgmt:
     - mgmt-host-bootstrap
     - node-exporter
     - oauth2-proxy-compliance
-    - oauth2-proxy-dashboard
-    - oauth2-proxy-dashboard-admin
     - oauth2-proxy-id-console
     - oauth2-proxy-isitup
     - oauth2-proxy-relay-health
@@ -377,18 +369,6 @@ published:
       why: the relay plays' host-side bridge and checks
   selfservice-ui:
     - port: "127.0.0.1:${SELFSERVICE_UI_HOST_PORT:-3001}:3000"
-      why: loopback debugging
-  dashboard:
-    - port: "127.0.0.1:${DASHBOARD_HOST_PORT:-3000}:80"
-      why: loopback debugging
-  dashboard-admin:
-    - port: "127.0.0.1:${DASHBOARD_ADMIN_HOST_PORT:-3002}:80"
-      why: loopback debugging
-  oauth2-proxy-dashboard:
-    - port: "127.0.0.1:${DASHBOARD_OAUTH2_PROXY_HOST_PORT:-4181}:4180"
-      why: loopback debugging
-  oauth2-proxy-dashboard-admin:
-    - port: "127.0.0.1:${DASHBOARD_ADMIN_OAUTH2_PROXY_HOST_PORT:-4184}:4180"
       why: loopback debugging
   oauth2-proxy-id-console:
     - port: "127.0.0.1:${ID_ADMIN_CONSOLE_OAUTH2_PROXY_HOST_PORT:-4182}:4180"

@@ -273,6 +273,12 @@
   register: _traefik_compose_up
   changed_when: "'Started' in _traefik_compose_up.stderr or 'Created' in _traefik_compose_up.stderr or 'Recreated' in _traefik_compose_up.stderr"
 
+# The up above recreates traefik from the host's docker-compose.yml. Where that
+# file predates a service group's move, it does not name the group's fd-<unit>
+# network: connect traefik to every such network on the host again.
+- name: Keep the front door on every front-door network on the host
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-networks-rejoin.yml"
+
 # Container-side trust bundle for the offline-CA chain is now baked into
 # the netbird-mgmt image at build time (Block 78A-(a) — see
 # ops/netbird-mgmt/Dockerfile + ca/ layer). The container's default trust

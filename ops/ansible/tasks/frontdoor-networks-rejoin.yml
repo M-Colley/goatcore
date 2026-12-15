@@ -1,0 +1,36 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# frontdoor-networks-rejoin.yml: after traefik is recreated from the host's own
+# /opt/mgmt-host/docker-compose.yml, put it back on every fd-<unit> network on
+# the host (hop 2, ADR 1323 decision 5; ops/ci/frontdoor-networks.yaml, where
+# every fd-<unit> network has the front door as a member).
+#
+# A recreated container joins only the networks its compose files declare. On a
+# host whose docker-compose.yml predates a service group's move, traefik is on
+# that group's network only through tasks/frontdoor-network-join.yml, and a
+# recreate from that file drops it. Include this after every task that recreates
+# traefik without first copying docker-compose.yml from this tree. A host with
+# no running traefik is left alone.
+- name: List the front-door networks on this host
+  ansible.builtin.command:
+    argv: [docker, network, ls, --format, "{{ '{{' }}.Name{{ '}}' }}"]
+  register: _frontdoor_rejoin_all
+  changed_when: false
+  check_mode: false   # a read: run it under --check too, or the connect below cannot be evaluated
+
+- name: Read the front door's networks
+  ansible.builtin.command:
+    argv: [docker, inspect, traefik, --format, "{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}"]
+  register: _frontdoor_rejoin_traefik
+  changed_when: false
+  check_mode: false   # a read: run it under --check too, or the connect below cannot be evaluated
+  failed_when: false
+
+- name: Connect the front door to each front-door network it is not on
+  ansible.builtin.command:
+    argv: [docker, network, connect, "{{ item }}", traefik]
+  loop: >-
+    {{ [] if _frontdoor_rejoin_traefik.rc != 0 else
+       (_frontdoor_rejoin_all.stdout_lines | select('match', '^fd-')
+        | reject('in', _frontdoor_rejoin_traefik.stdout | from_json) | list) }}

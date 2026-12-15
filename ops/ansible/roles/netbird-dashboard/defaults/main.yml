@@ -174,9 +174,6 @@ netbird_dashboard_self_url: "https://dashboard.{{ site_id }}.{{ site_dns_zone }}
 
 # -- Admin dashboard (only when netbird_dashboard_split_enabled) -------------
 netbird_dashboard_admin_self_url: "https://admin-dashboard.{{ site_id }}.{{ site_dns_zone }}"
-# Loopback diagnostic port for the admin container (3000 = dashboard,
-# 3001 = selfservice-ui).
-netbird_dashboard_admin_host_port: 3002
 netbird_dashboard_admin_oidc_redirect_uris:
   - "{{ netbird_dashboard_admin_self_url }}/peers"
   - "{{ netbird_dashboard_admin_self_url }}/access-control"

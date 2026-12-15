@@ -173,26 +173,25 @@
   register: dashboard_up
   changed_when: "'Started' in dashboard_up.stderr or 'Created' in dashboard_up.stderr or 'Recreated' in dashboard_up.stderr"
 
-# -- Smoke-test ------------------------------------------------------------
-# Loopback hit on the dashboard's own compose-mapped host port; verifies
-# the container is up and the React bundle loads. Full Hydra-OIDC
-# roundtrip validation lives in the operator runbook
-# (docs/operations/dashboard-bringup.md §Validation).
-#
-# Hits the compose-exposed loopback port directly, NOT 127.0.0.1:80 —
-# port 80 is unbound on the mgmt-host (only Traefik on 443 fronts the
-# dashboard with TLS). The compose file maps `127.0.0.1:${DASHBOARD_HOST_PORT:-3000}:80`
-# inside the container, so we hit that mapping for the bare-container
-# smoke check (no Traefik, no TLS, no Host header needed).
+- name: "dashboard | the front door joins fd-dashboard"
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: fd-dashboard
 
-- name: "dashboard | wait for dashboard to answer HTTP"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ netbird_dashboard_host_port | default(3000) }}/"
-    status_code: [200, 301, 302, 401, 403]
+# -- Smoke-test ------------------------------------------------------------
+# The dashboard publishes no port: it is reached only over fd-dashboard. The
+# front door fetches the bundle over that network, which checks the container
+# is up, serves, and is reachable from Traefik. Full Hydra-OIDC roundtrip
+# validation lives in the operator runbook
+# (docs/operations/dashboard-bringup.md §Validation).
+- name: "dashboard | wait for the front door to reach the dashboard"
+  ansible.builtin.command:
+    argv: [docker, exec, traefik, wget, -q, -T, "5", --spider, "http://dashboard:80/"]
   register: dashboard_smoke
+  changed_when: false
   retries: 30
   delay: 2
-  until: dashboard_smoke.status in [200, 301, 302, 401, 403]
+  until: dashboard_smoke.rc == 0
 
 # -- Admin dashboard (mesh-change-control.md §2) ----------------------------
 # Same pinned image as `dashboard`, full API on mgmt.<site> (mgmt-admin.<site>,
@@ -222,18 +221,6 @@
   when: netbird_dashboard_split_enabled | bool
   register: netbird_dashboard_admin_overlay
 
-- name: "dashboard-admin | set DASHBOARD_ADMIN_HOST_PORT in /opt/mgmt-host/.env"
-  diff: false
-  ansible.builtin.lineinfile:
-    path: "{{ ory_compose_dir }}/.env"
-    regexp: "^DASHBOARD_ADMIN_HOST_PORT="
-    line: "DASHBOARD_ADMIN_HOST_PORT={{ netbird_dashboard_admin_host_port }}"
-    owner: root
-    group: root
-    mode: "0600"
-    create: true
-  when: netbird_dashboard_split_enabled | bool
-
 - name: "dashboard-admin | bring up service (recreated when its env or overlay changed)"
   ansible.builtin.command:
     cmd: >-
@@ -245,14 +232,20 @@
   changed_when: "'Started' in dashboard_admin_up.stderr or 'Created' in dashboard_admin_up.stderr or 'Recreated' in dashboard_admin_up.stderr"
   when: netbird_dashboard_split_enabled | bool
 
-- name: "dashboard-admin | wait for dashboard-admin to answer HTTP"
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ netbird_dashboard_admin_host_port }}/"
-    status_code: [200, 301, 302, 401, 403]
+- name: "dashboard-admin | the front door joins fd-dashboard-admin"
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: fd-dashboard-admin
+  when: netbird_dashboard_split_enabled | bool
+
+- name: "dashboard-admin | wait for the front door to reach dashboard-admin"
+  ansible.builtin.command:
+    argv: [docker, exec, traefik, wget, -q, -T, "5", --spider, "http://dashboard-admin:80/"]
   register: dashboard_admin_smoke
+  changed_when: false
   retries: 30
   delay: 2
-  until: dashboard_admin_smoke.status in [200, 301, 302, 401, 403]
+  until: dashboard_admin_smoke.rc == 0
   when: netbird_dashboard_split_enabled | bool
 
 # Rollback path: flag off + re-run removes the admin container and its files.

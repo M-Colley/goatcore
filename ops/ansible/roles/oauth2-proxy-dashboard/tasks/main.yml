@@ -121,13 +121,21 @@
     or 'Created' in (dashboard_proxy_compose_up.stderr | default(''))
     or 'Recreated' in (dashboard_proxy_compose_up.stderr | default(''))
 
-- name: Wait for oauth2-proxy-dashboard healthy on :4180/ping
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ dashboard_oauth2_proxy_host_port }}/ping"
-    status_code: 200
+- name: The front door joins {{ dashboard_oauth2_proxy_frontdoor_network }}
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: "{{ dashboard_oauth2_proxy_frontdoor_network }}"
+
+# The sidecar publishes no port; the front door asks it for /ping over the
+# network they share.
+- name: Wait for the front door to reach {{ dashboard_oauth2_proxy_service }} on :4180/ping
+  ansible.builtin.command:
+    argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://{{ dashboard_oauth2_proxy_service }}:4180/ping"]
   retries: 10
   delay: 2
   register: dashboard_proxy_ping
+  until: dashboard_proxy_ping.rc == 0
+  changed_when: false
   failed_when: false
 
 - name: Print deploy summary

@@ -13,7 +13,7 @@
 #      oauth2-proxy client_secret + cookie secret + ADMINS gate).
 #   2. Provisions the Hydra OIDC client `oauth2-proxy-dashboard` via the
 #      sibling oauth2-proxy-dashboard-oidc-client role.
-#   3. Brings up oauth2-proxy-dashboard on the `mgmt` network.
+#   3. Brings up oauth2-proxy-dashboard on fd-dashboard and its egress bridge.
 #
 # Routing (rendered into the Traefik dynamic file by traefik-acme.yml's
 # mgmt-dynamic.yml.j2 template when dashboard_oauth2_proxy_enabled is true):
@@ -48,7 +48,7 @@ services:
     # the env_file path in deploy-history.yml.
     image: ${OAUTH2_PROXY_DASHBOARD_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
-    # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+    # neighbour on its networks. Nothing here uses raw sockets.
     cap_drop:
       - NET_RAW
     container_name: oauth2-proxy-dashboard
@@ -67,13 +67,13 @@ services:
       - "${OAUTH2_PROXY_DASHBOARD_OIDC_HOST_ENTRY:-localhost.invalid:127.0.0.1}"
     env_file:
       - oauth2-proxy-dashboard.env
-    # Loopback-only diagnostic port. Production traffic comes via Traefik
-    # service-name resolution on the mgmt docker network. Lets the role's
-    # post-bringup ping hit /ping without going through Traefik.
-    ports:
-      - "127.0.0.1:${DASHBOARD_OAUTH2_PROXY_HOST_PORT:-4181}:4180"
+    # fd-dashboard (declared in docker-compose.yml) carries the front door's
+    # requests in and this sidecar's to dashboard:80; it is internal. The
+    # sidecar's own bridge, egress-oauth2-proxy-dashboard, carries only its
+    # calls to the OIDC issuer by its public name. No published port.
     networks:
-      - mgmt
+      - fd-dashboard
+      - egress-oauth2-proxy-dashboard
     # No exec healthcheck: the oauth2-proxy image is distroless (no wget / sh /
     # curl), so this wget probe is unrunnable and leaves the container
     # perpetually "unhealthy" despite the proxy serving fine. oauth2-
@@ -85,7 +85,17 @@ services:
       - "site_id=${SITE_ID:-unknown}"
       - "block=83C.2-L7"
 
+# fd-* is declared here as well as in docker-compose.yml, identically, so this
+# overlay comes up on a host whose docker-compose.yml is older than it.
 networks:
-  mgmt:
-    external: true
-    name: mgmt
+  fd-dashboard:
+    name: fd-dashboard
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.240.80/28
+  egress-oauth2-proxy-dashboard:
+    name: egress-oauth2-proxy-dashboard
+    ipam:
+      config:
+        - subnet: 192.168.243.80/28

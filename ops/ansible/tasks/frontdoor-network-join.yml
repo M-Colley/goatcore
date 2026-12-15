@@ -1,0 +1,31 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# frontdoor-network-join.yml — put the running front door on one web service's
+# own network (hop 2, ADR 1323 decision 5; ops/ci/frontdoor-networks.yaml).
+#
+# docker-compose.yml names every such network under traefik, and the traefik
+# role recreates traefik from it. A role that moves its service onto its own
+# network can run before that recreate on a host; until then traefik would not
+# reach the service. This connects the running traefik to the network, the same
+# membership docker-compose.yml gives it, so the order of the two roles does not
+# matter. A host with no running traefik is left alone. A later recreate of
+# traefik from a docker-compose.yml that predates the move would drop this
+# connection; tasks/frontdoor-networks-rejoin.yml runs after those recreates.
+#
+# vars:
+#   frontdoor_network   the network's name, e.g. fd-dashboard
+- name: Read the front door's networks
+  ansible.builtin.command:
+    argv: [docker, inspect, traefik, --format, "{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}"]
+  register: _frontdoor_traefik_networks
+  changed_when: false
+  check_mode: false   # a read: run it under --check too, or the connect below cannot be evaluated
+  failed_when: false
+
+- name: Connect the front door to {{ frontdoor_network }}
+  ansible.builtin.command:
+    argv: [docker, network, connect, "{{ frontdoor_network }}", traefik]
+  when:
+    - _frontdoor_traefik_networks.rc == 0
+    - frontdoor_network not in (_frontdoor_traefik_networks.stdout | from_json)

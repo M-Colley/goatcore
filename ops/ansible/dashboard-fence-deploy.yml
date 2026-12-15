@@ -114,7 +114,7 @@
     dashboard_oauth2_proxy_envfile: /opt/mgmt-host/oauth2-proxy-dashboard-admin.env
     dashboard_oauth2_proxy_env_prefix: OAUTH2_PROXY_DASHBOARD_ADMIN
     dashboard_oauth2_proxy_upstream: "http://dashboard-admin:80"
-    dashboard_oauth2_proxy_host_port: 4184
+    dashboard_oauth2_proxy_frontdoor_network: fd-dashboard-admin
     dashboard_oauth2_proxy_fqdn: "{{ _admin_fqdn }}"
     dashboard_oauth2_proxy_cookie_domain: "{{ _admin_fqdn }}"
     dashboard_oauth2_proxy_oidc_client_id: oauth2-proxy-dashboard-admin

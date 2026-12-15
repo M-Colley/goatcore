@@ -41,7 +41,9 @@ dashboard_oauth2_proxy_compose_src: docker-compose.oauth2-proxy-dashboard.yml
 # <prefix>_OIDC_HOST_ENTRY) — the names its compose overlay substitutes.
 dashboard_oauth2_proxy_env_prefix: OAUTH2_PROXY_DASHBOARD
 dashboard_oauth2_proxy_upstream: "http://dashboard:80"
-dashboard_oauth2_proxy_host_port: 4181
+# The network this sidecar shares with the front door and its dashboard
+# (ops/ci/frontdoor-networks.yaml). It publishes no port.
+dashboard_oauth2_proxy_frontdoor_network: fd-dashboard
 
 dashboard_oauth2_proxy_compose_file: /opt/mgmt-host/docker-compose.oauth2-proxy-dashboard.yml
 dashboard_oauth2_proxy_envfile: /opt/mgmt-host/oauth2-proxy-dashboard.env

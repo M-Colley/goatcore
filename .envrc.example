@@ -939,20 +939,8 @@ export CYCLE_LEN_S=""
 # ops/federation/standup/acceptance.sh
 export CZID=""
 
-# ops/ci/frontdoor-networks.yaml, ops/compose/mgmt-host/docker-compose.dashboard-admin.yml
-export DASHBOARD_ADMIN_HOST_PORT=""
-
 # ops/compose/mgmt-host/docker-compose.dashboard-admin.yml
 export DASHBOARD_ADMIN_MEMORY=""
-
-# ops/ci/frontdoor-networks.yaml, ops/compose/mgmt-host/docker-compose.oauth2-proxy-dashboard-admin.yml
-export DASHBOARD_ADMIN_OAUTH2_PROXY_HOST_PORT=""
-
-# ops/ansible/roles/netbird-dashboard/tasks/main.yml, ops/ci/frontdoor-networks.yaml …
-export DASHBOARD_HOST_PORT=""
-
-# ops/ci/frontdoor-networks.yaml, ops/compose/mgmt-host/docker-compose.oauth2-proxy-dashboard.yml
-export DASHBOARD_OAUTH2_PROXY_HOST_PORT=""
 
 # ops/netbird/netbird-boot-selfheal.sh
 export DATA_PROBE_TARGETS=""

@@ -291,6 +291,13 @@
       register: lan_traefik_up
       changed_when: true
 
+    # The re-up recreates traefik from the host's docker-compose.yml, which this
+    # play does not copy. Where that file predates a service group's move, it
+    # does not name the group's fd-<unit> network: connect traefik to every such
+    # network on the host again.
+    - name: lan-routes | keep the front door on every front-door network on the host
+      ansible.builtin.include_tasks: tasks/frontdoor-networks-rejoin.yml
+
     - name: lan-routes | wait for traefik websecure
       ansible.builtin.wait_for:
         port: 443

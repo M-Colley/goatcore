@@ -22,18 +22,17 @@ services:
     # dashboard builds. Tag+digest default per ADR 0703 / check-pin-compat.sh.
     image: ${NETBIRD_DASHBOARD_IMAGE:-netbirdio/dashboard:latest@sha256:e3ee15351a46345d338a5f9d20cf49bcc3d3594d6d61bc4e5d6f640dda2cbdb0}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
-    # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+    # neighbour on its networks. Nothing here uses raw sockets.
     cap_drop:
       - NET_RAW
     container_name: dashboard-admin
     restart: unless-stopped
     env_file:
       - dashboard-admin.env
+    # fd-dashboard-admin, declared in docker-compose.yml: the front door and
+    # this dashboard's sign-in sidecar only; internal; no published port.
     networks:
-      - mgmt
-    # Loopback-only diagnostic port (3000 = dashboard, 3001 = selfservice-ui).
-    ports:
-      - "127.0.0.1:${DASHBOARD_ADMIN_HOST_PORT:-3002}:80"
+      - fd-dashboard-admin
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/"]
       interval: 30s
@@ -50,7 +49,12 @@ services:
       - "router_role=${ROUTER_ROLE:-a}"
       - "block=mesh-change-control"
 
+# Declared here as well as in docker-compose.yml, identically, so this overlay
+# comes up on a host whose docker-compose.yml is older than it.
 networks:
-  mgmt:
-    external: true
-    name: mgmt
+  fd-dashboard-admin:
+    name: fd-dashboard-admin
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.240.96/28

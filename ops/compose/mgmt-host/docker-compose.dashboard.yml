@@ -42,22 +42,21 @@ services:
     # required by ADR 0703 + ops/ci/check-pin-compat.sh CI gate.
     image: ${NETBIRD_DASHBOARD_IMAGE:-netbirdio/dashboard:latest@sha256:e3ee15351a46345d338a5f9d20cf49bcc3d3594d6d61bc4e5d6f640dda2cbdb0}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
-    # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+    # neighbour on its networks. Nothing here uses raw sockets.
     cap_drop:
       - NET_RAW
     container_name: dashboard
     restart: unless-stopped
     env_file:
       - dashboard.env
+    # fd-dashboard, declared in docker-compose.yml: only the front door and
+    # this dashboard's sign-in sidecar join it, it is internal, and the
+    # dashboard publishes no port. Traefik routes by Host header to
+    # dashboard:80 over it (no docker labels — Traefik file-provider config
+    # is rendered by ops/ansible/roles/traefik/ from the per-site
+    # traefik_services list).
     networks:
-      - mgmt
-    # Loopback-only host port for diagnostic curls. Production traffic
-    # comes in through Traefik (via the docker-compose.yml service ports).
-    ports:
-      - "127.0.0.1:${DASHBOARD_HOST_PORT:-3000}:80"
-    # Traefik routes by Host header to dashboard:80 from inside the mgmt
-    # network (no docker labels — Traefik file-provider config is rendered
-    # by ops/ansible/roles/traefik/ from the per-site traefik_services list).
+      - fd-dashboard
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/"]
       interval: 30s
@@ -69,7 +68,12 @@ services:
       - "router_role=${ROUTER_ROLE:-a}"
       - "block=21D.1"
 
+# Declared here as well as in docker-compose.yml, identically, so this overlay
+# comes up on a host whose docker-compose.yml is older than it.
 networks:
-  mgmt:
-    external: true
-    name: mgmt
+  fd-dashboard:
+    name: fd-dashboard
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.240.80/28

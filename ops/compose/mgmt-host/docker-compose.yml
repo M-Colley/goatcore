@@ -626,8 +626,14 @@ services:
     depends_on:
       management-a:
         condition: service_started
+    # mgmt for the services still on it, and one network per web service that
+    # has left it (ops/ci/frontdoor-networks.yaml). Those networks are declared
+    # in this file, with the front door, because the traefik role recreates
+    # traefik from this file and the acme and lan-tls overlays alone.
     networks:
       - mgmt
+      - fd-dashboard
+      - fd-dashboard-admin
 
   # mgmt-host-bootstrap — Block 21A Go CLI for sovereign netbird account +
   # setup-key creation. Per ADR 0410. A DB-direct seed is not an alternative.
@@ -676,3 +682,18 @@ networks:
   # that leaves the stack stopped. See README "Rollout notes".
   mgmt:
     name: mgmt
+  # The front door and one web service each (hop 2, ADR 1323 decision 5):
+  # internal, so nothing on them reaches off the machine, and joined only by
+  # the members ops/ci/frontdoor-networks.yaml gives.
+  fd-dashboard:
+    name: fd-dashboard
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.240.80/28
+  fd-dashboard-admin:
+    name: fd-dashboard-admin
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.240.96/28
