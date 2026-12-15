@@ -10,6 +10,8 @@ REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 setup() {
   command -v python3 >/dev/null || skip "python3 not installed"
   python3 -c 'import yaml' 2>/dev/null || skip "PyYAML not installed"
+  # A caller's own destination must not reach the script: tests that want one pass it explicitly.
+  unset GOAT_DEPLOY_TRANSPORT_OUT
   FIXTURE="$BATS_TEST_TMPDIR/repo"
   STUBS="$BATS_TEST_TMPDIR/stubs"
   BIN="$BATS_TEST_TMPDIR/bin"
