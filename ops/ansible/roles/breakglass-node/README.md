@@ -7,6 +7,7 @@ The host-side facts a `BREAKGLASS` node ([ADR 1114](../../../../docs/adr/1114-br
 3. A DNS-over-TLS resolver for sites that block port 53 egress.
 4. The out-of-band interface's route metric (ADR 1114 §5).
 5. The site machines' SSH host keys, by LAN address, for SSH from the node over the site LAN (ADR 1326).
+6. The platform-admin roster (`admin_authorized_keys`, from `PLATFORM_ADMIN_SSH_PUBKEYS`) in the login account's authorized_keys; an empty roster fails the converge (`tasks/admin-keys.yml`, ADR 1181). The node class runs no host baseline, so this is where a break-glass node gets every platform admin's key.
 
 ## The out-of-band route metric (ADR 1114 §5)
 

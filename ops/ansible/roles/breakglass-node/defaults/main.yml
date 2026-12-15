@@ -2,11 +2,13 @@
 # breakglass-node — the host-side facts a BREAKGLASS node (ADR 1114) needs that
 # no other role owns.
 #
-# SCOPE. Deliberately narrow. Four things live here and nothing else:
+# SCOPE. Deliberately narrow. Five things live here and nothing else:
 #   1. asserting tailscale's netfilter mode so the two transports coexist
 #   2. a time source for sites where NTP cannot work
 #   3. a resolver for sites that block port 53 egress
 #   4. the out-of-band interface's route metric (ADR 1114 §5)
+#   5. the platform-admin roster in the login account's authorized_keys
+#      (tasks/admin-keys.yml; the node class runs no host baseline)
 #
 # Everything else a break-glass node needs is an EXISTING role, opted into from
 # the same group_vars: netbird-client-pin for the version pin + apt hold, and

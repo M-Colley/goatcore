@@ -1,0 +1,28 @@
+---
+# The platform-admin roster on a break-glass node (ADR 1181, ADR 1114).
+#
+# A break-glass node is the way in when the mesh and the control plane are
+# down, so every platform admin must be able to log into it, not only the
+# person who built it. The node class runs this play and no host baseline, so
+# the roster is seeded here: the same list (admin_authorized_keys, read from
+# PLATFORM_ADMIN_SSH_PUBKEYS in group_vars/all.yml) into the login account's
+# authorized_keys. Additive: a key placed by hand or by the build stays.
+# Fails closed on an empty roster, as the host baseline does.
+
+- name: breakglass-node | the platform-admin roster must be non-empty
+  ansible.builtin.assert:
+    that: (admin_authorized_keys | default([]) | length) > 0
+    fail_msg: >-
+      admin_authorized_keys is empty: refusing to converge a break-glass node
+      that no platform admin can log into. Set PLATFORM_ADMIN_SSH_PUBKEYS
+      (newline-delimited) and re-run (GB-477).
+
+- name: breakglass-node | seed the platform-admin roster into the login account's authorized_keys
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user | mandatory('set ansible_user for this host in the inventory: it is the login account the roster is seeded into') }}"
+    key: "{{ item }}"
+    state: present
+    exclusive: false
+  loop: "{{ admin_authorized_keys }}"
+  loop_control:
+    label: "{{ item.split()[0] | default('?') }} {{ (item.split()[1] | default(''))[:16] }}…"

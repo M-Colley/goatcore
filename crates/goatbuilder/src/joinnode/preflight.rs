@@ -231,7 +231,12 @@ fn admin_roster_declared(repo: &Path) -> bool {
         || walk(&a.join("host_vars"), Path::new(""))
 }
 
-/// GB-477 when a phase in `from..=to` runs the host baseline and the
+/// The plays that seed the roster and refuse an empty one: the host baseline,
+/// and the break-glass play (a break-glass node runs no host baseline).
+const ROSTER_PLAYS: [&str; 2] = ["mgmt-host-baseline.yml", "breakglass-nodes.yml"];
+
+/// GB-477 when a phase in `from..=to` runs a play that seeds the roster
+/// (ROSTER_PLAYS) and the
 /// platform-admin roster has no key: ADMIN_ROSTER has no value or reference
 /// (`have`) and no group_vars or host_vars file sets admin_authorized_keys.
 /// The baseline asserts the roster only after its upgrades, about a hundred
@@ -244,7 +249,10 @@ pub(super) fn admin_roster_refusal(
     have: &dyn Fn(&str) -> Option<String>,
 ) -> Option<anyhow::Error> {
     let ph = phases.iter().find(|p| {
-        p.n >= from && p.n <= to && p.kind != "MANUAL" && p.cmd.contains("mgmt-host-baseline.yml")
+        p.n >= from
+            && p.n <= to
+            && p.kind != "MANUAL"
+            && ROSTER_PLAYS.iter().any(|play| p.cmd.contains(play))
     })?;
     if have(ADMIN_ROSTER).is_some_and(|v| v.lines().any(|l| !l.trim().is_empty()))
         || admin_roster_declared(repo)
@@ -554,6 +562,38 @@ pub(super) fn refuse_off_the_goatnet(
 mod tests {
     use super::super::tests::*;
     use super::*;
+
+    /// A break-glass node runs breakglass-nodes.yml and no host baseline; that
+    /// play seeds the roster and refuses an empty one, so a run that reaches it
+    /// with no roster is refused before phase 1 (GB-477), as a baseline run is.
+    #[test]
+    fn an_empty_admin_roster_is_refused_before_the_breakglass_play() {
+        let t = tempfile::tempdir().unwrap();
+        let phase = |cmd: &str| Phase {
+            n: 3,
+            kind: "PLAY",
+            label: "break-glass node".into(),
+            cmd: cmd.into(),
+            writes: vec![],
+        };
+        let none = |_: &str| None;
+        let bg = [phase(
+            "ansible-playbook breakglass-nodes.yml -e target=zagros_breakglass_hosts",
+        )];
+        let e = admin_roster_refusal(t.path(), &bg, 0, 99, &none).expect("refused");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-477"),
+            "{e}"
+        );
+        let key = |n: &str| {
+            (n == ADMIN_ROSTER).then(|| "ssh-ed25519 AAAAC3Nza admin@example.org\n".to_string())
+        };
+        assert!(admin_roster_refusal(t.path(), &bg, 0, 99, &key).is_none());
+        let other = [phase("ansible-playbook mesh-enroll-host.yml")];
+        assert!(admin_roster_refusal(t.path(), &other, 0, 99, &none).is_none());
+    }
 
     /// Gate rows I3/C5: phase 13 passes the site's Postgres password to its
     /// plays through lookup("env"), and ansible-preflight.sh resolves a

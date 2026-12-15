@@ -18,6 +18,7 @@ Usage:  ops/validation/generate-values.py <env>            # writes ops/validati
         ops/validation/generate-values.py --self-test
 """
 import ipaddress
+import os
 import re
 import sys
 from pathlib import Path
@@ -104,6 +105,17 @@ def _group_text(gv_dir):
     checks read it too."""
     files = sorted(f for f in Path(gv_dir).iterdir() if f.is_file() and f.suffix in (".yml", ".yaml"))
     return "\n".join(f.read_text() for f in files)
+
+
+def _platform_admin_key_bodies(roster):
+    """The key bodies of a newline-delimited `<type> <body> [comment]` roster,
+    in order, each once. A line that is not a public key line is skipped."""
+    out = []
+    for line in roster.splitlines():
+        f = line.split()
+        if len(f) >= 2 and re.fullmatch(r"[A-Za-z0-9+/=]{60,}", f[1]) and f[1] not in out:
+            out.append(f[1])
+    return out
 
 
 def _bool(v):
@@ -417,6 +429,14 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
                 http_time = _extract(layer, "breakglass_http_time_enabled") or http_time
                 clock_step = _extract(layer, "breakglass_clock_step_enabled") or clock_step
         values["breakglass_clock_step_armed"] = bool(bg) and _bool(http_time) and _bool(clock_step)
+        # The declared platform-admin roster (PLATFORM_ADMIN_SSH_PUBKEYS, the list
+        # group_vars/all.yml reads into admin_authorized_keys), as key bodies:
+        # the row breakglass-accepts-platform-admin-keys asks the node for each.
+        # Read from the environment and never written to a file here beyond the
+        # values this run prints. No roster leaves it empty and the row UNKNOWN.
+        if bg:
+            values["platform_admin_key_bodies"] = " ".join(_platform_admin_key_bodies(
+                os.environ.get("PLATFORM_ADMIN_SSH_PUBKEYS", "")))
         oob = oob.strip("\"'")
         # Asked of the node itself, so only where a machine is in its group: an
         # interface declared before the box arrives leaves these rows N/A.

@@ -1103,6 +1103,28 @@ tests:
       A node that comes back far in the past and cannot step its own clock, so
       both transports fail TLS. Without this row the only evidence
       the fix is in place is that someone ran the play once.
+  # Every platform admin can log into the break-glass node, not only whoever
+  # built it (ADR 1181, ADR 1114): each key body of the declared roster
+  # (PLATFORM_ADMIN_SSH_PUBKEYS, read by generate-values into
+  # platform_admin_key_bodies) is in the login account's authorized_keys. Only
+  # the first command runs under sudo; the loop runs as the login account,
+  # whose own ~/.ssh/authorized_keys is the file sshd reads for it. No declared
+  # roster exits 2 and reads UNKNOWN, never green.
+  - id: breakglass-accepts-platform-admin-keys
+    aspect: rescue/breakglass
+    probe: cmd-assert
+    applies_when: has_breakglass_node
+    declared_off_by: breakglass_node_unbuilt
+    params:
+      host: "{{ breakglass_host }}"
+      cmd: "test -n \"{{ platform_admin_key_bodies }}\" || exit 2; n=0; m=0; for b in {{ platform_admin_key_bodies }}; do n=$((n+1)); grep -q -F -- \"$b\" ~/.ssh/authorized_keys 2>/dev/null || m=$((m+1)); done; if [ \"$m\" = 0 ]; then echo \"accepts every declared key ($n)\"; else echo \"$m of $n declared keys missing\"; fi"
+      expect: "accepts every declared key"
+      unknown_rc: 2
+      timeout: 60
+    requires: [breakglass-node]
+    caught_would_have: >-
+      A break-glass node on the mesh with SSH open that refuses every key but
+      the one it was built with: on a bad day no other platform admin gets in.
   # Each host row's command runs as `sudo -n <cmd>` (probes.py cmd_assert), so
   # it starts with a plain command, never an assignment, which sudo would take
   # for the program to run. A count is printed as "none" or "<n> ...": `expect`

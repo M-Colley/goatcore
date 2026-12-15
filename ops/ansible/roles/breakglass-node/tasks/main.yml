@@ -289,6 +289,10 @@
 - name: breakglass-node | SSH to the site's machines over the LAN
   ansible.builtin.include_tasks: lan-ssh-known-hosts.yml
 
+# ---- 6. every platform admin can log in (ADR 1181) ---------------------------
+- name: breakglass-node | the platform-admin roster
+  ansible.builtin.include_tasks: admin-keys.yml
+
 # CVE-2026-98432 (IPv4 TCP request-socket use-after-free, CVSS 9.8). The
 # published exploit needs an MPTCP listener, and Go 1.24+ listeners request
 # MPTCP by default. Ubuntu 24.04 and 22.04 had no fixed kernel on 2026-11-02

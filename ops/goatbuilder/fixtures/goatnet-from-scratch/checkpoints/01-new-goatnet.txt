@@ -36,7 +36,7 @@ portal           alpha-core-1        converged  v1.4.0   v1.4.0
 portal           alpha-core-2        converged  v1.4.0   v1.4.0
 zenoh-router     alpha-core-1        converged  v1.9.0   v1.9.0
 zenoh-router     alpha-core-2        converged  v1.9.0   v1.9.0
-assay plan: env=zagros  63 applicable rows, 41 N/A
+assay plan: env=zagros  64 applicable rows, 41 N/A
 
   audit (1)
     prove  audit-offload-pipeline-runs                  container-health
@@ -129,8 +129,9 @@ assay plan: env=zagros  63 applicable rows, 41 N/A
     prove  relay-fleet-answers-if-declared              tls-identity
     prove  relay-protocol-cert-system-trust             tls-identity
 
-  rescue (1)
+  rescue (2)
     prove  breakglass-node-is-on-the-mesh               cmd-assert
+    prove  breakglass-accepts-platform-admin-keys       cmd-assert
 
   services (1)
     prove  declared-service-actually-deployed           cmd-assert

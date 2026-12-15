@@ -10,9 +10,13 @@
 #
 # Targets come from the goatnet's group_vars, never from the caller:
 #   present  the hosts PLATFORM-ADMIN is scoped to (tasks/operator-ssh-scope.yml)
+#            (a goatnet with has_breakglass_node must include its break-glass
+#            nodes there, in the breakglass-path scope, or the grant is refused)
 #   absent   operator_ssh_hosts (the union of every scope) plus
 #            operator_ssh_revoke_extra_hosts — removal is safe to over-apply,
-#            and a key left on one host is a live shell after a revoke.
+#            and a key left on one host is a live shell after a revoke
+#            (a goatnet with has_breakglass_node must list every breakglass-path
+#            host there, or the revoke is refused)
 #
 # absent removes matching lines from EVERY authorized_keys file a login could
 # read or an operator could restore from: /home/*/.ssh/authorized_keys{,2},
@@ -69,6 +73,25 @@
         op_ssh_groups: ["PLATFORM-ADMIN"]
       when: pa_state == 'present'
 
+    # A goatnet with a break-glass node (has_breakglass_node) grants on the
+    # breakglass-path scope too: the node itself over its own transport, and
+    # the hosts reached through it (ADR 1114). Without it a grant would report
+    # success while the one machine that works on a bad day refuses the key.
+    - name: "K2.0 — grant: a goatnet with a break-glass node scopes PLATFORM-ADMIN to it"
+      ansible.builtin.assert:
+        that:
+          - "'breakglass-path' in (op_ssh_scope_names | default([]))"
+          - (operator_ssh_scopes['breakglass-path'] | default([]) | length) > 0
+        fail_msg: >-
+          {{ pa_env }} declares has_breakglass_node: true, but PLATFORM-ADMIN does not
+          resolve a non-empty breakglass-path scope (operator_ssh_scopes and
+          operator_ssh_role_scopes in group_vars/{{ pa_env | replace('-', '_') }}_hosts/vars.yml).
+          Nothing was changed. List every break-glass node of the goatnet in
+          breakglass-path and give PLATFORM-ADMIN that scope.
+      when:
+        - pa_state == 'present'
+        - has_breakglass_node | default(false) | bool
+
     - name: "K2.1 — pick the target list for this direction"
       ansible.builtin.set_fact:
         pa_targets: >-
@@ -84,6 +107,32 @@
           (operator_ssh_scopes / operator_ssh_hosts in group_vars/{{ pa_env | replace('-', '_') }}_hosts/vars.yml).
           Nothing was changed. Declare the hosts first; never report a key as
           placed or removed on zero hosts.
+
+    # The break-glass play seeds every roster key onto the break-glass nodes
+    # (roles/breakglass-node/tasks/admin-keys.yml), so a revoke that does not
+    # reach them leaves the revoked key as a live login on the one machine that
+    # works when the mesh is down.
+    - name: "K2.3 — revoke: a goatnet with a break-glass node revokes there too"
+      ansible.builtin.assert:
+        that:
+          - (operator_ssh_scopes['breakglass-path'] | default([]) | length) > 0
+          - (pa_bg_missing | length) == 0
+        fail_msg: >-
+          {{ pa_env }} declares has_breakglass_node: true, but the revoke targets
+          (operator_ssh_hosts plus operator_ssh_revoke_extra_hosts) do not reach every
+          break-glass node in operator_ssh_scopes['breakglass-path']{{
+          (pa_bg_missing | length > 0) | ternary(': missing ' ~ (pa_bg_missing | join(', ')), ', which is empty') }}.
+          Nothing was changed. List every break-glass node in breakglass-path and in
+          operator_ssh_hosts or operator_ssh_revoke_extra_hosts
+          (group_vars/{{ pa_env | replace('-', '_') }}_hosts/vars.yml).
+      vars:
+        pa_bg_missing: >-
+          {{ operator_ssh_scopes['breakglass-path'] | default([])
+             | map(attribute='ssh_host') | list
+             | difference(pa_targets | map(attribute='ssh_host') | list) }}
+      when:
+        - pa_state == 'absent'
+        - has_breakglass_node | default(false) | bool
 
     - name: "K3 — register each target host"
       ansible.builtin.add_host:
