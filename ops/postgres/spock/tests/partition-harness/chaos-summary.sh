@@ -17,6 +17,9 @@
 #     fails.tsv counts as not known).
 # A failure listed as known for a scenario that now passes is reported, so the
 # line can be removed.
+# Failures are compared with the names a run makes up replaced by <id>: every run
+# of 8 or more hex digits, and of 9 or more decimal digits (a scenario's topic,
+# key or identity name, a hash, a timestamp). chaos-known.tsv writes them as <id>.
 #
 # Usage: bash chaos-summary.sh <dir> <fault> <shard> [known.tsv]
 set -euo pipefail
@@ -36,8 +39,9 @@ fi
 verdicts="$(mktemp)"
 trap 'rm -f "$verdicts"' EXIT
 awk -F'\t' -v fault="$fault" '
-  FILENAME == ARGV[1] { if ($0 !~ /^#/ && $1 == fault) k[$2 "\t" $3] = 1; next }
-  FILENAME == ARGV[2] { n[$1]++; if (!(($1 "\t" $2) in k)) bad[$1] = 1; next }
+  function ids(s) { gsub(/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+/, "<id>", s); gsub(/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]+/, "<id>", s); return s }
+  FILENAME == ARGV[1] { if ($0 !~ /^#/ && $1 == fault) k[$2 "\t" ids($3)] = 1; next }
+  FILENAME == ARGV[2] { n[$1]++; if (!(($1 "\t" ids($2)) in k)) bad[$1] = 1; next }
   $2 == "FAIL" { print $1 "\t" ((($1 in n) && !($1 in bad)) ? "known" : "new"); next }
   { print $1 "\t" }
 ' "$known" "$fails" "$res" > "$verdicts"

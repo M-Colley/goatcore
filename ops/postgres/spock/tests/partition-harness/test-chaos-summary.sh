@@ -14,7 +14,8 @@ ok()   { echo "  ok    $1"; }
 fail() { echo "  FAIL  $1"; fails=$((fails + 1)); }
 
 R='spock.exception_log / spock.resolutions rows outside the expected set'
-printf '%s\n' '# comment' "skew	s-known	$R	why" "skew	s-known-2	$R	why" "kill	s-other-fault	$R	why" > "$T/known.tsv"
+printf '%s\n' '# comment' "skew	s-known	$R	why" "skew	s-known-2	$R	why" "kill	s-other-fault	$R	why" \
+  "skew	s-ids	a: queue entries for h<id>'s key: got '0', want '1'	why" > "$T/known.tsv"
 
 # case <name> <want exit> <fault>: runs the summary on $T/<name>/, which the caller filled.
 case_() {
@@ -39,6 +40,16 @@ grep -q 'Failures not known under `skew`: a' "$T/new-failure.out" && ok "new-fai
 
 mk known-plus-more s-known; res known-plus-more s-known FAIL "$R"; fl known-plus-more s-known "$R"; fl known-plus-more s-known "drift-watch: x differs"
 case_ known-plus-more 1 skew
+
+# A run's own names (8+ hex digits, 9+ decimal digits) are compared as <id>.
+mk known-with-ids s-ids; res known-with-ids s-ids FAIL "x"; fl known-with-ids s-ids "a: queue entries for h32ab0bd36's key: got '0', want '1'"
+case_ known-with-ids 0 skew
+mk known-with-digits s-ids; res known-with-digits s-ids FAIL "x"; fl known-with-digits s-ids "a: queue entries for h1797116986's key: got '0', want '1'"
+case_ known-with-digits 0 skew
+mk short-id-differs s-ids; res short-id-differs s-ids FAIL "x"; fl short-id-differs s-ids "a: queue entries for h32ab's key: got '0', want '1'"
+case_ short-id-differs 1 skew
+mk ids-other-text s-ids; res ids-other-text s-ids FAIL "x"; fl ids-other-text s-ids "a: queue entries for h32ab0bd36's key: got '0', want '2'"
+case_ ids-other-text 1 skew
 
 mk known-other-fault s-other-fault; res known-other-fault s-other-fault FAIL "$R"; fl known-other-fault s-other-fault "$R"
 case_ known-other-fault 1 skew

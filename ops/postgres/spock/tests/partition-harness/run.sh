@@ -74,7 +74,12 @@
 #   skew (site B's database clock runs FAULT_SKEW_SECONDS, default -120, off
 #   the host's: the image is IMAGE with libfaketime added); kill (site B's
 #   database container, or HARNESS_FAULT_SITE's, is killed with SIGKILL and
-#   started again after both sides' island writes, before the heal).
+#   started again after both sides' island writes, before the heal); oneway
+#   (in place of the subscription cut, site A's connections to site B's
+#   database are dropped, so A's writes keep reaching B while B's do not
+#   reach A, until the heal removes the drop). Under any fault the wait after
+#   the heal keeps trying up to HARNESS_FAULT_HEAL_CEILING seconds (default
+#   600), so a slow heal is measured as a convergence time and the run goes on.
 #   HARNESS_PLANT (ADR 1322 decision 5, step 3) plants a known defect, so the
 #   nightly run shows it catches one: none (the default); skip-hub-check
 #   (after the hub is named, goat_is_hub_node at both sites says every node is
@@ -501,6 +506,23 @@ sync_all() {
   return "$failed"
 }
 
+# heal_wait: after a heal, until both subscriptions replicate and every slot
+# confirms. With no fault, one try, as before. Under a fault (ADR 1322) the
+# link can come back slowly (under oneway, a dropped connection resumes on TCP's
+# retransmission backoff), so it keeps trying, quietly, up to
+# HARNESS_FAULT_HEAL_CEILING seconds (default 600) after the heal, then once
+# more with the diagnostics; the seconds it took are the scenario's convergence
+# time, which HARNESS_CONVERGE_BOUND judges.
+heal_wait() {
+  if [[ "$FAULT" == none ]]; then ts_wait_replicating "${DBS[@]}" && sync_all; return; fi
+  local t0 ceiling="${HARNESS_FAULT_HEAL_CEILING:-600}"
+  t0=$(date +%s)
+  while (( $(date +%s) - t0 < ceiling )); do
+    if ts_wait_replicating "${DBS[@]}" >/dev/null 2>&1 && sync_all 2>/dev/null; then return 0; fi
+  done
+  ts_wait_replicating "${DBS[@]}" && sync_all
+}
+
 # sync_diag <site> <db>: when a sync_all wait fails, prints each node's slots,
 # each database's subscriptions and the tail of each node's log to stderr, so
 # the failed job shows which slot did not confirm. Subscriptions are shown
@@ -815,7 +837,9 @@ run_scenario() { # run_scenario <file>
     source "$f"
     printf '%s\n' "${EXPECT:-}" > "$SCRATCH/expect"
     if declare -F seed >/dev/null; then seed; sync_all; fi
-    if [[ "$MODE" == delay ]]; then rd_delay "$DELAY" "${DBS[@]}"; t0=$(date +%s); else ts_cut "${DBS[@]}"; fi
+    if [[ "$MODE" == delay ]]; then rd_delay "$DELAY" "${DBS[@]}"; t0=$(date +%s)
+    elif [[ "$FAULT" == oneway ]]; then fault_oneway_on
+    else ts_cut "${DBS[@]}"; fi
     if declare -F write_a >/dev/null; then write_a; fi
     if declare -F write_b >/dev/null; then write_b; fi
     if [[ "$FAULT" == kill ]]; then
@@ -828,12 +852,13 @@ run_scenario() { # run_scenario <file>
         fail "the writes took ${took}s, not inside the ${DELAY}s delay: raise HARNESS_DELAY_SECONDS"
       fi
       rd_clear "${DBS[@]}"
+    elif [[ "$FAULT" == oneway ]]; then
+      fault_oneway_off
     else
       ts_heal "${DBS[@]}"
     fi
     t_heal=$(date +%s)
-    ts_wait_replicating "${DBS[@]}"
-    sync_all
+    heal_wait
     printf '%s\t%s\n' "$name" "$(( $(date +%s) - t_heal ))" >> "$CONVERGE"
     if declare -F after_heal >/dev/null; then after_heal; sync_all; fi
     # One tick of each site's directives timer, as after any heal: it
@@ -846,6 +871,9 @@ run_scenario() { # run_scenario <file>
   rc=$?
   set -e
   if [[ "$FAULT" == loss ]]; then fault_loss_off; fi
+  # Steps that stopped before the heal leave the one-way drop on; the waits
+  # below need the link.
+  if [[ "$rc" != 0 && "$FAULT" == oneway ]]; then fault_oneway_off >/dev/null 2>&1 || true; fi
   local took; took="$(awk -F'\t' -v n="$name" '$1 == n { t = $2 } END { print t }' "$CONVERGE")"
   if [[ -z "$took" ]]; then
     printf '%s\t\n' "$name" >> "$CONVERGE"
@@ -861,6 +889,7 @@ run_scenario() { # run_scenario <file>
     fail "harness error: the scenario's steps exited $rc"
     if [[ "$MODE" == delay ]]; then RD_SETTLE_QUIET=1 rd_clear "${DBS[@]}" 2>/dev/null || true; fi
     ts_heal "${DBS[@]}" 2>/dev/null || true
+    if [[ "$FAULT" == oneway ]]; then fault_oneway_off >/dev/null 2>&1 || true; fi
     ts_wait_replicating "${DBS[@]}" || true
     sync_all --all || true
     [[ -f "$LOGDUMP" ]] || dump_logs "$LOGDUMP"

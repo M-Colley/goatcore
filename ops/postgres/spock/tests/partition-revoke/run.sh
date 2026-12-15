@@ -28,7 +28,10 @@
 #         from the seed until after the heal;
 #   skew  site B's database clock runs FAULT_SKEW_SECONDS (default -120) off;
 #   kill  site B's database is killed with SIGKILL and started again after
-#         every write and before the heal.
+#         every write and before the heal;
+#   oneway in place of the cut, site A's connections to site B's database
+#         are dropped, so A's revocations reach B during the cut while B's
+#         writes reach A only after the heal removes the drop.
 # The verdict is the same under every class: with GUARD=1 every revocation
 # survives on both sites. loss needs tc, nsenter and passwordless sudo.
 
@@ -48,6 +51,12 @@ source ../lib/faults.sh
 
 FAULT="${REVOKE_FAULT:-none}"
 fault_valid "$FAULT" || exit 2
+# GUARD=0's verdict assumes neither site's writes reach the other during the
+# cut; under oneway A's revocations reach B, so that verdict would fail.
+if [[ "$FAULT" == oneway && "$GUARD" != 1 ]]; then
+  echo "partition-revoke: REVOKE_FAULT=oneway needs GUARD=1 (the GUARD=0 verdict assumes both directions are cut)" >&2
+  exit 2
+fi
 echo "  fault: $FAULT"
 
 cleanup() {
@@ -184,8 +193,13 @@ if [[ "$GUARD" == 1 ]]; then
   barrier skew-seed
 fi
 
-echo "== cut the link (both directions)"
-ts_cut netbird kratos
+if [[ "$FAULT" == oneway ]]; then
+  echo "== cut one direction (fault oneway): B's writes stop reaching A"
+  fault_oneway_on
+else
+  echo "== cut the link (both directions)"
+  ts_cut netbird kratos
+fi
 
 # The revocations are the bare writes the goat revoke path makes today
 # (crates/goat-cli/src/cmd/admin.rs revoke_one) through the NetBird and Kratos
@@ -247,7 +261,7 @@ fi
 if [[ "$FAULT" == kill ]]; then fault_kill b; fi
 
 echo "== heal"
-ts_heal netbird kratos
+if [[ "$FAULT" == oneway ]]; then fault_oneway_off; else ts_heal netbird kratos; fi
 wait_replicating
 barrier heal
 if [[ "$FAULT" == loss ]]; then fault_loss_off; fi

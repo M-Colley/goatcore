@@ -14,7 +14,9 @@
 #     of the harness's own queries over a published port is printed;
 #     removed, no netem is left;
 #   - kill: B killed with SIGKILL comes back, keeps its committed rows,
-#     and a row written at A while it was down reaches it.
+#     and a row written at A while it was down reaches it;
+#   - oneway: with A's connections to B dropped, A's row reaches B and B's
+#     row does not reach A; removed, B's row reaches A and no rule is left.
 # Without IMAGE, Docker or sudo, part 2 is reported as skipped.
 #
 # Usage: bash ops/postgres/spock/tests/lib/test-faults.sh
@@ -37,7 +39,7 @@ echo "== part 1: bad input is refused before anything changes"
 calls=0
 docker() { calls=$((calls + 1)); }
 sudo() { calls=$((calls + 1)); }
-for c in none loss skew kill; do
+for c in none loss skew kill oneway; do
   if fault_valid "$c"; then ok "class '$c' is accepted"; else fail "class '$c' refused"; fi
 done
 rc=0; fault_valid partition 2>/dev/null || rc=$?
@@ -60,8 +62,9 @@ source "$HERE/two-site.sh"
 
 echo "== part 2: real Docker, each fault takes effect and the sites still replicate"
 if [[ -z "${IMAGE:-}" ]] || ! docker info >/dev/null 2>&1 || [[ "$(uname -s)" != Linux ]] \
-   || ! sudo -n true 2>/dev/null || ! command -v tc >/dev/null || ! command -v nsenter >/dev/null; then
-  echo "  skip  part 2 needs Linux Docker, passwordless sudo, tc, nsenter and IMAGE"
+   || ! sudo -n true 2>/dev/null || ! command -v tc >/dev/null || ! command -v nsenter >/dev/null \
+   || ! command -v iptables >/dev/null; then
+  echo "  skip  part 2 needs Linux Docker, passwordless sudo, tc, nsenter, iptables and IMAGE"
 else
   trap ts_down EXIT
   # shellcheck disable=SC2034  # TS_PORT_a, TS_PORT_b and TS_IMAGE_b are read by ts_up
@@ -120,6 +123,19 @@ else
   t="$(arrives b 3 60)"
   if [[ "$t" != late ]]; then ok "kill: A's row written while B was down reaches B after the heal (${t}s)"; else fail "kill: row 3 never reached B"; fi
   if fault_skew_verify >/dev/null; then ok "kill: B restarted keeps its skew"; else fail "kill: B lost its skew on restart"; fi
+
+  fault_oneway_on
+  if [[ "$(fault_oneway_shown | wc -l)" -eq 2 ]]; then ok "oneway: both rules are in A's namespace: $(fault_oneway_shown | paste -sd';' -)"; else fail "oneway: want 2 rules in A's namespace, got: $(fault_oneway_shown | paste -sd';' -)"; fi
+  q a postgres "INSERT INTO ft VALUES (4, 'a');"
+  q b postgres "INSERT INTO ft VALUES (5, 'b');"
+  t="$(arrives b 4 30)"
+  if [[ "$t" != late ]]; then ok "oneway: A's row reaches B (${t}s)"; else fail "oneway: A's row 4 never reached B"; fi
+  t="$(arrives a 5 20)"
+  if [[ "$t" == late ]]; then ok "oneway: B's row does not reach A in 20 s"; else fail "oneway: B's row 5 reached A (${t}s) through the drop"; fi
+  fault_oneway_off
+  if left="$(fault_oneway_shown)" && [[ -z "$left" ]]; then ok "oneway removed: no rule left"; else fail "oneway: rule left after fault_oneway_off, or the listing failed: $left"; fi
+  t="$(arrives a 5 300)"
+  if [[ "$t" != late ]]; then ok "oneway: B's row reaches A after the drop is removed (${t}s)"; else fail "oneway: B's row 5 never reached A after the drop was removed"; fi
 fi
 
 if [[ $fails -gt 0 ]]; then

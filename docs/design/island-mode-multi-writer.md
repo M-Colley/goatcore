@@ -1174,9 +1174,14 @@ twice.
   `skip-hub-check`, after the hub is named, makes `goat_is_hub_node` true for every node at
   both sites, so a site that is not the hub grants PLATFORM-ADMIN and the hub applies it.
   The nightly job `planted` runs `kratos-c2-platform-admin-grant-hub-only` (TM-state-5)
-  under it and passes only when that scenario fails. Designed, not built: asymmetric
-  partition and long severance, and per-release results in
-  `docs/measurements/chaos-<release>/`.
+  under it and passes only when that scenario fails. Built: the asymmetric partition
+  (step 1, `oneway`), a fifth class in `lib/faults.sh`: in place of the subscription cut,
+  site A's connections to site B's database (TCP to port 5432) are dropped in A's network
+  namespace with iptables, so A's writes keep reaching B during the cut while B's reach A
+  only after the heal removes the drop. The harness and the partition-revoke suite take it,
+  and the nightly runs it in both jobs; `lib/test-faults.sh` checks the drop takes effect
+  one way and is removed. Designed, not built: long severance (`sever`, a cut held for
+  hours) and per-release results in `docs/measurements/chaos-<release>/`.
 
 ---
 

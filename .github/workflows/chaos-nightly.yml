@@ -4,8 +4,10 @@ name: chaos-nightly
 # ADR 1165 D5) every night on main, under each fault class of
 # ops/postgres/spock/tests/lib/faults.sh: none (the night's baseline), loss
 # (10% loss and 50 ms +/- 20 ms delay between the two site databases), skew
-# (site B's database 120 s behind) and kill (site B's database killed with
-# SIGKILL and started again between the island writes and the heal). Each
+# (site B's database 120 s behind), kill (site B's database killed with
+# SIGKILL and started again between the island writes and the heal) and oneway
+# (in place of the cut, site A's connections to site B's database dropped:
+# A's writes reach B during the cut, B's reach A after the heal). Each
 # class runs the harness's three shards, so every scenario runs once per
 # class. Report-only: no required check and not in ci-result; each job writes
 # its results and convergence times to the job summary and uploads them. A job
@@ -59,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fault: [none, loss, skew, kill]
+        fault: [none, loss, skew, kill, oneway]
         shard: [0, 1, 2]
     permissions:
       contents: read
@@ -164,7 +166,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fault: [none, loss, skew, kill]
+        fault: [none, loss, skew, kill, oneway]
     permissions:
       contents: read
     steps:
