@@ -36,6 +36,13 @@ check(not any("docker.sock" in v for v in vec.get("volumes", [])),
 check(not any(v.startswith("/var/lib/docker") for v in vols),
       "Vector mounts nothing under /var/lib/docker")
 
+# 1b. Each log source mounts its log's directory, never the log file: a bind
+#     whose source does not exist yet makes Docker create a directory there.
+log_srcs = [v.split(":")[0] for v in vec.get("volumes", []) if v.startswith("/var/log/")]
+check("/var/log/audit" in log_srcs, "auditd: /var/log/audit is mounted (directory)")
+check(not any(v.endswith(".log") or v.endswith(".json") or v.endswith(".jsonl") for v in log_srcs),
+      f"no log file is a bind source, only directories ({log_srcs})")
+
 # 2. Vector runs as a non-root user, without capabilities.
 user = str(vec.get("user", ""))
 uid, _, gid = user.partition(":")

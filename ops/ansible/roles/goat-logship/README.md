@@ -51,6 +51,18 @@ design `cyber-logging-and-conmon-export.md`.
   sets `log_group = adm` and regroups the current log (0640) and its
   directory (0750); `logship_auditd_manage_log_group: false` turns that off.
   A path an enabled source reads that only root can read stops the play.
+  Each file source mounts its log's directory read-only, never the file: a
+  bind of a file that does not exist yet makes Docker create a directory in
+  its place.
+  An empty directory left at the audit log path that way is removed, auditd
+  is resumed (SIGUSR2) and rotated (SIGUSR1, which opens a new log at its
+  path when `auditd.conf` has `num_logs` 2 or more or `max_log_file_action`
+  `keep_logs`) or started, and the play checks that `auditd.service` is active and
+  the log path is a regular file (where the unit is installed; not in check
+  mode); one with
+  content stops the play. A log path that is a symlink must
+  point inside its directory, and a log needs a directory of its own, named
+  in normal form (no `.`, `..` or `//`).
 - **No Docker socket.** The admit-audit, Traefik and oauth2-proxy sources
   read container stdout through `goat-logship-docker-proxy`, an nginx
   container (the repo's pinned `nginx:1.27-alpine`) that alone mounts the

@@ -71,11 +71,14 @@ services:
       - /var/log/journal:/var/log/journal:ro
       - /run/log/journal:/run/log/journal:ro
       - /etc/machine-id:/etc/machine-id:ro
+      # Each log source mounts its log's directory, never the file: a bind of a
+      # path that does not exist yet makes Docker create a directory there,
+      # which then stands where the producer writes its file.
 {% if logship_source_auditd %}
-      - {{ logship_auditd_log_path }}:{{ logship_auditd_log_path }}:ro
+      - {{ logship_auditd_log_path | dirname }}:{{ logship_auditd_log_path | dirname }}:ro
 {% endif %}
 {% if logship_source_egress %}
-      - {{ logship_egress_log_path }}:{{ logship_egress_log_path }}:ro
+      - {{ logship_egress_log_path | dirname }}:{{ logship_egress_log_path | dirname }}:ro
 {% endif %}
 {% if logship_source_zenoh_audit %}
       - {{ logship_zenoh_audit_glob | dirname }}:{{ logship_zenoh_audit_glob | dirname }}:ro

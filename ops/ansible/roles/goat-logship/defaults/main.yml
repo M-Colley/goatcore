@@ -82,6 +82,9 @@ logship_journald_units:
 
 logship_source_auditd: true
 logship_auditd_log_path: "/var/log/audit/audit.log"
+# Seconds goat-logship waits for auditd to write its log again after it
+# repairs the log path (tasks/access.yml).
+logship_auditd_recover_timeout: 30
 
 # config:change — auditd file watches on the sensitive OS config (identity /
 # privilege / remote-access / auth / audit-config). These fire into the SAME
