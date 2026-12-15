@@ -381,6 +381,58 @@ build. For a validated image you need Ubuntu Pro (`pro enable fips-updates`).
 
 ---
 
+## A spare Pi 5: one NVMe per board (`spare/flash-spare.sh`)
+
+`spare/flash-spare.sh` writes one spare Raspberry Pi 5 NVMe that any small-computer
+role can take over later. Each run makes one board, with nothing shared between boards
+through an image file:
+
+| Part | What the board gets |
+|---|---|
+| Disk | p1: the Ubuntu 24.04.5 raspi image's boot partition, mounted at `/boot/firmware` by its own PARTUUID (an SD card left in also carries the `system-boot` label). p2: LUKS2 (PBKDF2-SHA256, AES-XTS) holding the image's root, with a passphrase made for this board |
+| Unlock | cryptsetup and dropbear in the initramfs, on port 22; `ssh root@<pi>` then `cryptroot-unlock`. `/etc/crypttab` names the root (`rootfs /dev/nvme0n1p2 none luks,discard,initramfs`) |
+| Login | the `--user` login with the `--keys` keys, no password login; DHCP on Ethernet, an optional Wi-Fi link |
+| Agents | Tailscale installed (logged in at first boot when a tagged auth key is given), NetBird installed and not joined |
+| Identity | hostname `rpi5-spare-<last 6 of the MAC>`; its own SSH and dropbear host keys |
+| Boot order | EEPROM `BOOT_ORDER=0xf416` (NVMe first), set on the board in the SSH-target run |
+
+The build runs on the board's chip: on the Pi itself over SSH (Ubuntu from an SD
+card, the NVMe as `--remote-device`), or on an arm64 Linux machine with the NVMe
+attached (`/dev/<disk>` and `--mac`). Before it writes the record it unpacks the
+boot partition's `initrd.img` and checks it holds the crypttab root line, dropbear,
+the keys, the `macb` Ethernet driver and this board's dropbear host key.
+
+```bash
+spare/flash-spare.sh --user <login> --keys keys.pub --netbird-version <version> \
+  --op-vault <vault> goatnet@<pi on SD>
+```
+
+The SD card for the SSH-target run is a card `01-flash.sh` makes (steps 1 to 3
+above): flash-spare.sh uses only its Ubuntu and its `goatnet` SSH login, not the
+step scripts on its boot partition. Those scripts are the ones of the checkout that
+made the card; `01b-verify-image.sh` run from the current checkout names any that
+differ, and a card used for steps 4 and 5 is re-made with `01-flash.sh` when one does.
+
+After the disk is written the run sets the EEPROM boot order. When
+`rpi-eeprom-update` stages it on the SD card (`pieeprom.upd`), the run says so:
+reboot the Pi once with the SD card in, and the bootloader writes it and boots the
+NVMe. A run on an attached disk cannot reach the board's EEPROM; set
+`BOOT_ORDER=0xf416` there as step 4 does.
+
+The record goes to 1Password with `--op-vault` (item `rpi5-spare-<mac6>`: `mac`,
+`state`, `hostname`, `luks_passphrase`, the SSH and dropbear host key fingerprints,
+`luks_uuid`, the board's `serial` and `nvme_model` (read on the Pi; `UNKNOWN` from an
+attached disk), `boot_order_set`, `flashed`), and always to `--out` as a 0600 file. The file
+is written first, with the passphrase; `op` reads the passphrase from a 0600 template, never
+its command line, and only after `op` succeeds is the passphrase taken out of the file. If
+`op` fails, the file keeps it and the script exits 3. The last line printed is the label text,
+`<MAC>  spare  <date>`.
+
+Status: built; measured in qemu-system-aarch64 on an arm64 host (a generic kernel, the board's own
+crypttab, dropbear unlock and login), not measured on a Pi 5. The boot-order step is built, not measured.
+
+---
+
 ## Adopt an already-installed Pi headlessly (no SD, no clone)
 
 The build steps above start from a blank SD card. This path is the other way in:
@@ -644,6 +696,7 @@ Each application repo lives separately and only adds its own binaries / configs 
 | `04-bind-tang.sh` | Pi | Binds the root to a Tang server (`http://<host>[:<port>]`) with Clevis, trusted by its key thumbprint alone (a binding to that URL with another key is refused, by its keyslot); converts that keyslot to PBKDF2-SHA256 with 600000 iterations through a pipe; checks the binding opens the root; writes the root's crypttab line with no keyscript (`rootfs <part> none luks,initramfs`, so cryptroot prompts and Clevis answers; a keyscript line, the YubiKey's, is refused: they are alternatives); adds `ip=:::::eth0:dhcp` to the kernel command line unless it or `initramfs.conf` already configures the network (03b's static `IP=`); checks the loaded initramfs holds clevis, its Tang pin and curl. The running system's netplan takes eth0 over from the initramfs at hand-off. The passphrase stays as the recovery. Tested against a real LUKS2 device and tangd in `ops/ci/test-rpi-tang-linux.sh` |
 | `dracut/04-bind-tang.sh` | Pi (Ubuntu 26.04) | The Tang step for 26.04, whose initramfs is dracut's: binds the root as `04-bind-tang.sh` does (the same code), then writes `/etc/dracut.conf.d/91-goat-tang.conf` (the `clevis` and `clevis-pin-tang` modules), rebuilds every installed kernel's initramfs with dracut, copies the newest with `flash-kernel`, reads clevis, its Tang pin, curl and `clevis-luks-askpass` back from the initramfs the next boot loads, and last adds `rd.neednet=1` and `ip=dhcp` (unless an `ip=` is there) to that boot's command line. On 26.04 the Pi 5's `flash-kernel` (piboot-try) keeps two copies under `/boot/firmware`: `current/`, the known-good one, and `new/`, where each rebuild goes. The step changes and requires `new/`, leaves `current/` as it is and says whether it holds the unlock, and ends with the command that boots `new/`: `sudo piboot-try --reboot`. A plain reboot boots `current/` first, which before the new copy has booted once means unlocking at the console; so does a failed or interrupted boot of `new/`. Run it before any other package change: a `flash-kernel` run copies `current/cmdline.txt` over `new/`'s. Without `os_prefix` in `config.txt`, the step uses the top-level `initrd.img` and `cmdline.txt`. Needs the root named on the command line (`rd.luks.name=<UUID>=rootfs`) by the 26.04 encryption |
 | `05-enable-fips.sh` | Pi | OpenSSL FIPS provider build + activate, sshd algorithm restriction, optional dropbear purge |
+| `spare/flash-spare.sh` | Workstation, against a Pi booted from SD over SSH (or an arm64 Linux machine with the NVMe attached) | Writes one spare board's NVMe: LUKS2 root with its own passphrase, dropbear unlock, its own host keys, the `--user` login; checks the initramfs; sets `BOOT_ORDER=0xf416` on the board; records it in 1Password or a file |
 | `helper-scripts/encrypt-rootfs.sh` | Pi (initramfs) | Reencrypts rootfs in-place. Auto-detects USB keyfile (`.lek`) vs passphrase mode. Auto-resumes if the LUKS reencryption flag is left set. |
 | `helper-scripts/encrypt-rootfs-unlock.sh` | Pi (initramfs) | Manual unlock helper for first boot after encryption |
 
