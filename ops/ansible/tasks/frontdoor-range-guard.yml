@@ -1,0 +1,63 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# frontdoor-range-guard.yml — refuse a host that routes the per-service network
+# range anywhere but its own Docker bridges.
+#
+# WHEN TO INCLUDE IT. Before any `docker compose up` that can create a network
+# of ops/ci/frontdoor-networks.yaml (Compose creates the networks a service
+# joins when it starts the service), and from tasks/mgmt-network-subnet.yml.
+# It needs no network to exist yet.
+#
+# The range every per-service network takes its /28 from (hop 2, ADR 1323
+# decision 5; the list of record is ops/ci/frontdoor-networks.yaml). Every
+# address in it must belong to a container on this host, so a host that routes
+# any part of it anywhere but its own Docker bridges, such as a LAN numbered
+# inside it, is refused here.
+- name: Take the per-service network range from the list of record
+  ansible.builtin.set_fact:
+    frontdoor_networks_range: >-
+      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../ci/frontdoor-networks.yaml') | from_yaml).range }}
+
+- name: Read the host's routes inside and around the per-service network range
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      # A failing `ip` fails the task; only grep's "no line left" is allowed.
+      inside=$(ip -4 -o route show root {{ frontdoor_networks_range | quote }})
+      around=$(ip -4 -o route show match {{ frontdoor_networks_range | quote }})
+      printf '%s\n%s\n' "$inside" "$around" | grep -v -e '^default ' -e '^$' | grep -v -E ' dev br-[0-9a-f]+ ' || [ $? -eq 1 ]
+    executable: /bin/bash
+  register: _frontdoor_range_routes
+  changed_when: false
+  check_mode: false   # a read: run it under --check too, or the assert below has no output to read
+
+- name: Refuse a host that routes the per-service network range off the machine
+  ansible.builtin.assert:
+    that:
+      - _frontdoor_range_routes.stdout | trim | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }} routes part of {{ frontdoor_networks_range }}
+      somewhere other than its own Docker bridges:
+      {{ _frontdoor_range_routes.stdout | trim }}. Every address in that range
+      must belong to a container on this host. Renumber the per-service networks in
+      ops/ci/frontdoor-networks.yaml before deploying here.
+
+# A network the host already holds at another subnet than the list's: Compose
+# would recreate it on the next up and fail while the front door or a sidecar is
+# attached. files/frontdoor-networks-resubnet.sh recreates it in place first,
+# its members (running or stopped) connected back under the same aliases, so no
+# container stops. It keeps a record per network until every member is back,
+# and a later run finishes a change a failed run left part way.
+- name: Give each per-service network on this host the list's subnet
+  ansible.builtin.script:
+    cmd: >-
+      {{ (playbook_dir ~ '/files/frontdoor-networks-resubnet.sh') | quote }}
+      {% for name, n in (lookup('ansible.builtin.file', playbook_dir ~ '/../ci/frontdoor-networks.yaml') | from_yaml).networks.items() %}
+      {{ name | quote }} {{ n.subnet | quote }} {{ 'false' if (n.egress | default(false)) else 'true' }}
+      {% endfor %}
+    executable: /bin/bash
+  environment:
+    FRONTDOOR_RESUBNET_STATE_DIR: "{{ frontdoor_resubnet_state_dir | default('/var/lib/goat/frontdoor-resubnet') }}"
+  register: _frontdoor_resubnet
+  changed_when: "'RESUBNET' in _frontdoor_resubnet.stdout"

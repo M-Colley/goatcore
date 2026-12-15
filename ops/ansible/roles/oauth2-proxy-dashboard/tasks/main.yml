@@ -103,6 +103,11 @@
     create: true
   notify: reload oauth2-proxy-dashboard compose
 
+# The handler and the task below each bring the sidecar up, which creates its
+# networks.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+
 - name: Flush handlers so oauth2-proxy-dashboard is up before the smoke fires
   ansible.builtin.meta: flush_handlers
 

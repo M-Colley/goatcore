@@ -259,6 +259,10 @@
     path: "{{ mgmt_host_compose_dir }}/docker-compose.lan-tls.yml"
   register: _traefik_lan_tls_overlay
 
+# traefik joins the front-door networks; Compose creates them on this up.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+
 - name: Ensure traefik service is up via compose (overlay-aware)
   ansible.builtin.command:
     cmd: >-

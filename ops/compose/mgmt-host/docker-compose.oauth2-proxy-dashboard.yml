@@ -93,9 +93,9 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: 192.168.240.80/28
+        - subnet: 192.168.224.80/28
   egress-oauth2-proxy-dashboard:
     name: egress-oauth2-proxy-dashboard
     ipam:
       config:
-        - subnet: 192.168.243.80/28
+        - subnet: 192.168.227.80/28

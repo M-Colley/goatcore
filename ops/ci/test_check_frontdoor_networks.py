@@ -17,12 +17,12 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 RECORD = {
-    "range": "192.168.240.0/20",
+    "range": "192.168.224.0/20",
     "networks": {
-        "fd-web": {"subnet": "192.168.240.0/28", "members": ["traefik", "web"]},
-        "pair-api--web": {"subnet": "192.168.240.16/28", "members": ["web", "api"]},
-        "fd-api": {"subnet": "192.168.240.32/28", "members": ["traefik", "api"]},
-        "egress-api": {"subnet": "192.168.240.48/28", "egress": True, "members": ["api"]},
+        "fd-web": {"subnet": "192.168.224.0/28", "members": ["traefik", "web"]},
+        "pair-api--web": {"subnet": "192.168.224.16/28", "members": ["web", "api"]},
+        "fd-api": {"subnet": "192.168.224.32/28", "members": ["traefik", "api"]},
+        "egress-api": {"subnet": "192.168.224.48/28", "egress": True, "members": ["api"]},
     },
     "mgmt": {"members": ["traefik"]},
     "published": {"traefik": [{"port": "0.0.0.0:443:443", "why": "the front door"}]},
@@ -37,11 +37,11 @@ COMPOSE = {
     },
     "networks": {
         "mgmt": {"name": "mgmt"},
-        "fd-web": {"name": "fd-web", "internal": True, "ipam": {"config": [{"subnet": "192.168.240.0/28"}]}},
+        "fd-web": {"name": "fd-web", "internal": True, "ipam": {"config": [{"subnet": "192.168.224.0/28"}]}},
         "pair-api--web": {"name": "pair-api--web", "internal": True,
-                          "ipam": {"config": [{"subnet": "192.168.240.16/28"}]}},
-        "fd-api": {"name": "fd-api", "internal": True, "ipam": {"config": [{"subnet": "192.168.240.32/28"}]}},
-        "egress-api": {"name": "egress-api", "ipam": {"config": [{"subnet": "192.168.240.48/28"}]}},
+                          "ipam": {"config": [{"subnet": "192.168.224.16/28"}]}},
+        "fd-api": {"name": "fd-api", "internal": True, "ipam": {"config": [{"subnet": "192.168.224.32/28"}]}},
+        "egress-api": {"name": "egress-api", "ipam": {"config": [{"subnet": "192.168.224.48/28"}]}},
     },
 }
 
@@ -132,7 +132,7 @@ def test_a_declared_network_needs_no_members_yet(tree):
 
 def test_overlapping_subnets_fail(tree):
     rec = copy.deepcopy(RECORD)
-    rec["networks"]["fd-api"]["subnet"] = "192.168.240.0/28"
+    rec["networks"]["fd-api"]["subnet"] = "192.168.224.0/28"
     errs = tree(record=rec)
     assert any("overlaps" in e for e in errs), errs
 

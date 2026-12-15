@@ -917,6 +917,11 @@
               ory-deploy.yml starts it once Hydra's discovery document answers.
           when: _mgmt_wait_for_issuer | bool
 
+        # The stack's networks include the per-service ones; Compose creates
+        # them here.
+        - name: Refuse a host that routes the per-service network range
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/frontdoor-range-guard.yml"
+
         - name: Bring up stack
           ansible.builtin.command:
             cmd: >-

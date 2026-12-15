@@ -57,4 +57,4 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: 192.168.240.96/28
+        - subnet: 192.168.224.96/28

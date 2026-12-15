@@ -53,34 +53,7 @@
       does not exist on {{ inventory_hostname }} yet: bring the stack up
       (mgmt-host.yml) first, or set mgmt_docker_network_subnet in group_vars.
 
-# The range every per-service network takes its /28 from (hop 2, ADR 1323
-# decision 5; the list of record is ops/ci/frontdoor-networks.yaml). Every
-# address in it must belong to a container on this host, so a host that routes
-# any part of it anywhere but its own Docker bridges, such as a LAN numbered
-# inside it, is refused here.
-- name: Take the per-service network range from the list of record
-  ansible.builtin.set_fact:
-    frontdoor_networks_range: >-
-      {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../ci/frontdoor-networks.yaml') | from_yaml).range }}
-
-- name: Read the host's routes inside and around the per-service network range
-  ansible.builtin.shell:
-    cmd: |
-      set -o pipefail
-      { ip -4 -o route show root {{ frontdoor_networks_range | quote }}
-        ip -4 -o route show match {{ frontdoor_networks_range | quote }}; } \
-        | grep -v '^default ' | grep -v -E ' dev br-[0-9a-f]+ ' || true
-    executable: /bin/bash
-  register: _frontdoor_range_routes
-  changed_when: false
-
-- name: Refuse a host that routes the per-service network range off the machine
-  ansible.builtin.assert:
-    that:
-      - _frontdoor_range_routes.stdout | trim | length == 0
-    fail_msg: >-
-      {{ inventory_hostname }} routes part of {{ frontdoor_networks_range }}
-      somewhere other than its own Docker bridges:
-      {{ _frontdoor_range_routes.stdout | trim }}. Every address in that range
-      must belong to a container on this host. Renumber the per-service networks in
-      ops/ci/frontdoor-networks.yaml before deploying here.
+# The per-service network range: tasks/frontdoor-range-guard.yml refuses a host
+# that routes any part of it anywhere but its own Docker bridges.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/frontdoor-range-guard.yml"

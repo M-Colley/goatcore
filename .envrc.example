@@ -1710,6 +1710,9 @@ export FOUNDER_TP_MB=""
 # ops/e2e/vm/founder.sh
 export FOUNDER_VG_MB=""
 
+# ops/ansible/files/frontdoor-networks-resubnet.sh
+export FRONTDOOR_RESUBNET_STATE_DIR=""
+
 # ops/goat-id-console/internal/config/config.go
 export FRONTDOOR_TLS_ALLOWED_CLIENT_IDS=""
 
