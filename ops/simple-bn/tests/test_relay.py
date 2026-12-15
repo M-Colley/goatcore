@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import time
-import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import simple_bn_sender as s  # noqa: E402
@@ -88,14 +88,65 @@ class Relay(unittest.TestCase):
         threading.Thread(target=f.run, daemon=True).start()
         return f
 
+    def _wait_for_datagrams(self, feed, expected):
+        # UDP receipt can precede the sender's counter and output metadata update.
+        timeout = 2
+        deadline = time.monotonic() + timeout
+        while True:
+            status = feed.status(time.time())
+            actual = status["totals"]["datagrams"]
+            remaining = deadline - time.monotonic()
+            if actual >= expected or remaining <= 0:
+                self.assertEqual(actual, expected,
+                                 f"datagram totals after waiting up to {timeout}s: {status['totals']}")
+                return status
+            time.sleep(min(0.01, remaining))
+
+    def test_wait_for_datagrams_fails_at_deadline(self):
+        feed = unittest.mock.Mock()
+        status = {"totals": {"datagrams": 1}}
+        feed.status.side_effect = (status, status)
+        clock = unittest.mock.Mock(spec=time)
+        clock.monotonic.side_effect = (10, 11, 12)
+
+        with unittest.mock.patch(f"{__name__}.time", clock), \
+                self.assertRaisesRegex(AssertionError, r"1 != 2.*'datagrams': 1"):
+            self._wait_for_datagrams(feed, 2)
+        clock.sleep.assert_called_once()
+
     def test_forwards_unchanged_from_the_feed_port(self):
         f = self._relay(self.rx.getsockname())
-        for d in (sample(), sample(cat=34)):
-            self.tx.sendto(d, ("127.0.0.1", self.port))
-            got, addr = self.rx.recvfrom(65535)
-            self.assertEqual(got, d)
-            self.assertEqual(addr[1], self.port)
-        st = f.status(time.time())
+        last_datagram = sample(cat=34)
+        allow_accounting = threading.Event()
+        sendto = f.sock.sendto
+        read_status = f.status
+
+        def send_before_accounting(data, dest):
+            sent = sendto(data, dest)
+            if data == last_datagram and not allow_accounting.wait(timeout=5):
+                raise TimeoutError("test did not release relay send accounting")
+            return sent
+
+        def release_after_first_status(now):
+            status = read_status(now)
+            if not allow_accounting.is_set():
+                self.assertEqual(status["totals"]["datagrams"], 1)
+                allow_accounting.set()
+            return status
+
+        # Keep the second send uncounted through the first status snapshot.
+        forwarding_socket = unittest.mock.Mock(sendto=send_before_accounting)
+        with unittest.mock.patch.object(f, "sock", forwarding_socket), \
+                unittest.mock.patch.object(f, "status", side_effect=release_after_first_status):
+            try:
+                for d in (sample(), last_datagram):
+                    self.tx.sendto(d, ("127.0.0.1", self.port))
+                    got, addr = self.rx.recvfrom(65535)
+                    self.assertEqual(got, d)
+                    self.assertEqual(addr[1], self.port)
+                st = self._wait_for_datagrams(f, 2)
+            finally:
+                allow_accounting.set()
         self.assertEqual(st["totals"]["datagrams"], 2)
         self.assertEqual(st["totals"]["received"], 2)
         self.assertTrue(st["relay"]["forwarding"])
@@ -148,7 +199,7 @@ class Relay(unittest.TestCase):
         f = self._relay(self.rx.getsockname())
         self.tx.sendto(sample(), ("127.0.0.1", self.port))
         self.rx.recvfrom(65535)
-        m = f.status(time.time())["modifications"]
+        m = self._wait_for_datagrams(f, 1)["modifications"]
         self.assertEqual(m["source"], "relayed")
         self.assertEqual([(o["sac"], o["sic"]) for o in m["input"]], [(7, 42)])
         self.assertEqual([(o["category"], o["sac"], o["sic"]) for o in m["output"]], [(48, 7, 42)])
