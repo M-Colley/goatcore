@@ -816,7 +816,9 @@
           },
           "expr": "sum(mesh_membership_peers_below_client_min)",
           "refId": "A",
-          "legendFormat": ""
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
         }
       ],
       "gridPos": {
@@ -879,7 +881,9 @@
           },
           "expr": "sum(mesh_membership_peers_below_client_min_connected)",
           "refId": "A",
-          "legendFormat": ""
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
         }
       ],
       "gridPos": {

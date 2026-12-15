@@ -141,7 +141,8 @@ class Layout:
 
     def stat(self, title, exprs, unit="short", w=4, h=4, thresholds=None,
              mappings=None, color="thresholds", text_mode="auto",
-             graph=False, desc="", decimals=None, reducer="lastNotNull"):
+             graph=False, desc="", decimals=None, reducer="lastNotNull",
+             instant=False):
         defaults = {"unit": unit, "color": {"mode": color}}
         if thresholds is not None:
             defaults["thresholds"] = {"mode": "absolute", "steps": thresholds}
@@ -167,7 +168,7 @@ class Layout:
                 "justifyMode": "auto",
                 "orientation": "auto",
             },
-            "targets": self._targets(exprs),
+            "targets": self._inst_targets(exprs) if instant else self._targets(exprs),
         }
         return self._place(p, w, h)
 
@@ -1029,12 +1030,12 @@ def d_mesh():
     # where the goatnet declares a minimum, so on one that declares none these
     # panels read "No data", which is the true answer.
     L.stat("Peers below the client minimum",
-           [("sum(mesh_membership_peers_below_client_min)", "")], w=6, h=6,
+           [("sum(mesh_membership_peers_below_client_min)", "")], w=6, h=6, instant=True,
            thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 1}],
            desc="peers whose NetBird client is older than the goatnet's declared minimum "
                 "(mesh_membership_reconcile_netbird_client_min_version), or report no version")
     L.stat("of which connected",
-           [("sum(mesh_membership_peers_below_client_min_connected)", "")], w=6, h=6,
+           [("sum(mesh_membership_peers_below_client_min_connected)", "")], w=6, h=6, instant=True,
            thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 1}],
            desc="connected when the audit last read the mesh: strict mode would cut these off today")
     L.table("Peers below the client minimum", [

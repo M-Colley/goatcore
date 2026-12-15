@@ -66,6 +66,7 @@ the same honest way — as a number that stops moving.
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -191,13 +192,12 @@ def parse_client_version(v):
     Exact on purpose, the same test netbird-pq-mlkem-floor.yml applies before it
     sets strict, a leading `v` removed as it removes one: a client reporting
     `development`, an empty string or a hand-built suffix cannot be shown to
-    carry the minimum, so it counts as below it.
+    carry the minimum, so it counts as below it. Digits are ASCII 0-9 only:
+    `str.isdigit` also accepts characters such as `²`, which `int` refuses.
     """
     s = str(v or "").strip()
-    parts = (s[1:] if s.startswith("v") else s).split(".")
-    if len(parts) != 3 or not all(x.isdigit() for x in parts):
-        return None
-    return tuple(int(x) for x in parts)
+    m = re.fullmatch(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)", s)
+    return tuple(int(x) for x in m.groups()) if m else None
 
 
 def client_below_min(version, minimum):
@@ -391,7 +391,9 @@ unused.sort(key=lambda r: -r[1])
 # --- the fifth axis: clients below the declared minimum ----------------------
 # Read from the peers already fetched above: no extra call, no extra credential.
 below_min, client_min_ok = [], False
-if CLIENT_MIN and parse_client_version(CLIENT_MIN) is None:
+# The minimum itself is bare MAJOR.MINOR.PATCH, as the role asserts at install:
+# a leading `v` is a peer's way of reporting, not a way of declaring.
+if CLIENT_MIN and (CLIENT_MIN.startswith("v") or parse_client_version(CLIENT_MIN) is None):
     print(f"WARNING: MEMBERSHIP_NETBIRD_CLIENT_MIN={CLIENT_MIN!r} is not "
           f"MAJOR.MINOR.PATCH — the client-version check is skipped.", file=sys.stderr)
 elif CLIENT_MIN:
@@ -399,7 +401,8 @@ elif CLIENT_MIN:
     for p in peers:
         if client_below_min(p.get("version"), CLIENT_MIN):
             below_min.append((p.get("name", "?"), p.get("version") or "(none)",
-                              bool(p.get("connected")), (p.get("last_seen") or "")[:10]))
+                              bool(p.get("connected")), (p.get("last_seen") or "")[:10],
+                              p.get("id", "")))
     # Connected first, then by name: a connected peer is the one strict mode
     # would cut off today.
     below_min.sort(key=lambda r: (not r[2], r[0]))
@@ -492,7 +495,7 @@ if client_min_ok and below_min:
           f"{CLIENT_MIN}, this goatnet's declared minimum.")
     print("  Each one is refused by the management server once it requires what the")
     print("  minimum release carries. Upgrade the client, or remove a peer nobody uses.")
-    for name, ver, conn, seen in below_min:
+    for name, ver, conn, seen, _pid in below_min:
         print(f"    {name}  {ver}  {'connected' if conn else 'last seen ' + (seen or '?')}")
     print()
 elif client_min_ok:
@@ -574,8 +577,11 @@ mesh_membership_peers_below_client_min_connected{{api="{host}"}} {sum(1 for r in
 # HELP mesh_membership_peer_below_client_min One series per peer below the declared minimum, naming it and its version.
 # TYPE mesh_membership_peer_below_client_min gauge
 """
-        for name, ver, conn, _seen in below_min:
-            body += (f'mesh_membership_peer_below_client_min{{api="{host}",peer="{prom_label(name)}",'
+        # peer_id keeps two peers apart when they share a name, a version and a
+        # connection state: two identical series would fail the whole textfile.
+        for name, ver, conn, _seen, pid in below_min:
+            body += (f'mesh_membership_peer_below_client_min{{api="{host}",peer_id="{prom_label(pid)}",'
+                     f'peer="{prom_label(name)}",'
                      f'version="{prom_label(ver)}",connected="{str(conn).lower()}"}} 1\n')
     try:
         tmp = METRICS + ".tmp"

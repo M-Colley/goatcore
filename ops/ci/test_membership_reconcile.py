@@ -14,6 +14,7 @@ a confident OK.
 import http.server
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,11 @@ def check(label, cond, detail=""):
     print(f"  {'ok  ' if cond else 'FAIL'}  {label}{'  — ' + detail if detail and not cond else ''}")
     if not cond:
         failures.append(label)
+
+
+def read_text(path):
+    with open(path) as f:
+        return f.read()
 
 
 def load(path):
@@ -138,7 +144,7 @@ def version_fns():
     """Import the version helpers from the check without running its main body."""
     with open(CHECK) as source_file:
         src = source_file.read()
-    ns = {}
+    ns = {"re": re}
     exec(src[src.index("def parse_client_version"):src.index("\npeers = get(")], ns)
     return ns
 
@@ -155,6 +161,10 @@ check("`development` counts as below", below("development", "0.85.0"))
 check("a hand-built suffix counts as below", below("0.85.0-goat1", "0.85.0"))
 check("a leading v is removed, as netbird-pq-mlkem-floor.yml removes it",
       not below("v0.85.0", "0.85.0") and below("v0.84.9", "0.85.0"))
+check("a non-ASCII digit makes a version unparsed, not an exception",
+      fns["parse_client_version"]("\u00b2.85.0") is None and below("0.8\u00b2.0", "0.85.0"))
+check("a Unicode decimal digit is not an ASCII digit",
+      fns["parse_client_version"]("\u0660.85.0") is None and below("\u0660.85.0", "0.85.0"))
 check("a label value is escaped", fns["prom_label"]('a"b\\c') == 'a\\"b\\\\c')
 
 
@@ -196,7 +206,7 @@ with tempfile.TemporaryDirectory() as d:
     r = subprocess.run([sys.executable, CHECK, "--metrics", prom], capture_output=True,
                        env=env, timeout=60)
     out = r.stdout.decode()
-    m = open(prom).read() if os.path.exists(prom) else ""
+    m = read_text(prom) if os.path.exists(prom) else ""
     check("a run with a minimum exits 0", r.returncode == 0, f"exit={r.returncode} {r.stderr.decode()[:200]}")
     check("three peers counted below the minimum",
           "mesh_membership_peers_below_client_min{" in m and m.split(
@@ -205,7 +215,7 @@ with tempfile.TemporaryDirectory() as d:
           m.split("mesh_membership_peers_below_client_min_connected{")[1].split("\n")[0].endswith(" 1")
           if "mesh_membership_peers_below_client_min_connected{" in m else False)
     check("each peer below is named with its version",
-          'peer="laptop-zagros-1",version="0.81.2",connected="true"' in m
+          'peer_id="p2",peer="laptop-zagros-1",version="0.81.2",connected="true"' in m
           and 'peer="phone-zagros",version="development"' in m)
     check("a peer at the minimum is not named", 'peer="core-a-zagros"' not in m)
     check("the declared minimum is published", 'minimum="0.85.0"' in m)
@@ -214,16 +224,25 @@ with tempfile.TemporaryDirectory() as d:
     env["MEMBERSHIP_NETBIRD_CLIENT_MIN"] = ""
     r = subprocess.run([sys.executable, CHECK, "--metrics", prom], capture_output=True,
                        env=env, timeout=60)
-    m = open(prom).read()
+    m = read_text(prom)
     check("no minimum declared: no client-version series", "client_min" not in m)
     check("and the run says the check was skipped", b"client-version check skipped" in r.stdout)
 
     env["MEMBERSHIP_NETBIRD_CLIENT_MIN"] = "0.85"
     r = subprocess.run([sys.executable, CHECK, "--metrics", prom], capture_output=True,
                        env=env, timeout=60)
-    m = open(prom).read()
+    m = read_text(prom)
     check("a malformed minimum is refused, not guessed",
           b"not MAJOR.MINOR.PATCH" in r.stderr and "client_min" not in m and r.returncode == 0)
+
+    for bad in ("v0.85.0", "\u00b2.85.0", "\u0660.85.0"):
+        env["MEMBERSHIP_NETBIRD_CLIENT_MIN"] = bad
+        r = subprocess.run([sys.executable, CHECK, "--metrics", prom], capture_output=True,
+                           env=env, timeout=60)
+        m = read_text(prom)
+        check(f"the minimum {bad!r} is refused, not guessed",
+              b"not MAJOR.MINOR.PATCH" in r.stderr and "client_min" not in m and r.returncode == 0,
+              f"exit={r.returncode} {r.stderr.decode()[-200:]}")
 srv.shutdown()
 
 print()
