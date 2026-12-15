@@ -32,15 +32,20 @@ mkdir -p "$state_dir"
 # it. Any other failure to read it returns 1: every caller ends the script on
 # that, since it runs in $(...) where set -e does not reach.
 net_id() {
-    local out
-    if out=$(docker network inspect "$1" --format '{{.Id}}' 2>&1); then
+    local out err rc=0
+    err=$(mktemp)
+    out=$(docker network inspect "$1" --format '{{.Id}}' 2>"$err") || rc=$?
+    if (( rc == 0 )); then
+        rm -f "$err"
         printf '%s\n' "$out"
         return 0
     fi
-    if printf '%s\n' "$out" | grep -qiE 'no such (network|object)|network .* not found'; then
+    if grep -qiE 'no such (network|object)|network .* not found' "$err"; then
+        rm -f "$err"
         return 0
     fi
-    echo "frontdoor-networks-resubnet: cannot read network $1: $out" >&2
+    echo "frontdoor-networks-resubnet: cannot read network $1: $(cat "$err")" >&2
+    rm -f "$err"
     return 1
 }
 
@@ -71,7 +76,7 @@ attached() {
     local id e
     id=$(net_id "$1") || exit 1
     [[ -n "$id" ]] || return 1
-    e=$(entry_id "$1" "$2")
+    e=$(entry_id "$1" "$2") || exit 1
     [[ "$e" == "$id" || -z "$e" ]]
 }
 
@@ -100,7 +105,7 @@ record() {
 
 # Bring network $1 to what its record says, from whatever step was reached.
 apply() {
-    local net="$1" file="$state_dir/$1" want="" internal="" cur kind rest c id
+    local net="$1" file="$state_dir/$1" want="" internal="" cur kind rest c id e
     local -a labels=() members=() args=() a=()
     while read -r kind rest; do
         case "$kind" in
@@ -136,7 +141,8 @@ apply() {
         exists "$c" || continue   # removed since the record was written
         attached "$net" "$c" && continue
         # An entry left from the network before it was recreated: drop it first.
-        [[ "$(entry_id "$net" "$c")" == none ]] || docker network disconnect --force "$net" "$c"
+        e=$(entry_id "$net" "$c") || exit 1
+        [[ "$e" == none ]] || docker network disconnect --force "$net" "$c"
         a=()
         for x in $rest; do
             a+=(--alias "$x")
