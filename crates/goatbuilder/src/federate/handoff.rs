@@ -4469,4 +4469,3013 @@ mod tests {
             );
         }
     }
+
+    // The tests below hold each part of this file to what it says, one part
+    // per test, from the small tables up to the import (the mutation scope
+    // gb-federate-handoff in ops/quality/rust/baseline.json).
+
+    use crate::federate::state::{Attempt, Confirmation, Outcome, PhaseRecord, State};
+    use serde_json::json;
+
+    const STOP: &str = "0123456789abcdef0123456789abcdef";
+    const KEY: &str = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=";
+    /// One PEM block labelled CERTIFICATE; its contents are the bytes "AAA".
+    const PEM_A: &str = "-----BEGIN CERTIFICATE-----\nQUFB\n-----END CERTIFICATE-----\n";
+    const REQ: &str =
+        "-----BEGIN CERTIFICATE REQUEST-----\nQUFB\n-----END CERTIFICATE REQUEST-----\n";
+    /// A stand-in for edge_trace_filter.py: a line holding "bad" answers no id fired.
+    const FILTER: &str = "import sys\nif 'bad' in sys.stdin.read():\n    sys.stderr.write('edge trace filter: a line for an id not fired\\n')\n    sys.exit(1)\n";
+
+    fn put(root: &Path, rel: &str, body: impl AsRef<[u8]>) -> PathBuf {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    /// `dir` as a git checkout of everything in it, one commit, nothing
+    /// uncommitted: its commit.
+    fn git_checkout(dir: &Path) -> String {
+        git(dir, &["init", "-q"]);
+        std::fs::write(dir.join("README"), "r\n").unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-q", "-m", "one"]);
+        git(dir, &["rev-parse", "HEAD"])
+    }
+
+    /// A checkout (`repo`, holding `files`, committed) and a `work` beside it.
+    struct Fixture {
+        _d: tempfile::TempDir,
+        repo: PathBuf,
+        work: PathBuf,
+        commit: String,
+    }
+
+    fn fixture(files: &[(&str, &str)]) -> Fixture {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("repo");
+        let work = d.path().join("work");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        for (rel, body) in files {
+            put(&repo, rel, body);
+        }
+        let commit = git_checkout(&repo);
+        Fixture {
+            _d: d,
+            repo,
+            work,
+            commit,
+        }
+    }
+
+    /// A phase stopped waiting on the edge driver, with what its stop journaled.
+    fn waiting(commit: &str, carried: &str, stop: &str) -> PhaseRecord {
+        serde_json::from_value(json!({
+            "outcome": "stopped", "inputs": "", "at": "t", "run": "r1",
+            "detail": format!("{WAITING}: phase waits on the edge driver"),
+            "handoff_commit": commit, "handoff_carried": carried, "handoff_stop": stop,
+        }))
+        .unwrap()
+    }
+
+    fn operator_step(phase: u32, file: &str, bound: &str) -> Confirmation {
+        let mut values = std::collections::BTreeMap::new();
+        values.insert("edge_result".to_string(), file.to_string());
+        Confirmation {
+            kind: "operator-step".into(),
+            phase,
+            how: "flag".into(),
+            at: "t".into(),
+            run: "r".into(),
+            bound_to: bound.into(),
+            values,
+            extra: Default::default(),
+        }
+    }
+
+    fn attempt(phase: u32, event: &str) -> Attempt {
+        Attempt {
+            at: "t".into(),
+            run: "r".into(),
+            phase,
+            event: event.into(),
+            detail: String::new(),
+            extra: Default::default(),
+        }
+    }
+
+    fn carried_of(c: &[Carry]) -> String {
+        carried_digest(
+            &c.iter()
+                .map(|c| (c.file.clone(), c.sha256.clone()))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn sha_of(p: &Path) -> String {
+        hex_sha256(&std::fs::read(p).unwrap())
+    }
+
+    #[test]
+    fn the_phase_tables_name_exactly_their_phases() {
+        for n in 0..=16u32 {
+            let edge = matches!(n, 1..=3 | 11..=14);
+            assert_eq!(hands_off(n), edge, "hands_off {n}");
+            assert_eq!(edge_half_built(n), edge, "edge_half_built {n}");
+            assert_eq!(
+                core_half_built(n),
+                matches!(n, 1..=3 | 12..=14),
+                "core_half_built {n}"
+            );
+            assert_eq!(import_built(n), edge, "import_built {n}");
+        }
+    }
+
+    #[test]
+    fn the_first_edge_phase_is_the_first_phase_of_the_run_that_needs_the_edge() {
+        let range = |from: u32, to: u32| move |n: u32| n >= from && n <= to;
+        assert_eq!(first_edge_phase(range(1, 14)), Some(1));
+        assert_eq!(first_edge_phase(range(4, 14)), Some(11));
+        assert_eq!(first_edge_phase(range(12, 13)), Some(12));
+        assert_eq!(first_edge_phase(range(4, 10)), None);
+        assert_eq!(first_edge_phase(|_| false), None);
+    }
+
+    #[test]
+    fn small_words_are_the_ones_the_contract_names() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            group_only(&s(&["--env", "lab", "--edge-group", "xab_edge"])),
+            s(&["--edge-group", "xab_edge"])
+        );
+        assert_eq!(group_only(&s(&["--env", "lab"])), Vec::<String>::new());
+        assert_eq!(group_only(&s(&["--edge-group"])), Vec::<String>::new());
+        assert_eq!(
+            phase_11_folder("xab_edge"),
+            "applied/ops/ansible/group_vars/xab_edge"
+        );
+        assert_eq!(result_of(3), "handoff/3/edge-half.json");
+        assert_eq!(result_of(1), "handoff/1/edge.json");
+        assert_eq!(result_of(14), "handoff/14/edge.json");
+        assert_eq!(
+            hex_sha256(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex_sha256(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            edge_leaf_cns("xaa", "xab"),
+            ("fed.xaa.xab.01".to_string(), "fed.xab.xaa.01".to_string())
+        );
+        assert_eq!(
+            carried_digest(&[
+                ("b".into(), " sha256:AB ".into()),
+                ("a".into(), "cd".into())
+            ]),
+            hex_sha256(b"a=cd\nb=ab\n")
+        );
+        assert_eq!(
+            code_digits("AB12 cd34-ef56").as_deref(),
+            Some("ab12cd34ef56")
+        );
+        for bad in [" - ", "", "ab1g"] {
+            assert_eq!(code_digits(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            agreement_transport(br#"{"transport": {"kind": "wireguard"}}"#).as_deref(),
+            Some("wireguard")
+        );
+        assert_eq!(agreement_transport(b"{"), None);
+        assert_eq!(agreement_transport(b"{}"), None);
+        assert_eq!(phase_12_what("presented"), "the leaf its partner-facing listener presents (the outward leaf, pki/peering-outward.pem)");
+        assert_eq!(
+            phase_12_what("peering-inward"),
+            "the inward leaf (pki/peering-inward.pem)"
+        );
+        assert_eq!(
+            phase_12_what("partner-ca"),
+            "the partner CA (theirs-ca.pem)"
+        );
+    }
+
+    #[test]
+    fn a_stop_value_is_32_lowercase_hex_digits_and_a_result_holds_to_its_own() {
+        assert!(is_stop_value(STOP));
+        for bad in [
+            &STOP[..31],
+            "0123456789abcdef0123456789abcdef0",
+            "0123456789ABCDEF0123456789abcdef",
+            "0123456789abcdeg0123456789abcdef",
+            "abc",
+            "",
+        ] {
+            assert!(!is_stop_value(bad), "{bad}");
+        }
+        let (a, b) = (new_stop_value().unwrap(), new_stop_value().unwrap());
+        assert!(is_stop_value(&a) && is_stop_value(&b) && a != b, "{a} {b}");
+        let doc = json!({ "stop": STOP });
+        assert_eq!(stop_holds(&doc, STOP, 11), Ok(()));
+        assert!(stop_holds(&doc, "", 11)
+            .unwrap_err()
+            .contains("journaled no value"));
+        assert!(stop_holds(&doc, &"f".repeat(32), 13)
+            .unwrap_err()
+            .contains("another stop's result"));
+        assert!(stop_holds(&json!({}), STOP, 12).is_err());
+    }
+
+    #[test]
+    fn an_earlier_runs_ids_and_core_checks_are_removed_before_a_phase_fires() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        assert!(clear_phase_14_ids(w).is_ok(), "nothing to remove");
+        assert!(clear_phase_12_core_checks(w).is_ok(), "nothing to remove");
+        let ids = put(w, PHASE_14_IDS, "{}");
+        let checks = put(w, PHASE_12_CORE_CHECKS, "{}");
+        clear_phase_14_ids(w).unwrap();
+        clear_phase_12_core_checks(w).unwrap();
+        assert!(!ids.exists() && !checks.exists());
+        // A folder where the file goes is not removed as a file: refused.
+        std::fs::create_dir_all(&ids).unwrap();
+        std::fs::create_dir_all(&checks).unwrap();
+        assert!(clear_phase_14_ids(w)
+            .unwrap_err()
+            .detail
+            .contains("cannot remove"));
+        assert!(clear_phase_12_core_checks(w)
+            .unwrap_err()
+            .detail
+            .contains("cannot remove"));
+    }
+
+    #[test]
+    fn phase_14_carries_its_ids_file_and_its_halves_name_it() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        assert!(phase_14_carry(w)
+            .unwrap_err()
+            .detail
+            .starts_with(NOTHING_TO_CARRY));
+        put(w, PHASE_14_IDS, "{\"ids\": []}\n");
+        assert_eq!(
+            phase_14_carry(w).unwrap(),
+            vec![Carry {
+                file: PHASE_14_IDS.into(),
+                r#in: "work",
+                sha256: hex_sha256(b"{\"ids\": []}\n")
+            }]
+        );
+        assert_eq!(
+            phase_14_half(
+                Path::new("/r"),
+                "xab",
+                "xab_edge",
+                Path::new("/w"),
+                Path::new("/w/handoff/14/edge.json")
+            ),
+            "'/r/ops/federation/standup/edge-trace.sh' --peering 'xab' --edge-group 'xab_edge' --ids-file '/w/acceptance/ids.json' --out '/w/handoff/14/edge.json'"
+        );
+        assert_eq!(
+            phase_14_core("run", None),
+            "export FED_ACCEPTANCE_TRACE=deferred\nrun"
+        );
+        assert_eq!(
+            phase_14_core("run", Some(Path::new("/w/it's.json"))),
+            "export FED_EDGE_TRACE_FILE='/w/it'\\''s.json'\nrun"
+        );
+    }
+
+    #[test]
+    fn the_partners_package_is_fed_counterparty_else_theirs_in_work() {
+        let before = crate::federate::runenv::recorded("FED_COUNTERPARTY");
+        crate::federate::runenv::set("FED_COUNTERPARTY", "/elsewhere/p.json");
+        assert_eq!(
+            counterparty(Path::new("/w")),
+            PathBuf::from("/elsewhere/p.json")
+        );
+        crate::federate::runenv::set("FED_COUNTERPARTY", "");
+        assert_eq!(
+            counterparty(Path::new("/w")),
+            PathBuf::from("/w/theirs.canonical.json")
+        );
+        match before {
+            Some(v) => crate::federate::runenv::set("FED_COUNTERPARTY", v),
+            None => crate::federate::runenv::unset("FED_COUNTERPARTY"),
+        }
+    }
+
+    #[test]
+    fn the_way_back_binds_the_result_and_an_edge_phase_goes_on_to_the_next() {
+        let d = tempfile::tempdir().unwrap();
+        let result = put(d.path(), "handoff/11/edge.json", "{\"schema\": \"x\"}");
+        let e = EdgeRun {
+            commit: "c0ffee".into(),
+            result: result.clone(),
+            carried: "dd".into(),
+            stop: Some(STOP.into()),
+            scope: ["--edge-group", "xab_edge", "--env", "lab"]
+                .map(String::from)
+                .to_vec(),
+        };
+        let s = way_back("xab", 11, &e).unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&result).unwrap()).unwrap();
+        assert_eq!(
+            doc,
+            json!({"schema": "x", "commit": "c0ffee", "carried": "dd", "stop": STOP})
+        );
+        let sha = sha_of(&result);
+        assert_eq!(s.object["result_sha256"], format!("sha256:{sha}"));
+        let code = sha.as_bytes()[..32]
+            .chunks(4)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(s.object["confirm_code"], code.as_str());
+        assert_eq!(
+            s.object["then"],
+            json!([
+                "goatbuilder",
+                "federate",
+                "xab",
+                "--from",
+                "12",
+                "--edge-group",
+                "xab_edge",
+                "--env",
+                "lab"
+            ])
+        );
+        assert_eq!(
+            s.object["import"],
+            json!([
+                "goatbuilder",
+                "federate",
+                "import",
+                "xab",
+                "11",
+                "{result}",
+                "--sha256",
+                code,
+                "--edge-group",
+                "xab_edge"
+            ])
+        );
+        // A phase with a core half goes on at itself, and its result is not stamped.
+        let r1 = put(d.path(), "handoff/1/edge.json", "not json");
+        let e1 = EdgeRun {
+            result: r1,
+            stop: None,
+            ..e.clone()
+        };
+        assert_eq!(way_back("xab", 1, &e1).unwrap().object["then"][4], "1");
+        // A result that is not a JSON object cannot be stamped.
+        put(d.path(), "handoff/11/edge.json", "[1]");
+        assert!(way_back("xab", 11, &e).is_err());
+    }
+
+    #[test]
+    fn a_declared_value_is_read_from_the_edge_groups_files_or_the_roles_default() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        let y = put(r, "v.yml", "s: wg-fed0\nn: 3\nb: true\nl: [1]\n");
+        assert_eq!(yaml_value(&y, "s"), Ok(Some("wg-fed0".into())));
+        assert_eq!(yaml_value(&y, "n"), Ok(Some("3".into())));
+        assert_eq!(yaml_value(&y, "b"), Ok(Some("true".into())));
+        assert_eq!(yaml_value(&y, "l"), Ok(None));
+        assert_eq!(yaml_value(&y, "absent"), Ok(None));
+        assert_eq!(yaml_value(&r.join("none.yml"), "s"), Ok(None));
+        let bad = put(r, "bad.yml", "a: [\n");
+        assert!(yaml_value(&bad, "a").is_err());
+
+        // Set in the group's folder and its file alike: one value.
+        put(
+            r,
+            "ops/ansible/group_vars/g/a.yml",
+            "peering_wg_interface: wg-fed1\n",
+        );
+        put(
+            r,
+            "ops/ansible/group_vars/g.yml",
+            "peering_wg_interface: wg-fed1\nother: 1\n",
+        );
+        assert_eq!(
+            declared(r, "g", "peering_wg_interface"),
+            Ok(Some("wg-fed1".into()))
+        );
+        assert_eq!(declared(r, "g", "absent"), Ok(None));
+        put(
+            r,
+            "ops/ansible/group_vars/g/b.yml",
+            "peering_wg_interface: wg-fed2\n",
+        );
+        let e = declared(r, "g", "peering_wg_interface").unwrap_err();
+        assert!(e.contains("wg-fed1") && e.contains("wg-fed2"), "{e}");
+        // Not declared: the role's default.
+        put(
+            r,
+            "ops/ansible/roles/goat-peering-wg/defaults/main.yml",
+            "peering_wg_interface: wg-default\n",
+        );
+        assert_eq!(
+            declared_or_default(r, "h", "peering_wg_interface", "goat-peering-wg"),
+            Ok(Some("wg-default".into()))
+        );
+        assert_eq!(
+            declared_or_default(r, "g", "other", "goat-peering-wg"),
+            Ok(Some("1".into()))
+        );
+        assert_eq!(
+            declared_or_default(r, "h", "absent", "goat-peering-wg"),
+            Ok(None)
+        );
+        assert_eq!(declared_interface(r, "h"), Ok("wg-default".into()));
+        put(
+            r,
+            "ops/ansible/group_vars/t.yml",
+            "peering_wg_interface: \"{{ x }}\"\n",
+        );
+        assert!(declared_interface(r, "t").unwrap_err().contains("template"));
+        std::fs::remove_file(r.join("ops/ansible/roles/goat-peering-wg/defaults/main.yml"))
+            .unwrap();
+        assert!(declared_interface(r, "h")
+            .unwrap_err()
+            .contains("no peering_wg_interface"));
+    }
+
+    #[test]
+    fn the_ipsec_interface_is_declared_or_ipsec_and_the_peering_edge_name() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        put(
+            r,
+            "ops/ansible/roles/goat-peering-edge/defaults/main.yml",
+            "peering_edge_link_ifname: \"ipsec-{{ peering_edge_name }}\"\n",
+        );
+        for (name, want) in [
+            ("xab", Some("ipsec-xab")),
+            ("x-1", Some("ipsec-x-1")),
+            ("abcdefghijk", Some("ipsec-abcdefghijk")),
+            ("abcdefghijkl", None),
+            ("Xab", None),
+            ("x_b", None),
+            ("", None),
+        ] {
+            put(
+                r,
+                "ops/ansible/group_vars/g.yml",
+                format!("peering_edge_name: \"{name}\"\n"),
+            );
+            match want {
+                Some(w) => assert_eq!(
+                    declared_ipsec_interface(r, "g"),
+                    Ok(w.to_string()),
+                    "{name}"
+                ),
+                None => assert!(
+                    declared_ipsec_interface(r, "g")
+                        .unwrap_err()
+                        .contains("not a peering name"),
+                    "{name}"
+                ),
+            }
+        }
+        put(
+            r,
+            "ops/ansible/group_vars/g.yml",
+            "peering_edge_name: xab\npeering_edge_link_ifname: ipsec-other\n",
+        );
+        assert_eq!(declared_ipsec_interface(r, "g"), Ok("ipsec-other".into()));
+        put(
+            r,
+            "ops/ansible/group_vars/g.yml",
+            "peering_edge_link_ifname: \"{{ other }}\"\n",
+        );
+        assert!(declared_ipsec_interface(r, "g")
+            .unwrap_err()
+            .contains("template"));
+        std::fs::remove_file(r.join("ops/ansible/roles/goat-peering-edge/defaults/main.yml"))
+            .unwrap();
+        std::fs::remove_file(r.join("ops/ansible/group_vars/g.yml")).unwrap();
+        assert!(declared_ipsec_interface(r, "g")
+            .unwrap_err()
+            .contains("no peering_edge_link_ifname"));
+    }
+
+    fn ipsec_agreement(first: &str, second: &str) -> String {
+        json!({
+            "transport": {"kind": IPSEC, "link_subnet": "169.254.10.0/31"},
+            "parties": [
+                {"sovereign_id": first, "peering_cn": format!("fed.{first}")},
+                {"sovereign_id": second, "peering_cn": format!("fed.{second}")},
+            ],
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn the_ipsec_identities_are_ours_and_the_partners_in_either_order() {
+        let d = tempfile::tempdir().unwrap();
+        let partner = put(d.path(), "theirs.json", r#"{"sovereign_id": "xab"}"#);
+        let s = |a: &str, b: &str, c: &str, e: &str| {
+            (a.to_string(), b.to_string(), c.to_string(), e.to_string())
+        };
+        assert_eq!(
+            ipsec_identities(ipsec_agreement("xaa", "xab").as_bytes(), &partner),
+            Ok(s("fed.xaa", "fed.xab", "169.254.10.0", "169.254.10.1"))
+        );
+        assert_eq!(
+            ipsec_identities(ipsec_agreement("xab", "xaa").as_bytes(), &partner),
+            Ok(s("fed.xaa", "fed.xab", "169.254.10.1", "169.254.10.0"))
+        );
+        assert!(
+            ipsec_identities(ipsec_agreement("xaa", "xac").as_bytes(), &partner)
+                .unwrap_err()
+                .contains("does not name xab")
+        );
+        let one = json!({"transport": {"link_subnet": "169.254.10.0/31"},
+            "parties": [{"sovereign_id": "xab", "peering_cn": "fed.xab"}]})
+        .to_string();
+        assert!(ipsec_identities(one.as_bytes(), &partner)
+            .unwrap_err()
+            .contains("names 1 parties"));
+        let no_cn = json!({"transport": {"link_subnet": "169.254.10.0/31"},
+            "parties": [{"sovereign_id": "xaa", "peering_cn": ""}, {"sovereign_id": "xab", "peering_cn": "fed.xab"}]})
+        .to_string();
+        assert!(ipsec_identities(no_cn.as_bytes(), &partner)
+            .unwrap_err()
+            .contains("no peering_cn"));
+        let wide = ipsec_agreement("xaa", "xab").replace("/31", "/24");
+        assert!(ipsec_identities(wide.as_bytes(), &partner)
+            .unwrap_err()
+            .contains("not one link"));
+        assert!(ipsec_identities(b"{", &partner).is_err());
+        assert!(ipsec_identities(
+            ipsec_agreement("xaa", "xab").as_bytes(),
+            &d.path().join("absent.json")
+        )
+        .is_err());
+        let anon = put(d.path(), "anon.json", "{}");
+        assert!(
+            ipsec_identities(ipsec_agreement("xaa", "xab").as_bytes(), &anon)
+                .unwrap_err()
+                .contains("no sovereign_id")
+        );
+    }
+
+    #[test]
+    fn a_link_address_set_twice_alike_is_one_value() {
+        let t = |s: &str| ("f.yml".to_string(), s.to_string());
+        let both = "goat_peering_local_link_ip: \"169.254.10.0\"\ngoat_peering_remote_link_ip: \"169.254.10.1\"\n";
+        assert_eq!(
+            rendered_link(&[t(both), t(both)]),
+            Ok(("169.254.10.0".to_string(), "169.254.10.1".to_string()))
+        );
+    }
+
+    /// A phase 11 wireguard hand-off: the checkout declares the interface, and
+    /// `<work>` holds what phase 9 rendered, the agreement and the package.
+    fn wg_fixture() -> (Fixture, String) {
+        let f = fixture(&[(
+            "ops/ansible/group_vars/xab_edge.yml",
+            "peering_wg_interface: wg-fed0\npeering_edge_link_ifname: ipsec-xab\n",
+        )]);
+        put(
+            &f.work,
+            "applied/ops/ansible/group_vars/xab_edge/peering.yml",
+            "goat_peering_local_link_ip: \"169.254.10.0\"\ngoat_peering_remote_link_ip: \"169.254.10.1\"\n",
+        );
+        put(
+            &f.work,
+            "agreement.json",
+            r#"{"transport": {"kind": "wireguard"}}"#,
+        );
+        let partner = put(
+            &f.work,
+            "theirs.canonical.json",
+            json!({"sovereign_id": "xab", "transport_offer": {"public_key": KEY}}).to_string(),
+        );
+        crate::federate::runenv::set("FED_COUNTERPARTY", partner.display().to_string());
+        let carried = carried_of(&phase_11_carry(&f.work, "xab_edge", &partner).unwrap());
+        (f, carried)
+    }
+
+    #[test]
+    fn phase_11s_import_holds_the_result_to_what_the_stop_journaled_and_carries_now() {
+        let (f, carried) = wg_fixture();
+        let mut st = State::new("xab");
+        st.phases.insert(11, waiting(&f.commit, &carried, STOP));
+        let want = phase_11_expect(&st, &f.work, &f.repo, "xab_edge").unwrap();
+        assert_eq!(
+            (
+                want.commit.as_str(),
+                want.carried.as_str(),
+                want.stop.as_str()
+            ),
+            (f.commit.as_str(), carried.as_str(), STOP)
+        );
+        assert_eq!(
+            (
+                want.local.as_str(),
+                want.remote.as_str(),
+                want.interface.as_str()
+            ),
+            ("169.254.10.0", "169.254.10.1", "wg-fed0")
+        );
+        assert!(want.ipsec.is_none());
+        let refused = |st: &State, says: &str| {
+            let why = phase_11_expect(st, &f.work, &f.repo, "xab_edge")
+                .err()
+                .unwrap();
+            assert!(why.contains(says), "{says}: {why}");
+        };
+        refused(&State::new("xab"), "no phase 11");
+        for (c, k) in [("", carried.as_str()), (f.commit.as_str(), "")] {
+            let mut s = State::new("xab");
+            s.phases.insert(11, waiting(c, k, STOP));
+            refused(&s, "journaled no commit");
+        }
+        let mut s = State::new("xab");
+        s.phases.insert(11, waiting(&f.commit, "ee", STOP));
+        refused(&s, "changed here since phase 11's stop");
+        // Over ipsec-fips: the agreement alone is carried, and it names the identities.
+        put(&f.work, "agreement.json", ipsec_agreement("xaa", "xab"));
+        let partner = f.work.join("theirs.canonical.json");
+        let carried = carried_of(&phase_11_carry(&f.work, "xab_edge", &partner).unwrap());
+        let mut st = State::new("xab");
+        st.phases.insert(11, waiting(&f.commit, &carried, STOP));
+        let want = phase_11_expect(&st, &f.work, &f.repo, "xab_edge").unwrap();
+        assert_eq!(
+            want.ipsec,
+            Some(("fed.xaa".to_string(), "fed.xab".to_string()))
+        );
+        assert_eq!(
+            (
+                want.local.as_str(),
+                want.remote.as_str(),
+                want.interface.as_str()
+            ),
+            ("169.254.10.0", "169.254.10.1", "ipsec-xab")
+        );
+    }
+
+    fn expect11() -> Phase11Expect {
+        Phase11Expect {
+            commit: "c0ffee".into(),
+            carried: "dd".into(),
+            stop: STOP.into(),
+            local: "169.254.10.0".into(),
+            remote: "169.254.10.1".into(),
+            interface: "wg-fed0".into(),
+            ipsec: None,
+        }
+    }
+
+    fn wg11() -> serde_json::Value {
+        json!({"schema": PHASE_11_SCHEMA, "peering": "xab", "side": "edge", "transport": "wireguard",
+            "interface": "wg-fed0", "peers": [{"public_key": KEY, "allowed_ips": ["169.254.10.1/32"]}],
+            "addresses": ["169.254.10.0/31"], "commit": "c0ffee", "carried": "dd", "stop": STOP})
+    }
+
+    #[test]
+    fn a_phase_11_wireguard_result_is_this_handoffs_interface_and_its_one_peer() {
+        let want = expect11();
+        assert_eq!(phase_11_edge_result(&wg11(), "xab", KEY, &want), Ok(()));
+        let cases: Vec<(&str, serde_json::Value, &str)> = vec![
+            ("schema", json!("other/v1"), "not a phase 11 result"),
+            ("peering", json!("xac"), "result, not xab's"),
+            ("side", json!("core"), "side's interface"),
+            ("transport", json!(IPSEC), "transport's result"),
+            ("interface", json!(""), "not an interface name"),
+            (
+                "interface",
+                json!("wg-fed0-01234567"),
+                "not an interface name",
+            ),
+            ("interface", json!("wg fed0"), "not an interface name"),
+            ("interface", json!("wg-fed1"), "the edge group declares"),
+            ("peers", json!([]), "holds 0 peers"),
+            (
+                "peers",
+                json!([{"public_key": "other", "allowed_ips": ["169.254.10.1/32"]}]),
+                "does not hold the agreed peer",
+            ),
+            (
+                "peers",
+                json!([{"public_key": KEY, "allowed_ips": ["169.254.10.1/32", "0.0.0.0/0"]}]),
+                "peer allows",
+            ),
+            (
+                "peers",
+                json!([{"public_key": KEY, "allowed_ips": ["169.254.10.9/32"]}]),
+                "peer allows",
+            ),
+            (
+                "addresses",
+                json!(["169.254.10.9/31"]),
+                "holds the addresses",
+            ),
+            ("commit", json!("beef"), "made at commit"),
+            ("carried", json!("ee"), "carried set with digest"),
+            ("stop", json!("f".repeat(32)), "another stop's result"),
+        ];
+        for (k, v, says) in cases {
+            let mut doc = wg11();
+            doc[k] = v;
+            let why = phase_11_edge_result(&doc, "xab", KEY, &want).unwrap_err();
+            assert!(why.contains(says), "{k}: {why}");
+        }
+        // Fifteen characters, each sign an interface name allows.
+        let want15 = Phase11Expect {
+            interface: "wg-fed_0.abcdef".into(),
+            ..expect11()
+        };
+        let mut doc = wg11();
+        doc["interface"] = json!("wg-fed_0.abcdef");
+        assert_eq!(phase_11_edge_result(&doc, "xab", KEY, &want15), Ok(()));
+    }
+
+    /// Our IPsec CA and a leaf it issued to `cn`: (CA PEM, leaf PEM, leaf DER).
+    fn ipsec_chain(cn: &str) -> (String, String, Vec<u8>) {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut p = rcgen::CertificateParams::new(vec![]).unwrap();
+        p.distinguished_name
+            .push(rcgen::DnType::CommonName, "our ipsec ca");
+        p.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = p.self_signed(&key).unwrap();
+        let leaf_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut lp = rcgen::CertificateParams::new(vec![]).unwrap();
+        lp.distinguished_name.push(rcgen::DnType::CommonName, cn);
+        let leaf = lp
+            .signed_by(&leaf_key, &rcgen::Issuer::from_params(&p, &key))
+            .unwrap();
+        (ca.pem(), leaf.pem(), leaf.der().to_vec())
+    }
+
+    #[test]
+    fn our_leaf_is_issued_by_our_ipsec_ca() {
+        let d = tempfile::tempdir().unwrap();
+        let (ca, leaf_pem, leaf) = ipsec_chain("fed.xaa");
+        let at = put(d.path(), "ca.pem", &ca);
+        assert_eq!(
+            issued_by_our_ipsec_ca(&leaf, &at).unwrap(),
+            hex_sha256(&one_certificate(ca.as_bytes()).unwrap())
+        );
+        // Another CA with the same name did not sign it.
+        let (other, _, _) = ipsec_chain("fed.xaa");
+        let other_at = put(d.path(), "other.pem", &other);
+        assert!(issued_by_our_ipsec_ca(&leaf, &other_at)
+            .unwrap_err()
+            .contains("was not issued by our IPsec CA"));
+        let not_ca = put(d.path(), "leaf.pem", &leaf_pem);
+        assert!(issued_by_our_ipsec_ca(&leaf, &not_ca)
+            .unwrap_err()
+            .contains("is not a CA certificate"));
+        assert!(issued_by_our_ipsec_ca(&leaf, &d.path().join("absent.pem"))
+            .unwrap_err()
+            .contains("cannot be read"));
+        assert!(issued_by_our_ipsec_ca(b"junk", &at)
+            .unwrap_err()
+            .contains("does not parse"));
+    }
+
+    #[test]
+    fn a_pem_text_holds_exactly_one_certificate() {
+        assert_eq!(one_certificate(PEM_A.as_bytes()), Ok(b"AAA".to_vec()));
+        assert!(one_certificate(REQ.as_bytes())
+            .unwrap_err()
+            .contains("a CERTIFICATE REQUEST block"));
+        assert!(one_certificate(b"").unwrap_err().contains("no PEM block"));
+        assert!(one_certificate(format!("{PEM_A}{PEM_A}").as_bytes())
+            .unwrap_err()
+            .contains("2 PEM blocks"));
+    }
+
+    fn ipsec11(leaf_pem: &str, leaf_der: &[u8]) -> serde_json::Value {
+        json!({"schema": PHASE_11_SCHEMA, "peering": "xab", "side": "edge", "transport": IPSEC,
+            "interface": "ipsec-xab", "link_service": {"unit": "u", "active": true},
+            "local_id": "fed.xaa", "remote_id": "fed.xab",
+            "leaf": {"subject_cn": "fed.xaa", "sha256": hex_sha256(leaf_der), "pem": leaf_pem},
+            "partner_ca": {"sha256": "cd".repeat(32)}, "addresses": ["169.254.10.0/31"],
+            "commit": "c0ffee", "carried": "dd", "stop": STOP})
+    }
+
+    #[test]
+    fn a_phase_11_ipsec_result_is_our_link_our_identities_and_our_leaf() {
+        let (_, leaf_pem, leaf_der) = ipsec_chain("fed.xaa");
+        let want = Phase11Expect {
+            interface: "ipsec-xab".into(),
+            ipsec: Some(("fed.xaa".into(), "fed.xab".into())),
+            ..expect11()
+        };
+        let ids = ("fed.xaa".to_string(), "fed.xab".to_string());
+        let doc = ipsec11(&leaf_pem, &leaf_der);
+        let r = phase_11_ipsec_result(&doc, "xab", &want, &ids)
+            .ok()
+            .unwrap();
+        assert_eq!(r.partner_ca, "cd".repeat(32));
+        assert_eq!(r.leaf_sha256, hex_sha256(&leaf_der));
+        assert_eq!(r.leaf, leaf_der);
+        let (_, other_pem, other_der) = ipsec_chain("fed.xac");
+        let leaf = |cn: &str, sha: serde_json::Value, pem: serde_json::Value| json!({"subject_cn": cn, "sha256": sha, "pem": pem});
+        let ours = json!(hex_sha256(&leaf_der));
+        let cases: Vec<(&str, serde_json::Value, &str)> = vec![
+            ("schema", json!("other/v1"), "not a phase 11 result"),
+            ("peering", json!("xac"), "result, not xab's"),
+            ("side", json!("core"), "side's link"),
+            ("transport", json!("wireguard"), "transport's result"),
+            ("interface", json!(""), "not an interface name"),
+            (
+                "interface",
+                json!("ipsec-0123456789"),
+                "not an interface name",
+            ),
+            ("interface", json!("ipsec xab"), "not an interface name"),
+            ("interface", json!("ipsec-xac"), "the edge group declares"),
+            (
+                "link_service",
+                json!({"unit": "u", "active": false}),
+                "is not active",
+            ),
+            (
+                "local_id",
+                json!("fed.xac"),
+                "our peering identity on the edge",
+            ),
+            (
+                "remote_id",
+                json!("fed.xac"),
+                "the partner's peering identity",
+            ),
+            (
+                "leaf",
+                leaf("fed.xac", ours.clone(), json!(leaf_pem)),
+                "our leaf on the edge is issued to",
+            ),
+            (
+                "leaf",
+                leaf(
+                    "fed.xaa",
+                    json!(&hex_sha256(&leaf_der)[..63]),
+                    json!(leaf_pem),
+                ),
+                "is not 64 lower-case hex digits",
+            ),
+            (
+                "leaf",
+                leaf(
+                    "fed.xaa",
+                    json!(hex_sha256(&leaf_der).to_uppercase()),
+                    json!(leaf_pem),
+                ),
+                "is not 64 lower-case hex digits",
+            ),
+            (
+                "leaf",
+                leaf("fed.xaa", ours.clone(), json!(null)),
+                "carries no certificate",
+            ),
+            (
+                "leaf",
+                leaf("fed.xaa", ours.clone(), json!(other_pem)),
+                "and the edge read",
+            ),
+            (
+                "leaf",
+                leaf("fed.xaa", json!(hex_sha256(&other_der)), json!(other_pem)),
+                "the leaf certificate it carries is issued to",
+            ),
+            (
+                "partner_ca",
+                json!({"sha256": "cd"}),
+                "the partner CA's sha256",
+            ),
+            (
+                "addresses",
+                json!(["169.254.10.9/31"]),
+                "holds the addresses",
+            ),
+            ("commit", json!("beef"), "made at commit"),
+            ("carried", json!("ee"), "carried set with digest"),
+            ("stop", json!("f".repeat(32)), "another stop's result"),
+        ];
+        for (k, v, says) in cases {
+            let mut bad = doc.clone();
+            bad[k] = v;
+            let why = phase_11_ipsec_result(&bad, "xab", &want, &ids)
+                .err()
+                .unwrap();
+            assert!(why.contains(says), "{k}: {why}");
+        }
+        let want15 = Phase11Expect {
+            interface: "ipsec-ab_c.defg".into(),
+            ipsec: Some(ids.clone()),
+            ..expect11()
+        };
+        let mut doc15 = doc.clone();
+        doc15["interface"] = json!("ipsec-ab_c.defg");
+        assert!(phase_11_ipsec_result(&doc15, "xab", &want15, &ids).is_ok());
+    }
+
+    #[test]
+    fn the_partners_wireguard_key_is_the_one_its_package_offers() {
+        let d = tempfile::tempdir().unwrap();
+        let p = put(
+            d.path(),
+            "p.json",
+            json!({"transport_offer": {"public_key": KEY}}).to_string(),
+        );
+        assert_eq!(partner_transport_key(&p), Ok(KEY.to_string()));
+        put(d.path(), "p.json", "{}");
+        assert!(partner_transport_key(&p)
+            .unwrap_err()
+            .contains("offers no WireGuard key"));
+        put(d.path(), "p.json", "{");
+        assert!(partner_transport_key(&p).unwrap_err().contains("not JSON"));
+        assert!(partner_transport_key(&d.path().join("absent"))
+            .unwrap_err()
+            .contains("cannot be read"));
+    }
+
+    #[test]
+    fn phase_11_carries_the_rendered_files_the_agreement_and_the_package_or_the_agreement_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        let partner = put(w, "theirs.canonical.json", "{}");
+        assert!(phase_11_carry(w, "g", &partner)
+            .unwrap_err()
+            .detail
+            .starts_with(NOTHING_TO_CARRY));
+        put(w, "applied/ops/ansible/group_vars/g/b.yml", "b: 1\n");
+        put(w, "applied/ops/ansible/group_vars/g/a.yml", "a: 1\n");
+        put(w, "applied/ops/ansible/group_vars/g/.hidden", "h\n");
+        std::fs::create_dir_all(w.join("applied/ops/ansible/group_vars/g/sub")).unwrap();
+        assert!(phase_11_carry(w, "g", &partner)
+            .unwrap_err()
+            .detail
+            .contains("the agreement"));
+        put(
+            w,
+            "agreement.json",
+            r#"{"transport": {"kind": "wireguard"}}"#,
+        );
+        let c = phase_11_carry(w, "g", &partner).unwrap();
+        let files: Vec<&str> = c.iter().map(|c| c.file.as_str()).collect();
+        assert_eq!(
+            files,
+            [
+                "applied/ops/ansible/group_vars/g/a.yml",
+                "applied/ops/ansible/group_vars/g/b.yml",
+                "agreement.json",
+                "theirs.canonical.json"
+            ]
+        );
+        assert_eq!(c[1].sha256, hex_sha256(b"b: 1\n"));
+        assert_eq!(c[3].sha256, hex_sha256(b"{}"));
+        let c13 = phase_13_carry(w, "g").unwrap();
+        assert_eq!(c13, c[..2].to_vec());
+        assert!(phase_13_carry(w, "none")
+            .unwrap_err()
+            .detail
+            .contains("phase 13"));
+        assert!(phase_11_carry(w, "g", &w.join("absent.json"))
+            .unwrap_err()
+            .detail
+            .contains("the partner's package"));
+        let ipsec = ipsec_agreement("xaa", "xab");
+        put(w, "agreement.json", &ipsec);
+        assert_eq!(
+            phase_11_carry(w, "none", &w.join("absent.json")).unwrap(),
+            vec![Carry {
+                file: "agreement.json".into(),
+                r#in: "work",
+                sha256: hex_sha256(ipsec.as_bytes())
+            }]
+        );
+    }
+
+    #[test]
+    fn phase_13s_halves_name_the_half_on_its_one_play() {
+        let cmd = "cd '/r' && x -i i peering-spire.yml";
+        let half = |h: Half13| phase_13_half(cmd, h);
+        assert_eq!(
+            half(Half13::Edge(Path::new("/e/r.json"), "xab")).as_deref(),
+            Some("cd '/r' && x -i i -e peering_spire_half=edge -e peering_spire_result='/e/r.json' -e peering_spire_peering='xab' peering-spire.yml")
+        );
+        assert_eq!(
+            half(Half13::Core(Some("169.254.10.0".parse().unwrap()))).as_deref(),
+            Some("cd '/r' && x -i i -e peering_spire_half=core -e peering_spire_outbound_listen='169.254.10.0' peering-spire.yml")
+        );
+        assert_eq!(
+            half(Half13::Core(None)).as_deref(),
+            Some("cd '/r' && x -i i -e peering_spire_half=core peering-spire.yml")
+        );
+        assert_eq!(
+            half(Half13::Values(Path::new("/w/v.json"))).as_deref(),
+            Some("cd '/r' && x -i i -e peering_spire_half=values -e peering_spire_values_result='/w/v.json' -e ansible_connection=local peering-spire.yml")
+        );
+        assert!(phase_13_half(
+            "(x peering-spire.yml) && (y peering-spire.yml)",
+            Half13::Core(None)
+        )
+        .is_none());
+        assert!(phase_13_half("x peering-other.yml", Half13::Core(None)).is_none());
+    }
+
+    #[test]
+    fn a_values_field_names_the_keys_behind_it() {
+        for (f, k) in [
+            ("enabled", "peering_spire_enabled"),
+            ("partner", "peering_spire_partner_id"),
+            ("outbound_listen", "peering_spire_outbound_listen"),
+            ("outbound_port", "peering_spire_outbound_port"),
+            (
+                "in_target",
+                "peering_spire_server_addr and peering_spire_server_bundle_port",
+            ),
+            (
+                "out_target",
+                "peering_spire_remote_link_ip and peering_spire_bundle_port",
+            ),
+            (
+                "in_listen",
+                "peering_spire_local_link_ip and peering_spire_bundle_port",
+            ),
+        ] {
+            assert_eq!(values_key(f), k, "{f}");
+        }
+        assert_eq!(
+            in_listen_keys("10.0.0.1:8443", "10.0.0.2:8443"),
+            "peering_spire_local_link_ip"
+        );
+        assert_eq!(
+            in_listen_keys("10.0.0.1:8443", "10.0.0.1:9443"),
+            "peering_spire_bundle_port"
+        );
+        assert_eq!(
+            in_listen_keys("10.0.0.1:8443", "10.0.0.2:9443"),
+            "peering_spire_local_link_ip and peering_spire_bundle_port"
+        );
+        assert_eq!(target_keys("h", "p", "a:1", "b:1"), "h");
+        assert_eq!(target_keys("h", "p", "a:1", "a:2"), "p");
+        assert_eq!(target_keys("h", "p", "a:1", "b:2"), "h and p");
+        for (f, a, b, k) in [
+            (
+                "in_listen",
+                "10.0.0.1:1",
+                "10.0.0.2:1",
+                "peering_spire_local_link_ip",
+            ),
+            (
+                "in_target",
+                "a:1",
+                "a:2",
+                "peering_spire_server_bundle_port",
+            ),
+            ("in_target", "a:1", "b:1", "peering_spire_server_addr"),
+            ("out_target", "a:1", "b:1", "peering_spire_remote_link_ip"),
+            ("out_target", "a:1", "a:2", "peering_spire_bundle_port"),
+            ("partner", "x", "y", "peering_spire_partner_id"),
+        ] {
+            assert_eq!(values_field_key(f, a, b), k, "{f} {a} {b}");
+        }
+        let s = |x: &str| json!(x);
+        for (path, a, b, k) in [
+            (
+                "enabled",
+                json!(true),
+                json!(false),
+                "peering_spire_enabled",
+            ),
+            ("partner", s("x"), s("y"), "peering_spire_partner_id"),
+            (
+                "forwards.in.unit",
+                s("x"),
+                s("y"),
+                "peering_spire_partner_id",
+            ),
+            (
+                "forwards.out.unit",
+                s("x"),
+                s("y"),
+                "peering_spire_partner_id",
+            ),
+            (
+                "outbound_listen",
+                s("a"),
+                s("b"),
+                "peering_spire_outbound_listen",
+            ),
+            (
+                "forwards.in.listen",
+                s("1.1.1.1:1"),
+                s("1.1.1.2:1"),
+                "peering_spire_local_link_ip",
+            ),
+            (
+                "forwards.in.target",
+                s("a:1"),
+                s("a:2"),
+                "peering_spire_server_bundle_port",
+            ),
+            (
+                "forwards.out.target",
+                s("a:1"),
+                s("b:1"),
+                "peering_spire_remote_link_ip",
+            ),
+            (
+                "forwards.out.listen",
+                s("a:1"),
+                s("a:2"),
+                "peering_spire_outbound_port",
+            ),
+            (
+                "forwards.out.listen",
+                s("a:1"),
+                s("b:2"),
+                "peering_spire_outbound_listen and peering_spire_outbound_port",
+            ),
+            (
+                "forwards.out.listen",
+                s("a"),
+                s("a:2"),
+                "peering_spire_outbound_listen and peering_spire_outbound_port",
+            ),
+            (
+                "forwards.in.active",
+                json!(true),
+                json!(false),
+                "forwards.in.active (whether that forward socket is active)",
+            ),
+        ] {
+            assert_eq!(edge_entry_key(path, &a, &b), k, "{path}");
+        }
+    }
+
+    fn values_ok() -> serde_json::Value {
+        json!({"enabled": true, "partner": "spiffe://xab.example.org", "in_listen": "169.254.10.0:8443",
+            "outbound_listen": "169.254.10.0", "outbound_port": "8444",
+            "in_target": "10.0.0.5:8443", "out_target": "169.254.10.1:8443"})
+    }
+
+    #[test]
+    fn a_values_entry_is_whole_and_each_port_a_decimal_port_number() {
+        assert_eq!(
+            values_entry("e1", &values_ok()).unwrap(),
+            values_ok().as_object().unwrap().clone()
+        );
+        let off = json!({"enabled": false, "partner": 5});
+        assert_eq!(
+            values_entry("e1", &off).unwrap(),
+            off.as_object().unwrap().clone()
+        );
+        assert!(values_entry("e1", &json!([1]))
+            .unwrap_err()
+            .contains("not an object"));
+        assert!(values_entry("e1", &json!({"partner": "x"}))
+            .unwrap_err()
+            .contains("peering_spire_enabled"));
+        let bad = |k: &str, v: serde_json::Value, says: &str| {
+            let mut e = values_ok();
+            e[k] = v;
+            let why = values_entry("e1", &e).unwrap_err();
+            assert!(why.contains(says), "{k}: {why}");
+        };
+        bad("partner", json!(5), "holds no peering_spire_partner_id");
+        bad("partner", json!(""), "peering_spire_partner_id is empty");
+        bad(
+            "in_listen",
+            json!("169.254.10.0"),
+            "peering_spire_bundle_port",
+        );
+        bad(
+            "in_listen",
+            json!(":8443"),
+            "peering_spire_local_link_ip is empty",
+        );
+        for port in ["0", "65536", "+80", ""] {
+            bad(
+                "in_listen",
+                json!(format!("169.254.10.0:{port}")),
+                "not a decimal port",
+            );
+        }
+        bad("outbound_port", json!("x"), "peering_spire_outbound_port");
+        bad("outbound_port", json!(""), "peering_spire_outbound_port");
+        bad(
+            "in_target",
+            json!(":8443"),
+            "peering_spire_server_addr is empty",
+        );
+        bad(
+            "in_target",
+            json!("10.0.0.5"),
+            "peering_spire_server_bundle_port",
+        );
+        bad(
+            "in_target",
+            json!("10.0.0.5:x"),
+            "peering_spire_server_bundle_port",
+        );
+        bad(
+            "out_target",
+            json!(":8443"),
+            "peering_spire_remote_link_ip is empty",
+        );
+        bad(
+            "out_target",
+            json!("169.254.10.1:x"),
+            "peering_spire_bundle_port",
+        );
+        for port in ["1", "65535"] {
+            let mut e = values_ok();
+            e["outbound_port"] = json!(port);
+            assert!(values_entry("e1", &e).is_ok(), "{port}");
+        }
+    }
+
+    fn entry13() -> serde_json::Value {
+        json!({"enabled": true, "partner": "spiffe://xab.example.org", "outbound_listen": "169.254.10.0",
+            "forwards": {
+                "in": {"unit": "u-in", "listen": "169.254.10.0:8443", "target": "10.0.0.5:8443", "active": true},
+                "out": {"unit": "u-out", "listen": "169.254.10.0:8444", "target": "169.254.10.1:8443", "active": true}}})
+    }
+
+    fn result13(hosts: serde_json::Value) -> serde_json::Value {
+        json!({"schema": PHASE_13_SCHEMA, "peering": "xab", "side": "edge", "hosts": hosts})
+    }
+
+    #[test]
+    fn every_edge_host_holds_the_same_phase_13_entry() {
+        assert_eq!(
+            phase_13_edge_entry(&result13(json!({ "e1": entry13() }))),
+            Ok(entry13())
+        );
+        assert_eq!(
+            phase_13_edge_entry(&result13(json!({"e1": entry13(), "e2": entry13()}))),
+            Ok(entry13())
+        );
+        assert!(phase_13_edge_entry(&result13(json!({})))
+            .unwrap_err()
+            .contains("names no edge host"));
+        assert!(phase_13_edge_entry(&json!({})).is_err());
+        assert!(phase_13_edge_entry(&result13(json!({"e1": 5})))
+            .unwrap_err()
+            .contains("not an object"));
+        let mut other = entry13();
+        other["forwards"]["out"]["listen"] = json!("169.254.10.0:9444");
+        let e = phase_13_edge_entry(&result13(json!({"e1": entry13(), "e2": other}))).unwrap_err();
+        assert!(
+            e.contains("e1") && e.contains("e2") && e.contains("peering_spire_outbound_port ("),
+            "{e}"
+        );
+        let mut extra = entry13();
+        extra["note"] = json!(1);
+        assert!(
+            phase_13_edge_entry(&result13(json!({"e1": entry13(), "e2": extra})))
+                .unwrap_err()
+                .contains("an entry field")
+        );
+    }
+
+    #[test]
+    fn a_phase_13_result_says_where_the_edge_listens_for_our_spire_server() {
+        let ok = result13(json!({ "e1": entry13() }));
+        assert_eq!(
+            phase_13_edge_result(&ok, "xab"),
+            Ok(Some("169.254.10.0".parse().unwrap()))
+        );
+        let mut off = entry13();
+        off["enabled"] = json!(false);
+        assert_eq!(
+            phase_13_edge_result(&result13(json!({ "e1": off })), "xab"),
+            Ok(None)
+        );
+        for (k, v) in [
+            ("schema", json!("x")),
+            ("peering", json!("xac")),
+            ("side", json!("core")),
+        ] {
+            let mut d = ok.clone();
+            d[k] = v;
+            assert!(phase_13_edge_result(&d, "xab").is_err(), "{k}");
+        }
+        type Edit = fn(&mut serde_json::Value);
+        let cases: [(Edit, &str); 7] = [
+            (
+                |e: &mut serde_json::Value| e["enabled"] = json!("yes"),
+                "whether SPIRE is on",
+            ),
+            (
+                |e: &mut serde_json::Value| e["outbound_listen"] = json!("edge"),
+                "is not an IP address",
+            ),
+            (
+                |e: &mut serde_json::Value| e["outbound_listen"] = json!("2001:db8::1"),
+                "IPv6",
+            ),
+            (
+                |e: &mut serde_json::Value| e["forwards"]["in"]["active"] = json!(false),
+                "in forward",
+            ),
+            (
+                |e: &mut serde_json::Value| e["forwards"]["out"]["active"] = json!(false),
+                "out forward",
+            ),
+            (
+                |e: &mut serde_json::Value| e["forwards"]["in"]["listen"] = json!(""),
+                "names no listen address",
+            ),
+            (
+                |e: &mut serde_json::Value| {
+                    e["forwards"]["out"]["listen"] = json!("169.254.10.9:8444")
+                },
+                "not on 169.254.10.0",
+            ),
+        ];
+        for (edit, says) in cases {
+            let mut e = entry13();
+            edit(&mut e);
+            let why = phase_13_edge_result(&result13(json!({ "e1": e })), "xab").unwrap_err();
+            assert!(why.contains(says), "{says}: {why}");
+        }
+    }
+
+    fn values13(hosts: &[&str], f: impl Fn(&mut serde_json::Value)) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        for h in hosts {
+            let mut v = values_ok();
+            f(&mut v);
+            m.insert(h.to_string(), v);
+        }
+        json!({"schema": PHASE_13_VALUES_SCHEMA, "hosts": m})
+    }
+
+    /// A journal whose phase 13 stop placed `answer` under `work`.
+    fn state13(work: &Path, answer: &serde_json::Value) -> State {
+        let bytes = serde_json::to_vec(answer).unwrap();
+        put(work, PHASE_13_VALUES, &bytes);
+        let mut st = State::new("xab");
+        let mut r = waiting("c", "d", STOP);
+        r.handoff_values = hex_sha256(&bytes);
+        st.phases.insert(13, r);
+        st
+    }
+
+    #[test]
+    fn a_phase_13_result_agrees_with_this_controllers_answer_at_the_stop() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        let doc = result13(json!({"e1": entry13(), "e2": entry13()}));
+        let st = state13(w, &values13(&["e1", "e2"], |_| {}));
+        assert_eq!(phase_13_agrees(&doc, &st, w), Ok(()));
+        assert!(phase_13_agrees(&doc, &State::new("xab"), w)
+            .unwrap_err()
+            .contains("no phase 13"));
+        let mut s = st.clone();
+        s.phases.get_mut(&13).unwrap().handoff_values.clear();
+        assert!(phase_13_agrees(&doc, &s, w)
+            .unwrap_err()
+            .contains("journaled no answer"));
+        let mut s = st.clone();
+        s.phases.get_mut(&13).unwrap().handoff_values = hex_sha256(b"other");
+        assert!(phase_13_agrees(&doc, &s, w)
+            .unwrap_err()
+            .contains("changed since"));
+        let agrees = |answer: serde_json::Value, doc: &serde_json::Value| {
+            let d = tempfile::tempdir().unwrap();
+            let st = state13(d.path(), &answer);
+            phase_13_agrees(doc, &st, d.path())
+        };
+        let refused = |answer: serde_json::Value, doc: &serde_json::Value, says: &str| {
+            let why = agrees(answer, doc).unwrap_err();
+            assert!(why.contains(says), "{says}: {why}");
+        };
+        refused(
+            json!({"schema": "x", "hosts": {}}),
+            &doc,
+            "is not goatbuilder.phase13-values/v1",
+        );
+        refused(
+            json!({"schema": PHASE_13_VALUES_SCHEMA, "hosts": {}}),
+            &doc,
+            "names no edge host",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| v["partner"] = json!("")),
+            &doc,
+            "peering_spire_partner_id is empty",
+        );
+        let mut differ = values13(&["e1", "e2"], |_| {});
+        differ["hosts"]["e2"]["in_target"] = json!("10.0.0.6:8443");
+        refused(
+            differ,
+            &doc,
+            "read different values for peering_spire_server_addr",
+        );
+        refused(
+            values13(&["e1", "e2", "e3"], |_| {}),
+            &doc,
+            "e3 are in this controller's answer",
+        );
+        refused(
+            values13(&["e1"], |_| {}),
+            &doc,
+            "e2 are in the edge driver's result",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| *v = json!({"enabled": false})),
+            &doc,
+            "SPIRE is on at the edge",
+        );
+        let mut off = entry13();
+        off["enabled"] = json!(false);
+        let doc_off = result13(json!({"e1": off.clone(), "e2": off}));
+        refused(
+            values13(&["e1", "e2"], |_| {}),
+            &doc_off,
+            "SPIRE is off at the edge",
+        );
+        assert_eq!(
+            agrees(
+                values13(&["e1", "e2"], |v| *v = json!({"enabled": false})),
+                &doc_off
+            ),
+            Ok(())
+        );
+        let mut unsaid = entry13();
+        unsaid["enabled"] = json!(null);
+        refused(
+            values13(&["e1"], |_| {}),
+            &result13(json!({ "e1": unsaid })),
+            "does not say whether SPIRE is on",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| {
+                v["partner"] = json!("spiffe://xac.example.org")
+            }),
+            &doc,
+            "names partner",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| {
+                v["in_listen"] = json!("169.254.10.0:9443")
+            }),
+            &doc,
+            "peering_spire_bundle_port: the edge's inbound forward",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| v["in_target"] = json!("10.0.0.6:8443")),
+            &doc,
+            "peering_spire_server_addr: the edge's in forward",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| {
+                v["out_target"] = json!("169.254.10.1:9443")
+            }),
+            &doc,
+            "peering_spire_bundle_port: the edge's out forward",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| {
+                v["outbound_listen"] = json!("169.254.10.7")
+            }),
+            &doc,
+            "peering_spire_outbound_listen",
+        );
+        refused(
+            values13(&["e1", "e2"], |v| v["outbound_port"] = json!("9444")),
+            &doc,
+            "peering_spire_outbound_port",
+        );
+        // No outbound listen address declared: the edge's own holds.
+        assert_eq!(
+            agrees(
+                values13(&["e1", "e2"], |v| v["outbound_listen"] = json!("")),
+                &doc
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_phase_13_result_is_held_to_its_stops_commit_carried_set_and_value() {
+        let f = fixture(&[]);
+        put(
+            &f.work,
+            "applied/ops/ansible/group_vars/xab_edge/peering.yml",
+            "a: 1\n",
+        );
+        let carried = carried_of(&phase_13_carry(&f.work, "xab_edge").unwrap());
+        let mut st = State::new("xab");
+        st.phases.insert(13, waiting(&f.commit, &carried, STOP));
+        let doc = json!({"commit": f.commit, "carried": carried, "stop": STOP});
+        assert_eq!(
+            phase_13_bound(&doc, &st, &f.work, &f.repo, "xab_edge"),
+            Ok(())
+        );
+        let refused = |st: &State, doc: &serde_json::Value, group: &str, says: &str| {
+            let why = phase_13_bound(doc, st, &f.work, &f.repo, group).unwrap_err();
+            assert!(why.contains(says), "{says}: {why}");
+        };
+        refused(&State::new("xab"), &doc, "xab_edge", "no phase 13");
+        for (c, k) in [("", carried.as_str()), (f.commit.as_str(), "")] {
+            let mut s = State::new("xab");
+            s.phases.insert(13, waiting(c, k, STOP));
+            refused(&s, &doc, "xab_edge", "journaled no commit");
+        }
+        let mut s = State::new("xab");
+        s.phases.insert(13, waiting("beef", &carried, STOP));
+        refused(&s, &doc, "xab_edge", "the checkout here is at commit");
+        let mut s = State::new("xab");
+        s.phases.insert(13, waiting(&f.commit, "ee", STOP));
+        refused(&s, &doc, "xab_edge", "is not what phase 13's stop carried");
+        put(
+            &f.work,
+            "applied/ops/ansible/group_vars/other/peering.yml",
+            "a: 2\n",
+        );
+        refused(&st, &doc, "other", "is not what phase 13's stop carried");
+        for (k, v, says) in [
+            ("commit", json!("beef"), "made at commit"),
+            ("carried", json!("ee"), "carried set with digest"),
+            ("stop", json!("f".repeat(32)), "another stop's result"),
+        ] {
+            let mut d = doc.clone();
+            d[k] = v;
+            refused(&st, &d, "xab_edge", says);
+        }
+
+        // Current: still the stop, bound, and agreeing with the answer.
+        let mut whole = result13(json!({ "e1": entry13() }));
+        for k in ["commit", "carried", "stop"] {
+            whole[k] = doc[k].clone();
+        }
+        let answer = serde_json::to_vec(&values13(&["e1"], |_| {})).unwrap();
+        put(&f.work, PHASE_13_VALUES, &answer);
+        st.phases.get_mut(&13).unwrap().handoff_values = hex_sha256(&answer);
+        let current = |st: &State, doc: &serde_json::Value| {
+            phase_13_current(doc, st, &f.work, &f.repo, "xab_edge")
+        };
+        assert_eq!(current(&st, &whole), Ok(()));
+        assert!(current(&State::new("xab"), &whole)
+            .unwrap_err()
+            .contains("no phase 13"));
+        let mut s = st.clone();
+        s.phases.get_mut(&13).unwrap().outcome = Outcome::Passed;
+        assert!(current(&s, &whole)
+            .unwrap_err()
+            .contains("no longer the stop"));
+        let mut s = st.clone();
+        s.phases.get_mut(&13).unwrap().detail = "GB-183: failed".into();
+        assert!(current(&s, &whole)
+            .unwrap_err()
+            .contains("no longer the stop"));
+        let mut d = whole.clone();
+        d["commit"] = json!("beef");
+        assert!(current(&st, &d).unwrap_err().contains("made at commit"));
+        let mut d = whole.clone();
+        d["hosts"]["e1"]["partner"] = json!("spiffe://xac.example.org");
+        assert!(current(&st, &d).unwrap_err().contains("names partner"));
+    }
+
+    /// What phase 12's stop carries, under `w`.
+    fn work12(w: &Path) {
+        put(
+            w,
+            "applied/ops/ansible/group_vars/xab_edge/peering.yml",
+            "a: 1\n",
+        );
+        put(w, "agreement.json", "{}");
+        put(w, "pki/peering-outward.pem", PEM_A);
+        put(w, "pki/peering-inward.pem", "inward\n");
+        put(w, "pki/our-ca.pem", "our ca\n");
+        put(w, "theirs-ca.pem", "their ca\n");
+        put(
+            w,
+            PHASE_12_CORE_CHECKS,
+            json!({"schema": "goatbuilder.phase12-core-checks/v1",
+                "grant": format!("sha256:{}", "a".repeat(64)), "core_config": ""})
+            .to_string(),
+        );
+    }
+
+    #[test]
+    fn phase_12_carries_the_rendered_files_the_agreement_and_the_certificates_never_a_key() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        work12(w);
+        let c = phase_12_carry(w, "xab_edge").unwrap();
+        let files: Vec<&str> = c.iter().map(|c| c.file.as_str()).collect();
+        assert_eq!(
+            files,
+            [
+                "applied/ops/ansible/group_vars/xab_edge/peering.yml",
+                "agreement.json",
+                "pki/peering-outward.pem",
+                "pki/peering-inward.pem",
+                "pki/our-ca.pem",
+                "theirs-ca.pem"
+            ]
+        );
+        assert_eq!(c[5].sha256, hex_sha256(b"their ca\n"));
+        let checked = phase_12_carry_checked(w, "xab_edge").unwrap();
+        assert_eq!(checked.len(), 7);
+        assert_eq!(
+            checked[6],
+            Carry {
+                file: PHASE_12_CORE_CHECKS.into(),
+                r#in: "work",
+                sha256: sha_of(&w.join(PHASE_12_CORE_CHECKS))
+            }
+        );
+        put(
+            w,
+            "pki/our-ca.pem",
+            concat!(
+                "-----BEGIN ",
+                "PRIVATE KEY-----\nQUFB\n-----END ",
+                "PRIVATE KEY-----\n"
+            ),
+        );
+        assert!(phase_12_carry(w, "xab_edge")
+            .unwrap_err()
+            .detail
+            .contains("holds a private key"));
+        put(w, "pki/our-ca.pem", "our ca\n");
+        put(w, "pki/peering-outward.pem", format!("{PEM_A}{PEM_A}"));
+        assert!(phase_12_carry(w, "xab_edge")
+            .unwrap_err()
+            .detail
+            .contains("2 PEM blocks"));
+        put(w, "pki/peering-outward.pem", PEM_A);
+        std::fs::remove_file(w.join("theirs-ca.pem")).unwrap();
+        assert!(phase_12_carry(w, "xab_edge")
+            .unwrap_err()
+            .detail
+            .starts_with(NOTHING_TO_CARRY));
+        put(w, "theirs-ca.pem", "their ca\n");
+        put(w, PHASE_12_CORE_CHECKS, "{}");
+        assert!(phase_12_carry_checked(w, "xab_edge")
+            .unwrap_err()
+            .detail
+            .contains("the core checks' record"));
+        std::fs::remove_file(w.join("agreement.json")).unwrap();
+        assert!(phase_12_carry(w, "xab_edge")
+            .unwrap_err()
+            .detail
+            .contains("the agreement"));
+    }
+
+    #[test]
+    fn the_core_checks_record_names_its_grant_as_a_sha256() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        assert!(phase_12_core_checked(w)
+            .unwrap_err()
+            .contains("cannot be read"));
+        let g = format!("sha256:{}", "0123456789abcdef".repeat(4));
+        let rec = |grant: &serde_json::Value, core: &serde_json::Value| {
+            put(
+                w,
+                PHASE_12_CORE_CHECKS,
+                json!({"schema": "goatbuilder.phase12-core-checks/v1", "grant": grant, "core_config": core})
+                    .to_string(),
+            );
+            phase_12_core_checked(w)
+        };
+        assert_eq!(rec(&json!(g), &json!("")), Ok(g.clone()));
+        assert_eq!(rec(&json!(g), &json!(g)), Ok(g.clone()));
+        for bad in [
+            json!(format!("sha256:{}", "a".repeat(63))),
+            json!(format!("sha256:{}", "A".repeat(64))),
+            json!(format!("sha256:{}", "g".repeat(64))),
+            json!("a".repeat(64)),
+            json!(5),
+        ] {
+            assert!(
+                rec(&bad, &json!(""))
+                    .unwrap_err()
+                    .contains("names no grant"),
+                "{bad}"
+            );
+            assert!(
+                rec(&json!(g), &bad).unwrap_err().contains("core_config"),
+                "{bad}"
+            );
+        }
+        put(
+            w,
+            PHASE_12_CORE_CHECKS,
+            json!({"schema": "other/v1", "grant": g}).to_string(),
+        );
+        assert!(phase_12_core_checked(w).unwrap_err().contains("is not a"));
+        put(w, PHASE_12_CORE_CHECKS, "{");
+        assert!(phase_12_core_checked(w).unwrap_err().contains("not JSON"));
+    }
+
+    #[test]
+    fn phase_12s_halves_are_its_two_plays_each_alone() {
+        let cmd = "cd '/r/ops/ansible' && x -i i --limit 'xab_edge' peering-zenoh-edge.yml && x -i i --limit 'xab_edge:xab_core' peering-republisher.yml";
+        assert_eq!(
+            phase_12_half(cmd, Half12::Edge(Path::new("/e/handoff/12/edge.json"), "xab", "sha256:aa")).as_deref(),
+            Some("cd '/r/ops/ansible' && x -i i --limit 'xab_edge' -e goat_zenoh_edge_keys_on_edge=true -e peering_edge_router_result='/e/handoff/12/edge.json' -e peering_edge_router_peering='xab' -e goat_zenoh_edge_core_checked='sha256:aa' -e goat_peering_restart_together=false peering-zenoh-edge.yml")
+        );
+        let core = "x -i i --limit 'xab_core' -e goat_peering_restart_together=false peering-republisher.yml";
+        assert_eq!(phase_12_half(cmd, Half12::Core).as_deref(), Some(core));
+        assert_eq!(
+            phase_12_core_checks(cmd, Path::new("/w"), PHASE_12_CORE_CHECKS).as_deref(),
+            Some("x -i i --limit 'xab_core' -e goat_peering_restart_together=false -e goat_zenoh_edge_core_checks_out='/w/handoff/12/core-checks.json' peering-zenoh-core-checks.yml")
+        );
+        let again = phase_12_core_again(cmd, Path::new("/w")).unwrap();
+        assert!(
+            again.starts_with("rm -f -- '/w/handoff/12/core-checks.again.json' && x -i i --limit 'xab_core' -e goat_peering_restart_together=false -e goat_zenoh_edge_core_checks_out='/w/handoff/12/core-checks.again.json' peering-zenoh-core-checks.yml && { cmp -s '/w/handoff/12/core-checks.json' '/w/handoff/12/core-checks.again.json' ||")
+                && again.ends_with(&format!("exit {PHASE_12_CORE_CHANGED}; }}; }} && {core}")),
+            "{again}"
+        );
+        for bad in [
+            "x peering-zenoh-edge.yml && x peering-republisher.yml && x peering-zenoh-edge.yml && x peering-republisher.yml",
+            "(x peering-zenoh-edge.yml && x peering-republisher.yml) && (y peering-republisher.yml)",
+            "x peering-zenoh-edge.yml && x peering-other.yml",
+            "x peering-republisher.yml",
+        ] {
+            assert!(phase_12_half(bad, Half12::Core).is_none(), "{bad}");
+            assert!(
+                phase_12_core_checks(bad, Path::new("/w"), PHASE_12_CORE_CHECKS).is_none(),
+                "{bad}"
+            );
+            assert!(phase_12_core_again(bad, Path::new("/w")).is_none(), "{bad}");
+        }
+        assert_eq!(core_alone("x --limit 'e:c' y"), "x --limit 'c' y");
+        assert_eq!(
+            core_alone("x y peering-republisher.yml"),
+            "x y -e goat_peering_restart_together=false peering-republisher.yml"
+        );
+    }
+
+    fn result12(w: &Path) -> serde_json::Value {
+        json!({"schema": PHASE_12_SCHEMA, "peering": "xab", "side": "edge", "hosts": {"e1": {
+            "running": true, "stack": "edge-router", "config_sha256": "ab".repeat(32),
+            "presented": hex_sha256(b"AAA"),
+            "certificates": {"peering-inward": sha_of(&w.join("pki/peering-inward.pem")),
+                "partner-ca": sha_of(&w.join("theirs-ca.pem"))}}}})
+    }
+
+    #[test]
+    fn a_phase_12_result_is_every_edge_host_running_what_was_carried() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        work12(w);
+        let doc = result12(w);
+        let held = phase_12_edge_result(&doc, "xab", w).unwrap();
+        assert_eq!(held["e1"]["presented"], hex_sha256(b"AAA"));
+        assert_eq!(held["e1"]["partner-ca"], hex_sha256(b"their ca\n"));
+        assert_eq!(held["e1"]["peering-inward"], hex_sha256(b"inward\n"));
+        let mut up = doc.clone();
+        up["hosts"]["e1"]["presented"] = json!(hex_sha256(b"AAA").to_uppercase());
+        assert!(
+            phase_12_edge_result(&up, "xab", w).is_ok(),
+            "upper-case hex is the same digest"
+        );
+        for (k, v) in [
+            ("schema", json!("x")),
+            ("peering", json!("xac")),
+            ("side", json!("core")),
+            ("hosts", json!({})),
+        ] {
+            let mut bad = doc.clone();
+            bad[k] = v;
+            assert!(phase_12_edge_result(&bad, "xab", w).is_err(), "{k}");
+        }
+        type Edit = fn(&mut serde_json::Value);
+        let cases: [(Edit, &str); 6] = [
+            (
+                |e: &mut serde_json::Value| e["running"] = json!(false),
+                "is not running",
+            ),
+            (
+                |e: &mut serde_json::Value| e["config_sha256"] = json!("ab".repeat(31)),
+                "is not a sha256",
+            ),
+            (
+                |e: &mut serde_json::Value| e["config_sha256"] = json!("zz".repeat(32)),
+                "is not a sha256",
+            ),
+            (
+                |e: &mut serde_json::Value| e["presented"] = json!("00".repeat(32)),
+                "the leaf its partner-facing listener presents",
+            ),
+            (
+                |e: &mut serde_json::Value| e["certificates"]["peering-inward"] = json!(null),
+                "holds nothing for the inward leaf",
+            ),
+            (
+                |e: &mut serde_json::Value| {
+                    e["certificates"]["partner-ca"] = json!("00".repeat(32))
+                },
+                "the partner CA (theirs-ca.pem)",
+            ),
+        ];
+        for (edit, says) in cases {
+            let mut bad = doc.clone();
+            edit(&mut bad["hosts"]["e1"]);
+            let why = phase_12_edge_result(&bad, "xab", w).unwrap_err();
+            assert!(why.contains(says), "{says}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_phase_12_result_is_held_to_its_stop_and_still_holds() {
+        let f = fixture(&[]);
+        work12(&f.work);
+        let carried = carried_of(&phase_12_carry_checked(&f.work, "xab_edge").unwrap());
+        let mut st = State::new("xab");
+        st.phases.insert(12, waiting(&f.commit, &carried, STOP));
+        let mut doc = result12(&f.work);
+        doc["commit"] = json!(f.commit);
+        doc["carried"] = json!(carried);
+        doc["stop"] = json!(STOP);
+        assert_eq!(
+            phase_12_bound(&doc, &st, &f.work, &f.repo, "xab_edge"),
+            Ok(())
+        );
+        let refused = |st: &State, doc: &serde_json::Value, says: &str| {
+            let why = phase_12_bound(doc, st, &f.work, &f.repo, "xab_edge").unwrap_err();
+            assert!(why.contains(says), "{says}: {why}");
+        };
+        refused(&State::new("xab"), &doc, "no phase 12");
+        for (c, k) in [("", carried.as_str()), (f.commit.as_str(), "")] {
+            let mut s = State::new("xab");
+            s.phases.insert(12, waiting(c, k, STOP));
+            refused(&s, &doc, "journaled no commit");
+        }
+        let mut s = State::new("xab");
+        s.phases.insert(12, waiting("beef", &carried, STOP));
+        refused(&s, &doc, "the checkout here is at commit");
+        let mut s = State::new("xab");
+        s.phases.insert(12, waiting(&f.commit, "ee", STOP));
+        refused(&s, &doc, "is not what its stop carried");
+        for (k, v, says) in [
+            ("commit", json!("beef"), "made at commit"),
+            ("carried", json!("ee"), "carried set with digest"),
+            ("stop", json!("f".repeat(32)), "another stop's result"),
+        ] {
+            let mut d = doc.clone();
+            d[k] = v;
+            refused(&st, &d, says);
+        }
+        let current = |st: &State| phase_12_current(&doc, st, &f.work, &f.repo, "xab_edge");
+        assert_eq!(current(&st), Ok(()));
+        assert!(current(&State::new("xab"))
+            .unwrap_err()
+            .contains("no phase 12"));
+        let mut s = st.clone();
+        s.phases.get_mut(&12).unwrap().outcome = Outcome::Passed;
+        assert!(current(&s).unwrap_err().contains("no longer the stop"));
+        let mut s = st.clone();
+        s.phases.get_mut(&12).unwrap().detail = "GB-183: failed".into();
+        assert!(current(&s).unwrap_err().contains("no longer the stop"));
+        let mut s = st.clone();
+        s.phases.get_mut(&12).unwrap().handoff_stop = "f".repeat(32);
+        assert!(current(&s).unwrap_err().contains("another stop's result"));
+        // Bound, but no longer what holds: the journal is another peering's.
+        let mut s = st.clone();
+        s.peering = "xac".into();
+        assert!(current(&s).unwrap_err().contains("not xac's"));
+    }
+
+    #[test]
+    fn a_running_edge_is_not_handed_other_certificates() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        work12(w);
+        let here = phase_12_handed(w).unwrap();
+        let mut st = State::new("xab");
+        assert!(
+            phase_12_changed_on_a_running_edge(&st, w).is_none(),
+            "nothing journaled"
+        );
+        st.edge_handed = here.clone();
+        assert!(
+            phase_12_changed_on_a_running_edge(&st, w).is_none(),
+            "handed what is here"
+        );
+        st.edge_handed.insert("partner-ca".into(), "00".repeat(32));
+        let c = phase_12_changed_on_a_running_edge(&st, w).unwrap();
+        assert!(
+            c.detail.starts_with(CHANGED_ON_A_RUNNING_EDGE) && c.detail.contains("the partner CA"),
+            "{}",
+            c.detail
+        );
+        // Once an import said what the edge runs with, that is what holds.
+        st.edge_presented.insert("e1".into(), here.clone());
+        assert!(
+            phase_12_changed_on_a_running_edge(&st, w).is_none(),
+            "runs with what is here"
+        );
+        let mut other = here.clone();
+        other.insert("presented".into(), "00".repeat(32));
+        st.edge_presented.insert("e2".into(), other);
+        let c = phase_12_changed_on_a_running_edge(&st, w).unwrap();
+        assert!(
+            c.detail.contains("e2") && c.detail.contains("partner-facing listener"),
+            "{}",
+            c.detail
+        );
+        std::fs::remove_file(w.join("theirs-ca.pem")).unwrap();
+        assert!(phase_12_changed_on_a_running_edge(&st, w)
+            .unwrap()
+            .detail
+            .contains("cannot be compared"));
+    }
+
+    #[test]
+    fn phase_11s_edge_half_is_its_one_transport_play_with_the_result() {
+        let wg = "cd '/r' && x -i i peering-wg.yml";
+        let r = Path::new("/e/handoff/11/edge.json");
+        let p = Path::new("/e/theirs.canonical.json");
+        let got = phase_11_half(wg, "xab", Some((r, p))).unwrap();
+        let (head, tail) = got.split_once(" -e '").unwrap();
+        assert_eq!(head, "cd '/r' && x -i i");
+        let vars: serde_json::Value =
+            serde_json::from_str(tail.strip_suffix("' peering-wg.yml").unwrap()).unwrap();
+        assert_eq!(
+            vars,
+            json!({"peering_transport_result": "/e/handoff/11/edge.json",
+                "peering_transport_peering": "xab", "fed_counterparty": "/e/theirs.canonical.json"})
+        );
+        let ipsec = phase_11_half("x peering-edge.yml", "xab", Some((r, p))).unwrap();
+        assert!(
+            !ipsec.contains("fed_counterparty")
+                && ipsec.contains("peering_transport_result")
+                && ipsec.ends_with("' peering-edge.yml"),
+            "{ipsec}"
+        );
+        assert_eq!(phase_11_half(wg, "xab", None).as_deref(), Some(wg));
+        assert_eq!(
+            phase_11_half("(x peering-wg.yml) && (y peering-wg.yml)", "xab", None),
+            None
+        );
+        assert_eq!(phase_11_half("x peering-other.yml", "xab", None), None);
+    }
+
+    #[test]
+    fn a_phase_2_interface_and_key_are_refused_beside_whole_requests() {
+        let key = format!("QUFB+/FB{}", &KEY[8..]);
+        assert_eq!(key.len(), 44);
+        let doc = |i: &str, k: serde_json::Value| {
+            json!({"schema": PHASE_2_SCHEMA, "peering": "xab", "side": "edge", "interface": i,
+                "public_key": k, "requests": {"peering-outward": REQ, "peering-inward": REQ}})
+        };
+        assert_eq!(
+            phase_2_edge_result(&doc("wg-fed_0.abcdef", json!(key)), "xab"),
+            Ok(())
+        );
+        for i in ["", "wg-fed_0.abcdefg", "wg fed", "../x", ".wg"] {
+            assert!(
+                phase_2_edge_result(&doc(i, json!(key)), "xab")
+                    .unwrap_err()
+                    .contains("not an interface name"),
+                "{i:?}"
+            );
+        }
+        for k in [
+            key[..43].to_string(),
+            format!("{}A=", &key[..43]),
+            format!("{}A", &key[..43]),
+            key.replacen('+', "!", 1),
+        ] {
+            assert!(
+                phase_2_edge_result(&doc("wg0", json!(k)), "xab")
+                    .unwrap_err()
+                    .contains("not a WireGuard public key"),
+                "{k}"
+            );
+        }
+        assert!(phase_2_edge_result(&doc("wg0", json!(null)), "xab")
+            .unwrap_err()
+            .contains("no public key"));
+        let mut v1 = doc("wg0", json!(key));
+        v1["schema"] = json!("goatbuilder.phase2-edge/v1");
+        assert!(phase_2_edge_result(&v1, "xab")
+            .unwrap_err()
+            .contains("made before"));
+        let mut none = doc("wg0", json!(key));
+        none.as_object_mut().unwrap().remove("requests");
+        assert!(phase_2_edge_result(&none, "xab")
+            .unwrap_err()
+            .contains("carries no certificate requests"));
+        let mut three = doc("wg0", json!(key));
+        three["requests"]["peering-other"] = json!(REQ);
+        assert!(phase_2_edge_result(&three, "xab")
+            .unwrap_err()
+            .contains("phase 8 signs exactly"));
+        let mut keyed = doc("wg0", json!(key));
+        keyed["requests"]["peering-inward"] = json!(concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nQUFB\n-----END ",
+            "PRIVATE KEY-----\n"
+        ));
+        assert!(phase_2_edge_result(&keyed, "xab")
+            .unwrap_err()
+            .contains("PRIVATE KEY block"));
+        assert!(!one_request_block(
+            "-----BEGIN CERTIFICATE REQUEST-----\n-----END CERTIFICATE REQUEST-----\n"
+        ));
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_or_names_no_record_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let m = d.path().join("m.expected");
+        std::fs::create_dir_all(&m).unwrap();
+        assert!(marked_record(&m)
+            .unwrap_err()
+            .detail
+            .starts_with(KEY_RECORD));
+        std::fs::remove_dir(&m).unwrap();
+        std::fs::write(
+            &m,
+            json!({"schema": "goatbuilder.edge-key-record-expected/v1", "record": ""}).to_string(),
+        )
+        .unwrap();
+        assert!(marked_record(&m).is_err());
+        std::fs::write(
+            &m,
+            json!({"schema": "goatbuilder.edge-key-record-expected/v1", "record": "/r.json", "len": 3, "sha256": "aa"}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            marked_record(&m).unwrap(),
+            Some(Marked {
+                record: "/r.json".into(),
+                len: Some(3),
+                sha256: Some("aa".into())
+            })
+        );
+    }
+
+    #[test]
+    fn the_imported_result_is_the_newest_operator_step_on_the_phase() {
+        let mut st = State::new("xab");
+        assert_eq!(imported(&st, 2), None);
+        st.confirmations
+            .push(operator_step(2, "handoff/2/edge.json", "sha256:aa"));
+        st.confirmations
+            .push(operator_step(2, "handoff/2/edge.json", "sha256:bb"));
+        let mut approval = operator_step(2, "x", "sha256:cc");
+        approval.kind = "approval".into();
+        st.confirmations.push(approval);
+        st.confirmations
+            .push(operator_step(3, "handoff/3/edge-half.json", "sha256:dd"));
+        assert_eq!(
+            imported(&st, 2),
+            Some(("handoff/2/edge.json".to_string(), "sha256:bb".to_string()))
+        );
+        assert_eq!(
+            imported(&st, 3),
+            Some((
+                "handoff/3/edge-half.json".to_string(),
+                "sha256:dd".to_string()
+            ))
+        );
+        assert_eq!(imported(&st, 1), None);
+
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        put(w, "handoff/2/edge.json", "{\"a\": 1}");
+        let bound = format!("sha256:{}", hex_sha256(b"{\"a\": 1}"));
+        assert_eq!(
+            check_imported(w, 2, "handoff/2/edge.json", &bound).unwrap(),
+            json!({"a": 1})
+        );
+        assert!(check_imported(w, 2, "handoff/2/edge.json", "sha256:00")
+            .unwrap_err()
+            .detail
+            .contains("has changed since"));
+        assert!(check_imported(w, 2, "handoff/2/absent.json", &bound)
+            .unwrap_err()
+            .detail
+            .contains("cannot be read"));
+        put(w, "handoff/2/bad.json", "{");
+        let bad = format!("sha256:{}", hex_sha256(b"{"));
+        assert!(check_imported(w, 2, "handoff/2/bad.json", &bad)
+            .unwrap_err()
+            .detail
+            .contains("not JSON"));
+    }
+
+    #[test]
+    fn phase_8_signs_the_requests_of_phase_2s_imported_result() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        let record = w.join("rec.json");
+        let mut st = State::new("xab");
+        assert!(phase_8_requests(w, &st, &record)
+            .unwrap_err()
+            .detail
+            .contains("no phase 2 edge result is imported"));
+        let body = json!({"requests": {"peering-outward": REQ, "peering-inward": REQ}}).to_string();
+        let file = put(w, "handoff/2/edge.json", &body);
+        st.confirmations.push(operator_step(
+            2,
+            "handoff/2/edge.json",
+            &format!("sha256:{}", sha_of(&file)),
+        ));
+        assert_eq!(
+            phase_8_requests(w, &st, &record).unwrap(),
+            format!(
+                " --request 'peering-outward={}' --request 'peering-inward={}' --key-record '{}'",
+                w.join("handoff/2/peering-outward.csr").display(),
+                w.join("handoff/2/peering-inward.csr").display(),
+                record.display()
+            )
+        );
+        assert_eq!(
+            std::fs::read_to_string(w.join("handoff/2/peering-inward.csr")).unwrap(),
+            REQ
+        );
+        let body = json!({"requests": {"peering-outward": REQ}}).to_string();
+        let file = put(w, "handoff/2/edge.json", &body);
+        st.confirmations.push(operator_step(
+            2,
+            "handoff/2/edge.json",
+            &format!("sha256:{}", sha_of(&file)),
+        ));
+        assert!(phase_8_requests(w, &st, &record)
+            .unwrap_err()
+            .detail
+            .contains("has no request for peering-inward"));
+    }
+
+    #[test]
+    fn phase_1s_edge_result_is_preflights_and_joins_the_core_halfs() {
+        let ok = json!({"schema": "goat-federation-preflight/v1", "peering": "xab", "side": "edge", "ready": true, "results": []});
+        assert_eq!(phase_1_edge_result(&ok, "xab"), Ok(()));
+        for (k, v, says) in [
+            ("schema", json!("x"), "not a phase 1 result"),
+            ("peering", json!("xac"), "result, not xab's"),
+            ("side", json!("core"), "side's checks"),
+            ("ready", json!(null), "no ready flag"),
+            ("results", json!({}), "no results"),
+        ] {
+            let mut d = ok.clone();
+            d[k] = v;
+            let why = phase_1_edge_result(&d, "xab").unwrap_err();
+            assert!(why.contains(says), "{k}: {why}");
+        }
+        let r = |check: &str, outcome: &str, code: &str| json!({"check": check, "outcome": outcome, "code": code});
+        let edge = json!({"ready": false, "results": [r("a", "PASS", ""), r("b", "FAIL", "GB-1"), r("c", "BLOCKED", ""), r("d", "WARN", "")]});
+        assert_eq!(
+            phase_1_edge_problems(&edge),
+            vec!["b FAIL GB-1".to_string(), "c BLOCKED".to_string()]
+        );
+        assert_eq!(
+            phase_1_edge_problems(&json!({"ready": true, "results": [r("a", "PASS", "")]})),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            phase_1_edge_problems(&json!({"ready": false, "results": []})),
+            vec!["the edge result says it is not ready".to_string()]
+        );
+
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        assert!(join_phase_1(w, &ok).is_err(), "no core result");
+        let core = |ready: bool| {
+            json!({"schema": "goat-federation-preflight/v1", "peering": "xab", "side": "core",
+                "ready": ready, "results": [r("k", "PASS", "")]})
+            .to_string()
+        };
+        put(w, "preflight/result.json", core(true));
+        assert!(join_phase_1(w, &ok).unwrap());
+        let joined: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(w.join("preflight/result.json")).unwrap())
+                .unwrap();
+        assert_eq!(joined["side"], "both");
+        assert_eq!(joined["ready"], true);
+        assert_eq!(joined["peering"], "xab");
+        assert_eq!(
+            joined["results"],
+            json!([{"check": "k", "outcome": "PASS", "code": "", "side": "core"}])
+        );
+        let mut not_ready = ok.clone();
+        not_ready["ready"] = json!(false);
+        not_ready["results"] = json!([r("e", "FAIL", "")]);
+        put(w, "preflight/result.json", core(true));
+        assert!(!join_phase_1(w, &not_ready).unwrap());
+        put(w, "preflight/result.json", core(false));
+        assert!(!join_phase_1(w, &ok).unwrap());
+        put(
+            w,
+            "preflight/result.json",
+            core(true).replace("\"core\"", "\"edge\""),
+        );
+        assert!(join_phase_1(w, &ok).is_err(), "not the core half's");
+        put(w, "preflight/result.json", "{");
+        assert!(join_phase_1(w, &ok).is_err());
+    }
+
+    #[test]
+    fn a_handoff_pins_one_clean_commit() {
+        let d = tempfile::tempdir().unwrap();
+        let plain = d.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert!(clean_commit(&plain)
+            .unwrap_err()
+            .detail
+            .contains("is not a git checkout"));
+        let empty = d.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        git(&empty, &["init", "-q"]);
+        assert!(clean_commit(&empty)
+            .unwrap_err()
+            .detail
+            .contains("has no commit yet"));
+        let repo = d.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let commit = git_checkout(&repo);
+        assert_eq!(commit.len(), 40);
+        assert_eq!(clean_commit(&repo).unwrap(), commit);
+        put(&repo, "new.txt", "x");
+        let e = clean_commit(&repo).unwrap_err().detail;
+        assert!(e.starts_with(DIRTY) && e.contains("new.txt"), "{e}");
+    }
+
+    #[test]
+    fn only_phase_2s_edge_command_names_our_sovereign_id() {
+        let s = stop("xab", 2, "c0ffee", Some("xaa"), None, &[], &[]);
+        assert_eq!(
+            s.object["command"],
+            json!([
+                "goatbuilder",
+                "federate",
+                "xab",
+                "--as",
+                "xaa",
+                "--side",
+                "edge",
+                "--from",
+                "2",
+                "--to",
+                "2",
+                "--expect-commit",
+                "c0ffee"
+            ])
+        );
+        let s = stop("xab", 3, "c0ffee", Some("xaa"), None, &[], &[]);
+        assert!(!s.object["command"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("--as")));
+    }
+
+    fn edge_args(commit: &str, expect: &[String], stop: Option<&str>) -> EdgeRunArgs {
+        EdgeRunArgs {
+            expect_commit: Some(commit.into()),
+            expect: expect.to_vec(),
+            stop: stop.map(String::from),
+        }
+    }
+
+    fn expect_of(work: &Path, rel: &str) -> String {
+        format!("{rel}={}", sha_of(&work.join(rel)))
+    }
+
+    #[test]
+    fn the_edge_drivers_run_checks_its_one_phase_its_commit_and_each_carried_file() {
+        let f = fixture(&[("in-repo.txt", "r\n")]);
+        let (repo, work, commit) = (&f.repo, &f.work, f.commit.as_str());
+        let scope = vec!["--edge-group".to_string(), "xab_edge".to_string()];
+        let run = |a: &EdgeRunArgs, from: u32, to: u32| {
+            edge_run(repo, a, from, to, work, "xab_edge", scope.clone())
+        };
+        let refused = |a: &EdgeRunArgs, from: u32, to: u32, says: &str| {
+            let e = format!("{:#}", run(a, from, to).unwrap_err());
+            assert!(e.contains(says), "{says}: {e}");
+        };
+        // Phase 1 carries nothing.
+        let e = run(&edge_args(commit, &[], None), 1, 1).unwrap();
+        assert_eq!(e.commit, commit);
+        assert_eq!(e.result, work.join("handoff/1/edge.json"));
+        assert_eq!(e.carried, carried_digest(&[]));
+        assert_eq!(e.stop, None);
+        assert_eq!(e.scope, scope);
+        assert!(run(&edge_args(&commit.to_uppercase(), &[], None), 1, 1).is_ok());
+        refused(&edge_args(commit, &[], None), 1, 2, "runs one phase");
+        refused(&edge_args(commit, &[], None), 4, 4, "is not built yet");
+        refused(&EdgeRunArgs::default(), 1, 1, "needs --expect-commit");
+        refused(
+            &edge_args("beef", &[], None),
+            1,
+            1,
+            "and the controller's hand-off names beef",
+        );
+        // Phase 1 reads a carried file under <work> or in the checkout.
+        put(work, "w.txt", "w\n");
+        let in_repo = format!("in-repo.txt={}", hex_sha256(b"r\n"));
+        let e = run(
+            &edge_args(commit, &[expect_of(work, "w.txt"), in_repo.clone()], None),
+            1,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            e.carried,
+            carried_digest(&[
+                ("w.txt".into(), hex_sha256(b"w\n")),
+                ("in-repo.txt".into(), hex_sha256(b"r\n"))
+            ])
+        );
+        refused(
+            &edge_args(commit, &[format!("w.txt={}", hex_sha256(b"x"))], None),
+            1,
+            1,
+            "has sha256",
+        );
+        refused(
+            &edge_args(commit, &["nofile.txt=aa".into()], None),
+            1,
+            1,
+            "is neither under",
+        );
+        refused(
+            &edge_args(commit, &["w.txt".into()], None),
+            1,
+            1,
+            "--expect takes <file>=<sha256>",
+        );
+        for bad in ["=aa", "/etc/hostname=aa", "a/../w.txt=aa"] {
+            refused(
+                &edge_args(commit, &[bad.into()], None),
+                1,
+                1,
+                "a carried file is a path under",
+            );
+        }
+        refused(
+            &edge_args(commit, &[], Some(STOP)),
+            1,
+            1,
+            "--stop belongs to",
+        );
+
+        // Phases 11 to 14 read every carried file from <work>, each named.
+        refused(
+            &edge_args(commit, &[], Some(STOP)),
+            12,
+            12,
+            "needs every carried file named",
+        );
+        let folder = "applied/ops/ansible/group_vars/xab_edge";
+        put(work, &format!("{folder}/peering.yml"), "a: 1\n");
+        let rendered = expect_of(work, &format!("{folder}/peering.yml"));
+        let one = vec![rendered.clone()];
+        refused(&edge_args(commit, &one, None), 12, 12, "needs --stop");
+        refused(
+            &edge_args(commit, &one, Some("ABC")),
+            12,
+            12,
+            "32 lowercase hex",
+        );
+        let e = run(&edge_args(commit, &one, Some(STOP)), 12, 12).unwrap();
+        assert_eq!(e.stop.as_deref(), Some(STOP));
+        assert_eq!(e.result, work.join("handoff/12/edge.json"));
+        refused(
+            &edge_args(commit, &[rendered.clone(), in_repo.clone()], Some(STOP)),
+            12,
+            12,
+            "is neither under",
+        );
+        // The folder holds exactly what was carried.
+        put(work, &format!("{folder}/extra.yml"), "b: 2\n");
+        refused(
+            &edge_args(commit, &one, Some(STOP)),
+            12,
+            12,
+            "holds extra.yml",
+        );
+        refused(
+            &edge_args(commit, &one, Some(STOP)),
+            13,
+            13,
+            "holds extra.yml",
+        );
+        put(
+            work,
+            "agreement.json",
+            r#"{"transport": {"kind": "wireguard"}}"#,
+        );
+        let wg = vec![rendered.clone(), expect_of(work, "agreement.json")];
+        refused(
+            &edge_args(commit, &wg, Some(STOP)),
+            11,
+            11,
+            "holds extra.yml",
+        );
+        std::fs::remove_file(work.join(format!("{folder}/extra.yml"))).unwrap();
+        std::fs::create_dir_all(work.join(format!("{folder}/sub"))).unwrap();
+        refused(&edge_args(commit, &one, Some(STOP)), 12, 12, "holds sub");
+        std::fs::remove_dir(work.join(format!("{folder}/sub"))).unwrap();
+        put(work, "applied/ops/ansible/group_vars/other/x.yml", "c: 3\n");
+        refused(
+            &edge_args(
+                commit,
+                &[
+                    rendered.clone(),
+                    expect_of(work, "applied/ops/ansible/group_vars/other/x.yml"),
+                ],
+                Some(STOP),
+            ),
+            12,
+            12,
+            "is not in applied/ops/ansible/group_vars/xab_edge",
+        );
+        refused(
+            &edge_args(commit, &[expect_of(work, "agreement.json")], Some(STOP)),
+            13,
+            13,
+            "carries no file of",
+        );
+        // Phase 11 over wireguard: the folder's rules, the agreement beside it.
+        let e = run(&edge_args(commit, &wg, Some(STOP)), 11, 11).unwrap();
+        assert_eq!(e.result, work.join("handoff/11/edge.json"));
+        // Phase 11 over ipsec-fips carries the agreement alone; phase 13 is not phase 11.
+        put(work, "agreement.json", ipsec_agreement("xaa", "xab"));
+        let agreement = expect_of(work, "agreement.json");
+        assert!(run(
+            &edge_args(commit, std::slice::from_ref(&agreement), Some(STOP)),
+            11,
+            11
+        )
+        .is_ok());
+        refused(
+            &edge_args(commit, &[agreement.clone(), rendered.clone()], Some(STOP)),
+            11,
+            11,
+            "reads nothing from <work>",
+        );
+        assert!(run(
+            &edge_args(commit, &[rendered.clone(), agreement.clone()], Some(STOP)),
+            13,
+            13
+        )
+        .is_ok());
+        // Phase 14 names its ids file, and takes no stop.
+        put(work, PHASE_14_IDS, "{}");
+        let ids = expect_of(work, PHASE_14_IDS);
+        refused(
+            &edge_args(commit, std::slice::from_ref(&agreement), None),
+            14,
+            14,
+            "needs --expect acceptance/ids.json",
+        );
+        assert_eq!(
+            run(&edge_args(commit, std::slice::from_ref(&ids), None), 14, 14)
+                .unwrap()
+                .stop,
+            None
+        );
+        assert!(run(
+            &edge_args(commit, &[ids.clone(), agreement.clone()], None),
+            14,
+            14
+        )
+        .is_ok());
+        refused(
+            &edge_args(commit, std::slice::from_ref(&ids), Some(STOP)),
+            14,
+            14,
+            "--stop belongs to",
+        );
+        // A checkout with changes is not the controller's.
+        put(repo, "dirty.txt", "d");
+        refused(&edge_args(commit, &[], None), 1, 1, "has changes");
+    }
+
+    #[test]
+    fn phase_13s_stop_asks_this_controllers_ansible_and_keeps_its_answer() {
+        let f = fixture(&[]);
+        let answer = f.work.join(PHASE_13_VALUES);
+        std::fs::create_dir_all(answer.parent().unwrap()).unwrap();
+        // A stand-in for the play: it writes the answer, or not.
+        let writes = format!(
+            "printf '{{\"a\":1}}' > '{}'; true peering-spire.yml",
+            answer.display()
+        );
+        let values = |cmd: &str, commit: &str| phase_13_values(&f.repo, &f.work, cmd, commit);
+        assert_eq!(
+            values(&writes, &f.commit).unwrap(),
+            hex_sha256(b"{\"a\":1}")
+        );
+        // The earlier answer is removed first: a play that writes none leaves none.
+        assert!(values("true peering-spire.yml", &f.commit)
+            .unwrap_err()
+            .detail
+            .contains("left no answer"));
+        assert!(values("false peering-spire.yml", &f.commit)
+            .unwrap_err()
+            .detail
+            .contains("the play failed (exit 1)"));
+        assert!(values(&writes, "beef")
+            .unwrap_err()
+            .detail
+            .contains("moved from commit beef"));
+        assert!(values("true peering-other.yml", &f.commit)
+            .unwrap_err()
+            .detail
+            .starts_with(NOT_BUILT));
+        std::fs::remove_file(&answer).ok();
+        std::fs::create_dir_all(&answer).unwrap();
+        assert!(values(&writes, &f.commit)
+            .unwrap_err()
+            .detail
+            .contains("cannot be removed"));
+        std::fs::remove_dir(&answer).unwrap();
+        let dirties = format!(
+            "printf x > '{}'; printf y > dirty.txt; true peering-spire.yml",
+            answer.display()
+        );
+        assert!(values(&dirties, &f.commit)
+            .unwrap_err()
+            .detail
+            .contains("no longer clean"));
+    }
+
+    #[test]
+    fn phase_14s_imported_file_is_decided_from_only_while_its_stop_waits() {
+        let f = fixture(&[("ops/federation/standup/edge_trace_filter.py", FILTER)]);
+        // The edge file is checked against the ids this machine fired.
+        assert!(phase_14_edge_result(b"line a\n", &f.work, &f.repo)
+            .unwrap_err()
+            .contains("fired no ids"));
+        put(&f.work, PHASE_14_IDS, "{\"ids\": [\"a\"]}\n");
+        assert_eq!(phase_14_edge_result(b"line a\n", &f.work, &f.repo), Ok(()));
+        assert_eq!(
+            phase_14_edge_result(b"line bad\n", &f.work, &f.repo),
+            Err("a line for an id not fired".to_string())
+        );
+
+        let carried = carried_of(&phase_14_carry(&f.work).unwrap());
+        put(&f.work, "handoff/14/edge.json", "line a\n");
+        let bound = format!("sha256:{}", hex_sha256(b"line a\n"));
+        let mut st = State::new("xab");
+        st.phases.insert(14, waiting(&f.commit, &carried, ""));
+        let current = |st: &State, bound: &str| {
+            phase_14_current("handoff/14/edge.json", bound, st, &f.work, &f.repo)
+        };
+        assert_eq!(current(&st, &bound), Ok(()));
+        let refused = |st: &State, bound: &str, says: &str| {
+            let why = current(st, bound).unwrap_err();
+            assert!(why.contains(says), "{says}: {why}");
+        };
+        refused(&State::new("xab"), &bound, "no phase 14");
+        let mut s = st.clone();
+        s.phases.get_mut(&14).unwrap().outcome = Outcome::Passed;
+        refused(&s, &bound, "no longer the stop");
+        let mut s = st.clone();
+        s.phases.get_mut(&14).unwrap().detail = "GB-183: failed".into();
+        refused(&s, &bound, "no longer the stop");
+        // An earlier phase that ended after the stop changed what the probes see.
+        for (attempts, ran) in [
+            (vec![attempt(14, "stopped"), attempt(9, "passed")], Some(9)),
+            (
+                vec![
+                    attempt(14, "stopped"),
+                    attempt(9, "passed"),
+                    attempt(1, "stopped"),
+                ],
+                Some(9),
+            ),
+            (
+                vec![attempt(14, "stopped"), attempt(13, "failed")],
+                Some(13),
+            ),
+            (vec![attempt(14, "stopped"), attempt(1, "stopped")], Some(1)),
+            (vec![attempt(9, "passed"), attempt(14, "stopped")], None),
+            (
+                vec![
+                    attempt(14, "stopped"),
+                    attempt(9, "started"),
+                    attempt(14, "passed"),
+                    attempt(15, "passed"),
+                ],
+                None,
+            ),
+        ] {
+            let mut s = st.clone();
+            s.attempts = attempts;
+            match ran {
+                Some(n) => refused(&s, &bound, &format!("phase {n} ran after phase 14's stop")),
+                None => assert_eq!(current(&s, &bound), Ok(())),
+            }
+        }
+        for (c, k) in [("", carried.as_str()), (f.commit.as_str(), "")] {
+            let mut s = State::new("xab");
+            s.phases.insert(14, waiting(c, k, ""));
+            refused(&s, &bound, "journaled no commit");
+        }
+        let mut s = State::new("xab");
+        s.phases.insert(14, waiting("beef", &carried, ""));
+        refused(&s, &bound, "the checkout here is at commit");
+        let mut s = State::new("xab");
+        s.phases.insert(14, waiting(&f.commit, "ee", ""));
+        refused(&s, &bound, "is not the ids file");
+        refused(&st, "sha256:00", "has changed since it was imported");
+        put(&f.work, "handoff/14/edge.json", "line bad\n");
+        refused(
+            &st,
+            &format!("sha256:{}", hex_sha256(b"line bad\n")),
+            "a line for an id not fired",
+        );
+    }
+
+    fn import_args(phase: u32, result: &Path, code: &str) -> ImportArgs {
+        ImportArgs {
+            with: "xab".into(),
+            phase,
+            result: result.to_path_buf(),
+            sha256: code.into(),
+            work: None,
+            edge_group: None,
+            ipsec_ca: None,
+        }
+    }
+
+    fn preflight_edge() -> String {
+        json!({"schema": "goat-federation-preflight/v1", "peering": "xab", "side": "edge", "ready": true, "results": []}).to_string()
+    }
+
+    #[test]
+    fn import_checks_the_code_and_each_phases_result_before_the_journal() {
+        let f = fixture(&[]);
+        let w = &f.work;
+        let file = put(w, "in/p1.json", preflight_edge());
+        let sha = sha_of(&file);
+        let err = |phase: u32, file: &Path, code: &str| {
+            format!(
+                "{:#}",
+                import(&import_args(phase, file, code), w, &f.repo).unwrap_err()
+            )
+        };
+        // A whole code, or its first 32 digits as typed, reaches the journal.
+        for code in [
+            sha.clone(),
+            sha[..32].to_string(),
+            sha[..32].to_uppercase(),
+            format!("{} {}", &sha[..16], &sha[16..32]),
+        ] {
+            let e = err(1, &file, &code);
+            assert!(e.contains("has no run journal"), "{code}: {e}");
+        }
+        assert!(err(1, &file, &sha[..31]).contains("gives 31 hex digits"));
+        assert!(err(1, &file, "zz").contains("is not hex digits"));
+        assert!(err(1, &file, &hex_sha256(b"other")[..32])
+            .contains("is not the file the edge driver confirmed"));
+        assert!(err(4, &file, &sha).contains("is not built yet"));
+        assert!(err(1, &w.join("in/absent.json"), &sha).contains("cannot be read"));
+        // Each phase reads its own result: phase 1's is none of the others'.
+        for n in [2, 12, 13, 14] {
+            let e = err(n, &file, &sha);
+            assert!(
+                e.contains(&format!("is not phase {n}'s edge result")),
+                "{n}: {e}"
+            );
+        }
+        // Phase 11's checks run under the lock, on the journal; nothing before.
+        let empty = put(w, "in/e.json", "{}");
+        assert!(err(11, &empty, &sha_of(&empty)).contains("has no run journal"));
+        assert!(err(1, &empty, &sha_of(&empty)).contains("is not phase 1's edge result"));
+        let text = put(w, "in/t.json", "x");
+        assert!(err(1, &text, &sha_of(&text)).contains("is not JSON"));
+    }
+
+    #[test]
+    fn an_import_is_placed_and_journaled_only_while_its_phase_waits_on_the_edge() {
+        let f = fixture(&[]);
+        let w = &f.work;
+        let file = put(w, "in/p1.json", preflight_edge());
+        let sha = sha_of(&file);
+        let err = |a: &ImportArgs| format!("{:#}", import(a, w, &f.repo).unwrap_err());
+        State::new("xac").save(w).unwrap();
+        assert!(err(&import_args(1, &file, &sha)).contains("holds peering xac's journal"));
+        let mut st = State::new("xab");
+        st.save(w).unwrap();
+        assert!(err(&import_args(1, &file, &sha))
+            .contains("is not waiting on the edge driver at phase 1"));
+        let mut passed = waiting("", "", "");
+        passed.outcome = Outcome::Passed;
+        st.phases.insert(1, passed);
+        st.save(w).unwrap();
+        assert!(err(&import_args(1, &file, &sha)).contains("is not waiting"));
+        let mut failed = waiting("", "", "");
+        failed.detail = "GB-183: failed".into();
+        st.phases.insert(1, failed);
+        st.save(w).unwrap();
+        assert!(err(&import_args(1, &file, &sha)).contains("is not waiting"));
+        st.phases.insert(1, waiting("", "", ""));
+        st.save(w).unwrap();
+        let mut with_ca = import_args(1, &file, &sha);
+        with_ca.ipsec_ca = Some(w.join("ca.pem"));
+        assert!(err(&with_ca).contains("--ipsec-ca is for phase 11"));
+
+        let rep = import(&import_args(1, &file, &sha), w, &f.repo).unwrap();
+        assert_eq!(
+            std::fs::read(w.join("handoff/1/edge.json")).unwrap(),
+            std::fs::read(&file).unwrap()
+        );
+        let st = State::read(w).unwrap().unwrap();
+        assert_eq!(
+            imported(&st, 1),
+            Some(("handoff/1/edge.json".to_string(), format!("sha256:{sha}")))
+        );
+        assert_eq!(
+            st.phases[&1].outcome,
+            Outcome::Stopped,
+            "phase 1 has a core half: its import does not pass it"
+        );
+        let next = rep.checks.iter().find(|c| c.name == "next").unwrap();
+        assert_eq!(
+            next.detail,
+            "carry on here: goatbuilder federate xab --from 1"
+        );
+    }
+
+    #[test]
+    fn phase_11s_import_passes_the_phase_and_the_controller_goes_on_at_12() {
+        let (f, carried) = wg_fixture();
+        let w = &f.work;
+        let mut st = State::new("xab");
+        st.phases.insert(11, waiting(&f.commit, &carried, STOP));
+        st.save(w).unwrap();
+        let mut doc = wg11();
+        doc["commit"] = json!(f.commit);
+        doc["carried"] = json!(carried);
+        let file = put(w, "in/e11.json", doc.to_string());
+        let sha = sha_of(&file);
+        // --ipsec-ca on a wireguard peering is refused, before anything is placed.
+        let mut with_ca = import_args(11, &file, &sha);
+        with_ca.ipsec_ca = Some(w.join("ca.pem"));
+        assert!(format!("{:#}", import(&with_ca, w, &f.repo).unwrap_err())
+            .contains("agreement chose wireguard"));
+        assert!(!w.join("handoff/11/edge.json").exists());
+        let rep = import(&import_args(11, &file, &sha), w, &f.repo).unwrap();
+        let st = State::read(w).unwrap().unwrap();
+        assert_eq!(st.phases[&11].outcome, Outcome::Passed);
+        assert_eq!(st.phases[&11].outputs, format!("sha256:{sha}"));
+        let next = rep.checks.iter().find(|c| c.name == "next").unwrap();
+        assert_eq!(
+            next.detail,
+            "carry on here: goatbuilder federate xab --from 12"
+        );
+    }
+
+    #[test]
+    fn phase_12s_import_journals_what_each_edge_host_runs_with_the_first_time() {
+        let f = fixture(&[]);
+        let w = &f.work;
+        work12(w);
+        let carried = carried_of(&phase_12_carry_checked(w, "xab_edge").unwrap());
+        let mut st = State::new("xab");
+        st.phases.insert(12, waiting(&f.commit, &carried, STOP));
+        st.save(w).unwrap();
+        let mut doc = result12(w);
+        doc["commit"] = json!(f.commit);
+        doc["carried"] = json!(carried);
+        doc["stop"] = json!(STOP);
+        let file = put(w, "in/e12.json", doc.to_string());
+        let sha = sha_of(&file);
+        let here = phase_12_handed(w).unwrap();
+        import(&import_args(12, &file, &sha), w, &f.repo).unwrap();
+        let st = State::read(w).unwrap().unwrap();
+        assert_eq!(st.edge_presented.get("e1"), Some(&here));
+        assert_eq!(st.phases[&12].outcome, Outcome::Stopped);
+        // The same again: still waiting, and the same certificates.
+        import(&import_args(12, &file, &sha), w, &f.repo).unwrap();
+        // An edge host the journal holds other certificates for is refused.
+        let mut st = State::read(w).unwrap().unwrap();
+        let mut other = here.clone();
+        other.insert("partner-ca".into(), "00".repeat(32));
+        st.edge_presented.insert("e1".into(), other);
+        st.save(w).unwrap();
+        assert!(format!(
+            "{:#}",
+            import(&import_args(12, &file, &sha), w, &f.repo).unwrap_err()
+        )
+        .contains("runs with other certificates than the journal holds"));
+    }
+
+    #[test]
+    fn phase_11s_import_under_a_deploy_names_the_plan_it_holds_to() {
+        let d = tempfile::tempdir().unwrap();
+        let w = d.path();
+        let mut st = State::new("xab");
+        assert!(phase_11_plan_holds(&st, w, w, "xab").unwrap().is_none());
+        st.phases.insert(11, waiting("", "", ""));
+        assert!(
+            phase_11_plan_holds(&st, w, w, "xab").unwrap().is_none(),
+            "no run"
+        );
+        let run = |plan: &str| -> crate::federate::state::RunEntry {
+            serde_json::from_value(json!({"id": "r1", "stage": "deploy", "started": "t", "from": 10, "to": 13, "plan": plan}))
+                .unwrap()
+        };
+        st.runs = vec![run("")];
+        assert!(
+            phase_11_plan_holds(&st, w, w, "xab").unwrap().is_none(),
+            "a plain run executed no plan"
+        );
+        st.runs = vec![run("abc")];
+        let row = phase_11_plan_holds(&st, w, w, "xab").unwrap().unwrap();
+        assert!(
+            row.detail.starts_with("not checked: the plan at") && row.detail.contains("abc"),
+            "{}",
+            row.detail
+        );
+    }
+
+    /// A probe every read of fails: an edge half from it carries the real
+    /// field names and no measurement.
+    struct NoProbe;
+
+    impl goat_federation::derive::Probe for NoProbe {
+        fn run(&self, _: &str, _: &[&str]) -> Result<String, String> {
+            Err("not reached".into())
+        }
+        fn run_reading_output(&self, _: &str, _: &[&str]) -> Result<String, String> {
+            Err("not reached".into())
+        }
+        fn read_file(&self, _: &str) -> std::io::Result<String> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "not reached",
+            ))
+        }
+    }
+
+    /// Phase 3's edge half as the core half reads it back: measured on
+    /// `iface`, with the public key `key` (its outcome), or with none.
+    fn edge_half_read(
+        iface: Option<&str>,
+        key: Option<Result<&str, &str>>,
+    ) -> crate::federate::measure::ImportedEdgeHalf {
+        let mut half = crate::federate::measure::edge_half(&NoProbe, iface);
+        half.public_key = key.map(|k| goat_federation::derive::Derived {
+            field: "public_key",
+            outcome: k.map(String::from).map_err(String::from),
+            source: "t".into(),
+        });
+        crate::federate::measure::ImportedEdgeHalf {
+            half,
+            interface: iface.map(String::from),
+            edge_host: "xaa-edge".into(),
+            measured_at: chrono::Utc::now(),
+            sha256: "00".into(),
+        }
+    }
+
+    #[test]
+    fn phase_3s_edge_half_holds_the_key_phase_2_handed_over_or_says_why_not_checked() {
+        let f = fixture(&[]);
+        let w = &f.work;
+        let file = put(w, "in/half.json", "{}");
+        let a = import_args(3, &file, STOP);
+        let agrees = |iface: Option<&str>, key: Option<Result<&str, &str>>| {
+            handed_key_agrees(w, &a, &edge_half_read(iface, key)).map_err(|e| format!("{e:#}"))
+        };
+        let wg = Some("wg-fed0");
+        let said = agrees(wg, Some(Ok(KEY))).unwrap();
+        assert!(
+            said.starts_with("not checked: ") && said.contains("has no run journal"),
+            "{said}"
+        );
+        State::new("xab").save(w).unwrap();
+        let said = agrees(wg, Some(Ok(KEY))).unwrap();
+        assert!(
+            said.starts_with("not checked: ")
+                && said.contains("no phase 2 edge result was imported here"),
+            "{said}"
+        );
+        // Phase 2's edge result, imported: its sha256 journaled.
+        let journal = |doc: serde_json::Value| {
+            let p = put(w, "handoff/2/edge.json", doc.to_string());
+            let mut st = State::new("xab");
+            st.confirmations.push(operator_step(
+                2,
+                "handoff/2/edge.json",
+                &format!("sha256:{}", sha_of(&p)),
+            ));
+            st.save(w).unwrap();
+        };
+        journal(json!({"phase": 2}));
+        let said = agrees(wg, Some(Ok(KEY))).unwrap();
+        assert!(
+            said.starts_with("not checked: ") && said.contains("names no interface"),
+            "{said}"
+        );
+        journal(json!({"interface": "wg-fed0", "public_key": KEY}));
+        assert_eq!(
+            agrees(wg, Some(Ok(KEY))).unwrap(),
+            format!(
+                "phase 3's edge half measured on wg-fed0 the public key phase 2's edge result handed over (imported at sha256:{})",
+                sha_of(&w.join("handoff/2/edge.json"))
+            )
+        );
+        let why = agrees(Some("wg-fed1"), Some(Ok(KEY))).unwrap_err();
+        assert!(
+            why.contains("phase 3 measured interface wg-fed1")
+                && why.contains("nothing was placed"),
+            "{why}"
+        );
+        let why = agrees(wg, Some(Ok("QkJC"))).unwrap_err();
+        assert!(
+            why.contains("measured the public key QkJC on wg-fed0")
+                && why.contains("the interface's key changed"),
+            "{why}"
+        );
+        let said = agrees(wg, Some(Err("wg: no such device"))).unwrap();
+        assert!(
+            said.starts_with("not checked: ")
+                && said
+                    .contains("could not measure the public key on wg-fed0 (wg: no such device)"),
+            "{said}"
+        );
+        let said = agrees(wg, None).unwrap();
+        assert!(
+            said.starts_with("not checked: ") && said.contains("it measured no interface"),
+            "{said}"
+        );
+        // Changed since it was imported: refused, nothing compared.
+        put(w, "handoff/2/edge.json", "{}");
+        let why = agrees(wg, Some(Ok(KEY))).unwrap_err();
+        assert!(why.contains("has changed since it was imported"), "{why}");
+    }
+
+    #[test]
+    fn phase_3s_edge_half_from_another_host_than_the_inventory_names_is_refused() {
+        let f = fixture(&[]);
+        let (w, repo) = (&f.work, &f.repo);
+        std::fs::create_dir_all(repo.join("ops/ansible/inventory")).unwrap();
+        put(
+            repo,
+            "inventory.json",
+            json!({"_meta": {"hostvars": {"xaa-edge": {}}}, "all": {"children": ["xab_edge"]}, "xab_edge": {"hosts": ["xaa-edge"]}}).to_string(),
+        );
+        crate::test_support::executable(
+            &repo.join("ops/scripts/with-aws"),
+            "#!/bin/sh\ncat ../../inventory.json\n",
+        );
+        let import = |host: &str| {
+            let inv = json!({"_meta": {"hostvars": {host: {}}}, "xab_edge": {"hosts": [host]}});
+            let edge =
+                crate::federate::measure::target_in(&inv, "xab_edge", None, "--edge-host").unwrap();
+            let file = put(w, &format!("in/{host}.json"), "");
+            let half = crate::federate::measure::edge_half(&NoProbe, Some("wg-fed0"));
+            let sha = crate::federate::measure::write_edge_half(
+                &file,
+                "xab",
+                &edge,
+                Some("wg-fed0"),
+                &half,
+            )
+            .unwrap();
+            import_edge_half(&import_args(3, &file, &sha), w, repo).map_err(|e| format!("{e:#}"))
+        };
+        let why = import("xac-edge").unwrap_err();
+        assert!(
+            why.contains("it was measured on xac-edge, and this checkout's inventory names xaa-edge as the edge of xab_edge"),
+            "{why}"
+        );
+        // Measured on the host the inventory names, it goes on past that check.
+        if let Err(why) = import("xaa-edge") {
+            assert!(!why.contains("this checkout's inventory names"), "{why}");
+        }
+    }
 }
