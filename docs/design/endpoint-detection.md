@@ -29,6 +29,7 @@ Detection, alerting and response all complete inside one site. No part of it rea
 | Alert rules and the Endpoint dashboard | `EdrFindingPage` pages an active rule's high or critical finding, once per new finding. `EdrAdapterStalled` pages a host whose `goat-edr` has stopped rewriting its metrics textfile. `EdrSensorStopped` pages a sensor whose unit has not been active for five minutes, and `EdrSensorCheckStalled` a sensor whose health timer has stopped writing. Alertmanager delivers them at once, grouped by site, peer and host. The Endpoint detection dashboard shows findings, each sensor's last event, and every host without runtime detection with its tier | the site's monitoring hosts: `ops/compose/goat-obs/prometheus/rules/endpoint-detection.yml`, the obs-host Alertmanager route, `gen-dashboards.py` | Built: `EdrAdapterStalled`, `EdrSensorStopped`, `EdrSensorCheckStalled` and the dashboard's sensor, tier and coverage panels, whose series come from `goat-edr` and its deploy role, the sensor roles' health timers (auditd, Falco and osquery) and the tier measurement. `EdrFindingPage` and the findings panels are built as rules and panels and read `goat_edr_findings_total`, which the rule engine writes: designed, not built, so until then they show no finding |
 | Response ladder | Page, isolate, revoke, through the response interface | the site's management plane | Page path: built ([ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md)). Isolation move: built as `goat admin members move`, or a warrant `hold: quarantine` entry on a governed goatnet. Revoke of one peer: built as `goat admin peer cut`, then `spire-server agent ban` and `entry delete` on the site's SPIRE server; the owner's other peers are untouched. Revoking a principal everywhere is a separate decision outside the ladder: `goat admin onboard --revoke` ([ADR 1031](../adr/1031-credential-revocation-mesh-first-offboarding.md)). The [containment runbook](../operations/edr-containment-runbook.md): built. The interface and its commands: designed, not built |
 | Scenario library and harness | Replayable attacks, run against each sensor set, with the detections compared | `tests/edr-scenarios/` | Designed, not built |
+| Controlled exercises | Prove each detection works end to end: a platform admin starts a short run of harmless scenarios on named hosts, and a report shows each one seen or missed at every hop. On demand only, never scheduled ([ADR 1338 amendment 1](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md#amendment-1-2026-12-15--detection-is-proven-by-controlled-exercises-started-on-demand-only)) | the starter's workstation (runner), the site's monitoring hosts (verifier, report), the named hosts (scenarios) | Designed, not built |
 | SPIFFE-tagging component | Stamps the SPIFFE ID on events inside the kernel | every Linux host, `crates/goat-edr-sensor/` | Designed, not built |
 | Tetragon | In-kernel enforcement on named services | named hosts | Not built; decided in its own ADR |
 
@@ -42,7 +43,7 @@ A sensor writes a record in its own format. Its adapter translates the record in
 2. **Translate.** The adapter emits a goat event (contract 1). A record it cannot translate is counted in `goat_edr_adapter_untranslated_total{sensor}` and kept in the `raw` field of a `kind: untranslated` event, so a sensor upgrade that changes a format shows as a number.
 3. **Enrich.** `goat-edr` fills `workload` from the event's container or systemd unit, using the resolver described under [Identity on every event](#identity-on-every-event), and fills `host` from the host's own configuration.
 4. **Evaluate.** The rule engine runs every active rule for the event's area (contract 2). A match produces a finding.
-5. **Ship.** Events and findings are written as JSON lines under `/var/log/goat-edr/`. goat-logship reads them and maps a finding to OCSF class 2004 (Detection Finding), as its `falco_ocsf` transform does today. `goat-edr` writes `goat_edr_findings_total{rule,severity,mode,peer}`, one `goat_edr_peer_info{peer,mesh_address,site} 1` for its host, and one `goat_edr_sensor_last_event_timestamp_seconds{sensor}` per sensor to the node-exporter textfile directory. `mode` is the rule's mode when the finding was produced, so a rule moved from `detect-only` to `active` starts a new series and its earlier findings keep `detect-only`. The rule engine keeps each rule's finding counts in `goat-edr`'s state directory across restarts, and writes every loaded rule's series at 0 from its first poll: designed, not built, with the rule engine. So a finding is an increase of its series, which is what `EdrFindingPage` pages on.
+5. **Ship.** Events and findings are written as JSON lines under `/var/log/goat-edr/`. goat-logship reads them and maps a finding to OCSF class 2004 (Detection Finding), as its `falco_ocsf` transform does today. `goat-edr` writes `goat_edr_findings_total{rule,severity,mode,peer,tagged}` (`tagged`: see [Controlled exercises](#controlled-exercises)), one `goat_edr_peer_info{peer,mesh_address,site} 1` for its host, and one `goat_edr_sensor_last_event_timestamp_seconds{sensor}` per sensor to the node-exporter textfile directory. `mode` is the rule's mode when the finding was produced, so a rule moved from `detect-only` to `active` starts a new series and its earlier findings keep `detect-only`. The rule engine keeps each rule's finding counts in `goat-edr`'s state directory across restarts, and writes every loaded rule's series at 0 from its first poll: designed, not built, with the rule engine. So a finding is an increase of its series, which is what `EdrFindingPage` pages on.
 6. **Correlate and page.** Prometheus rules on the monitoring hosts page on an increase of `goat_edr_findings_total{mode="active"}`; a `detect-only` finding is counted and never pages. The rules also join findings with decoy and enrollment series (see [Correlation](#correlation)).
 7. **Respond.** An operator, paged, uses the response interface (contract 3).
 
@@ -321,6 +322,87 @@ Results are written as one JSON document per run under `docs/measurements/`, wit
 
 **The first library** covers each rule in the first pack with at least one scenario, and each area with at least five.
 
+## Controlled exercises
+
+A controlled exercise checks that detection works on a real goatnet. A platform admin starts a short run of harmless scenarios on named hosts. At the end, a report says for each scenario whether it reached the sensor, the goat event store, the finding, the dashboard and the page. A quiet dashboard then means "nothing happened", not "nothing could be seen". Exercises start only when a person starts one, and nothing else in the window is treated as an exercise. The rules are in [ADR 1338 amendment 1](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md#amendment-1-2026-12-15--detection-is-proven-by-controlled-exercises-started-on-demand-only). Status: designed, not built.
+
+**A run, step by step.**
+
+| Step | Where | What happens |
+|---|---|---|
+| 1. Start | the starter's workstation | `goat edr exercise run --host <host>... --scenario <id>...` sets the window from the scenarios and each host's osquery pack (see The window, below), drops each scenario a host cannot see, writes the manifest and asks the starter's FIDO2 key to sign it with `ssh-keygen -Y sign -n goat-edr-exercise`. Nothing is written to disk |
+| 2. Register | the site's monitoring hosts | The runner sends the signed manifest to the verifier. The verifier refuses it unless the signer is on `goatnet_edr_exercise_starters`, the window has not ended, and the run id is new. It records `OperatorActionV1` `edr.exercise.start` with the starter as actor |
+| 3. Expect | the verifier | For each host and scenario, the verifier computes the tag and publishes `goat_edr_exercise_expected{run, host, scenario, rule}`, valued at the scenario's expected count for that rule, until the window ends |
+| 4. Act | each named host | The runner connects over SSH as the starter and streams the scenario's `run.sh`, with the tag on standard input, never on its command line. The script first reports its provenance back over that connection (below), then does its one harmless act, puts the tag in a field the sensor records, and undoes what it did. The runner passes the provenance to the verifier |
+| 5. Route | `goat-edr`, the verifier, the site's Prometheus and Alertmanager | `goat-edr` labels `goat_edr_findings_total` with `tagged`: `true` when it copied a tag-shaped value into the finding. `EdrFindingPage` pages every untagged finding on the normal route exactly as outside a run, and no exercise state touches it. A tagged finding is routed one at a time by the verifier, which runs at all times on the site's monitoring hosts: it reads the finding record from OpenObserve, classifies it (What counts as an exercise, below), and sends Alertmanager one alert for that finding, labelled with the finding's id: `EdrExerciseFindingPage` on the exercise route, read only by platform admins, if it is an exercise, and `EdrFindingPage` on the normal route otherwise. The verifier publishes `goat_edr_exercise_routed_through_seconds`, the time up to which it has routed every tagged finding, held back while OpenObserve's `edr:goat` stream for a host is behind. `EdrTaggedFindingUnrouted` pages on the normal route when tagged findings have risen in the last 15 minutes and that time is more than 10 minutes old or absent from Prometheus: the rule reads a missing series as time zero (`or on() vector(0)`), so a late, stopped or unscraped verifier fails to the normal route. No count of exercise findings is subtracted from any other count |
+| 6. Reconcile | the verifier | When the window ends, the verifier writes the report, clears its expected series, deletes the nonce, and records `edr.exercise.end` |
+
+**The tag** is the first 16 bytes of HMAC-SHA-256 over the run id, the host and the scenario, keyed with the run's nonce, written as `goatx-` and 32 hex digits. `goat-edr` copies a value of that form from the event's command line, file path or user name into `exercise_tag` on the finding, without checking it; only the verifier, which holds the nonce, can check it.
+
+**The provenance.** The tag is visible on the host while the act runs, for example in a process list, so it cannot by itself show that a finding came from the act. Before its act, `run.sh` writes to the runner's SSH connection the values that tie a finding to this act, and the runner hands them to the verifier, never through a file on the host:
+
+| Source | Provenance a finding must carry |
+|---|---|
+| auditd | `auid` and `ses` equal to the runner's login uid and audit session id (`/proc/self/loginuid`, `/proc/self/sessionid`), which pam_loginuid sets at login and a process without `CAP_AUDIT_CONTROL` cannot change |
+| Falco | `user.loginuid` equal to the runner's login uid, and the runner's session process among the process's ancestors (`proc.apid`) |
+| osquery | a path inside the scenario directory: a new directory `run.sh` creates as root with mode 0700 and reports, so no other user can put a file, a setuid copy or a listener's executable in it |
+| Perimeter, deception | the source address and port of the connection `run.sh` made |
+
+A finding whose tag verifies but whose provenance does not match is tag misuse: it is real, pages on the normal route, and is listed first in the report. A process with root on the exercised host can forge provenance; it can equally stop a sensor, which `EdrSensorStopped` pages.
+
+**What counts as an exercise.** The verifier decides for each finding record, never from an aggregate series. A finding is an exercise finding only when all of these hold: its tag equals the tag the verifier computed for its host and scenario; it carries the provenance the runner reported for that host and scenario; its rule is one the scenario's `expect` names; its time is inside the window; and the scenario's expected count for that rule is not yet reached. Every other finding in the window is real: one with no tag, a tag that does not verify, a verifying tag without the act's provenance, a rule the scenario does not name, a count above the expected one, or a time outside the window.
+
+**The report**, one per run, is written to the site's audit store, readable by platform admins, and never committed to a repository:
+
+| Section | Content |
+|---|---|
+| Run | Run id, starter, window, the manifest's signature check |
+| Expected | For each host and scenario: seen or missed at each hop the scenario names, with the time each hop was reached; or not run, with the sensor or query the host lacks |
+| Real | Every finding and every tagged event in the window that did not match, each with the reason it did not match |
+
+A missed hop is a defect against the part that dropped it.
+
+**Scenario additions.** A scenario that may run on a goatnet host adds five fields to `scenario.yaml`. `exercise: true` marks the scenario safe on a live host. `tag_in` says where the tag goes: `cmdline`, `path` or `user`. `hops` lists the hops the report checks: `sensor`, `event`, `finding`, `series`, `page`, or the layer's own counter for perimeter and deception scenarios. `requires` names the sensor and, for osquery, the scheduled query that must see the act: the runner reads each host's sensor entries and measured tier, and does not run the scenario on a host without them. `hold` says whether the act lasts a fixed time or until the query's next run. `run.sh` reads the tag from standard input, reports its provenance, makes no change that outlives the scenario, and finishes within the window.
+
+**The window.** Falco and auditd record an act as it happens, so their scenarios need minutes. osquery runs each query on its interval and reports only rows added or removed since the last run, so an osquery scenario keeps its change until the next run (the added row) and reverts it, which shows at the run after (the removed row). The scenario expects both rows, and the window must cover two intervals of its query on that host's pack, plus five minutes for the hops after the sensor. A removed row that arrived after the window would not verify and would page as real. With the intervals in `ops/ansible/roles/goat-osquery/defaults/main.yml`:
+
+| Query | Full pack | Reduced pack (`no-btf` tier) |
+|---|---|---|
+| `listening_ports` | 300 s: window 15 min | 900 s: window 35 min |
+| `goat_config_files` | 300 s: window 15 min | 900 s: window 35 min |
+| `suid_bin` | 3600 s: window 125 min | not in the pack: not run |
+
+The runner refuses a window over 125 minutes, the setuid scenario's need on the full pack. A run that includes the setuid scenario lasts that long for every scenario in it.
+
+**The first exercise set**, one scenario per rule and per sensor:
+
+| Sensor or layer | Scenario | The harmless act |
+|---|---|---|
+| Falco | Shell in a container | Start `sh -c true` in a throwaway container named with the tag, then remove it |
+| Falco | Read of a sensitive file | Open a file the pack marks sensitive for reading, from a process whose command line carries the tag |
+| Falco | Unexpected outbound connection | A TCP connect to an address in 192.0.2.0/24 (TEST-NET-1), which reaches nobody, from a process whose command line carries the tag |
+| auditd | Write to a watched file | Create and remove a file named with the tag in a directory goat-auditd watches |
+| auditd | Privilege change | A process carrying the tag changes its user id with `setpriv` and exits |
+| osquery | New listening port | Listen on a high port from a listener whose executable is copied into the scenario directory under a name carrying the tag, until `listening_ports`' next run, then close |
+| osquery | Change to goat's configuration | Create the scenario directory under `/etc/goat-edr/`, which no service reads file by file, and in it a file named with the tag, keep it until `goat_config_files`' next run, then delete it. Both packs run this query, so it is the osquery exercise for a `no-btf` host |
+| osquery | New setuid binary | Copy `/bin/true` into the scenario directory, created inside a directory `suid_bin` scans, under a name carrying the tag, set its setuid bit until `suid_bin`'s next run, then delete it. Full pack only: the reduced pack has no `suid_bin` query |
+| Perimeter | Rejected relay handshake | A connection to the site's relay with a client certificate the relay must reject, its subject carrying the tag |
+| Deception | Decoy login | A login to a decoy SSH or Postgres listener with the tag as user name |
+| Deception | Bait-file read | A read of a bait file from a process carrying the tag |
+
+**The dashboard.** The Endpoint detection dashboard gets a panel of exercises sent and seen per sensor and per hop, from `goat_edr_exercise_expected` and the report's `goat_edr_exercise_seen{run, sensor, hop}`. Each sensor also shows the time of its last complete exercise.
+
+**The parts**, all designed, not built:
+
+| Part | Home |
+|---|---|
+| `goat edr exercise run`: manifest, signing, the SSH runner | `crates/goat-edr/` |
+| Verifier: manifest check, expected series, per-finding routing of tagged findings, report | `crates/goat-edr/`, on the site's monitoring hosts |
+| The `tagged` label on `goat_edr_findings_total`; `EdrFindingPage` on untagged findings; the verifier's per-finding alerts; `EdrTaggedFindingUnrouted`; the exercise route | `ops/compose/goat-obs/prometheus/rules/endpoint-detection.yml`, the obs-host Alertmanager route |
+| `goatnet_edr_exercise_starters` | the goatnet's configuration |
+| The exercise set | `tests/edr-scenarios/` |
+| Sent-and-seen panel | `gen-dashboards.py` |
+
 ## Replacement, one area at a time
 
 The Rust sensor takes over an area from the existing sensors only after the harness measures parity for it. The order is process execution, file integrity, network, then the rest: host state, the audit area, and enforcement. Status: designed, not built.
@@ -385,6 +467,7 @@ The work is ordered so that each stage is useful when it lands and is proven bef
 | 2. The goat layer | `goat-edr` with the three adapters, the resolver and user-space enrichment, the rule engine, and the first rule pack with recorded-event tests; the correlation rules | Replay tests for every rule; on the development goatnet, a triggered rule produces a finding that carries the SPIFFE ID and peer; a drill that uses a decoy from a host produces one page naming the workload and peer | Stage 3: findings worth responding to. Stage 4: a rule engine for scenarios to exercise |
 | 3. Ladder rollout | The response interface: the record, the `goat edr respond` commands, the audit record; rules moved from `detect-only` to `active` one reviewed change at a time; the review runbook. Built ahead of the commands: the [containment runbook](../operations/edr-containment-runbook.md), with each rung on the built commands. The ladder goes up one rung per release-ladder step: page, then isolate and release, then revoke | The stage 2 drill, with the site's WAN link down: the operator isolates the peer from the site alone, the peer loses fabric reach, and `release` restores its groups exactly | Containment a site executes alone. Alert review as an operating duty |
 | 4. Scenario library | `tests/edr-scenarios/` with the first library, the live harness, and one disposable VM image per supported kernel | Every scenario detected by the existing sensors on every supported kernel, three runs each; results committed under `docs/measurements/` | Stage 5 and 6: an oracle to compare against. A regression suite for the pack |
+| 4a. Controlled exercises | `goat edr exercise run`, the verifier and report, the exercise route, `goatnet_edr_exercise_starters`, the first exercise set and the sent-and-seen panel, under [Controlled exercises](#controlled-exercises) | On the development goatnet: every scenario in the first set seen at every hop it names on each host it can run on, and a finding with a wrong tag in the window paging on the normal route | A quiet dashboard that is shown to be quiet; the same checks on each goatnet the ladder reaches |
 | 5. SPIFFE tagging | `crates/goat-edr-sensor/`: the user-space half, the Aya programs for process, network and file, and its adapter, running beside Falco | Harness run with both sensor sets: `identity_source: kernel` on the Rust sensor's events; share of events with an identity compared with the resolver's; drops and cost recorded on each kernel | Stage 6: a Rust sensor that emits real events to measure |
 | 6. Replace process execution | The area switched to the Rust sensor by the five steps under [Replacement](#replacement-one-area-at-a-time) | Parity for the `process` area, committed | Falco and auditd no longer carry process execution |
 | 7. Replace file integrity, then network, then the rest | One area per change, in that order; a sensor uninstalled when no area reads it; Tetragon enforcement taken up under its own ADR | Parity for each area, committed before its switch | The end state: one Rust codebase and one detection plane |
