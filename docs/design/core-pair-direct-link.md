@@ -48,9 +48,33 @@ observability and the break-glass node reach them.
 
 The link has no automatic second path: ADR 1326 rejects one, because two paths
 double the configuration and the firewall rules. If the cable or a port fails,
-the operator replaces it, or repoints the pair at the cores' reservations by
-changing `postgres_primary_lan_ip` and `postgres_standby_lan_ip` and
-redeploying the replication role.
+the operator replaces it, or repoints the pair at the cores' reservations.
+
+A repoint keeps Core B's copy, and moves the declared addresses with it:
+
+1. In the site's group values, `postgres_primary_lan_ip` and
+   `postgres_standby_lan_ip` change to the two cores' reservation addresses.
+   Left at the `/30`, the next role run on Core A fails its check that the
+   standby streams from `postgres_standby_lan_ip`, and a later rebuild on Core B
+   writes the `/30` address back into `primary_conninfo`.
+2. Core A admits Core B's reservation address in `pg_hba.conf`, and its host
+   firewall admits that address on TCP 5432 on the LAN interface.
+3. Core A's server certificate names its reservation address, or Core B's
+   `primary_conninfo` gives the name the certificate carries as `host` and the
+   reservation as `hostaddr`, so `verify-full` still passes.
+4. Core B's `primary_conninfo` names Core A's reservation; Core B restarts and
+   resumes streaming from where it stopped.
+
+Resuming holds only while Core A still has the WAL Core B needs. The pair uses
+no replication slot, so that is `wal_keep_size` (the role's default is 2 GB).
+A Core B that is further behind than that needs a rebuild, and the rebuild
+replaces its copy.
+
+Running the replication role on Core B is not a repoint: with the cable down
+Core B is not streaming, so the role takes its rebuild path, which empties the
+data directory before the new base backup. The role runs on Core B only once
+the repointed stream is streaming, when it finds Core B healthy and skips the
+rebuild, or when the copy is already lost.
 
 ## Failover today
 
@@ -84,5 +108,8 @@ is restored, it rides the link as the tables above show.
 None of this is in any role: the interface's static address, the firewall
 rule for it, the replication admission of the peer's `/30` address in
 `pg_hba.conf`, certificate-verified TLS (`verify-full`) on the standby's
-connection, unicast VRRP, and the acceptance checks. Today a pair at such a site replicates through
+connection, unicast VRRP, and the acceptance checks; for the repoint, a step
+that changes Core B's `primary_conninfo` without the role's rebuild path, the
+firewall row admitting Core B's reservation on the LAN interface, and a Core A
+certificate that names its reservation address. Today a pair at such a site replicates through
 NetBird, with `postgres_primary_lan_ip` set to Core A's mesh address.
