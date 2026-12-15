@@ -253,6 +253,7 @@ No step of the deployment changes stored data, so every rollback is a revert of 
 | Step | Rollback | Verified by |
 |---|---|---|
 | A validated image (sign-in, Traefik, oauth2-proxy, NetBird, goat's services) | the previous pin, through `deploy-component.sh` and the component's deploy play; the deploy ledger records the previous digest | the ledger's newest row names the previous digest; the component's health checks pass |
+| NetBird relay (the legacy relay play) | its image is named in `ops/ansible/relay-server.yml`, not in the pin table, so `deploy-component.sh` does not move it: revert that image line and re-run `relay-server.yml` with the `nb_relay_auth_secret` the relay already runs with (without it the play skips the relay block, and peers authenticate with that secret) | the play's start check finds `QUIC server listening` in the `netbird-relay` container log |
 | Data router (its own step) | the previous router pin alone, through `deploy-component.sh zenoh-router`; sign-in and SPIRE stay on their new images | `hop-probe.sh` reads as before the move; the ledger's newest row names the previous digest; router to router carries a row each way |
 | SPIRE | the server and every agent back to the previous pins in one change | an agent attests and a workload receives its SVID; the trust bundle is unchanged |
 | §6.3 step 3 | the previous `pg_hba.conf`, then a reload | a replication connection on its previous connection string connects |
