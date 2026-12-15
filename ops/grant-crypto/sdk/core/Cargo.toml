@@ -17,8 +17,8 @@ publish = false
 [dependencies]
 aes-gcm = "0.10"
 p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pkcs8"] }
-hkdf = "0.12"
-sha2 = "0.10"
+hkdf = "0.13"
+sha2 = "0.11"
 rand_core = { version = "0.6", features = ["getrandom"] }
 # v2 post-quantum hybrid KEM (suite v2-x25519-mlkem768): X-Wing (MLKEM768-X25519,
 # draft-ietf-hpke-pq KEM 0x647a), implemented directly over ML-KEM-768 + X25519
@@ -31,7 +31,9 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # every other random byte; ml-kem 0.3's own `encapsulate` draws from a second RNG.
 ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-sha3 = { version = "0.10", features = ["zeroize"] }
+sha3 = { version = "0.12", features = ["zeroize"] }
+# SHAKE256 for the X-Wing seed expansion; sha3 0.12 moved it to this crate.
+shake = { version = "0.1", features = ["zeroize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = { version = "0.23", default-features = false, features = ["std"] }

@@ -26,8 +26,7 @@
 //! a FIPS-approved algorithm.
 
 use ml_kem::{DecapsulationKey768, EncapsulationKey768, Key, KeyExport, Seed};
-use sha3::digest::{ExtendableOutput, Update, XofReader};
-use sha3::Shake256;
+use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use x25519_dalek::{EphemeralSecret, PublicKey as XPublic, StaticSecret};
 use zeroize::Zeroize;
 
