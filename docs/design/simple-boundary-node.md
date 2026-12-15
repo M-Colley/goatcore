@@ -11,7 +11,9 @@ encrypted stage and the monitor shows it for seven days without a gap. Decision 
 [ADR 1263](../adr/1263-simple-boundary-node-partner-ipsec-gateway-fails-closed-and-real-data-needs-a-validated-module.md) for
 stage 2 with IPsec and which stage may carry real data, and
 [ADR 1327](../adr/1327-a-simple-boundary-nodes-link-is-declared-outbound-inbound-or-both-and-inbound-messages-enter-under-the-outside-systems-own-slot.md)
-for the direction of each link and the inbound path.
+for the direction of each link and the inbound path, and
+[ADR 1343](../adr/1343-a-simple-boundary-nodes-link-declares-its-tunnel-transport-and-takes-the-strongest-both-ends-support.md) for the
+tunnel transport of each link (§4, designed).
 
 ## 1. Three kinds of boundary
 
@@ -161,7 +163,7 @@ when the signer is a simple boundary node.
 
 | Check | Rule | Counter | Status |
 |---|---|---|---|
-| Tunnel | Inbound needs stage 1 or 2. The adapter listens on the link's tunnel address only (stage 1 the WireGuard address, stage 2 route mode `tunnel_local`); the host firewall admits the port only on the tunnel interface. The role refuses `inbound` or `both` at stage 0, and stage 2 in policy mode. Real data from outside our organization uses stage 2 on a validated module (§4) | — | built: the role binds the adapter to the tunnel address and loads the table `inet simple_bn_ingress`, which drops the port on any other interface; `goat-ingress` refuses a wildcard listen address with `[boundary]` |
+| Tunnel | Inbound needs stage 1 or 2 (one of ADR 1343's four transports, designed). The adapter listens on the link's tunnel address only (stage 1 the WireGuard address, stage 2 route mode `tunnel_local`); the host firewall admits the port only on the tunnel interface. The role refuses `inbound` or `both` at stage 0, and stage 2 in policy mode. Real data from outside our organization uses stage 2 on a validated module (§4) | — | built: the role binds the adapter to the tunnel address and loads the table `inet simple_bn_ingress`, which drops the port on any other interface; `goat-ingress` refuses a wildcard listen address with `[boundary]` |
 | Source address | Only the declared sender's inside address, and its port when declared | `rejected_source` | built in `goat-ingress` (`wrong_sender`), and in the role's firewall table |
 | Format | ASTERIX: whole blocks and declared categories; when the link declares `sac` or `sic`, only blocks from that source (I010 of the first record), as the egress relay checks (§3). A format with no built adapter is refused by the role; CoT is designed | `rejected_format` | built in `goat-ingress` (`lint_dropped`), SAC/SIC included |
 | Rate | A per-link ceiling in datagrams and bytes per second, from the interconnection agreement, required for `inbound` and `both`, at least 65535 bytes per second (one largest datagram); a burst of one second's allowance passes | `rate_dropped` | built in `goat-ingress` (`rate`); the adapter refuses a boundary source without one |
@@ -263,6 +265,49 @@ certified kernel is offered for the release. The probe is
 [`ops/simple-bn/fips-probe/probe.sh`](../../ops/simple-bn/fips-probe/probe.sh)
 ([validated-encryption-every-hop.md](validated-encryption-every-hop.md), row 2). Turning it on for a goatnet is a
 deployment step that follows goatbuilder 1.0.
+
+**Transport per link ([ADR 1343](../adr/1343-a-simple-boundary-nodes-link-declares-its-tunnel-transport-and-takes-the-strongest-both-ends-support.md), designed).** Each link will name
+its tunnel in one field, `encryption.transport`, in place of the stage number, the `hybrid` setting and whether a
+preshared key is set. The link runs the strongest transport both ends support, a transport without post-quantum
+protection needs a recorded reason, and a tunnel that does not match its declaration carries nothing.
+
+| `transport` | Tunnel | Built today as |
+|---|---|---|
+| `ipsec-pq` | IKEv2, ECDH P-384 then ML-KEM-1024 as the first additional exchange in every proposal (RFC 9370) | stage 2, `hybrid: required`; the ML-KEM-1024 default designed |
+| `wireguard-pq` | the stage 1 tunnel, with a preshared key Rosenpass replaces every two minutes | designed |
+| `ipsec` | IKEv2, ECDH P-384 (ADR 1263) | stage 2, `hybrid: off` |
+| `wireguard` | the stage 1 tunnel, optionally with a static preshared key | stage 1 |
+
+- **Order and choice.** The role takes the first of `ipsec-pq`, `wireguard-pq`, `ipsec`, `wireguard` that is in
+  `encryption.far_end_supports` (from the interconnection agreement), that our host can run, and that may carry the
+  link's data: real data to a receiver outside our organization `ipsec-pq` or `ipsec`, or WireGuard where an
+  authorizing official has accepted it for that interconnection, as above. Under `simple_bn_fips` such a link over
+  IPsec runs either `ipsec-pq` with ECDH P-384 and ML-KEM-1024 from the validated provider, or
+  `ipsec` with ECDH P-384, AES-256-GCM and SHA-384 from that provider and a `transport_reason` naming the missing
+  measurement of a validated ML-KEM-1024; the role refuses it otherwise. No provider measured here has ML-KEM, so such
+  a link runs the second until that measurement is recorded.
+- **Reason.** `encryption.transport_reason`, one line, is required for `ipsec`, `wireguard`, `ipsec-pq` with
+  `hybrid_kem: mlkem768`, and any transport lower in the order than one both ends support. It is copied into the link's
+  interconnection record.
+- **Fail closed.** `hybrid: preferred` is refused, because it lets the far end pick a classical exchange. A
+  `wireguard-pq` key not refreshed within its lifetime is replaced by a random key neither end holds. A root check
+  reads `swanctl --list-sas` and `wg show` every 30 seconds, writes `/run/goat-sbn/transport.json`, and closes the
+  link's route into the tunnel while the negotiated transport differs from the declared one; for an `inbound` or
+  `both` link it also drops the inbound port, in its own table `inet simple_bn_transport`, so a re-render of
+  `simple_bn_ingress` does not remove the rule. Each matching check renews a 90-second lease, and a separate timer
+  closes the route and the port when the lease lapses, so a check that stops closes the link.
+- **Visible.** The status document gains per link `transport`, `transport_negotiated`, `transport_reason` and the time
+  of the last check; `/api/v1/health` answers 503 on a mismatch or a check older than 90 seconds; the monitor serves
+  `GET /metrics` with `goat_sbn_link_transport{link,transport}`, `goat_sbn_link_transport_declared{link,transport}`
+  and `goat_sbn_link_transport_mismatch{link}`.
+- **Far end.** `far_end_supports` is required with `transport`; without it the role refuses and names the key.
+- **Existing declarations** are mapped, and the far end is taken to support the mapped transport alone. None changes
+  its tunnel silently; each runs as before or is refused, naming the key it needs, until it is edited:
+  stage 1 maps to `wireguard` and stage 2 with `hybrid: off` to `ipsec`, and both need a `transport_reason`;
+  `hybrid: required` with `hybrid_kem: mlkem1024` maps to `ipsec-pq` and needs nothing; `hybrid: required` with
+  `hybrid_kem` unset maps to `ipsec-pq` on ML-KEM-768, the KEM it runs today, and needs `hybrid_kem: mlkem1024` once the
+  partner runs it or a reason for ML-KEM-768; `hybrid: preferred` maps to nothing and must name `ipsec-pq`, or `ipsec`
+  with a reason.
 
 **Detail, stage 1.**
 
@@ -372,7 +417,7 @@ receiver's transport presents. For an IPsec gateway the role builds it from `enc
   | `preferred` | each proposal with `-ke1_<kem>`, then every declared proposal | a receiver whose gateway may not have RFC 9370: it picks a classical proposal |
   | `required` | each proposal that names a key exchange carries `-ke1_<kem>` | our own receivers, and a receiver that negotiates it |
 
-  `hybrid_kem` is `mlkem768` (default) or `mlkem1024`. `preferred` sends the hybrid and the classical proposals as
+  `hybrid_kem` is `mlkem768` (default) or `mlkem1024`; ADR 1343 moves the default to `mlkem1024` (designed). `preferred` sends the hybrid and the classical proposals as
   separate proposals: a gateway without RFC 9370 rejects a proposal holding a transform type it does not know, so
   RFC 9370's optional `ke1_none` inside one proposal would make it refuse the whole offer. IKE_AUTH authenticates the
   IKE_SA_INIT exchange, so an attacker who strips the hybrid proposals fails authentication. An ESP proposal with no
@@ -699,7 +744,7 @@ Stage 2 with IPsec (§4) adds `ipsec` under `encryption`. Values that name a par
       ike_proposals: aes256gcm16-prfsha384-ecp384     # optional (this is the default)
       esp_proposals: aes256gcm16-ecp384               # optional (this is the default)
       hybrid: off                                     # off | preferred | required: ML-KEM after the classical exchange (26.04 hosts)
-      hybrid_kem: mlkem768                            # mlkem768 | mlkem1024
+      hybrid_kem: mlkem768                            # mlkem768 | mlkem1024 (ADR 1343: default mlkem1024, designed)
       dpd_delay: 30s                                  # optional; ike_rekey_time, child_rekey_time, child_life_time likewise
       # route mode only: each of tunnel_cidr, tunnel_local, tunnel_remote is literal or <key>_env
       tunnel_cidr: <tunnel subnet, e.g. a /30>
@@ -707,6 +752,17 @@ Stage 2 with IPsec (§4) adds `ipsec` under `encryption`. Values that name a par
       tunnel_remote: <their tunnel address>           # the receiver's inside address is routed via it
       if_id: 42                                       # optional; the XFRM interface ID
       local_ts: 0.0.0.0/0                             # optional in route mode (this is the default); remote_ts likewise
+```
+
+With [ADR 1343](../adr/1343-a-simple-boundary-nodes-link-declares-its-tunnel-transport-and-takes-the-strongest-both-ends-support.md) (designed), a link names its transport instead of `stage` and `hybrid`; the
+`wireguard` and `ipsec` blocks above stay as they are:
+
+```yaml
+  encryption:
+    transport: ipsec                                  # ipsec-pq | wireguard-pq | ipsec | wireguard
+    far_end_supports: [ipsec]                         # required with transport; from the interconnection agreement
+    transport_reason: <one line>                      # required for ipsec, wireguard, mlkem768, or below the strongest both support
+    ipsec: {...}                                    # as above, without hybrid
 ```
 
 A route-based gateway behind NAT that dials us, with an 8 h IKE and 1 h ESP lifetime on its side and a /30 tunnel
@@ -821,7 +877,7 @@ has one home in the declaration.
 | The receiving host's inside address and UDP port | the feeds go to that host, not to their tunnel end | `receiver.dest_env` (secret store) |
 | Their gateway's public address, or "none, we are behind NAT" | decides initiator or responder | `gateway_env`, or `initiator: false` |
 | Route-based or policy-based; for route-based, the tunnel subnet and which address is theirs | decides `mode` | `mode`, `tunnel_cidr`, `tunnel_local`, `tunnel_remote` |
-| IKE version, proposals, IKE and ESP lifetimes; whether their gateway negotiates RFC 9370 additional key exchanges with ML-KEM | our proposals and timers | `ike_proposals`, `esp_proposals`, `child_life_time` (their ESP lifetime + 15 min); `hybrid: required` if it does, `preferred` if unsure |
+| IKE version, proposals, IKE and ESP lifetimes; whether their gateway negotiates RFC 9370 additional key exchanges with ML-KEM | our proposals and timers | `ike_proposals`, `esp_proposals`, `child_life_time` (their ESP lifetime + 15 min); `hybrid: required` if it does (with `hybrid_kem: mlkem1024` if it has ML-KEM-1024); `preferred` if unsure, until ADR 1343's `transport` is built, then `ipsec` with a `transport_reason` |
 | PSK or certificates | authentication | `auth`; the key goes to the secret store, never chat |
 | The IKE identity their gateway sends, type and exact string | with `%any` as the peer address it is what admits them | `remote_id` |
 | SAC/SIC values they want, or acceptance of ours | their decoder | the profiles file |
