@@ -69,15 +69,19 @@ class RustByInputs(unittest.TestCase):
             lambda f: f.startswith("docs/") and f.endswith(".md") and listed(f) and CP.matches([f], gbpr)
             and not f.startswith(("docs/tutorials/", "docs/reference/goatbuilder/")))
 
-    def run_classify(self, changed: str, event: str) -> dict[str, str]:
+    def run_classify(self, changed: str, event: str, lists: dict[str, str] | None = None) -> dict[str, str]:
+        """lists: an ops/ci file name and the text it holds in the scratch repository."""
         with tempfile.TemporaryDirectory() as t:
             repo = Path(t) / "r"
             (repo / "ops/ci").mkdir(parents=True)
             for f in ("doc-test-inputs.txt", "ansible-play-inputs.txt", "federation-job-inputs.txt",
                       "peering-job-inputs.txt", "firewall-job-inputs.txt", "go-job-inputs.txt",
-                      "rust-job-inputs.txt", "changed-paths.py", "goatbuilder-pr-tests.py",
+                      "rust-job-inputs.txt", "python-job-inputs.txt", "bats-job-inputs.txt",
+                      "changed-paths.py", "goatbuilder-pr-tests.py",
                       "goatbuilder-pr-tests.txt", "goatbuilder-pr-scope.sh"):
                 shutil.copy(ROOT / "ops/ci" / f, repo / "ops/ci" / f)
+            for f, text in (lists or {}).items():
+                (repo / "ops/ci" / f).write_text(text)
             git(repo, "init", "-q")
             git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "add", "-A")
             git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--no-gpg-sign", "-m", "base")

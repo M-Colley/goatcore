@@ -66,6 +66,7 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      python: ${{ steps.classify.outputs.python }}
       queued: ${{ steps.classify.outputs.queued }}
       goatbuilder_pr: ${{ steps.classify.outputs.goatbuilder_pr }}
       rust: ${{ steps.classify.outputs.rust }}
@@ -99,7 +100,7 @@ jobs:
           go_inputs="$(git ls-files '*go.mod' | sed -n 's|/go.mod$||p') $(grep -v '^#' ops/ci/go-job-inputs.txt)"
           everything() {
             echo "running everything: $1"
-            code=true; rust=full; bats=true; rpi=true; go=true; portal=true
+            code=true; rust=full; python=true; bats=true; rpi=true; go=true; portal=true
             federation=true; peering=true; firewall=true
           }
           # The files changed between a base commit and HEAD.
@@ -160,7 +161,22 @@ jobs:
               echo "cannot match the Rust jobs' inputs: running them"; rust=full
             fi
           }
-          code=false; rust=none; bats=false; rpi=false; go=false; portal=false; queued=false; goatbuilder_pr=false
+          # python and bats: true when a changed file is an input of
+          # python-tests-shards or bats-bash32, a document they read included:
+          # ops/ci/python-job-inputs.txt and bats-job-inputs.txt, which ops-ci-guards
+          # checks are what ops/ci/python-inputs.py and bats-inputs.py derive. A
+          # failed match runs the job.
+          on_list() {
+            local r pats
+            if pats=$(cat "ops/ci/$1-job-inputs.txt") && [ -n "$pats" ] &&
+               r=$(env -u GITHUB_OUTPUT PATHS="$pats" EVENT="$EVENT" \
+                   MERGE_GROUP_BASE="$MERGE_GROUP_BASE" python3 ops/ci/changed-paths.py); then
+              if [ "$r" = run=true ]; then echo true; else echo false; fi
+            else
+              echo "cannot match the $1 job's inputs: running it" >&2; echo true
+            fi
+          }
+          code=false; rust=none; python=false; bats=false; rpi=false; go=false; portal=false; queued=false; goatbuilder_pr=false
           federation=false; peering=false; firewall=false
           case "$EVENT" in
             pull_request)
@@ -173,7 +189,8 @@ jobs:
                 # full on this pull request; rust-test then leaves those tests out
                 # (ops/ci/goatbuilder-pr-tests.py; docs/design/ci-economy.md, change 3).
                 [ "$rust" = full ] && goatbuilder_pr=$(python3 ops/ci/goatbuilder-pr-tests.py --runs-full)
-                bats=$code
+                python=$(on_list python)
+                bats=$(on_list bats)
                 while IFS= read -r f; do
                   [ -z "$f" ] && continue
                   case "$f" in
@@ -201,9 +218,12 @@ jobs:
                 everything "cannot diff against the merge group's base"
               else
                 by_kind "$files"
-                # An entry of documents only still builds Rust when a document is
-                # one of its inputs.
-                [ "$code" = false ] && rust_by_inputs
+                # An entry of documents only still runs the Rust jobs,
+                # python-tests-shards and bats-bash32 when a document is one of
+                # their inputs.
+                if [ "$code" = false ]; then
+                  rust_by_inputs; python=$(on_list python); bats=$(on_list bats)
+                fi
                 [ "$code" = true ] && everything "the entry changes more than documents"
               fi
               ;;
@@ -233,7 +253,7 @@ jobs:
               ;;
             *) everything "event $EVENT" ;;
           esac
-          printf '%s\n' "queued=$queued" "goatbuilder_pr=$goatbuilder_pr" "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
+          printf '%s\n' "queued=$queued" "goatbuilder_pr=$goatbuilder_pr" "code=$code" "rust=$rust" "python=$python" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
             "federation=$federation" "peering=$peering" "firewall=$firewall" | tee -a "$GITHUB_OUTPUT"
 
   rust:
@@ -636,7 +656,7 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     name: python-tests (shard ${{ matrix.shard }} of 3)
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.python == 'true'
     # ephemeral pool for every event but a pull request, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
     runs-on: ${{ vars.GOAT_CI_POOL != '' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
     permissions:
@@ -1075,6 +1095,10 @@ jobs:
         run: |
           python3 ops/ci/goatbuilder-pr-tests.py --self-test
           python3 ops/ci/goatbuilder-pr-tests.py --check
+      - name: python-tests-shards' input list is what ops/ci/python-inputs.py derives
+        run: python3 ops/ci/python-inputs.py --check
+      - name: bats-bash32's input list is what ops/ci/bats-inputs.py derives
+        run: python3 ops/ci/bats-inputs.py --check
       - name: check-no-quoted-chat --self-test
         run: python3 ops/ci/check-no-quoted-chat.py --self-test
       - name: check-table-header-alignment finds a misaligned header (tests)
