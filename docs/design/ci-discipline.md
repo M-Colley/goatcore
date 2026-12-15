@@ -42,7 +42,7 @@ Each result job becomes a required check in `main-protection` (26675757) only af
 
 ## A push to main runs post-merge effects, not tests again
 
-A push to `main` lands a change that its pull request, and the merge queue for the workflows that run there, already tested. A workflow's `push` trigger exists for what only `main` can do: publish an image, a release or a page, save a cache that pull requests restore, attest a run for a record (`partition-harness.yml` for the island G3 record), or analyze the default branch (`codeql.yml`). A workflow whose jobs only test has no `push` trigger and is started on `main` each week by `weekly-path-filtered.yml`. Built for `postgres-encoding-migrate.yml` (about 28 minutes a run) and `goat-id-console-integration.yml` (whose `push` had no branch filter and ran on every branch). `ci.yml` follows the same rule through its `changes` job (below).
+A push to `main` lands a change that its pull request, and the merge queue for the workflows that run there, already tested. A workflow's `push` trigger exists for what only `main` can do: publish an image, a release or a page, save a cache that pull requests restore, or analyze the default branch (`codeql.yml`). A run a record attests is a manual run on `main` (`workflow_dispatch`), not a push run: `partition-harness.yml` attests the island G3 record that way. A workflow whose jobs only test has no `push` trigger and is started on `main` each week by `weekly-path-filtered.yml`. Built for `postgres-encoding-migrate.yml` (about 28 minutes a run), `goat-id-console-integration.yml` (whose `push` had no branch filter and ran on every branch) and `partition-harness.yml` (184 minutes a run). `ci.yml` follows the same rule through its `changes` job (below).
 
 ## Merge queue
 

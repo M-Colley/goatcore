@@ -102,3 +102,7 @@ It tests the controls the threat model's TM-state rows name under loss, clock sk
 - The partition harness moves off Docker on one host (to VMs or real hosts): the fault library moves with it.
 - trashgoat's control contract or spec shape changes in goatstuff: the driver and its scenarios change in step.
 - ADR 1013's live-fabric probes are proposed for building: they start from this run's fault classes, scenarios and results.
+
+## Amendment 2026-12-12 — partition-harness.yml has no push run
+
+Context line 19 says `partition-harness.yml` runs on pull requests and pushes to `main` that touch the paths it covers. Since goatcore #3503 it runs on those pull requests and on manual runs (`workflow_dispatch`), not on pushes. `main` is run each week by `weekly-path-filtered.yml`, and a manual run on `main` attests the delay scenarios the island G3 record reads (`ops/ci/island-g3-record.py`). This decision is unchanged: the nightly fault run is `chaos-nightly.yml`, a separate workflow.

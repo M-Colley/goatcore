@@ -40,10 +40,10 @@ FILTER = ("      - 'ops/postgres/spock/**'\n"
           "      - 'ops/goat-zenoh-portal/internal/pgstore/**'\n"
           "      - 'docs/design/island-mode-write-inventory.md'\n"
           "      - '.github/workflows/partition-harness.yml'\n")
-# The harness workflow's name and triggers: the same paths on a pull request
-# and on a push to main.
+# The harness workflow's name and triggers: a pull request filter, and manual
+# runs (on main, they attest).
 WORKFLOW_TOP = ("name: partition harness\non:\n  pull_request:\n    paths:\n" + FILTER
-                + "  push:\n    branches: [main]\n    paths:\n" + FILTER + "  workflow_dispatch:\n")
+                + "  workflow_dispatch:\n")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false",
        "-c", "core.hooksPath=/dev/null"]
 def glob_re(pattern):
@@ -562,14 +562,19 @@ class Record(unittest.TestCase):
         real = (HERE.parent.parent / g3.WORKFLOW).read_text()
         import yaml
         on = yaml.safe_load(real)[True]
-        self.assertEqual(on["push"]["paths"], on["pull_request"]["paths"])
-        self.assertEqual(on["push"]["branches"], ["main"])
+        # No push run: main is attested by a manual run, which this filter decides.
+        self.assertNotIn("push", on)
+        self.assertIn("workflow_dispatch", on)
         self.assertEqual(g3.decisive_paths(real), on["pull_request"]["paths"] + ["ops/ci/island-g3-record.py"])
+        want = [ln.strip()[3:-1] for ln in FILTER.splitlines()] + ["ops/ci/island-g3-record.py"]
+        self.assertEqual(g3.decisive_paths(WORKFLOW_TOP + "jobs: {}\n"), want)
+        # A push trigger, if one comes back, changes nothing: the pull_request filter decides.
+        with_push = WORKFLOW_TOP.replace("  workflow_dispatch:\n",
+                                         "  push:\n    branches: [main, dev]\n  workflow_dispatch:\n")
+        self.assertEqual(g3.decisive_paths(with_push + "jobs: {}\n"), want)
         for why, text in {
-            "a push filter that differs": WORKFLOW_TOP.replace(
-                "    branches: [main]\n    paths:\n      - 'ops/postgres/spock/**'\n", "    branches: [main]\n    paths:\n"),
-            "a push to another branch": WORKFLOW_TOP.replace("branches: [main]", "branches: [main, dev]"),
-            "no push trigger": WORKFLOW_TOP.split("  push:")[0],
+            "no pull_request filter": "name: partition harness\non:\n  pull_request:\n  workflow_dispatch:\n",
+            "an empty filter": "name: partition harness\non:\n  pull_request:\n    paths: []\n",
             "no filter": "name: partition harness\non: [push]\n",
         }.items():
             with self.assertRaises(g3.Refused, msg=why):

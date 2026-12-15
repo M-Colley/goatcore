@@ -416,21 +416,18 @@ def delay_job_identity(doc, job_id, path):
 
 def decisive_paths(text):
     """The paths whose content decides a harness run: the workflow's own
-    pull_request paths filter, which its push to main must repeat exactly,
-    and this script."""
+    pull_request paths filter and this script. An attested run is a manual
+    run on main (or an earlier push run); either way this filter names what
+    decided it."""
     try:
         doc = yaml.load(text, Loader=StrictLoader)
     except yaml.YAMLError as e:
         raise Refused(f"{WORKFLOW} cannot be read: {e}")
     on = doc.get(True, doc.get("on")) if isinstance(doc, dict) else None
     pr = on.get("pull_request") if isinstance(on, dict) else None
-    push = on.get("push") if isinstance(on, dict) else None
     paths = pr.get("paths") if isinstance(pr, dict) else None
     if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
         raise Refused(f"{WORKFLOW} has no pull_request paths filter: it names what decides a delay run")
-    if not isinstance(push, dict) or push.get("branches") != ["main"] or push.get("paths") != paths:
-        raise Refused(f"{WORKFLOW} must run on a push to main (branches: [main]) with its pull_request paths "
-                      f"filter, so a run on main is one of what that filter names")
     return paths + [RECORD_SCRIPT]
 
 
