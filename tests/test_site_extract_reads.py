@@ -37,7 +37,7 @@ INSERT INTO identity_credential_types VALUES
   ('00000000-0000-0000-0000-0000000000a3', 'totp'), ('00000000-0000-0000-0000-0000000000a4', 'lookup_secret'),
   ('00000000-0000-0000-0000-0000000000a5', 'oidc');
 INSERT INTO identities VALUES
-  ('11111111-1111-1111-1111-111111111111', '{{"email":"Bo@example.org","name":"Bo","groups":["users"],"aff":"x","org":"o"}}', '{{"groups":["users"]}}', '{{"owner_site":"zagros_b"}}', '2026-01-01 10:00:00'),
+  ('11111111-1111-1111-1111-111111111111', '{{"email":"Bo@example.org","name":"Bo","groups":["users"],"aff":"x","org":"o"}}', '{{"groups":["users"]}}', '{{"owner_site":"zagros_b","created_site":"zagros_a"}}', '2026-01-01 10:00:00'),
   ('22222222-2222-2222-2222-222222222222', '{{"email":"hub@example.org"}}', '{{}}', '{{}}', '2026-01-02 00:00:00'),
   ('33333333-3333-3333-3333-333333333333', '{{"email":"c@example.org"}}', '{{}}', '{{"owner_site":"zagros_c"}}', '2026-01-03 00:00:00');
 INSERT INTO identity_credentials VALUES
@@ -177,6 +177,7 @@ class SiteExtractReads(unittest.TestCase):
         self.assertEqual(bo["passkeys"], [{"id": "cred-1", "public_key": "pk-1", "is_passwordless": True},
                                           {"id": "cred-2", "public_key": "pk-2", "is_passwordless": False}])
         self.assertEqual(bo["created_at"], "2026-01-01T10:00:00Z")
+        self.assertEqual(bo["created_site"], "zagros_a", "metadata_admin.created_site, not the owner")
         self.assertEqual(bo["credential_changed_at"], "2026-03-01T00:00:00Z")
         self.assertEqual(r["console"], [{"email": "bo@example.org", "sponsor": "ana"}])
         self.assertEqual((r["netbird"]["mesh"], r["netbird"]["peers"], r["netbird"]["unplaced"]), ("one-site", [], []))
@@ -218,6 +219,7 @@ class SiteExtractReads(unittest.TestCase):
         _, r = self.read(site="zagros", suffix="-zagros")
         self.assertEqual([p["id"] for p in r["kratos"]], ["22222222-2222-2222-2222-222222222222"])
         self.assertEqual(r["kratos"][0]["owner_site"], "zagros")
+        self.assertIsNone(r["kratos"][0]["created_site"], "none recorded: null, never the owner")
         self.assertEqual([m["slot_id"] for m in r["portal"]], ["slot-hub", "slot-overlap"], "a slot two ranges hold is the hub's")
         self.assertEqual(r["console"], [])
 

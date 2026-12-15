@@ -5,7 +5,9 @@
 -- is_passwordless (ADR 1319 decisions 4 and 11: whether Kratos registered it as a
 -- passwordless, first-factor credential).
 -- psql variables: site and hub, Spock node names; an identity with no
--- owner_site belongs to the hub (ADR 1205 D5).
+-- owner_site belongs to the hub (ADR 1205 D5). created_site is the site that
+-- created the identity (docs/design/phoenix-provenance.md §2); NULL for one
+-- created before the store recorded it.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL TimeZone = 'UTC';
 WITH people AS (
@@ -17,6 +19,7 @@ WITH people AS (
          traits->'aff' AS aff,
          traits->'org' AS org,
          coalesce(nullif(metadata_admin->>'owner_site', ''), :'hub') AS owner_site,
+         nullif(metadata_admin->>'created_site', '') AS created_site,
          created_at
     FROM public.identities
    WHERE coalesce(nullif(metadata_admin->>'owner_site', ''), :'hub') = :'site'
@@ -35,6 +38,7 @@ SELECT coalesce(jsonb_agg(jsonb_build_object(
          'aff', p.aff,
          'org', p.org,
          'owner_site', p.owner_site,
+         'created_site', p.created_site,
          'created_at', to_char(p.created_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
          'credential_changed_at', (SELECT to_char(max(c.updated_at), 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
                                      FROM public.identity_credentials c WHERE c.identity_id = p.id),
