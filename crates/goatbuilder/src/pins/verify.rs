@@ -24,9 +24,9 @@ pub fn validate_schema(p: &Paths, doc: &Map<String, Value>, where_: &str) -> Res
             format!("{} is not JSON: {e}", p.rel(&schema_path)),
         ))
     })?;
-    let compiled = jsonschema::JSONSchema::options()
+    let compiled = jsonschema::Validator::options()
         .with_draft(jsonschema::Draft::Draft7)
-        .compile(&schema)
+        .build(&schema)
         .map_err(|e| {
             anyhow::Error::from(goat_errors::coded(
                 "GB-329",
@@ -37,19 +37,17 @@ pub fn validate_schema(p: &Paths, doc: &Map<String, Value>, where_: &str) -> Res
             ))
         })?;
     let value = Value::Object(doc.clone());
-    if let Err(errors) = compiled.validate(&value) {
-        if let Some(e) = errors.into_iter().next() {
-            let loc = e.instance_path.to_string();
-            let loc = if loc.is_empty() {
-                "(document root)".to_string()
-            } else {
-                loc.trim_start_matches('/').to_string()
-            };
-            return die(format!(
-                "{where_} fails {} at {loc}: {e}",
-                p.rel(&schema_path)
-            ));
-        }
+    if let Some(e) = compiled.iter_errors(&value).next() {
+        let loc = e.instance_path().to_string();
+        let loc = if loc.is_empty() {
+            "(document root)".to_string()
+        } else {
+            loc.trim_start_matches('/').to_string()
+        };
+        return die(format!(
+            "{where_} fails {} at {loc}: {e}",
+            p.rel(&schema_path)
+        ));
     }
     Ok(())
 }

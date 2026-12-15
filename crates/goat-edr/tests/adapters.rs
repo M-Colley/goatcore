@@ -1,7 +1,7 @@
 //! Each adapter on recorded sensor lines (tests/fixtures/): what it emits, and
 //! that every event it emits validates against goat.edr.event/v1.
 
-use jsonschema::{Draft, JSONSchema};
+use jsonschema::{Draft, Validator};
 use serde_json::Value;
 
 use goat_edr::adapter::{Adapter, Ctx};
@@ -20,15 +20,16 @@ fn host() -> Host {
 
 pub fn assert_valid(events: &[Value]) {
     let schema: Value = serde_json::from_str(SCHEMA).expect("schema is JSON");
-    let compiled = JSONSchema::options()
+    let compiled = Validator::options()
         .with_draft(Draft::Draft7)
-        .compile(&schema)
+        .build(&schema)
         .expect("schema compiles");
     for e in events {
-        if let Err(errors) = compiled.validate(e) {
-            let why: Vec<String> = errors
-                .map(|x| format!("{} at {}", x, x.instance_path))
-                .collect();
+        let why: Vec<String> = compiled
+            .iter_errors(e)
+            .map(|x| format!("{} at {}", x, x.instance_path()))
+            .collect();
+        if !why.is_empty() {
             panic!("event does not validate: {why:?}\n{e}");
         }
     }

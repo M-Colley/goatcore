@@ -3,7 +3,7 @@ bin.name = "goatbuilder"
 args = ["validate", "-C", "../..", "tests/fixtures/configs/unknown-converger.yaml"]
 status.code = 1
 stdout = """
-FAIL  config  GB-025: environments/0/converger: "carrier-pigeon" is not one of ["push-ansible","pull-agent"]
+FAIL  config  GB-025: environments/0/converger: "carrier-pigeon" is not one of "push-ansible" or "pull-agent"
 validate: refused (1 check)
 """
 stderr = ""

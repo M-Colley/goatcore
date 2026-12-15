@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
-use jsonschema::{Draft, JSONSchema};
+use jsonschema::{Draft, Validator};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 
@@ -948,36 +948,34 @@ pub(crate) fn unverified_refusal(repo: &Path) -> Result<()> {
     }
 }
 
-fn read<T: serde::de::DeserializeOwned>(schema: &JSONSchema, file: &str, text: &str) -> Result<T> {
+fn read<T: serde::de::DeserializeOwned>(schema: &Validator, file: &str, text: &str) -> Result<T> {
     let v: serde_json::Value = serde_yaml::from_str(text).map_err(|e| invalid(file, e))?;
-    let problems: Vec<String> = match schema.validate(&v) {
-        Ok(()) => Vec::new(),
-        Err(errors) => errors
-            .map(|e| {
-                format!(
-                    "{}: {e}",
-                    if e.instance_path.to_string().is_empty() {
-                        "(root)".to_string()
-                    } else {
-                        e.instance_path.to_string()
-                    }
-                )
-            })
-            .collect(),
-    };
+    let problems: Vec<String> = schema
+        .iter_errors(&v)
+        .map(|e| {
+            format!(
+                "{}: {e}",
+                if e.instance_path().to_string().is_empty() {
+                    "(root)".to_string()
+                } else {
+                    e.instance_path().to_string()
+                }
+            )
+        })
+        .collect();
     if !problems.is_empty() {
         return Err(invalid(file, problems.join("; ")));
     }
     serde_json::from_value(v).map_err(|e| invalid(file, e))
 }
 
-fn schema(text: &str) -> Result<JSONSchema> {
+fn schema(text: &str) -> Result<Validator> {
     let v: serde_json::Value = serde_json::from_str(text).map_err(|e| {
         goat_errors::coded("GB-025", format!("embedded schema does not compile: {e}"))
     })?;
-    JSONSchema::options()
+    Validator::options()
         .with_draft(Draft::Draft7)
-        .compile(&v)
+        .build(&v)
         .map_err(|e| {
             goat_errors::coded("GB-025", format!("embedded schema does not compile: {e}")).into()
         })

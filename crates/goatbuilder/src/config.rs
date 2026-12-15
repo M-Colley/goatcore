@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::Result;
-use jsonschema::{Draft, JSONSchema};
+use jsonschema::{Draft, Validator};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -438,28 +438,29 @@ pub fn problems_at(
 ) -> Result<Vec<String>> {
     let schema: Value = serde_json::from_str(SCHEMA_JSON)
         .map_err(|e| goat_errors::coded("GB-322", format!("embedded schema is not JSON: {e}")))?;
-    let compiled = JSONSchema::options()
+    let compiled = Validator::options()
         .with_draft(Draft::Draft7)
-        .compile(&schema)
+        .build(&schema)
         .map_err(|e| {
             goat_errors::coded("GB-025", format!("embedded schema does not compile: {e}"))
         })?;
-    let mut out: Vec<String> = Vec::new();
-    if let Err(errors) = compiled.validate(value) {
-        let mut shaped: Vec<(String, String)> = errors
-            .map(|e| {
-                let path = e.instance_path.to_string();
-                let path = if path.is_empty() {
-                    "(root)".to_string()
-                } else {
-                    path.trim_start_matches('/').to_string()
-                };
-                (path, e.to_string())
-            })
-            .collect();
-        shaped.sort();
-        out.extend(shaped.into_iter().map(|(p, m)| format!("{p}: {m}")));
-    }
+    let mut shaped: Vec<(String, String)> = compiled
+        .iter_errors(value)
+        .map(|e| {
+            let path = e.instance_path().to_string();
+            let path = if path.is_empty() {
+                "(root)".to_string()
+            } else {
+                path.trim_start_matches('/').to_string()
+            };
+            (path, e.to_string())
+        })
+        .collect();
+    shaped.sort();
+    let mut out: Vec<String> = shaped
+        .into_iter()
+        .map(|(p, m)| format!("{p}: {m}"))
+        .collect();
     if !out.is_empty() {
         return Ok(out);
     }
