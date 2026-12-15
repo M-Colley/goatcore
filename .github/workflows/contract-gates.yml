@@ -24,8 +24,9 @@ jobs:
   # Decides whether the gates run. pull_request and merge_group take no path
   # filter here, so that contract-gates-result reports on every pull request
   # and on the queue's commit; the gates run when the change touches one of
-  # these paths, and a push to main, a tag push or workflow_dispatch runs them
-  # all. A skipped gate counts as passed.
+  # these paths. A tag push and workflow_dispatch run them all; a push to main
+  # runs them all unless the merge queue already built that commit green. A
+  # skipped gate counts as passed.
   changes:
     name: Which contract gates this change needs
     runs-on: ubuntu-24.04

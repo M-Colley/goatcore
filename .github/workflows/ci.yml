@@ -67,6 +67,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       queued: ${{ steps.classify.outputs.queued }}
+      goatbuilder_pr: ${{ steps.classify.outputs.goatbuilder_pr }}
       rust: ${{ steps.classify.outputs.rust }}
       bats: ${{ steps.classify.outputs.bats }}
       rpi: ${{ steps.classify.outputs.rpi }}
@@ -159,7 +160,7 @@ jobs:
               echo "cannot match the Rust jobs' inputs: running them"; rust=full
             fi
           }
-          code=false; rust=none; bats=false; rpi=false; go=false; portal=false; queued=false
+          code=false; rust=none; bats=false; rpi=false; go=false; portal=false; queued=false; goatbuilder_pr=false
           federation=false; peering=false; firewall=false
           case "$EVENT" in
             pull_request)
@@ -168,6 +169,10 @@ jobs:
               else
                 by_kind "$files"
                 rust_by_inputs
+                # goatbuilder_pr=true when goatbuilder-pr.yml's host job runs its tests in
+                # full on this pull request; rust-test then leaves those tests out
+                # (ops/ci/goatbuilder-pr-tests.py; docs/design/ci-economy.md, change 3).
+                [ "$rust" = full ] && goatbuilder_pr=$(python3 ops/ci/goatbuilder-pr-tests.py --runs-full)
                 bats=$code
                 while IFS= read -r f; do
                   [ -z "$f" ] && continue
@@ -228,7 +233,7 @@ jobs:
               ;;
             *) everything "event $EVENT" ;;
           esac
-          printf '%s\n' "queued=$queued" "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
+          printf '%s\n' "queued=$queued" "goatbuilder_pr=$goatbuilder_pr" "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
             "federation=$federation" "peering=$peering" "firewall=$firewall" | tee -a "$GITHUB_OUTPUT"
 
   rust:
@@ -372,14 +377,24 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/archives/relay.tar.zst" --workspace-remap . \
             --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --partition "hash:$SHARD/3" --no-fail-fast --no-tests=pass \
             -E 'not test(end_to_end_steering_pins_same_src_to_same_socket)'
+      # On a pull request where goatbuilder-pr.yml's host job runs its tests in
+      # full, the tests it runs are left out here (ops/ci/goatbuilder-pr-tests.txt);
+      # the merge queue and pushes run the whole workspace.
       - name: tools workspace, shard ${{ matrix.shard }} of 3
         working-directory: crates
         env:
           SHARD: ${{ matrix.shard }}
+          GOATBUILDER_PR: ${{ needs.changes.outputs.goatbuilder_pr }}
         run: |
           mkdir -p target/tmp
+          skip=()
+          if [ "$GOATBUILDER_PR" = true ]; then
+            skip=(-E "not ($(python3 ../ops/ci/goatbuilder-pr-tests.py --filter))")
+            echo "goatbuilder-pr.yml runs its tests on this pull request: leaving them out (${skip[1]})"
+          fi
           cargo nextest run --archive-file "$RUNNER_TEMP/archives/tools.tar.zst" --workspace-remap . \
-            --extract-to "$GITHUB_WORKSPACE/crates" --extract-overwrite --partition "hash:$SHARD/3" --no-fail-fast --no-tests=pass
+            --extract-to "$GITHUB_WORKSPACE/crates" --extract-overwrite --partition "hash:$SHARD/3" --no-fail-fast --no-tests=pass \
+            "${skip[@]}"
 
   go:
     needs: changes
@@ -960,9 +975,6 @@ jobs:
       packages: read
     uses: ./.github/workflows/go-vuln.yml
 
-  # Always runs: documentation is where a key or an equipment address is most
-  # likely to be pasted. A pull request scans the files it adds or changes;
-  # a push to main and workflow_dispatch scan the whole tree.
   zenoh-tls-link-lockfiles:
     # Finding F-614: the published zenoh-link-tls shares one TLS stream
     # between its read and write tasks; rustls >= 0.23.46 breaks links with
@@ -978,8 +990,11 @@ jobs:
       - name: one patched zenoh-link-tls copy, carrying the stream change, and every patch points at it
         run: bash ops/ci/check-vendored-zenoh-link-tls.sh
 
-  # Skipped on a push to main of a commit the merge queue built green: the
-  # queue's run of this job carries that commit's result.
+  # Documentation is where a key or an equipment address is most likely to be
+  # pasted. A pull request scans the files it adds or changes; a push to main
+  # and workflow_dispatch scan the whole tree. Skipped on a push to main of a
+  # commit the merge queue built green: the queue's run of this job carries
+  # that commit's result.
   no-identifiers:
     needs: changes
     if: needs.changes.outputs.queued != 'true'
@@ -1056,6 +1071,10 @@ jobs:
         run: python3 ops/ci/queue-built-green.py --self-test
       - name: the Rust jobs' input list is what ops/ci/rust-inputs.py derives
         run: python3 ops/ci/rust-inputs.py --check
+      - name: rust-test leaves out exactly the tests goatbuilder-pr.yml runs (ops/ci/goatbuilder-pr-tests.py)
+        run: |
+          python3 ops/ci/goatbuilder-pr-tests.py --self-test
+          python3 ops/ci/goatbuilder-pr-tests.py --check
       - name: check-no-quoted-chat --self-test
         run: python3 ops/ci/check-no-quoted-chat.py --self-test
       - name: check-table-header-alignment finds a misaligned header (tests)

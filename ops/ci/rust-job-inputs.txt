@@ -11,6 +11,7 @@
 .github/workflows/ci.yml
 .github/workflows/goat-relay-image.yml
 .github/workflows/goat-relay.yml
+.github/workflows/goatbuilder-pr.yml
 .github/workflows/goatbuilder-release.yml
 .rustfmt.toml
 Cargo.lock
@@ -123,12 +124,16 @@ ops/bootstrap/build-image-orin.sh
 ops/bootstrap/examples/zagros-host-site.ini
 ops/bootstrap/hardware-classes.yaml
 ops/bootstrap/machine-names.yaml
+ops/ci/changed-paths.py
 ops/ci/check-assay-probe-identity.py
 ops/ci/check-i18n-embed-fl-floor.sh
 ops/ci/check-membership-reconcile.py
 ops/ci/check-mesh-reach-overgrant.sh
 ops/ci/check-no-foreign-goatnet-config.py
 ops/ci/check-no-live-secret.sh
+ops/ci/goatbuilder-pr-scope.sh
+ops/ci/goatbuilder-pr-tests.py
+ops/ci/goatbuilder-pr-tests.txt
 ops/ci/install-cargo-nextest.sh
 ops/ci/island-g3-record.py
 ops/ci/manifest-allowlist.txt

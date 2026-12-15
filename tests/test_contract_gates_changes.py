@@ -67,12 +67,12 @@ class ChangesJob(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--no-gpg-sign", "-m", msg)
 
-    def decide(self, event, merge_group_base=""):
+    def decide(self, event, merge_group_base="", ref="refs/heads/main"):
         out = os.path.join(self.runner_temp, "output")
         open(out, "w").close()
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(self.step["env"])
-        env.update(EVENT=event, MERGE_GROUP_BASE=merge_group_base,
+        env.update(EVENT=event, MERGE_GROUP_BASE=merge_group_base, REF=ref,
                    GITHUB_OUTPUT=out, RUNNER_TEMP=self.runner_temp)
         r = subprocess.run(["bash", "-e", self.script], cwd=self.repo, env=env,
                            capture_output=True, text=True)
@@ -115,9 +115,27 @@ class ChangesJob(unittest.TestCase):
         self.change("crates/goatbuilder/tests/other.rs")
         self.assertEqual(self.decide("merge_group", self.base), "run=false")
 
-    def test_push_runs_every_gate(self):
+    def queue_built_green(self, code):
+        # Stands in for ops/ci/queue-built-green.py: exit 0 when the merge
+        # queue built this commit green, 1 when it did not.
+        self.write("ops/ci/queue-built-green.py",
+                   f"import sys\nprint('stub')\nsys.exit({code})\n")
+
+    def test_push_to_main_the_queue_built_green_skips_the_gates(self):
+        self.change("ops/pins/fleet-pins.yaml")
+        self.queue_built_green(0)
+        self.assertEqual(self.decide("push"), "run=false")
+
+    def test_push_to_main_the_queue_did_not_build_green_runs_every_gate(self):
         self.change("README.md")
+        self.queue_built_green(1)
         self.assertEqual(self.decide("push"), "run=true")
+
+    def test_tag_push_runs_every_gate(self):
+        # The queue's answer is not asked: a release is checked before it is published.
+        self.change("README.md")
+        self.queue_built_green(0)
+        self.assertEqual(self.decide("push", ref="refs/tags/goatbuilder/v1"), "run=true")
 
 
 def glob_rx(glob):

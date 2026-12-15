@@ -19,6 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github/workflows/ci.yml"
 LIST = ROOT / "ops/ci/rust-job-inputs.txt"
+GBPR_LIST = ROOT / "ops/ci/goatbuilder-pr-tests.txt"
 
 
 def load(name, path):
@@ -58,6 +59,15 @@ class RustByInputs(unittest.TestCase):
         docs = [f for f in md if kind[f] == "yes"]
         cls.doc_listed = next(f for f in docs if listed(f))
         cls.doc_not_listed = next(f for f in docs if f.startswith("docs/design/") and not listed(f))
+        # A Rust source goatbuilder-pr.yml does not match: rust-test keeps every test.
+        gbpr = CP.globs("\n".join(l[5:] for l in GBPR_LIST.read_text().splitlines() if l.startswith("path ")))
+        cls.rust_source_not_goatbuilder = pick(lambda f: f.startswith("goat-relay/src/") and f.endswith(".rs")
+                                               and listed(f) and not CP.matches([f], gbpr))
+        # A document both lists match that goatbuilder-pr-scope.sh calls docs-only: goatbuilder-pr
+        # then runs only tests/doc_configs.rs, so rust-test keeps every test.
+        cls.doc_goatbuilder_docs_only = pick(
+            lambda f: f.startswith("docs/") and f.endswith(".md") and listed(f) and CP.matches([f], gbpr)
+            and not f.startswith(("docs/tutorials/", "docs/reference/goatbuilder/")))
 
     def run_classify(self, changed: str, event: str) -> dict[str, str]:
         with tempfile.TemporaryDirectory() as t:
@@ -65,7 +75,8 @@ class RustByInputs(unittest.TestCase):
             (repo / "ops/ci").mkdir(parents=True)
             for f in ("doc-test-inputs.txt", "ansible-play-inputs.txt", "federation-job-inputs.txt",
                       "peering-job-inputs.txt", "firewall-job-inputs.txt", "go-job-inputs.txt",
-                      "rust-job-inputs.txt", "changed-paths.py"):
+                      "rust-job-inputs.txt", "changed-paths.py", "goatbuilder-pr-tests.py",
+                      "goatbuilder-pr-tests.txt", "goatbuilder-pr-scope.sh"):
                 shutil.copy(ROOT / "ops/ci" / f, repo / "ops/ci" / f)
             git(repo, "init", "-q")
             git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "add", "-A")
@@ -99,6 +110,22 @@ class RustByInputs(unittest.TestCase):
     def test_pull_request_another_document_skips_rust(self):
         o = self.run_classify(self.doc_not_listed, "pull_request")
         self.assertEqual((o["code"], o["rust"]), ("false", "none"), self.doc_not_listed)
+
+    def test_pull_request_goatbuilder_pr_runs_its_tests_so_rust_test_leaves_them_out(self):
+        o = self.run_classify(self.rust_source, "pull_request")
+        self.assertEqual(o["goatbuilder_pr"], "true", self.rust_source)
+
+    def test_pull_request_goatbuilder_pr_not_running_keeps_every_test(self):
+        o = self.run_classify(self.rust_source_not_goatbuilder, "pull_request")
+        self.assertEqual((o["rust"], o["goatbuilder_pr"]), ("full", "false"), self.rust_source_not_goatbuilder)
+
+    def test_pull_request_goatbuilder_pr_documents_only_keeps_every_test(self):
+        o = self.run_classify(self.doc_goatbuilder_docs_only, "pull_request")
+        self.assertEqual((o["rust"], o["goatbuilder_pr"]), ("full", "false"), self.doc_goatbuilder_docs_only)
+
+    def test_queue_keeps_every_test(self):
+        o = self.run_classify(self.rust_source, "merge_group")
+        self.assertEqual((o["rust"], o["goatbuilder_pr"]), ("full", "false"))
 
     def test_queue_code_outside_the_list_runs_everything(self):
         o = self.run_classify(self.code_not_listed, "merge_group")

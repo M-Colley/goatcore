@@ -1,0 +1,171 @@
+# The tests goatbuilder-pr.yml's host job runs in full scope, and the paths its
+# changes job matches. Written by ops/ci/goatbuilder-pr-tests.py --write;
+# ci.yml's ops-ci-guards job runs --check on every pull request.
+path .cargo/config
+path .cargo/config.toml
+path .claude/**
+path .github/actions/apt-failover/**
+path .github/dependabot.yml
+path .github/workflows/_release-binary.yml
+path .github/workflows/goat-id-console-image.yml
+path .github/workflows/goat-relay-image.yml
+path .github/workflows/goat-relay.yml
+path .github/workflows/goatbuilder-pr.yml
+path .github/workflows/goatbuilder-release.yml
+path .gitignore
+path CLAUDE.md
+path Cargo.toml
+path crates/**/*.rs
+path crates/.cargo/config
+path crates/.cargo/config.toml
+path crates/.clippy.toml
+path crates/Cargo.lock
+path crates/Cargo.toml
+path crates/clippy.toml
+path crates/goat-cli/**
+path crates/goat-edr/**
+path crates/goat-errors/**
+path crates/goat-federation/**
+path crates/goat-fun/**
+path crates/goat-pull-agent/**
+path crates/goat-pull/**
+path crates/goat-selfupdate/**
+path crates/goatbuilder/**
+path crates/panoscope-core/**
+path crates/rust-toolchain
+path crates/rust-toolchain.toml
+path docs/**
+path ops/**/*.rs
+path ops/ansible/**
+path ops/bootstrap/build-image-ec2.sh
+path ops/bootstrap/build-image-karbon.sh
+path ops/bootstrap/build-image-orin.sh
+path ops/bootstrap/hardware-classes.yaml
+path ops/bootstrap/machine-names.yaml
+path ops/ci/*/*.md
+path ops/ci/changed-paths.py
+path ops/ci/check-assay-probe-identity.py
+path ops/ci/check-error-catalog.py
+path ops/ci/check-goatbuilder-compat.sh
+path ops/ci/check-goatbuilder-portable.py
+path ops/ci/check-goatbuilder-tests-leave-home.sh
+path ops/ci/check-membership-reconcile.py
+path ops/ci/check-mesh-reach-overgrant.sh
+path ops/ci/check-name-snapshot-sig.sh
+path ops/ci/check-no-foreign-goatnet-config.py
+path ops/ci/check-no-live-secret.sh
+path ops/ci/check-one-door-allow-shrinks.py
+path ops/ci/check-phase-numbering.d/**
+path ops/ci/check-phase-numbering.sh
+path ops/ci/check-role-honours-presence-flag.py
+path ops/ci/goatbuilder-pr-scope.sh
+path ops/ci/island-g3-record.py
+path ops/ci/manifest-allowlist.txt
+path ops/ci/manifest-version-exceptions.txt
+path ops/ci/presence-flag-allowlist.txt
+path ops/ci/test-source-of-record.sh
+path ops/compose/mgmt-host/**
+path ops/consistency/**
+path ops/devices/**
+path ops/dns/**
+path ops/e2e/doc-as-test.py
+path ops/e2e/test_doc_as_test.py
+path ops/e2e/vm/founder.sh
+path ops/enrollment/**
+path ops/errors/**
+path ops/federation/**
+path ops/goat-id-console/web/e2e/**
+path ops/goatbuilder/**
+path ops/goatnets/cross-env-apply.sh
+path ops/goatnets/cross-env.yaml
+path ops/goatnets/render-cross-env.py
+path ops/grant-crypto/keyd/**
+path ops/grant-crypto/sdk/Cargo.toml
+path ops/grant-crypto/sdk/core/**
+path ops/identity/backfill-console-rows.py
+path ops/lifecycle/fixtures/hold-records-bad-lines.jsonl
+path ops/lifecycle/fixtures/hold-records.jsonl
+path ops/lifecycle/schema/hold-record.v1.schema.json
+path ops/lifecycle/validate-hold-records.py
+path ops/netbird/service-identities.yaml
+path ops/operators/**
+path ops/permissions/group-permissions.yml
+path ops/phases/catalog.yaml
+path ops/pins/**
+path ops/postgres/spock/cut-off/spock-cut-off.sh
+path ops/preflight-enrollment.sh
+path ops/provenance/Cargo.toml
+path ops/provenance/goat-provenance/**
+path ops/recipes/local-registry/**
+path ops/relay/health/**
+path ops/release/**
+path ops/rpi-base-image/**
+path ops/scripts/**
+path ops/secrets/**
+path ops/serve/services.yaml
+path ops/time-hygiene/**
+path ops/tutorials/**
+path ops/validation/**
+path ops/warrant/**
+path rust-toolchain
+path rust-toolchain.toml
+path terraform/modules/goat-relay/**
+path tests/fixtures/small-computer/machine.sh
+path tests/test_deploy_secrets_role_defaults.py
+path tests/test_deploy_secrets_task_lookups.py
+path tests/test_door_inventory_records_its_write.py
+path tests/test_goat_standup_joiner_signal_federation.py
+path tests/test_goatlite_render_*.py
+path tests/test_standup_joiner_takes_the_founders_netbird_token.py
+path tests/test_standup_phase_run.py
+path tests/test_standup_timings_close.py
+path vendor/zenoh-link-tls/**
+test goatbuilder lib
+test goatbuilder bins
+test goatbuilder test cli_golden
+test goatbuilder test tutor
+test goatbuilder test bound_not_a_tty
+test goatbuilder test update
+test goatbuilder test verify_release
+test goatbuilder test federate_verbs
+test goatbuilder test legibility
+test goatbuilder test legibility_one_door
+test goatbuilder test config_compat
+test goatbuilder test deprecation
+test goatbuilder test deploy_success
+test goatbuilder test doc_configs
+test goatbuilder test full_plans_unchanged
+test goatbuilder test no_secret_on_argv
+test goatbuilder test federate_acceptance_bilateral
+test goatbuilder test status_real_hosts
+test goatbuilder test malformed_checkout_file
+test goatbuilder test doctor_target
+test goatbuilder test fastlane_owner
+test goatbuilder test deploy_dry_run_refusals
+test goatbuilder test release_deploy
+test goatbuilder test release_promote
+test goatbuilder test network_tap
+test goatbuilder test tap_machine
+test goatbuilder test small_computer_live
+test goatbuilder test image_rpi5
+test goatbuilder test type_services
+test goatbuilder test component_source
+test goatbuilder test federation_boundary
+test goatbuilder test octo_pod
+test goatbuilder test goat_processors
+test goatbuilder test first_bite
+test goatbuilder test scapegoat_build
+test goatbuilder test standup_ca_id
+test goat-fun all
+test goat-selfupdate all
+test goat-federation all
+test goat-pull all
+test goat-pull-agent all
+test goat-edr all
+test goatbuilder test target_types
+test goatbuilder test target_type_plans_unchanged
+test goatbuilder test flows
+test goatbuilder test goat_get_verifies_release
+test goatbuilder test upgrade
+test goatbuilder test upgrade_federation
+test goatbuilder test upgrade_update
