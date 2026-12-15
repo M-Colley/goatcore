@@ -188,6 +188,11 @@ spire_compose_dir: "/opt/mgmt-host"      # overlay rides the mgmt-host project (
 # left as it was.
 spire_server_health_retries: 15
 spire_server_health_delay_s: 6
+# The running agent's health check before its ledger row is promoted (tasks/agent-health.yml):
+# up to (retries + 1) checks, delay seconds apart.
+spire_agent_health_retries: 12
+spire_agent_health_delay_s: 5
+spire_agent_health_timeout_s: 10   # each try's limit; SPIRE's healthcheck call has none of its own
 spire_bin_dir: "/opt/spire/bin"          # in-image binary path (for healthcheck + exec)
 spire_container_uid: 1000                # ghcr.io/spiffe/spire-* run as nonroot 1000:1000; data + socket dirs must be owned by it
 

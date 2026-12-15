@@ -21,3 +21,12 @@ dependencies:
       # tasks/agent-only.yml): an agent-only node ends its host before the play's
       # handlers run.
       rollback_promote_mode: explicit
+  # The agent's own ledger (fleet-pins.yaml spire-agent ledger_component), on every
+  # host the role runs an agent on: the server's host, whose co-located agent runs
+  # spire_agent_image, and an agent-only node. Promoted beside the spire row.
+  - role: rollback-ledger
+    vars:
+      rollback_component: spire-agent
+      rollback_artifact_type: image
+      rollback_ref: "{{ spire_agent_image }}"
+      rollback_promote_mode: explicit

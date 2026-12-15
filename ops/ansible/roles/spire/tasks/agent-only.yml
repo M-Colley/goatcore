@@ -178,6 +178,9 @@
       at {{ spire_socket_dir }}/agent.sock — a workload on THIS host can now get
       an SVID. No server, no CA, no registration entries here.
 
+- name: spire agent-only | the running agent answers before its rows are promoted
+  ansible.builtin.import_tasks: agent-health.yml
+
 # The ledger row the meta dependency wrote as `pending` is promoted here, in explicit
 # mode (meta/main.yml): tasks/main.yml ends this host next with `meta: end_host`, and
 # Ansible runs no handler a host notified before end_host. Placed after the SVID
@@ -189,3 +192,11 @@
   vars:
     rollback_component: spire
     rollback_ref: "{{ spire_server_image }}"
+
+- name: spire agent-only | record the agent's deploy in its own ledger
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: spire-agent
+    rollback_ref: "{{ spire_agent_image }}"

@@ -682,6 +682,17 @@
     rollback_component: spire
     rollback_ref: "{{ spire_server_image }}"
 
+- name: spire | the running co-located agent answers before its row is promoted
+  ansible.builtin.import_tasks: agent-health.yml
+
+- name: spire | record the co-located agent's deploy in its own ledger
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: spire-agent
+    rollback_ref: "{{ spire_agent_image }}"
+
 - name: spire | summary
   ansible.builtin.debug:
     msg: >-

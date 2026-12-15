@@ -20,8 +20,11 @@ Checked:
   - tasks/main.yml ends an agent-only host right after including
     tasks/agent-only.yml;
   - the meta stanza declares explicit mode with the same component and ref;
-  - the last task of tasks/agent-only.yml, and the last task of tasks/main.yml
-    before its summary, is the promote include with that component and ref.
+  - the last tasks of tasks/agent-only.yml, and the last tasks of tasks/main.yml
+    before its summary, are the promote includes for that component and ref and for
+    the agent's own ledger, spire-agent with spire_agent_image
+    (tests/test_spire_agent_ledger_is_the_one_goatbuilder_reads.py), each agent
+    promotion right after the running agent's health check (tasks/agent-health.yml).
 
 Run: python3 -m pytest tests/test_spire_agent_only_ledger_is_promoted.py
 """
@@ -72,11 +75,15 @@ class EndHostSkipsHandlers(unittest.TestCase):
         self.assertTrue(self.run_play(flush=True))
 
 
-def is_promote(task):
+def is_promote(task, component="spire", ref="{{ spire_server_image }}"):
     inc = task.get("ansible.builtin.include_role") or {}
     v = task.get("vars") or {}
     return (inc.get("name") == "rollback-ledger" and inc.get("tasks_from") == "promote"
-            and v.get("rollback_component") == "spire" and v.get("rollback_ref") == "{{ spire_server_image }}")
+            and v.get("rollback_component") == component and v.get("rollback_ref") == ref)
+
+
+def is_agent_promote(task):
+    return is_promote(task, "spire-agent", "{{ spire_agent_image }}")
 
 
 class SpirePromotesExplicitly(unittest.TestCase):
@@ -94,13 +101,18 @@ class SpirePromotesExplicitly(unittest.TestCase):
 
     def test_the_agent_only_path_ends_by_promoting_its_row(self):
         tasks = yaml.safe_load((TASKS / "agent-only.yml").read_text())
-        self.assertTrue(is_promote(tasks[-1]), tasks[-1])
+        self.assertEqual(tasks[-3].get("ansible.builtin.import_tasks"), "agent-health.yml", tasks[-3])
+        self.assertTrue(is_promote(tasks[-2]), tasks[-2])
+        self.assertTrue(is_agent_promote(tasks[-1]), tasks[-1])
 
     def test_the_co_located_path_promotes_its_row_after_its_last_step(self):
         main = yaml.safe_load((TASKS / "main.yml").read_text())
         self.assertTrue(main[-1].get("name", "").endswith("| summary"), main[-1])
-        self.assertTrue(is_promote(main[-2]), main[-2])
+        self.assertTrue(is_promote(main[-4]), main[-4])
+        self.assertEqual(main[-3].get("ansible.builtin.import_tasks"), "agent-health.yml", main[-3])
+        self.assertTrue(is_agent_promote(main[-2]), main[-2])
         self.assertEqual(sum(is_promote(t) for t in main), 1)
+        self.assertEqual(sum(is_agent_promote(t) for t in main), 1)
 
 
 if __name__ == "__main__":
