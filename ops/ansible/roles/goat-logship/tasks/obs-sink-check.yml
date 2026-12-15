@@ -16,12 +16,15 @@
           - logship_obs_receivers | map(attribute='addr') | map('string') | reject('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}$') | list | length == 0
           - logship_obs_receivers | map(attribute='dns_name') | map('string') | reject('match', '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$') | list | length == 0
           - logship_obs_spiffe_helper_image is search('@sha256:[0-9a-f]{64}$')
+          - logship_obs_buffer_max_bytes | int >= 268435488
         fail_msg: >-
           goat-logship's sinks to the obs hosts on {{ inventory_hostname }} need each
           entry of logship_obs_receivers to carry addr (the obs host's site LAN IPv4
           address) and dns_name (the receiver's SVID DNS name), and the spiffe-helper
           image pinned by digest (logship_obs_spiffe_helper_image: now
-          '{{ logship_obs_spiffe_helper_image }}'). Nothing was changed.
+          '{{ logship_obs_spiffe_helper_image }}'), and logship_obs_buffer_max_bytes
+          (now {{ logship_obs_buffer_max_bytes }}) at or above Vector's disk-buffer
+          floor of 268435488 bytes. Nothing was changed.
         quiet: true
 
     - name: obs sink | the SPIRE agent's socket is on this host

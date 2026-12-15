@@ -390,7 +390,12 @@ goat_logship_packages:
 # (tasks/obs-sink.yml).
 logship_obs_receivers: []
 logship_obs_svid_mount: /svid
-logship_obs_buffer_max_bytes: 268435456
+# Each obs sink's disk buffer. Vector refuses a disk buffer smaller than two
+# data files of 128 MiB plus its 32-byte ledger, 268435488 bytes
+# (lib/vector-buffers/src/variants/disk_v2/common.rs, get_minimum_buffer_size),
+# and exits on start ('max_buffer_size was invalid'); tasks/obs-sink-check.yml
+# refuses a value under that floor.
+logship_obs_buffer_max_bytes: 536870912  # 512 MiB
 
 # The sender's SVID: the SPIRE entry's path and first DNS name. The receiver
 # admits any SVID that chains to the site bundle and checks no client name

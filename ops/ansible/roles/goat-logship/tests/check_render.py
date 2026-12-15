@@ -158,6 +158,12 @@ if case == "obs-sink":
     check(all(set(s["inputs"]) <= inputs for s in sinks.values()),
           "every sink input is a component of vector.yaml")
     check(sinks["obs_lan_2"]["address"] == "obs-log-receiver.obs-b:6001", "the receiver's port is used")
+    # Vector 0.44 refuses a disk buffer under two 128 MiB data files plus its
+    # 32-byte ledger and exits on start.
+    check(all(s["buffer"]["type"] == "disk" and int(s["buffer"]["max_size"]) >= 268435488
+              and s["buffer"]["when_full"] == "block" for s in sinks.values()),
+          f"each sink's disk buffer is at or above Vector's 268435488-byte floor "
+          f"({sorted(s['buffer']['max_size'] for s in sinks.values())})")
     tls = sinks["obs_lan_1"]["tls"]
     check(tls.get("verify_certificate") is True and tls.get("verify_hostname") is True
           and tls.get("crt_file") == "/svid/logship.crt" and tls.get("key_file") == "/svid/logship.key"

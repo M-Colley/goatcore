@@ -17,8 +17,9 @@ Checked:
   - the role refuses incomplete inputs (no LAN address, an unpinned helper
     image), and the sink renders one sink per receiver;
   - goat-logship's sender tasks (tasks/obs-sink-check.yml, which the role
-    runs before deploy.yml, then tasks/obs-sink.yml) refuse a receiver without an address
-    and an unpinned helper image, and with no receivers
+    runs before deploy.yml, then tasks/obs-sink.yml) refuse a receiver without an address,
+    an unpinned helper image and a disk buffer under Vector's 268435488-byte
+    floor, and with no receivers
     remove the sink file, the helper's configuration and the SVID;
   - Vector, in the pinned image, loads goat-logship's rendered vector.yaml
     and the sink file together, as the compose file passes them (`vector
@@ -110,7 +111,7 @@ class Render(unittest.TestCase):
                                "logship_obs_receivers": [
                                    {"addr": "192.0.2.20", "dns_name": "obs-log-receiver.obs-a"},
                                    {"addr": "192.0.2.21", "dns_name": "obs-log-receiver.obs-b", "port": 6001}],
-                               "logship_obs_svid_mount": "/svid", "logship_obs_buffer_max_bytes": 268435456},
+                               "logship_obs_svid_mount": "/svid", "logship_obs_buffer_max_bytes": 536870912},
                       "tasks": [{"ansible.builtin.template": {
                           "src": str(LOGSHIP / "templates/vector-obs-sink.yaml.j2"), "dest": str(out)}}]}],
                     self.tmp)
@@ -192,6 +193,17 @@ class Render(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("pinned by digest", r.stdout)
         self.assertIn("Nothing was changed", r.stdout)
+
+    def test_the_sender_refuses_a_buffer_under_vectors_floor(self):
+        # Vector refuses a disk buffer under 268435488 bytes and exits on start.
+        r = self.sender({"logship_obs_buffer_max_bytes": 268435456})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("floor of 268435488 bytes", r.stdout)
+        self.assertIn("Nothing was changed", r.stdout)
+
+    def test_the_default_buffer_is_at_or_above_vectors_floor(self):
+        d = yaml.safe_load((LOGSHIP / "defaults/main.yml").read_text())
+        self.assertGreaterEqual(int(d["logship_obs_buffer_max_bytes"]), 268435488)
 
     def test_the_sender_checks_run_before_the_role_changes_the_host(self):
         # A refusal must leave the running collector as it was: the check runs
