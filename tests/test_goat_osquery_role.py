@@ -38,6 +38,30 @@ class GoatOsquery(unittest.TestCase):
             self.assertTrue(q["query"].rstrip().endswith(";"), q["name"])
             self.assertNotRegex(q["query"], r"(?i)\b(time|size|uptime)\b,", q["name"])
 
+    def test_file_integrity_and_deleted_binaries_run_on_both_tiers(self):
+        # A no-BTF host has no Falco, so these two are its only file-integrity
+        # and dropped-binary view: both stay in the reduced pack.
+        qs = {q["name"]: q for q in self.d["goat_osquery_queries"]}
+        fim = qs["goat_config_files"]
+        for pattern in ("'/etc/goat%/%%'", "'/etc/osquery/%%'", "'/etc/falco/%%'", "'/etc/audit/%%'"):
+            self.assertIn(f"f.path LIKE {pattern}", fim["query"])
+        self.assertIn("h.sha256", fim["query"])
+        self.assertIn("f.mode, f.uid, f.gid", fim["query"])
+        self.assertIn("f.type = 'regular'", fim["query"])
+        # SVIDs rotate on their own; hashing them would be a change every rotation.
+        self.assertIn("f.path NOT LIKE '/etc/goat-svid/%'", fim["query"])
+        dq = qs["processes_binary_deleted"]["query"]
+        self.assertIn("p.on_disk = 0", dq)
+        # osquery checks a process's path on the host. That stands for the host's
+        # mount namespace (pid 1's); any other process (a sandboxed systemd unit,
+        # its children, a container) is checked in its own root, so a container
+        # binary that exists only in its image is not reported.
+        self.assertIn("JOIN process_namespaces n USING (pid)", dq)
+        self.assertIn("n.mnt_namespace = (SELECT mnt_namespace FROM process_namespaces WHERE pid = 1)", dq)
+        self.assertIn("OR NOT EXISTS (SELECT 1 FROM file f WHERE f.path = '/proc/' || p.pid || '/root' || p.path)", dq)
+        for name in ("goat_config_files", "processes_binary_deleted"):
+            self.assertTrue(qs[name]["reduced_interval"], name)
+
     def test_the_bundle_mirrors_the_role_s_source_with_its_key_pin(self):
         src = yaml.safe_load((ROOT / "ops/goatbuilder/apt-sources.yaml").read_text())["sources"]["osquery"]
         self.assertEqual(src["uri"], self.d["goat_osquery_apt_uri"])
