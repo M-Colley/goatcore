@@ -7,9 +7,14 @@
 -- psql variables: site and hub, Spock node names; an identity with no
 -- owner_site belongs to the hub (ADR 1205 D5). created_site is the site that
 -- created the identity (docs/design/phoenix-provenance.md §2); NULL for one
--- created before the store recorded it.
+-- created before the store recorded it, and NULL at a site with no Spock node
+-- (a goatnet of one site), where the store's triggers neither write nor guard it.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL TimeZone = 'UTC';
+SELECT to_regclass('spock.local_node') IS NOT NULL AS se_spock \gset
+\if :se_spock
+SELECT EXISTS (SELECT 1 FROM spock.local_node) AS se_spock \gset
+\endif
 WITH people AS (
   SELECT id,
          traits->'email' AS email,
@@ -19,7 +24,7 @@ WITH people AS (
          traits->'aff' AS aff,
          traits->'org' AS org,
          coalesce(nullif(metadata_admin->>'owner_site', ''), :'hub') AS owner_site,
-         nullif(metadata_admin->>'created_site', '') AS created_site,
+         CASE WHEN :'se_spock'::boolean THEN nullif(metadata_admin->>'created_site', '') END AS created_site,
          created_at
     FROM public.identities
    WHERE coalesce(nullif(metadata_admin->>'owner_site', ''), :'hub') = :'site'

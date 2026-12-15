@@ -177,7 +177,7 @@ class SiteExtractReads(unittest.TestCase):
         self.assertEqual(bo["passkeys"], [{"id": "cred-1", "public_key": "pk-1", "is_passwordless": True},
                                           {"id": "cred-2", "public_key": "pk-2", "is_passwordless": False}])
         self.assertEqual(bo["created_at"], "2026-01-01T10:00:00Z")
-        self.assertEqual(bo["created_site"], "zagros_a", "metadata_admin.created_site, not the owner")
+        self.assertIsNone(bo["created_site"], "no Spock node here (one site): a stored created_site is not recorded provenance")
         self.assertEqual(bo["credential_changed_at"], "2026-03-01T00:00:00Z")
         self.assertEqual(r["console"], [{"email": "bo@example.org", "sponsor": "ana"}])
         self.assertEqual((r["netbird"]["mesh"], r["netbird"]["peers"], r["netbird"]["unplaced"]), ("one-site", [], []))
@@ -214,6 +214,21 @@ class SiteExtractReads(unittest.TestCase):
         self.assertEqual([c["id"] for c in r["hydra"]], ["portal-field-zagros-b", "portal-zagros-b"], "the ending alone matches both")
         _, r = self.read()
         self.assertEqual([c["id"] for c in r["hydra"]], ["portal-zagros-b"])
+
+    def test_with_spock_a_person_reads_the_site_that_created_it(self):
+        psql("kratos", """CREATE SCHEMA spock; CREATE TABLE spock.node (node_id int, node_name text);
+          CREATE TABLE spock.local_node (node_id int); INSERT INTO spock.node VALUES (1, 'zagros_b'); INSERT INTO spock.local_node VALUES (1);""")
+        self.addCleanup(psql, "kratos", "DROP SCHEMA spock CASCADE;")
+        _, r = self.read()
+        self.assertEqual(r["kratos"][0]["created_site"], "zagros_a", "metadata_admin.created_site, not the owner")
+        _, r = self.read(site="zagros", suffix="-zagros")
+        self.assertIsNone(r["kratos"][0]["created_site"], "none recorded: null, never the owner")
+
+    def test_with_a_spock_schema_and_no_local_node_a_created_site_reads_null(self):
+        psql("kratos", "CREATE SCHEMA spock; CREATE TABLE spock.local_node (node_id int);")
+        self.addCleanup(psql, "kratos", "DROP SCHEMA spock CASCADE;")
+        _, r = self.read()
+        self.assertIsNone(r["kratos"][0]["created_site"], "spock installed but no local node: one site")
 
     def test_the_hub_owns_what_names_no_owner(self):
         _, r = self.read(site="zagros", suffix="-zagros")
