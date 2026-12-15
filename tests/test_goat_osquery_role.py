@@ -45,7 +45,14 @@ class GoatOsquery(unittest.TestCase):
         fim = qs["goat_config_files"]
         for pattern in ("'/etc/goat%/%%'", "'/etc/osquery/%%'", "'/etc/falco/%%'", "'/etc/audit/%%'"):
             self.assertIn(f"f.path LIKE {pattern}", fim["query"])
-        self.assertIn("h.sha256", fim["query"])
+        self.assertIn("THEN h.sha256 ELSE '' END AS sha256", fim["query"])
+        # A file others may not read (0600, 0640) is recorded by ctime and size,
+        # not by a hash the event log would carry to readers the file does not
+        # have. Only the others digit decides: a group's members are not known.
+        self.assertIn("THEN '' ELSE f.ctime END AS ctime", fim["query"])
+        self.assertIn("THEN '' ELSE f.size END AS size", fim["query"])
+        self.assertNotIn("substr(f.mode, -2, 1)", fim["query"])
+        self.assertEqual(fim["query"].count("substr(f.mode, -1, 1) IN ('4', '5', '6', '7')"), 3)
         self.assertIn("f.mode, f.uid, f.gid", fim["query"])
         self.assertIn("f.type = 'regular'", fim["query"])
         # SVIDs rotate on their own; hashing them would be a change every rotation.
