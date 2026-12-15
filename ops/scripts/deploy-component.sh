@@ -47,6 +47,9 @@
 #       -> -i mgmt-hosts.ini                          (direct)
 # mgmt-hosts.ini always loads first: a service deploy needs the site group_vars
 # and router_role, and doors.ini alone fails the ADR 1084 §D3 guard by design.
+# GOAT_DEPLOY_TRANSPORT_OUT=<file>: the run writes the chosen transport's
+# inventory arguments there, one line, before any typed group's file is added,
+# for a caller that runs its own commands over the same transport.
 set -euo pipefail
 # Hold the Mac awake for the whole run (#2122; ops/scripts/lib/keep-awake.sh).
 _keep_awake="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/keep-awake.sh"
@@ -601,6 +604,9 @@ elif "$HERE/env-door.sh" "$NAME" --print >/dev/null 2>&1; then
   INV="-i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini"; TRANSPORT="door ($HERE/door-open.sh $NAME)"; TRANSPORT_KIND="door"
   if [ "$DRY" = 0 ]; then open_door || die "door to $NAME did not open (tried twice)"; fi
 fi
+# The transport's own inventory, before any typed group's file is added: what
+# GOAT_DEPLOY_TRANSPORT_OUT receives.
+TRANSPORT_INV="$INV"
 # A typed group's machines are listed only in the inventory its target type's
 # `inventory:` names (network-jump: inventory/{site}-network-jump.ini), so every
 # transport also loads that file for each member group, when the checkout has it.
@@ -661,6 +667,7 @@ GOAT_DEPLOY_SOURCE_TREE="$(python3 "$HERE/lib/source_of_record.py" describe --re
 export GOAT_DEPLOY_SOURCE_TREE
 note "source tree $(python3 "$HERE/lib/source_of_record.py" kind --repo "$REPO" 2>/dev/null || echo unknown) $GOAT_DEPLOY_SOURCE_TREE"
 note "goatnet $GOATNET ($NAME): groups [$MEMBERS] via $TRANSPORT"
+[ -z "${GOAT_DEPLOY_TRANSPORT_OUT:-}" ] || printf '%s\n' "$TRANSPORT_INV" > "$GOAT_DEPLOY_TRANSPORT_OUT"
 if [ -n "$NO_PLAY" ]; then note "playbook none: $NO_PLAY; reading the ledgers runs no play; ledger component $LEDGER"
 else note "playbook $(basename "$PLAY") ${TARGET_FLAG}<group>; ledger component $LEDGER"
 fi

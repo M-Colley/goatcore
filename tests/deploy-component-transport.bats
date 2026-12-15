@@ -137,3 +137,18 @@ calls() { wc -l < "$STUBS/$1" | tr -d ' '; }
   [ "$status" -ne 0 ]
   [ "$(calls play-calls)" -eq 1 ]
 }
+
+@test "GOAT_DEPLOY_TRANSPORT_OUT receives the transport's inventory, one line" {
+  echo ok > "$STUBS/plays"
+  deploy GOAT_DEPLOY_TRANSPORT_OUT="$BATS_TEST_TMPDIR/transport"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/transport")" = "-i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini" ]
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/transport" | tr -d ' ')" -eq 1 ]
+}
+
+@test "without GOAT_DEPLOY_TRANSPORT_OUT no transport file is written" {
+  echo ok > "$STUBS/plays"
+  deploy
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/transport" ]
+}

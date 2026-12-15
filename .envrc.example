@@ -1864,6 +1864,9 @@ export GOAT_DEPLOY_OFFLINE=""
 export GOAT_DEPLOY_SOURCE_TREE=""
 
 # ops/scripts/deploy-component.sh
+export GOAT_DEPLOY_TRANSPORT_OUT=""
+
+# ops/scripts/deploy-component.sh
 export GOAT_DEPLOY_TRANSPORT_RETRY=""
 
 # ops/goatbuilder/c3-measure.sh
