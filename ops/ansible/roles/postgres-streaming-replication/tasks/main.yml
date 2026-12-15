@@ -89,9 +89,14 @@
   tags: [streaming-repl, primary, pg-hba]
 
 # WAL retention caps. Runs unconditionally on the primary (NOT gated on
-# postgres_streaming_synchronous) — these caps apply equally to the
-# streaming standby's slot AND to inter-site Spock subscription slots,
-# regardless of sync/async posture. Closes the disk-fill
+# postgres_streaming_synchronous), regardless of sync/async posture.
+# The streaming standby uses no replication slot (pg_basebackup below
+# runs without -C/-S and nothing sets primary_slot_name), so it resumes
+# only while the primary still holds the WAL it needs: always within
+# `wal_keep_size`, further back only if the Spock slots happen to pin
+# that WAL.
+# `max_slot_wal_keep_size` caps the inter-site Spock subscription
+# slots. Closes the disk-fill
 # class: a single offline / slow subscriber's restart_lsn pinning
 # unbounded WAL on the primary's disk (Postgres `max_slot_wal_keep_size`
 # default = -1 = unlimited).

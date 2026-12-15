@@ -85,8 +85,13 @@ postgres_streaming_force_rebuild: false
 # Mitigations under async (operationally):
 #   - `postgres_wal_keep_size` (default 2GB below) so the standby can
 #     catch up after typical disconnects without re-basebackup.
-#   - pgbackrest archive on the primary as fallback path if the streaming
-#     gap exceeds wal_keep_size.
+#   - The standby uses no replication slot and has no `restore_command`,
+#     so it cannot read the primary's pgBackRest WAL archive. It resumes
+#     only while the primary still holds the WAL it needs: always when it
+#     is within wal_keep_size, further back only if other slots happen to
+#     keep that WAL. Once that WAL is removed, it needs a re-basebackup:
+#     the role's rebuild path,
+#     which empties the standby's data directory first.
 #   - Daily consistency probe + Grafana lag dashboard (operator-fired
 #     observability, not in this role).
 #
