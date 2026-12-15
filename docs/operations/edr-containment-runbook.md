@@ -60,7 +60,7 @@ For a peer a person owns, the move first reads the owner's Ory roles live. When 
 
 Release only when the investigation has explained the evidence.
 
-- **Governed goatnet:** revert the commit that added the hold (`git revert <sha>` in a pull request) and deploy the file. The peer gets back the entry it had before, or its key's defaults where it had none.
+- **Governed goatnet:** revert the commit that added the hold (`git revert <sha>` in a pull request) and deploy the file. The peer gets back the entry it had before, or its key's defaults where it had none, when the converger next applies. Then check it: `goat admin peer ls` must show exactly those groups. A deploy that succeeds is not proof: while `goat warrant pause` is in force on the scope, the converger only reports and the peer stays in `QUARANTINED`. Resolve the pause or any convergence failure before you record the release.
 - **Ungoverned goatnet:** move the peer back into the first group on the list kept in step 2 other than `All`, then add the remaining groups from the list in the admin dashboard. The destination must be a group an enabled policy names; the move refuses any other, `All` included where no enabled policy names it, and leaves the peer in `QUARANTINED`:
 
   ```bash
