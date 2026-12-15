@@ -62,6 +62,7 @@ name, one rule and one place where it is visible.
    | stage 2, `hybrid: off` | `ipsec` | `transport_reason` (decision 4); refused without it |
    | stage 2, `hybrid: required`, `hybrid_kem: mlkem1024` | `ipsec-pq` | nothing |
    | stage 2, `hybrid: required`, `hybrid_kem` unset | `ipsec-pq` with `mlkem768`, the KEM it runs today, not the new default | `hybrid_kem: mlkem1024` once the partner's gateway is confirmed to run it, or `transport_reason` for ML-KEM-768; refused with neither |
+   | stage 2, `hybrid: required`, `hybrid_kem: mlkem768` | `ipsec-pq` with `mlkem768` | `transport_reason` for ML-KEM-768 (decision 4), or `hybrid_kem: mlkem1024` once the partner's gateway is confirmed to run it; refused with neither |
    | stage 2, `hybrid: preferred` | none | `transport: ipsec-pq`, or `transport: ipsec` with a reason; refused (decision 5) |
 
    `ipsec-pq` uses ML-KEM-1024 after ECDH P-384: the CNSA 2.0 parameter set that [ADR 1341](1341-every-mutual-tls-hop-negotiates-ml-kem-1024-on-every-goatnet.md)
@@ -178,10 +179,10 @@ name, one rule and one place where it is visible.
   `/metrics`; the goatnet's Prometheus owes the scrape target and the mismatch alert.
 - Existing declarations need editing before the role that builds `transport` reaches their goatnet (decision 1's
   table): every stage 1 and `hybrid: off` link adds a `transport_reason`; a `hybrid: required` link with no
-  `hybrid_kem` sets `mlkem1024` or adds a reason for ML-KEM-768; a `hybrid: preferred` link names its transport. A link
-  left unedited is refused and carries nothing until it is edited.
-- Real data to an outside receiver stays on classical IPsec until a validated provider with ML-KEM is measured on the
-  boundary host.
+  `hybrid_kem`, or with `hybrid_kem: mlkem768`, sets `mlkem1024` or adds a reason for ML-KEM-768; a `hybrid: preferred`
+  link names its transport. A link left unedited is refused and carries nothing until it is edited.
+- A link over IPsec carrying real data to an outside receiver stays on classical IPsec until a validated provider with
+  ML-KEM is measured on the boundary host.
 
 ## Assessor view (SCA-R)
 
