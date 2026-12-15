@@ -18,7 +18,7 @@ site:
 inputs:
   - var: obs_scrape_targets
     kind: list
-    why: "the stack leg's Prometheus scrapes exactly these: set obs_scrape_targets in group_vars/<site>_obs_hosts/vars.yml, one entry ({name, addr, job}) per core host and exporter (the obs-host role's defaults show the shape)"
+    why: "the stack leg's Prometheus scrapes exactly these: let goatbuilder obs-targets --site <site> write group_vars/<site>_obs_hosts/scrape-targets.yml from the core machines' LAN addresses in the inventory, or set obs_scrape_targets by hand in one file of group_vars/<site>_obs_hosts/, one entry ({name, addr, job}) per core host and exporter (the obs-host role's defaults show the shape); obs-targets refuses while another file of the group sets it"
 # Its NetBird group (ADR 1275): the site's INFRA group, where standup's phase 12
 # already puts a founder site's obs hosts. join-node reaches it over the mesh in
 # phases 11 to 14, as it does a core node.

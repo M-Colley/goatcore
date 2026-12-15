@@ -60,6 +60,7 @@ document for a program at every verbosity; `--progress json` streams events on s
 | `goatbuilder rollback` | Back to the N-th previous ref from the on-host ledger. `--list` and `--status` read only. Exit 3 refused unsafe, 4 manual steps printed |
 | `goatbuilder adopt` | Propose the pins for what an undeclared environment already runs. Never deploys |
 | `goatbuilder pins` | Render every pins.yml and intent from `ops/pins/fleet-pins.yaml`; `--check` refuses drift |
+| `goatbuilder obs-targets` | Write a site's `obs_scrape_targets` from its core machines' LAN addresses in the inventory (ADR 1326, GB-684). `--check` refuses drift; `--dry-run` shows the file |
 | `goatbuilder release` | A release candidate from a tag through the dev goatnet to preprod; `--from prod` after the soak |
 | `goatbuilder promote` | The ladder: `promote review` (what a person must do today), `status`, `open`, `graduate`, `hotfix`, `abandon`. Nothing graduates by itself |
 | `goatbuilder fastlane` | One merged commit to every goatnet, the deliberate exception to the ladder. Needs `--reason` and `--ack` |

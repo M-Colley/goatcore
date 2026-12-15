@@ -172,6 +172,7 @@ A team points `goatbuilder` at their own config — their components, their envi
 | `goatbuilder promote <component> --to <stage>` | declarative | declare → converge → verify along the promotion path | `graduate.py`, `fastlane.sh` |
 | `goatbuilder rollback <component> --env <e>` | declarative | declare the prior digest → converge → verify (C9) | `rollback.sh` |
 | `goatbuilder pins {check,regenerate}` | declarative | declare | `generate-pins.py` |
+| `goatbuilder obs-targets --site <s> [--check]` | declarative | declare: the site's `obs_scrape_targets` from its core machines' LAN addresses (ADR 1326) | `obs_scrape_targets` written by hand |
 | `goatbuilder standup <env> --site <s>` | declarative | all — declares the site's whole topology (founder or joiner), converges the doctrine's phases in order, verifies every record; the one-hour target | `goat-standup.sh` |
 | `goatbuilder join-node <env> --site <s> --class <c>` | declarative | declares one more machine of a class at a live site → converge → verify | node-addition.md by hand |
 | `goatbuilder migrate admin-stores <env> [--drill]` | declarative | moves a goatnet's admin stores into `goat_admin` site by site through `drive.sh` and the services' deploys, stopping at the first site that fails ([ADR 1296](../adr/1296-admin-stores-share-one-database-one-schema-each.md)) | ops/postgres/admin-stores-merge/RUNBOOK.md by hand, per site |

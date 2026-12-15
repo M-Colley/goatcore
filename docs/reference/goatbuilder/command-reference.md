@@ -44,6 +44,7 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 - [`goatbuilder import`](#goatbuilder-import) — Comb a rebuilt site's extract (ADR 1237 D3/D4): verify its signature and that it is this goatnet's, this site's and the hub's (GB-675), sort each person, machine and process into a tier, run the machine checks the extract can answer and list its indicators of concern, then write the signed validation record <site>-<UTC time>.validation.json (goat-rebuild-validation/v1). The hub's copy of each element is read (still enrolled, not revoked) unless --offline. Report-only: nothing is held or released
 - [`goatbuilder bundle`](#goatbuilder-bundle) — Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that release's archive holding the site's packages and their dependencies. Each file the roles download with a declared digest, fetched into bin/<sha256> and checked
 - [`goatbuilder grow`](#goatbuilder-grow) — Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown into ops/goatbuilder/goatbuilder.yaml with the same values, the generated headers taken off the files its render wrote, and goatlite.yaml removed. Shows the difference first; --dry-run stops there
+- [`goatbuilder obs-targets`](#goatbuilder-obs-targets) — A site's obs_scrape_targets written from the LAN addresses the inventory declares for its core machines (ADR 1326 decision 8): group_vars/<obs group>/scrape-targets.yml, the one file of the obs group that sets the list. `--check` compares and exits 1 on a difference
 - [`goatbuilder federate`](#goatbuilder-federate) — A sovereign peering declared, converged and verified (ADR 1157): our half measured, the packages exchanged through the peering directory, one agreement composed and verified, the leaves minted from it, the rules rendered by the one writer, the edge deployed, the transport the agreement chose opened, acceptance in all four tiers. Replaces ops/scripts/peering-standup.sh step for step
 - [`goatbuilder pins`](#goatbuilder-pins) — ONE resolution pass with TWO renderings: every listed member's group_vars pins.yml and every listed goatnet's IntentV1 artifact, from ops/pins/fleet-pins.yaml. Replaces ops/pins/generate-pins.py byte for byte. `--check` validates, regenerates and refuses drift, an unsigned or tampered intent, and a governed pin defined outside pins.yml (exit 1)
 - [`goatbuilder promote`](#goatbuilder-promote) — Guide and observe release graduation across the goatnet ladder (ADR 1120, 1125): status, open a candidate, graduate, graduate a set, the hotfix path, review, readiness, abandon, check. Replaces ops/release/graduate.py step for step. Nothing here graduates by itself: a mutation runs only when invoked, prints what it did, and asks for --yes without a terminal (C10, ADR 1177)
@@ -462,6 +463,18 @@ Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown into 
 | Flag | Description | Default |
 |---|---|---|
 | `--dry-run` | Show the full configuration's difference from goatlite.yaml and what would change; write nothing |  |
+
+## `goatbuilder obs-targets`
+
+A site's obs_scrape_targets written from the LAN addresses the inventory declares for its core machines (ADR 1326 decision 8): group_vars/<obs group>/scrape-targets.yml, the one file of the obs group that sets the list. `--check` compares and exits 1 on a difference
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--site <SITE>` | The site whose core machines are scraped |  |
+| `--check` | Render and compare with the written file; write nothing |  |
+| `--dry-run` | Show the file it would write; write nothing |  |
 
 ## `goatbuilder federate`
 

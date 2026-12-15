@@ -98,6 +98,10 @@ Commands:
                  ops/goatbuilder/goatbuilder.yaml with the same values, the generated headers taken
                  off the files its render wrote, and goatlite.yaml removed. Shows the difference
                  first; --dry-run stops there
+  obs-targets    A site's obs_scrape_targets written from the LAN addresses the inventory declares
+                 for its core machines (ADR 1326 decision 8): group_vars/<obs
+                 group>/scrape-targets.yml, the one file of the obs group that sets the list.
+                 `--check` compares and exits 1 on a difference
   federate       A sovereign peering declared, converged and verified (ADR 1157): our half measured,
                  the packages exchanged through the peering directory, one agreement composed and
                  verified, the leaves minted from it, the rules rendered by the one writer, the edge

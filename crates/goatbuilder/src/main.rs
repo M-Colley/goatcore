@@ -54,6 +54,7 @@ mod joinnode;
 mod labels;
 mod ladder;
 mod lock;
+mod obs_targets;
 mod output;
 mod pins;
 mod play_rollback;
@@ -907,6 +908,21 @@ pub enum Cmd {
     Grow {
         /// Show the full configuration's difference from goatlite.yaml and what
         /// would change; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// A site's obs_scrape_targets written from the LAN addresses the
+    /// inventory declares for its core machines (ADR 1326 decision 8):
+    /// group_vars/<obs group>/scrape-targets.yml, the one file of the obs group
+    /// that sets the list. `--check` compares and exits 1 on a difference.
+    ObsTargets {
+        /// The site whose core machines are scraped.
+        #[arg(long)]
+        site: String,
+        /// Render and compare with the written file; write nothing.
+        #[arg(long, conflicts_with = "dry_run")]
+        check: bool,
+        /// Show the file it would write; write nothing.
         #[arg(long)]
         dry_run: bool,
     },
@@ -1919,6 +1935,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Release { .. } => "release",
         Cmd::Fastlane { .. } => "fastlane",
         Cmd::Pins { .. } => "pins",
+        Cmd::ObsTargets { .. } => "obs-targets",
         Cmd::Promote { .. } => "promote",
         Cmd::Secrets { .. } => "secrets",
         Cmd::Endstate { .. } => "endstate",
@@ -2576,6 +2593,7 @@ fn main() {
             }
         }
         Cmd::Pins { check } => pins::run(&repo, *check),
+        Cmd::ObsTargets { site, check, dry_run } => obs_targets::run(&repo, site, *check, *dry_run),
         Cmd::RebuildCheck { env, mode, release_dir, version, bundle, compromised_since, scope, workstation, ca_custody, token_statement, json } => {
             if *json && !matches!(cli.output, OutputFormat::Table) {
                 Err(goat_errors::coded("GB-242", "rebuild-check --json prints its own document: leave out -o json|yaml, or --json").into())

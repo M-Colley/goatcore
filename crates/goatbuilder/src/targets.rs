@@ -1006,6 +1006,38 @@ pub(crate) fn ini_host_var(path: &Path, group: &str, node: &str, key: &str) -> O
         .filter(|v| !v.is_empty())
 }
 
+/// Every host line under `[group]` in an Ansible INI inventory, in file order:
+/// the host's name and its `ansible_host=`, quotes stripped (None when the line
+/// gives none). Empty when the file or the group is not there.
+pub(crate) fn ini_hosts(path: &Path, group: &str) -> Vec<(String, Option<String>)> {
+    ini_lines(path, group)
+        .into_iter()
+        .filter_map(|t| {
+            let t = t.split(" #").next().unwrap_or_default().to_string();
+            let mut words = t.split_whitespace();
+            let node = words.next()?.to_string();
+            let addr = words
+                .find_map(|w| w.strip_prefix("ansible_host=").map(unquote))
+                .filter(|v| !v.is_empty());
+            Some((node, addr))
+        })
+        .collect()
+}
+
+/// Whether an Ansible INI inventory has a `[group]` section, empty or not.
+pub(crate) fn ini_has_group(path: &Path, group: &str) -> bool {
+    std::fs::read_to_string(path)
+        .map(|text| {
+            text.lines().any(|l| {
+                l.trim()
+                    .strip_prefix('[')
+                    .and_then(|r| r.strip_suffix(']'))
+                    .is_some_and(|n| n.trim() == group)
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// The `<key>=` value under `[group:vars]` in an Ansible INI inventory, as
 /// [`ini_host_var`] reads a host's.
 pub(crate) fn ini_group_var(path: &Path, group: &str, key: &str) -> Option<String> {

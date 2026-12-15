@@ -1,0 +1,17 @@
+code: GB-684
+tool: goatbuilder
+title: goatbuilder obs-targets could not write a site's scrape targets from its inventory
+what: "goatbuilder obs-targets writes a site's obs_scrape_targets into group_vars/<obs group>/scrape-targets.yml from the management-LAN addresses the inventory declares for the site's core machines (ADR 1326 decision 8). It refused: the inventory has no obs group for the site, declares no core machine, or declares a core machine with no ansible_host=, with a mesh address or with a value that is not an IPv4 address, or a node_exporter_port that is not a port number; another file of the obs group already sets obs_scrape_targets; or, with --check, the written file is missing or differs from what the inventory gives. Nothing was written."
+causes:
+  - "a core machine is declared at its mesh address, or a placeholder, in inventory/mgmt-hosts.ini"
+  - "group_vars/<obs group>/vars.yml still sets obs_scrape_targets by hand"
+  - "a core machine's node_exporter_port is a template or text, not a number"
+  - "the inventory changed since the file was written (--check)"
+fixes:
+  - "declare each core machine at its LAN address (ansible_host=<IPv4>) in inventory/mgmt-hosts.ini; the mesh address belongs in inventory/mgmt-hosts-mesh.ini"
+  - "set node_exporter_port to a port number, or leave it unset for the default"
+  - "remove obs_scrape_targets from the other file, then run goatbuilder obs-targets --site <site>"
+read: docs/design/node-topologies-and-replication-mechanisms.md
+exit: 1
+matches:
+  - "GB-684: "

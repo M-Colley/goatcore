@@ -86,7 +86,8 @@
           - obs_scrape_targets is defined
           - obs_scrape_targets | length > 0
         fail_msg: |
-          obs_scrape_targets is unset or empty in group_vars/{{ target }}/vars.yml.
+          obs_scrape_targets is unset or empty in group_vars/{{ target }}/
+          (goatbuilder obs-targets --site <site> writes scrape-targets.yml there).
           The obs host exists to watch the core host(s). Deploying it with no
           targets brings up a Prometheus that is green and blind. The targets
           are the core hosts' node-exporter / postgres-exporter / signal /
