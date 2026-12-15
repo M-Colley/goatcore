@@ -104,9 +104,6 @@ impl Config {
         let mut seen = BTreeSet::new();
         for s in &self.sensors {
             let n = s.name.as_str();
-            if s.name == SensorName::GoatSensor {
-                bail!(refuse("sensor goat-sensor has no adapter in this goat-edr"));
-            }
             if !seen.insert(n) {
                 bail!(refuse(format!("sensor {n} is named twice")));
             }
@@ -176,7 +173,7 @@ mod tests {
         assert!(refused(&OK.replace("zagros-a", " ")).contains("host.site is empty"));
         assert!(refused(&OK.replace("/var/log", "var/log")).contains("not absolute"));
         assert!(refused(&OK.replace("0.45.0", "")).contains("version is empty"));
-        assert!(refused(&OK.replace("\"falco\"", "\"goat-sensor\"")).contains("no adapter"));
+        assert!(Config::parse(&OK.replace("\"falco\"", "\"goat-sensor\"")).is_ok());
         let none = OK.split("\"sensors\"").next().unwrap().to_string() + "\"sensors\": []}";
         assert!(refused(&none).contains("sensors is empty"));
         let twice = OK.replace(

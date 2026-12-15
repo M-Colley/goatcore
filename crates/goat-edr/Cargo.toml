@@ -2,7 +2,7 @@
 name = "goat-edr"
 version = "0.1.2"
 edition = "2021"
-description = "The goat layer on an endpoint: translates Falco, auditd and osquery records into goat.edr.event/v1 events and writes them for goat-logship (docs/design/endpoint-detection.md)"
+description = "The goat layer on an endpoint: translates Falco, auditd, osquery and goat-edr-sensor records into goat.edr.event/v1 events and writes them for goat-logship (docs/design/endpoint-detection.md)"
 publish = false
 
 [dependencies]

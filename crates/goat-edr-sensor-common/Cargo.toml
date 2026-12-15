@@ -1,0 +1,17 @@
+[package]
+name = "goat-edr-sensor-common"
+version = "0.1.0"
+edition = "2021"
+description = "The records and map types goat-edr-sensor's kernel and user-space halves share (docs/design/endpoint-detection.md, The SPIFFE-tagging component)"
+license = "MIT OR GPL-2.0-only"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# The user-space half: aya's Pod for the map key and value types.
+user = ["dep:aya"]
+
+[dependencies]
+aya = { version = "0.13.1", optional = true, default-features = false }

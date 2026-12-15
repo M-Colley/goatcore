@@ -23,6 +23,8 @@ crates/.rustfmt.toml
 crates/Cargo.lock
 crates/Cargo.toml
 crates/goat-cli/**
+crates/goat-edr-sensor-common/**
+crates/goat-edr-sensor/**
 crates/goat-edr/**
 crates/goat-errors/**
 crates/goat-federation/**

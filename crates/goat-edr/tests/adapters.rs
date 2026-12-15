@@ -41,7 +41,7 @@ fn run(sensor: SensorName, fixture: &str) -> (Vec<Value>, Ctx) {
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
-    let mut adapter: Box<dyn Adapter> = adapter_for(sensor).unwrap();
+    let mut adapter: Box<dyn Adapter> = adapter_for(sensor);
     let mut ctx = Ctx::new(sensor, "9.9.9", host());
     let mut events = Vec::new();
     for line in text.lines() {
@@ -351,7 +351,7 @@ fn every_goat_auditd_rule_key_has_an_action() {
 
 #[test]
 fn auditd_holds_a_record_until_its_event_ends() {
-    let mut a = adapter_for(SensorName::Auditd).unwrap();
+    let mut a = adapter_for(SensorName::Auditd);
     let mut ctx = Ctx::new(SensorName::Auditd, "4.0", host());
     let login =
         "type=USER_LOGIN msg=audit(1767225602.500:102): pid=812 uid=0 msg='op=login res=success'";
@@ -366,11 +366,68 @@ fn auditd_holds_a_record_until_its_event_ends() {
 
 #[test]
 fn an_oversized_record_keeps_raw_as_a_size_note() {
-    let mut a = adapter_for(SensorName::Falco).unwrap();
+    let mut a = adapter_for(SensorName::Falco);
     let mut ctx = Ctx::new(SensorName::Falco, "0.45.0", host());
     let line = format!("{{\"output\": \"{}\"}}", "x".repeat(9000));
     let ev = a.translate_line(&line, &mut ctx);
     let v: Value = serde_json::from_str(&ev[0].to_line()).unwrap();
     assert_valid(std::slice::from_ref(&v));
     assert_eq!(v["raw"], serde_json::json!({"dropped_bytes": 9013}));
+}
+
+#[test]
+fn goat_sensor_lines_become_events_with_the_kernel_stamped_identity() {
+    let (ev, ctx) = run(SensorName::GoatSensor, "goat-sensor.jsonl");
+    assert_eq!(
+        kinds(&ev),
+        [
+            "process/exec",
+            "file/open",
+            "network/connect",
+            "network/accept",
+            "process/exit",
+            "untranslated",
+            "untranslated",
+            "untranslated"
+        ]
+    );
+    assert_eq!(ctx.untranslated, 3);
+    let exec = &ev[0];
+    assert_eq!(exec["time"], "2026-01-01T00:00:00.123456789Z");
+    assert_eq!(exec["sensor"]["name"], "goat-sensor");
+    assert_eq!(
+        exec["workload"],
+        serde_json::json!({"spiffe_id": "spiffe://zagros.example/portal",
+            "cgroup_id": 9876, "identity_source": "kernel"})
+    );
+    assert_eq!(
+        exec["process"],
+        serde_json::json!({"pid": 4242, "exe": "/usr/local/bin/portal", "uid": 998,
+            "parent": {"pid": 1}})
+    );
+    assert_eq!(
+        ev[1]["file"],
+        serde_json::json!({"path": "/etc/goat/goatnet.toml", "flags": ["read", "write"]})
+    );
+    assert_eq!(
+        ev[2]["network"],
+        serde_json::json!({"direction": "outbound", "protocol": "tcp",
+            "local": {"address": "100.127.0.10", "port": 51000}, "remote": {"address": "192.0.2.9", "port": 443}})
+    );
+    assert_eq!(
+        ev[2]["workload"],
+        serde_json::json!({"cgroup_id": 555, "identity_source": "none"}),
+        "no map entry: the resolver's job"
+    );
+    assert_eq!(ev[3]["network"]["direction"], "inbound");
+    assert_eq!(ev[3]["network"]["remote"]["address"], "2001:db8::7");
+    assert_eq!(ev[4]["time"], "2026-01-01T00:00:04.000000007Z");
+    assert_eq!(
+        ev[4]["process"]["exe"], "/usr/local/bin/portal",
+        "an exit names the file its exec named"
+    );
+    assert_eq!(
+        ev[5]["raw"]["kind"], "exit",
+        "a second exit of the pid has no exec to name it"
+    );
 }

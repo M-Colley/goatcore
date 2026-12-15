@@ -10,7 +10,7 @@ goat-edr run reads one JSON configuration file (--config): the host's id, site, 
 
 - the configuration file is missing or unreadable by the goat-edr user
 - a host value (id, site, peer, mesh_address) is empty, or host.kernel is unset where /proc/sys/kernel/osrelease cannot be read
-- the sensors list is empty, names a sensor twice, gives a relative path or an empty version, or names goat-sensor, which has no adapter yet
+- the sensors list is empty, names a sensor twice, gives a relative path or an empty version
 - the file holds a field goat-edr does not know, or is not JSON
 
 ## What to do

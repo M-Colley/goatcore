@@ -28,7 +28,12 @@ members = [
     "goat-fun",
     "goat-selfupdate",
     "goat-edr",
+    "goat-edr-sensor",
+    "goat-edr-sensor-common",
 ]
+# The sensor's kernel half builds for bpfel-unknown-none on nightly Rust,
+# apart from this workspace (goat-edr-sensor/ebpf/README.md).
+exclude = ["goat-edr-sensor/ebpf"]
 
 [profile.release]
 # CI-speed: thin LTO + parallel codegen. These are IO-bound tools where

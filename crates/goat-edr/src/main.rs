@@ -52,8 +52,7 @@ fn sources(cfg: &Config) -> Result<Vec<Source>> {
         .with_context(|| format!("create {}", cfg.state_dir.display()))?;
     let mut out = Vec::new();
     for s in &cfg.sensors {
-        let adapter = adapter_for(s.name)
-            .with_context(|| format!("{CONFIG_ERROR}: no adapter for {}", s.name.as_str()))?;
+        let adapter = adapter_for(s.name);
         out.push(Source {
             name: s.name.as_str(),
             adapter,

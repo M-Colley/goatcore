@@ -1,0 +1,26 @@
+[package]
+name = "goat-edr-sensor-ebpf"
+version = "0.1.0"
+edition = "2021"
+description = "The kernel half of goat's SPIFFE-tagging sensor: stamps the SPIFFE ID of the current cgroup on process, network and file records (docs/design/endpoint-detection.md)"
+license = "MIT OR GPL-2.0-only"
+publish = false
+
+[dependencies]
+aya-ebpf = "=0.1.1"
+goat-edr-sensor-common = { version = "0.1.0", path = "../../goat-edr-sensor-common" }
+
+[[bin]]
+name = "goat-edr-sensor-ebpf"
+path = "src/main.rs"
+
+[profile.dev]
+panic = "abort"
+opt-level = 3
+
+[profile.release]
+panic = "abort"
+debug = 2
+
+# Built on its own: nightly Rust, the bpfel-unknown-none target and bpf-linker.
+[workspace]

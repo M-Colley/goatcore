@@ -1,0 +1,18 @@
+[package]
+name = "goat-edr-sensor"
+version = "0.1.0"
+edition = "2021"
+description = "The user-space half of goat's SPIFFE-tagging sensor: keeps cgroup-to-SPIFFE-ID mappings in a BPF map and writes the kernel half's records (docs/design/endpoint-detection.md)"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1"
+aya = { version = "0.13.1", default-features = false }
+goat-edr-sensor-common = { version = "0.1.0", path = "../goat-edr-sensor-common", features = ["user"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

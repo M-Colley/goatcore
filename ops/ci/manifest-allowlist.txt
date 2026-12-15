@@ -27,6 +27,9 @@ crates/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the operat
 crates/goat-cli/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the goat operator CLI
 crates/goat-cli/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for the goat CLI enrolment bundle verifier and self-update readers, outside the workspace, nightly toolchain only (ADR 1314)
 crates/goat-edr/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat-edr, the goat layer on an endpoint: sensor adapters and the goat event writer (ADR 1338)
+crates/goat-edr-sensor/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat-edr-sensor, the user-space half of the SPIFFE-tagging sensor (ADR 1338)
+crates/goat-edr-sensor-common/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the record and map types shared by goat-edr-sensor's kernel and user-space halves (ADR 1338)
+crates/goat-edr-sensor/ebpf/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat-edr-sensor's kernel half, eBPF programs built with Aya on nightly Rust; its own workspace (ADR 1338)
 crates/goat-errors/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the error catalog interpreter (ADR 1199)
 crates/goat-federation/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: federation package, plan and acceptance library shared by goat and goatbuilder (ADR 1225)
 crates/goat-fun/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat CLI extras
