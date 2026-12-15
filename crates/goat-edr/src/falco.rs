@@ -52,7 +52,7 @@ pub fn classify(evt_type: &str) -> Option<(Area, &'static str)> {
         "init_module" | "finit_module" => (Area::Process, "module_load"),
         "open" | "openat" | "openat2" | "creat" => (Area::File, "open"),
         "rename" | "renameat" | "renameat2" => (Area::File, "rename"),
-        "unlink" | "unlinkat" => (Area::File, "unlink"),
+        "unlink" | "unlinkat" | "rmdir" => (Area::File, "unlink"),
         "chmod" | "fchmod" | "fchmodat" | "fchmodat2" => (Area::File, "chmod"),
         "chown" | "fchown" | "fchownat" | "lchown" => (Area::File, "chown"),
         "connect" => (Area::Network, "connect"),

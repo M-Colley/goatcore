@@ -12,9 +12,13 @@
 //!   event (arguments from `EXECVE`, the path from `PATH` and `CWD`);
 //! - any other `SYSCALL` whose rule key is one of goat-auditd's
 //!   (`ops/ansible/roles/goat-auditd`) becomes an `audit` event;
-//! - `USER_LOGIN`, `USER_AUTH`, `USER_CMD`, `CONFIG_CHANGE` and the account
-//!   management records become `audit` events;
-//! - everything else is untranslated.
+//! - a group whose `SYSCALL` neither maps nor carries a known key, or that
+//!   has none, becomes an `audit` event from its first record of a mapped
+//!   type: the login records (`USER_LOGIN`, `USER_AUTH`, `LOGIN` and PAM's
+//!   `USER_ACCT`, `USER_START`, `USER_END`, `CRED_*`), `USER_CMD`,
+//!   `CONFIG_CHANGE` and auditd's own `DAEMON_*` records, and the account
+//!   management records;
+//! - everything else (`BPF`, `SERVICE_START`, ...) is untranslated.
 //!
 //! Every event from this adapter carries `audit.type` and `audit.key`.
 //! System call numbers are embedded only for the calls the adapter maps, on
@@ -150,6 +154,7 @@ pub fn syscall_name(arch: &str, nr: u32) -> Option<&'static str> {
         ("c000003e", 2) => "open",
         ("c000003e", 59) => "execve",
         ("c000003e", 82) => "rename",
+        ("c000003e", 84) => "rmdir",
         ("c000003e", 85) => "creat",
         ("c000003e", 87) => "unlink",
         ("c000003e", 90) => "chmod",
@@ -203,6 +208,8 @@ pub fn key_action(key: &str) -> Option<&'static str> {
         "usergroup_modification"
         | "perm_chng"
         | "perm_mod"
+        | "perm_access"
+        | "delete"
         | "modules"
         | "module_chng"
         | "fdisk" => Some("config_change"),
@@ -213,9 +220,14 @@ pub fn key_action(key: &str) -> Option<&'static str> {
 /// The `audit` action for a record type that is not `SYSCALL`.
 pub fn type_action(record_type: &str) -> Option<&'static str> {
     match record_type {
-        "USER_LOGIN" | "USER_LOGOUT" | "USER_AUTH" => Some("login"),
+        "USER_LOGIN" | "USER_LOGOUT" | "USER_AUTH" | "USER_ERR" | "LOGIN" => Some("login"),
+        // PAM's account check, session and credential steps of a login, su or sudo.
+        "USER_ACCT" | "USER_START" | "USER_END" | "CRED_ACQ" | "CRED_REFR" | "CRED_DISP" => {
+            Some("login")
+        }
         "USER_CMD" => Some("privilege"),
-        "CONFIG_CHANGE" => Some("audit_config"),
+        "CONFIG_CHANGE" | "DAEMON_START" | "DAEMON_END" | "DAEMON_ABORT" | "DAEMON_CONFIG"
+        | "DAEMON_ROTATE" | "DAEMON_RESUME" => Some("audit_config"),
         "ADD_USER" | "DEL_USER" | "ADD_GROUP" | "DEL_GROUP" | "USER_MGMT" | "GRP_MGMT"
         | "USER_CHAUTHTOK" | "GRP_CHAUTHTOK" | "CHUSER_ID" | "CHGRP_ID" => Some("config_change"),
         _ => None,
@@ -408,9 +420,11 @@ fn syscall_event(g: &Group, sc: &Record, call: &str, ctx: &mut Ctx) -> Option<Ev
     Some(e)
 }
 
+/// An `audit` event: the process from `r`, `audit.type` from `record_type`.
 fn audit_event(
     g: &Group,
     r: &Record,
+    record_type: &str,
     action: &'static str,
     key: Option<String>,
     ctx: &mut Ctx,
@@ -421,7 +435,7 @@ fn audit_event(
         e.process = Some(Process { parent: None, ..p });
     }
     e.audit = Some(Audit {
-        record_type: r.record_type.clone(),
+        record_type: record_type.to_string(),
         key,
     });
     e
@@ -431,6 +445,12 @@ fn translate(g: &Group, ctx: &mut Ctx) -> Option<Event> {
     if g.malformed() {
         return None;
     }
+    // The first record whose type maps, wherever it is in the group: a
+    // `CONFIG_CHANGE` or `LOGIN` record comes with the `SYSCALL` that made it.
+    let typed = g
+        .records
+        .iter()
+        .find_map(|r| type_action(&r.record_type).map(|a| (r, a)));
     if let Some(sc) = g.find("SYSCALL") {
         let key = sc.text("key");
         let call = sc
@@ -444,12 +464,14 @@ fn translate(g: &Group, ctx: &mut Ctx) -> Option<Event> {
             });
             return Some(e);
         }
-        let action = key.as_deref().and_then(key_action)?;
-        return Some(audit_event(g, sc, action, key, ctx));
+        if let Some(action) = key.as_deref().and_then(key_action) {
+            return Some(audit_event(g, sc, "SYSCALL", action, key, ctx));
+        }
+        let (r, action) = typed?;
+        return Some(audit_event(g, sc, &r.record_type, action, key, ctx));
     }
-    let first = g.records.first()?;
-    let action = type_action(&first.record_type)?;
-    Some(audit_event(g, first, action, None, ctx))
+    let (r, action) = typed?;
+    Some(audit_event(g, r, &r.record_type, action, None, ctx))
 }
 
 /// The auditd adapter: holds each event's records until the event is complete.
@@ -776,11 +798,16 @@ mod tests {
         assert_eq!(key_action("logins"), Some("login"));
         assert_eq!(key_action("privileged-passwd"), Some("privilege"));
         assert_eq!(key_action("usergroup_modification"), Some("config_change"));
-        assert_eq!(key_action("perm_access"), None);
+        assert_eq!(key_action("perm_access"), Some("config_change"));
+        assert_eq!(key_action("delete"), Some("config_change"));
+        assert_eq!(key_action("time-change"), None);
         assert_eq!(type_action("USER_CMD"), Some("privilege"));
         assert_eq!(type_action("CONFIG_CHANGE"), Some("audit_config"));
         assert_eq!(type_action("ADD_USER"), Some("config_change"));
-        assert_eq!(type_action("CRED_ACQ"), None);
+        assert_eq!(type_action("CRED_ACQ"), Some("login"));
+        assert_eq!(type_action("DAEMON_START"), Some("audit_config"));
+        assert_eq!(type_action("BPF"), None);
+        assert_eq!(syscall_name("c000003e", 84), Some("rmdir"));
         assert_eq!(syscall_name("c00000b7", 221), Some("execve"));
         assert_eq!(syscall_name("40000003", 11), None);
     }

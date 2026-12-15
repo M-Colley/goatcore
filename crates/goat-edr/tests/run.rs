@@ -80,7 +80,7 @@ fn run_once_writes_events_and_resumes_from_its_offsets() {
         "{prom}"
     );
     assert!(
-        prom.contains("goat_edr_adapter_untranslated_total{sensor=\"auditd\"} 3\n"),
+        prom.contains("goat_edr_adapter_untranslated_total{sensor=\"auditd\"} 1\n"),
         "{prom}"
     );
     assert!(

@@ -194,16 +194,16 @@ fn auditd_records_group_into_events() {
             "process/exec",
             "file/open",
             "audit/privilege",
-            "untranslated",
+            "audit/config_change", // truncate refused, key perm_access
             "untranslated",
             // Events with no EOE, held until the flush, in the order they began.
             "audit/login",
             "audit/audit_config",
-            "untranslated",
+            "audit/login", // CRED_ACQ
             "file/rename"
         ]
     );
-    assert_eq!(ctx.untranslated, 3);
+    assert_eq!(ctx.untranslated, 1);
     let exec = &ev[0];
     assert_eq!(exec["time"], "2026-01-01T00:00:00.250000000Z");
     assert_eq!(
@@ -230,20 +230,83 @@ fn auditd_records_group_into_events() {
     assert_eq!(ev[5]["process"]["exe"], "/usr/sbin/sshd");
     assert!(ev[6].get("process").is_none());
     assert_eq!(ev[2]["audit"]["key"], "privileged-mount");
-    assert_eq!(ev[3]["raw"]["records"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ev[3]["audit"],
+        serde_json::json!({"type": "SYSCALL", "key": "perm_access"})
+    );
     assert_eq!(
         ev[4]["raw"],
         serde_json::json!({"line": "garbage that is not an audit record"})
     );
-    assert!(ev[7]["raw"]["records"][0]
-        .as_str()
-        .unwrap()
-        .starts_with("type=CRED_ACQ"));
+    assert_eq!(ev[7]["audit"], serde_json::json!({"type": "CRED_ACQ"}));
     assert_eq!(
         ev[8]["file"],
         serde_json::json!({"path": "/etc/passwd.new"})
     );
     assert_eq!(ev[8]["audit"], serde_json::json!({"type": "SYSCALL"}));
+}
+
+#[test]
+fn auditd_translates_real_ubuntu_24_04_records() {
+    // auditd 3.1.2, ENRICHED, on Ubuntu 24.04 with goat-auditd's rules: the
+    // daemon starting, rule loads, a sudo, an Ansible run's rmdir and unlink,
+    // a BPF load and an ssh login. No EOE: each group is emitted at the flush.
+    let (ev, ctx) = run(SensorName::Auditd, "audit-ubuntu-24.04.log");
+    assert_eq!(
+        kinds(&ev),
+        [
+            "audit/audit_config", // DAEMON_START
+            "audit/audit_config", // CONFIG_CHANGE with the SYSCALL that made it
+            "untranslated",       // SERVICE_START
+            "audit/login",        // USER_ACCT
+            "audit/privilege",    // USER_CMD
+            "audit/login",        // CRED_REFR
+            "audit/login",        // USER_END
+            "audit/login",        // CRED_DISP
+            "audit/audit_config", // CONFIG_CHANGE with its SYSCALL
+            "file/unlink",        // rmdir, key delete
+            "file/unlink",        // unlink, key delete
+            "untranslated",       // BPF
+            "audit/login",        // CRED_ACQ
+            "audit/login",        // LOGIN with its SYSCALL
+        ]
+    );
+    assert_eq!(ctx.untranslated, 2);
+    assert_eq!(ev[1]["audit"], serde_json::json!({"type": "CONFIG_CHANGE"}));
+    assert_eq!(
+        ev[1]["process"]["pid"], 1752,
+        "the process is the SYSCALL's"
+    );
+    assert_eq!(
+        ev[9]["file"]["path"],
+        "/tmp/ansible_ansible.legacy.command_payload_w46r7pmo"
+    );
+    assert_eq!(
+        ev[9]["audit"],
+        serde_json::json!({"type": "SYSCALL", "key": "delete"})
+    );
+    assert_eq!(ev[13]["audit"], serde_json::json!({"type": "LOGIN"}));
+    assert_eq!(ev[13]["process"]["exe"], "/usr/sbin/sshd");
+}
+
+#[test]
+fn every_goat_auditd_rule_key_has_an_action() {
+    let path = format!(
+        "{}/../../ops/ansible/roles/goat-auditd/defaults/main.yml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(&path).expect("goat-auditd defaults");
+    let keys: std::collections::BTreeSet<&str> = text
+        .lines()
+        .filter_map(|l| l.split_once("key: ").map(|(_, k)| k))
+        .map(|k| k.trim_end_matches(['}', ' ']).trim())
+        .collect();
+    assert!(keys.len() > 10, "{keys:?}");
+    let unmapped: Vec<_> = keys
+        .iter()
+        .filter(|k| goat_edr::auditd::key_action(k).is_none())
+        .collect();
+    assert!(unmapped.is_empty(), "keys with no action: {unmapped:?}");
 }
 
 #[test]
