@@ -39,7 +39,7 @@ goat admin members move --from <one of its groups> --to QUARANTINED \
   --reason "<finding or alert>: <why>"
 ```
 
-Commit the file the command prints and open a pull request: the peer's existing entry file when it already has an entry, otherwise `holds.yaml`. CI proves the change a narrowing, so one owner approves it at once; then deploy the file. If the peer must be off the mesh before that lands, revoke it (section 4) and still write the entry, so the record exists.
+Commit the file the command prints and open a pull request: the peer's existing entry file when it already has an entry, otherwise `holds.yaml`. CI proves the change a narrowing, so one owner approves it at once; then deploy the file. The entry's `expires:` is its review date, seven days out unless `--expires YYYY-MM-DD` sets another. Write that date in the incident record. CI rejects the entry once the date passes, and `ops/warrant/expire.py --apply` deletes an expired hold, which releases the peer. If isolation is still needed, open a pull request before that date that moves `expires:` and says why and who asks. If the peer must be off the mesh before that lands, revoke it (section 4) and still write the entry, so the record exists.
 
 **On a goatnet that warrant does not govern**, the move is written live. Run it once without `--apply`, read the plan, then run it with `--apply`:
 
