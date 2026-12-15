@@ -7,8 +7,10 @@ use crate::clock::{self, Ids};
 use crate::event::{self, Area, Event, Host, Kind, Sensor, SensorName, Severity, Workload};
 
 /// The adapter's version, in every event's `sensor.adapter`. Raised when a
-/// mapping changes what an adapter emits for the same record.
-pub const ADAPTER_VERSION: &str = "1";
+/// mapping changes what an adapter emits for the same record, and with every
+/// action added to the schema: `sensor.adapter` names the action set an event
+/// was written against (docs/design/endpoint-detection.md, Rules for the schema).
+pub const ADAPTER_VERSION: &str = "2";
 
 /// One sensor's adapter: reads the sensor's records one line at a time.
 pub trait Adapter {

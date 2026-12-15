@@ -202,13 +202,28 @@ pub struct State {
     pub row: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Audit {
     #[serde(rename = "type")]
     pub record_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// `success` or `failed`, where the record says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// `bpf_load`, `bpf_unload`: the program's id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bpf_prog_id: Option<u64>,
+    /// `service_start`, `service_stop`: the systemd unit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// `app_report`: the application's message, at most `AUDIT_MESSAGE_MAX_BYTES`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
+
+/// The most bytes of an application's message an `audit` event keeps.
+pub const AUDIT_MESSAGE_MAX_BYTES: usize = 1024;
 
 /// One goat event.
 #[derive(Debug, Clone, PartialEq, Serialize)]

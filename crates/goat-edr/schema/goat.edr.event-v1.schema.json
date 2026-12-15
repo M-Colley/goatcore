@@ -95,7 +95,11 @@
       "required": ["type"],
       "properties": {
         "type": {"type": "string"},
-        "key": {"type": "string"}
+        "key": {"type": "string"},
+        "result": {"enum": ["success", "failed"]},
+        "bpf_prog_id": {"type": "integer", "minimum": 0},
+        "unit": {"type": "string"},
+        "message": {"type": "string", "maxLength": 1024}
       }
     },
     "raw": {"type": "object", "description": "The sensor's record, at most 8 KiB serialised; dropped when larger"}
@@ -115,7 +119,7 @@
     {"if": {"properties": {"area": {"const": "state"}}, "required": ["area"]},
      "then": {"required": ["state"], "properties": {"action": {"enum": ["changed"]}}}},
     {"if": {"properties": {"area": {"const": "audit"}}, "required": ["area"]},
-     "then": {"required": ["audit"], "properties": {"action": {"enum": ["login", "privilege", "config_change", "audit_config"]}}}}
+     "then": {"required": ["audit"], "properties": {"action": {"enum": ["login", "privilege", "config_change", "audit_config", "bpf_load", "bpf_unload", "service_start", "service_stop", "app_report"]}}}}
   ],
   "definitions": {
     "endpoint": {

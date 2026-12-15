@@ -234,6 +234,45 @@ pub fn type_action(record_type: &str) -> Option<&'static str> {
     }
 }
 
+/// The `audit` action for a record, by its type and, for `BPF`, its `op`.
+pub fn record_action(r: &Record) -> Option<&'static str> {
+    match r.record_type.as_str() {
+        "BPF" => match r.get("op") {
+            Some("LOAD") => Some("bpf_load"),
+            Some("UNLOAD") => Some("bpf_unload"),
+            _ => None,
+        },
+        "SERVICE_START" => Some("service_start"),
+        "SERVICE_STOP" => Some("service_stop"),
+        "TRUSTED_APP" => Some("app_report"),
+        t => type_action(t),
+    }
+}
+
+/// `success` or `failed` from a record's `res` (user space) or `success`
+/// (`SYSCALL`) field.
+fn result_of(r: &Record) -> Option<String> {
+    let v = r.get("res").or_else(|| r.get("success"))?;
+    match v {
+        "success" | "yes" | "1" => Some("success".into()),
+        "failed" | "no" | "0" => Some("failed".into()),
+        _ => None,
+    }
+}
+
+/// The text of a record's `msg='...'`, cut to `AUDIT_MESSAGE_MAX_BYTES` on a
+/// character boundary.
+fn message_of(line: &str) -> Option<String> {
+    let start = line.find("msg='")? + 5;
+    let rest = &line[start..];
+    let text = &rest[..rest.rfind('\'').unwrap_or(rest.len())];
+    let mut end = text.len().min(event::AUDIT_MESSAGE_MAX_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(text[..end].to_string())
+}
+
 /// `file.flags` from an open's flags argument (hex, as the SYSCALL record has it).
 fn open_flags_hex(hex: &str) -> Vec<FileFlag> {
     let f = u64::from_str_radix(hex, 16).unwrap_or(0);
@@ -420,11 +459,12 @@ fn syscall_event(g: &Group, sc: &Record, call: &str, ctx: &mut Ctx) -> Option<Ev
     Some(e)
 }
 
-/// An `audit` event: the process from `r`, `audit.type` from `record_type`.
+/// An `audit` event: the process from `r`, `audit.type` and its details from
+/// `detail`.
 fn audit_event(
     g: &Group,
     r: &Record,
-    record_type: &str,
+    detail: &Record,
     action: &'static str,
     key: Option<String>,
     ctx: &mut Ctx,
@@ -434,9 +474,27 @@ fn audit_event(
     if p.pid.is_some() || p.exe.is_some() || p.uid.is_some() {
         e.process = Some(Process { parent: None, ..p });
     }
+    let line = g
+        .records
+        .iter()
+        .position(|x| std::ptr::eq(x, detail))
+        .and_then(|i| g.lines.get(i));
     e.audit = Some(Audit {
-        record_type: record_type.to_string(),
+        record_type: detail.record_type.clone(),
         key,
+        result: result_of(detail),
+        bpf_prog_id: (detail.record_type == "BPF")
+            .then(|| detail.number("prog-id"))
+            .flatten(),
+        unit: detail
+            .record_type
+            .starts_with("SERVICE_")
+            // As written: a unit name made of hex digits (`cafe`) is a name.
+            .then(|| detail.get("unit").map(str::to_string))
+            .flatten(),
+        message: (action == "app_report")
+            .then(|| line.and_then(|l| message_of(l)))
+            .flatten(),
     });
     e
 }
@@ -450,7 +508,7 @@ fn translate(g: &Group, ctx: &mut Ctx) -> Option<Event> {
     let typed = g
         .records
         .iter()
-        .find_map(|r| type_action(&r.record_type).map(|a| (r, a)));
+        .find_map(|r| record_action(r).map(|a| (r, a)));
     if let Some(sc) = g.find("SYSCALL") {
         let key = sc.text("key");
         let call = sc
@@ -461,17 +519,19 @@ fn translate(g: &Group, ctx: &mut Ctx) -> Option<Event> {
             e.audit = Some(Audit {
                 record_type: "SYSCALL".into(),
                 key,
+                result: result_of(sc),
+                ..Audit::default()
             });
             return Some(e);
         }
         if let Some(action) = key.as_deref().and_then(key_action) {
-            return Some(audit_event(g, sc, "SYSCALL", action, key, ctx));
+            return Some(audit_event(g, sc, sc, action, key, ctx));
         }
         let (r, action) = typed?;
-        return Some(audit_event(g, sc, &r.record_type, action, key, ctx));
+        return Some(audit_event(g, sc, r, action, key, ctx));
     }
     let (r, action) = typed?;
-    Some(audit_event(g, r, &r.record_type, action, None, ctx))
+    Some(audit_event(g, r, r, action, None, ctx))
 }
 
 /// The auditd adapter: holds each event's records until the event is complete.
@@ -791,6 +851,18 @@ mod tests {
             ev[0].process.as_ref().unwrap().args,
             Some(vec!["ls".to_string()])
         );
+    }
+
+    #[test]
+    fn a_service_unit_is_kept_as_written() {
+        let mut a = Auditd::default();
+        let mut ctx = ctx();
+        let line = "type=SERVICE_START msg=audit(1797331363.404:125): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=unconfined msg='unit=cafe comm=\"systemd\" exe=\"/usr/lib/systemd/systemd\" hostname=? addr=? terminal=? res=success'";
+        assert!(a.translate_line(line, &mut ctx).is_empty());
+        let ev = a.flush(&mut ctx);
+        let audit = ev[0].audit.as_ref().unwrap();
+        assert_eq!(audit.unit.as_deref(), Some("cafe"));
+        assert_eq!(audit.result.as_deref(), Some("success"));
     }
 
     #[test]

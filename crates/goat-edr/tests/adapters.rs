@@ -107,7 +107,7 @@ fn falco_lines_become_events() {
     assert_eq!(exec["severity"], "low");
     assert_eq!(exec["sensor"]["name"], "falco");
     assert_eq!(exec["sensor"]["version"], "9.9.9");
-    assert_eq!(exec["sensor"]["adapter"], "1");
+    assert_eq!(exec["sensor"]["adapter"], "2");
     assert_eq!(exec["process"]["exe"], "/usr/bin/curl");
     assert_eq!(
         exec["process"]["args"],
@@ -215,7 +215,7 @@ fn auditd_records_group_into_events() {
     assert_eq!(exec["process"]["parent"]["pid"], 4200);
     assert_eq!(
         exec["audit"],
-        serde_json::json!({"type": "SYSCALL", "key": "privileged-priv_change"})
+        serde_json::json!({"type": "SYSCALL", "key": "privileged-priv_change", "result": "success"})
     );
     let open = &ev[1];
     assert_eq!(
@@ -226,67 +226,107 @@ fn auditd_records_group_into_events() {
         open["process"]["exe"], "/usr/sbin/useradd",
         "the ENRICHED part is ignored"
     );
-    assert_eq!(ev[5]["audit"], serde_json::json!({"type": "USER_LOGIN"}));
+    assert_eq!(
+        ev[5]["audit"],
+        serde_json::json!({"type": "USER_LOGIN", "result": "success"})
+    );
     assert_eq!(ev[5]["process"]["exe"], "/usr/sbin/sshd");
     assert!(ev[6].get("process").is_none());
     assert_eq!(ev[2]["audit"]["key"], "privileged-mount");
     assert_eq!(
         ev[3]["audit"],
-        serde_json::json!({"type": "SYSCALL", "key": "perm_access"})
+        serde_json::json!({"type": "SYSCALL", "key": "perm_access", "result": "failed"})
     );
     assert_eq!(
         ev[4]["raw"],
         serde_json::json!({"line": "garbage that is not an audit record"})
     );
-    assert_eq!(ev[7]["audit"], serde_json::json!({"type": "CRED_ACQ"}));
+    assert_eq!(
+        ev[7]["audit"],
+        serde_json::json!({"type": "CRED_ACQ", "result": "success"})
+    );
     assert_eq!(
         ev[8]["file"],
         serde_json::json!({"path": "/etc/passwd.new"})
     );
-    assert_eq!(ev[8]["audit"], serde_json::json!({"type": "SYSCALL"}));
+    assert_eq!(
+        ev[8]["audit"],
+        serde_json::json!({"type": "SYSCALL", "result": "success"})
+    );
 }
 
 #[test]
 fn auditd_translates_real_ubuntu_24_04_records() {
     // auditd 3.1.2, ENRICHED, on Ubuntu 24.04 with goat-auditd's rules: the
-    // daemon starting, rule loads, a sudo, an Ansible run's rmdir and unlink,
-    // a BPF load and an ssh login. No EOE: each group is emitted at the flush.
+    // daemon starting, rule loads, services, snapd's report, a sudo, an
+    // Ansible run's rmdir and unlink, eBPF loads, an ssh login, a refused sudo
+    // and a refused su. No EOE: each group is emitted at the flush.
     let (ev, ctx) = run(SensorName::Auditd, "audit-ubuntu-24.04.log");
     assert_eq!(
         kinds(&ev),
         [
-            "audit/audit_config", // DAEMON_START
-            "audit/audit_config", // CONFIG_CHANGE with the SYSCALL that made it
-            "untranslated",       // SERVICE_START
-            "audit/login",        // USER_ACCT
-            "audit/privilege",    // USER_CMD
-            "audit/login",        // CRED_REFR
-            "audit/login",        // USER_END
-            "audit/login",        // CRED_DISP
-            "audit/audit_config", // CONFIG_CHANGE with its SYSCALL
-            "file/unlink",        // rmdir, key delete
-            "file/unlink",        // unlink, key delete
-            "untranslated",       // BPF
-            "audit/login",        // CRED_ACQ
-            "audit/login",        // LOGIN with its SYSCALL
+            "audit/audit_config",  // DAEMON_START
+            "audit/audit_config",  // CONFIG_CHANGE with the SYSCALL that made it
+            "audit/service_start", // SERVICE_START
+            "audit/app_report",    // TRUSTED_APP
+            "audit/service_stop",  // SERVICE_STOP
+            "audit/login",         // USER_ACCT
+            "audit/privilege",     // USER_CMD
+            "audit/login",         // CRED_REFR
+            "audit/login",         // USER_END
+            "audit/login",         // CRED_DISP
+            "audit/audit_config",  // CONFIG_CHANGE with its SYSCALL
+            "file/unlink",         // rmdir, key delete
+            "file/unlink",         // unlink, key delete
+            "audit/bpf_load",      // BPF op=LOAD
+            "audit/bpf_unload",    // BPF op=UNLOAD
+            "audit/login",         // CRED_ACQ
+            "audit/login",         // LOGIN with its SYSCALL
+            "audit/privilege",     // USER_CMD, refused
+            "audit/login",         // USER_AUTH, refused
         ]
     );
-    assert_eq!(ctx.untranslated, 2);
-    assert_eq!(ev[1]["audit"], serde_json::json!({"type": "CONFIG_CHANGE"}));
+    assert_eq!(ctx.untranslated, 0);
+    assert_eq!(
+        ev[1]["audit"],
+        serde_json::json!({"type": "CONFIG_CHANGE", "result": "success"})
+    );
     assert_eq!(
         ev[1]["process"]["pid"], 1752,
         "the process is the SYSCALL's"
     );
     assert_eq!(
-        ev[9]["file"]["path"],
+        ev[2]["audit"],
+        serde_json::json!({"type": "SERVICE_START", "unit": "auditd", "result": "success"})
+    );
+    assert_eq!(ev[2]["process"]["exe"], "/usr/lib/systemd/systemd");
+    let report = ev[3]["audit"]["message"].as_str().unwrap();
+    assert!(report.contains("Security logging disabled"), "{report}");
+    assert_eq!(
+        ev[11]["file"]["path"],
         "/tmp/ansible_ansible.legacy.command_payload_w46r7pmo"
     );
     assert_eq!(
-        ev[9]["audit"],
-        serde_json::json!({"type": "SYSCALL", "key": "delete"})
+        ev[11]["audit"],
+        serde_json::json!({"type": "SYSCALL", "key": "delete", "result": "success"})
     );
-    assert_eq!(ev[13]["audit"], serde_json::json!({"type": "LOGIN"}));
-    assert_eq!(ev[13]["process"]["exe"], "/usr/sbin/sshd");
+    assert_eq!(
+        ev[13]["audit"],
+        serde_json::json!({"type": "BPF", "bpf_prog_id": 57})
+    );
+    assert!(
+        ev[13].get("process").is_none(),
+        "a BPF record names no process"
+    );
+    assert_eq!(ev[14]["audit"]["bpf_prog_id"], 42);
+    assert_eq!(ev[16]["audit"]["type"], "LOGIN");
+    assert_eq!(ev[16]["process"]["exe"], "/usr/sbin/sshd");
+    assert_eq!(ev[17]["audit"]["result"], "failed");
+    assert_eq!(
+        ev[18]["audit"],
+        serde_json::json!({"type": "USER_AUTH", "result": "failed"})
+    );
+    assert_eq!(ev[18]["process"]["exe"], "/usr/bin/su");
 }
 
 #[test]
