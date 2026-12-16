@@ -48,6 +48,7 @@
 /ops/ci/ansible-collections.sh                              @USAREUR-AF/goat-owners
 /ops/ci/check-no-agent-references.sh                        @USAREUR-AF/goat-owners
 /ops/ci/check-no-agent-references-in-commits.sh             @USAREUR-AF/goat-owners
+/ops/ci/perf_compare.py                                     @USAREUR-AF/goat-owners
 /.github/workflows/_reproduce-binary.yml                    @USAREUR-AF/goat-owners
 /ops/ci/goatbuilder-update-gate.py                          @USAREUR-AF/goat-owners
 /ops/ci/reproduce/                                          @USAREUR-AF/goat-owners
@@ -94,6 +95,7 @@
 /.github/workflows/ory-consent-image.yml                    @USAREUR-AF/goat-owners
 /.github/workflows/ory-fips-image.yml                       @USAREUR-AF/goat-owners
 /.github/workflows/peering-fixtures.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/perf-relay.yml                           @USAREUR-AF/goat-owners
 /.github/workflows/postgres-spock.yml                       @USAREUR-AF/goat-owners
 /.github/workflows/rc-validate.yml                          @USAREUR-AF/goat-owners
 /.github/workflows/scorecard.yml                            @USAREUR-AF/goat-owners

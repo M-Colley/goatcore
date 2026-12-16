@@ -125,8 +125,11 @@ goat-relay-protocol/src/transport/ws.rs
 goat-relay-protocol/tests/fuzz_corpus_replay.rs
 goat-relay-protocol/tests/fuzz_parse.rs
 goat-relay/Cargo.toml
+goat-relay/benches/loopback_throughput.rs
+goat-relay/benches/ready_gate.rs
 goat-relay/benches/routing_dispatch.rs
 goat-relay/src/**
+goat-relay/tests/bench_ready_gate.rs
 ops/README.md
 ops/__init__.py
 ops/admit-audit/**

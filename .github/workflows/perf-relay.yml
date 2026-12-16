@@ -1,0 +1,186 @@
+name: perf-relay
+
+# ADR 1321: goat-relay's loopback throughput and peak memory, measured on every
+# merge that can change the relay and compared with the median of the last ten
+# results. Report-only: a regression is a warning and a row, never a failed
+# job, and this is not a required check. Design:
+# docs/design/performance-regression-gates.md.
+#
+# - push to main (the merge): measure, then append the rows to relay.csv on the
+#   perf-results branch (job `record`, the only job that may write).
+# - workflow_dispatch on main: the same. The weekly path-filtered run
+#   (weekly-path-filtered.yml) dispatches this workflow, which gives the
+#   history one row a week with no relay change, so runner drift shows.
+# - pull_request that changes this check itself: measure and compare with the
+#   history, write nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'goat-relay/**'
+      - 'goat-relay-protocol/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'ops/ci/perf_compare.py'
+      - '.github/workflows/perf-relay.yml'
+  pull_request:
+    paths:
+      - 'goat-relay/benches/**'
+      - 'goat-relay/tests/bench_ready_gate.rs'
+      - 'goat-relay/Cargo.toml'
+      - 'ops/ci/perf_compare.py'
+      - 'ops/ci/test_perf_compare.py'
+      - '.github/workflows/perf-relay.yml'
+  workflow_dispatch:
+
+# A pull request's newer push supersedes its older run. On main every run is
+# its own group, so none is cancelled or dropped as a superseded pending run
+# (GitHub keeps one pending run per group): every push to main is measured, and
+# the record job's fetch-append-push retry orders their rows.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  RESULTS_BRANCH: perf-results
+  RESULTS_FILE: relay.csv
+  # The one runner label every row is measured on (ADR 1321 decision 1).
+  RUNNER_LABEL: ubuntu-24.04
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      cpu_model: ${{ steps.cpu.outputs.model }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: comparison tests
+        run: |
+          python3 -m pip install -q pytest
+          python3 -m pytest -q ops/ci/test_perf_compare.py
+
+      - name: runner CPU
+        id: cpu
+        run: |
+          model=$(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
+          echo "model=${model}" >> "$GITHUB_OUTPUT"
+          echo "CPU: ${model}; $(nproc) CPUs"
+
+      # No cache: the measured binary is built from the commit alone.
+      - name: build goat-relay (release profile) and the driver
+        run: cargo build --release -p goat-relay --bench loopback_throughput
+
+      - name: loopback benchmark (WebSocket over TLS, 1 and 8 flows, 5 runs of 10 s, one relay shard)
+        env:
+          PERF_FLOWS: '1,8'
+          PERF_RUNS: '5'
+          # One shard: with two, a flow's two connections land on the same shard
+          # or on different ones by chance, which splits the results in two.
+          PERF_RELAY_SHARDS: '1'
+          PERF_SECONDS: '10'
+          PERF_OUT: ${{ runner.temp }}/perf-result.json
+        run: cargo bench -p goat-relay --bench loopback_throughput
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-relay-result
+          path: ${{ runner.temp }}/perf-result.json
+          retention-days: 30
+
+      - name: compare with the history (pull request, nothing written)
+        if: github.event_name == 'pull_request'
+        env:
+          CPU_MODEL: ${{ steps.cpu.outputs.model }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ runner.temp }}/perf-result.json
+        run: |
+          history="${RUNNER_TEMP}/${RESULTS_FILE}"
+          if git fetch --depth=1 origin "${RESULTS_BRANCH}"; then
+            git show "FETCH_HEAD:${RESULTS_FILE}" > "$history" || : > "$history"
+          else
+            : > "$history"
+          fi
+          python3 ops/ci/perf_compare.py --result "$RESULT" --history "$history" \
+            --commit "$COMMIT" --trigger pull_request --runner "$RUNNER_LABEL" \
+            --cpu-model "$CPU_MODEL" --summary "$GITHUB_STEP_SUMMARY"
+
+  record:
+    needs: measure
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: perf-relay-result
+          path: ${{ runner.temp }}/result
+
+      # Fetch the branch, append, push without force. A push refused because
+      # another run appended first starts again from the new head, so the
+      # verdict is always taken against the history the row lands on.
+      - name: append the rows to relay.csv on perf-results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CPU_MODEL: ${{ needs.measure.outputs.cpu_model }}
+          COMMIT: ${{ github.sha }}
+          TRIGGER: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ runner.temp }}/result/perf-result.json
+        run: |
+          compare="${GITHUB_WORKSPACE}/ops/ci/perf_compare.py"
+          dir="${RUNNER_TEMP}/results"
+          git init -q "$dir"
+          cd "$dir"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git remote add origin "https://github.com/${REPO}.git"
+          for attempt in 1 2 3 4 5; do
+            if git -c "http.extraheader=${auth}" fetch -q --depth=50 origin "${RESULTS_BRANCH}"; then
+              git checkout -q -B "${RESULTS_BRANCH}" FETCH_HEAD
+            else
+              # Start the branch only when the remote says it does not exist
+              # (ls-remote exit 2); any other failure is retried. The local
+              # orphan is named per attempt, since an earlier attempt's
+              # commit already made a branch of the plain name.
+              rc=0
+              git -c "http.extraheader=${auth}" ls-remote --exit-code -q origin "refs/heads/${RESULTS_BRANCH}" >/dev/null || rc=$?
+              if [ "$rc" -ne 2 ]; then
+                echo "fetch of ${RESULTS_BRANCH} failed (attempt ${attempt}, ls-remote exit ${rc}); retrying"
+                sleep $((attempt * 5))
+                continue
+              fi
+              git checkout -q --orphan "${RESULTS_BRANCH}-new-${attempt}"
+              git rm -rqf --ignore-unmatch .
+            fi
+            summary="${RUNNER_TEMP}/summary.md"
+            : > "$summary"
+            python3 "$compare" --result "$RESULT" --history "${RESULTS_FILE}" \
+              --commit "$COMMIT" --trigger "$TRIGGER" --runner "$RUNNER_LABEL" \
+              --cpu-model "$CPU_MODEL" --summary "$summary" --append
+            git add "${RESULTS_FILE}"
+            git commit -q -m "perf(relay): ${COMMIT:0:12} (${TRIGGER})"
+            if git -c "http.extraheader=${auth}" push -q origin "HEAD:refs/heads/${RESULTS_BRANCH}"; then
+              cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+              echo "appended to ${RESULTS_BRANCH}:${RESULTS_FILE} (attempt ${attempt})"
+              exit 0
+            fi
+            echo "push refused (attempt ${attempt}); fetching the new head"
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not append to ${RESULTS_BRANCH} after 5 attempts"
+          exit 1

@@ -100,3 +100,9 @@ path = "src/main.rs"
 [[bench]]
 name = "routing_dispatch"
 harness = false
+
+# ADR 1321: loopback throughput and peak memory of the release-built relay
+# binary, run per merge by .github/workflows/perf-relay.yml.
+[[bench]]
+name = "loopback_throughput"
+harness = false
