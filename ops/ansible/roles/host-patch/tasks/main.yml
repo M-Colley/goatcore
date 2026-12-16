@@ -1,0 +1,131 @@
+---
+# host-patch — see defaults/main.yml for the modes and the hold list, and
+# docs/design/host-patch.md for the design.
+
+- name: host-patch | read the host before anything moves
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      # Installed packages as name<TAB>version, the kernel running, and the
+      # flavours of every installed kernel image (linux-image-6.8.0-1012-raspi -> raspi).
+      dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\n' \
+        | awk -F'\t' '$1 ~ /^ii/ {print $2 "\t" $3}' > /run/host-patch-before.tsv
+      echo "running=$(uname -r)"
+      awk -F'\t' '$1 ~ /^linux-image-[0-9]/ {print $1}' /run/host-patch-before.tsv \
+        | sed -E 's/^linux-image-[0-9][^-]*-[0-9]+-//' | sort -u | sed 's/^/flavour=/'
+      grep -E '^nvidia-l4t-core	' /run/host-patch-before.tsv | sed 's/^/l4t=/' || true
+    executable: /bin/bash
+  register: host_patch_before
+  changed_when: false
+
+- name: host-patch | the before state, as facts
+  ansible.builtin.set_fact:
+    host_patch_running_before: "{{ host_patch_before.stdout_lines | select('match', '^running=') | map('regex_replace', '^running=', '') | first }}"
+    host_patch_flavours_before: "{{ host_patch_before.stdout_lines | select('match', '^flavour=') | map('regex_replace', '^flavour=', '') | list }}"
+    host_patch_l4t: "{{ host_patch_before.stdout_lines | select('match', '^l4t=') | list | length > 0 }}"
+
+# NVIDIA Jetson hosts are left to plan decision D-14 (open): their BSP packages
+# (nvidia-l4t-*) and kernel come from NVIDIA's repository, and this role holds
+# none of them.
+- name: host-patch | refuse an NVIDIA Jetson host (plan decision D-14 is open)
+  ansible.builtin.assert:
+    that: not host_patch_l4t
+    fail_msg: >-
+      {{ inventory_hostname }} carries nvidia-l4t-core. host-patch does not patch
+      NVIDIA Jetson hosts until plan decision D-14 is made.
+
+- name: host-patch | read the installed versions of the held packages
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      for p in {{ host_patch_hold_packages | map('quote') | join(' ') }}; do
+        awk -F'\t' -v p="$p" '$1 == p {print $1 "=" $2}' /run/host-patch-before.tsv
+      done
+    executable: /bin/bash
+  register: host_patch_held_before
+  changed_when: false
+
+- name: host-patch | netbird is at its pin when a pin is set
+  ansible.builtin.assert:
+    that: >-
+      (netbird_version | default('')) | length == 0
+      or ('netbird=' ~ netbird_version) in host_patch_held_before.stdout_lines
+    fail_msg: >-
+      netbird_version is {{ netbird_version | default('') }} but the host has
+      {{ host_patch_held_before.stdout_lines | select('match', '^netbird=') | list | first | default('no netbird') }}.
+      Run netbird-client-pin first; host-patch does not move netbird.
+
+- name: host-patch | refresh the apt lists (bounded)
+  ansible.builtin.command:
+    argv: "{{ ['apt-get'] + (host_patch_apt_options | split) + ['update', '-qq'] }}"
+  changed_when: false
+
+# The simulation is what the person giving the go reads. Holding a package
+# would change the host, so the check simulates without holds: the report
+# lists the held packages that would otherwise move on their own line and
+# leaves them out of would_upgrade. The apply run holds them for real, and
+# refuses if anything outside would_upgrade then moves (apply.yml).
+- name: host-patch | simulate the full upgrade
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      # One line per package apt would install, upgrade or remove, as
+      # name, action (Inst, Remv or Purg), old version, new version; '-' = none.
+      # "Inst <pkg> [<old>] (<new> <origin> [<arch>])", "Inst <pkg> (<new> ...)"
+      # for a new package, "Remv|Purg <pkg> [<old>]". Keep in step with apply.yml.
+      apt-get {{ host_patch_apt_options }} -s full-upgrade \
+        | awk -v OFS='\t' '$1 == "Inst" || $1 == "Remv" || $1 == "Purg" {
+            old = "-"; new = "-"; i = 3
+            if ($i ~ /^\[/) { old = $i; i++ }
+            if ($1 == "Inst") new = $i
+            gsub(/\(|\)|\[|\]/, "", old); gsub(/\(|\)|\[|\]/, "", new)
+            print $2, $1, old, new }'
+    executable: /bin/bash
+  register: host_patch_sim
+  changed_when: false
+
+- name: host-patch | what apply would do
+  ansible.builtin.set_fact:
+    host_patch_would_move: "{{ host_patch_sim.stdout_lines | map('split', '\t') | map('first') | list }}"
+    host_patch_held_names: "{{ host_patch_held_before.stdout_lines | map('regex_replace', '=.*$', '') | list }}"
+
+- name: host-patch | the simulated upgrade without the held packages
+  ansible.builtin.set_fact:
+    host_patch_would_upgrade: "{{ host_patch_sim.stdout_lines | reject('match', '^(' ~ (host_patch_held_names | map('regex_escape') | join('|')) ~ ')\t') | list }}"
+
+- name: host-patch | report the check
+  ansible.builtin.debug:
+    msg:
+      host: "{{ inventory_hostname }}"
+      running_kernel: "{{ host_patch_running_before }}"
+      kernel_flavours: "{{ host_patch_flavours_before }}"
+      held: "{{ host_patch_held_before.stdout_lines }}"
+      held_that_would_otherwise_move: "{{ host_patch_would_move | select('in', host_patch_held_names) | list }}"
+      would_upgrade: "{{ host_patch_would_upgrade }}"
+
+- name: host-patch | evidence directory on the controller
+  delegate_to: localhost
+  become: false
+  run_once: true
+  ansible.builtin.file:
+    path: "{{ host_patch_evidence_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: host-patch | write the check evidence on the controller
+  delegate_to: localhost
+  become: false
+  ansible.builtin.copy:
+    dest: "{{ host_patch_evidence_dir }}/{{ inventory_hostname }}-check-{{ ansible_date_time.iso8601_basic_short }}.json"
+    mode: "0644"
+    content: >-
+      {{ {'host': inventory_hostname, 'mode': 'check',
+          'running_kernel': host_patch_running_before,
+          'kernel_flavours': host_patch_flavours_before,
+          'held': host_patch_held_before.stdout_lines,
+          'held_that_would_otherwise_move': host_patch_would_move | select('in', host_patch_held_names) | list,
+          'would_upgrade': host_patch_would_upgrade} | to_nice_json }}
+
+- name: host-patch | apply
+  ansible.builtin.include_tasks: apply.yml
+  when: host_patch_apply | bool

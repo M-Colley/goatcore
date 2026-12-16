@@ -1,0 +1,43 @@
+---
+# host-patch health: what was running before the upgrade is running after it.
+# Stage "before" records; stage "after" waits for the same state and fails the
+# play (and so the wave: the play is serial 1 with any_errors_fatal) if the
+# host does not get there.
+
+- name: host-patch | health ({{ host_patch_health_stage }}) — read containers, failed units, mesh
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      if command -v docker >/dev/null 2>&1; then
+        docker ps --format '{{ '{{' }}.Names{{ '}}' }}' | sort | sed 's/^/container=/'
+      fi
+      systemctl --failed --plain --no-legend | awk '{print "failed=" $1}' | sort
+      if command -v netbird >/dev/null 2>&1; then
+        netbird status 2>/dev/null | awk -F': *' '/^Management:/ {print "mesh=" $2}'
+      fi
+    executable: /bin/bash
+  register: host_patch_health_now
+  changed_when: false
+  # After a reboot the containers and the mesh take time to come back: wait for
+  # every container that ran before, no new failed unit, and the mesh as before.
+  until: >-
+    host_patch_health_stage == 'before'
+    or ((host_patch_health_before | select('match', '^(container|mesh)=') | list)
+        | difference(host_patch_health_now.stdout_lines) | length == 0
+        and (host_patch_health_now.stdout_lines | select('match', '^failed=') | list)
+        | difference(host_patch_health_before) | length == 0)
+  retries: "{{ 1 if host_patch_health_stage == 'before' else 40 }}"
+  delay: 15
+
+- name: host-patch | record health before
+  ansible.builtin.set_fact:
+    host_patch_health_before: "{{ host_patch_health_now.stdout_lines }}"
+  when: host_patch_health_stage == 'before'
+
+- name: host-patch | report health after
+  ansible.builtin.debug:
+    msg:
+      host: "{{ inventory_hostname }}"
+      before: "{{ host_patch_health_before }}"
+      after: "{{ host_patch_health_now.stdout_lines }}"
+  when: host_patch_health_stage == 'after'

@@ -1,0 +1,65 @@
+---
+# host-patch reboot: only when apt asked for one, one host at a time (the play
+# is serial 1). A host that needs a passphrase at its console reboots only when
+# someone is there.
+
+- name: host-patch | does this host wait for a console passphrase at boot
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      # A Raspberry Pi has no TPM: its encrypted root waits for the passphrase.
+      if grep -qa 'Raspberry Pi' /proc/device-tree/model 2>/dev/null; then echo console; exit 0; fi
+      # Any other host: an encrypted root that /etc/crypttab does not unlock by
+      # TPM2 waits for a passphrase too.
+      root_src=$(findmnt -no SOURCE /)
+      if lsblk -no TYPE -s "$root_src" 2>/dev/null | grep -qx crypt; then
+        if grep -Eq '^[^#].*tpm2-device=' /etc/crypttab 2>/dev/null; then echo unattended; else echo console; fi
+      else
+        echo unattended
+      fi
+    executable: /bin/bash
+  register: host_patch_boot
+  changed_when: false
+
+- name: host-patch | a console host reboots only with someone at the console
+  ansible.builtin.assert:
+    that: host_patch_boot.stdout == 'unattended' or (host_patch_console_attended | bool)
+    fail_msg: >-
+      {{ inventory_hostname }} is patched and needs a reboot (running
+      {{ host_patch_running_before }}), and it waits for a passphrase at its
+      console when it boots. It is left up with the reboot owed. Re-run with
+      -e host_patch_console_attended=true when someone is at the console.
+
+- name: host-patch | reboot
+  ansible.builtin.reboot:
+    msg: "Reboot by goat host-patch (go {{ host_patch_go }})"
+    connect_timeout: 10
+    reboot_timeout: >-
+      {{ host_patch_reboot_timeout_console if host_patch_boot.stdout == 'console'
+         else host_patch_reboot_timeout_unattended }}
+    post_reboot_delay: 30
+    test_command: uptime
+
+- name: host-patch | health after — the next host waits for this one
+  ansible.builtin.include_tasks: health.yml
+  vars:
+    host_patch_health_stage: after
+
+- name: host-patch | kernel after the reboot
+  ansible.builtin.command: uname -r
+  register: host_patch_running_after
+  changed_when: false
+
+- name: host-patch | write the reboot evidence on the controller
+  delegate_to: localhost
+  become: false
+  ansible.builtin.copy:
+    dest: "{{ host_patch_evidence_dir }}/{{ inventory_hostname }}-reboot-{{ ansible_date_time.iso8601_basic_short }}.json"
+    mode: "0644"
+    content: >-
+      {{ {'host': inventory_hostname, 'mode': 'reboot', 'go': host_patch_go,
+          'boot': host_patch_boot.stdout,
+          'running_kernel_before': host_patch_running_before,
+          'running_kernel_after': host_patch_running_after.stdout,
+          'health_before': host_patch_health_before,
+          'health_after': host_patch_health_now.stdout_lines} | to_nice_json }}

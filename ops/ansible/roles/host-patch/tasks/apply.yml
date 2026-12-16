@@ -1,0 +1,165 @@
+---
+# host-patch apply: hold goat's pins, upgrade, prove nothing pinned moved,
+# reboot when apt asks. Reached only with host_patch_apply=true.
+
+# A go is given on one check run's output. Apply names that go and the check
+# evidence file it was given on, and refuses when the upgrade it would now
+# make is not the one that was reviewed (a mirror can move in between).
+- name: host-patch | apply names its go and the check it was given on
+  ansible.builtin.assert:
+    that:
+      - host_patch_go | length > 0
+      - (host_patch_reviewed_check | default('')) | length > 0
+    fail_msg: >-
+      Apply needs -e host_patch_go=<the go reference for {{ inventory_hostname }}>
+      and -e host_patch_reviewed_check=<the check evidence JSON that go was given on>.
+      Without both, host-patch stops after the check and changes nothing.
+
+- name: host-patch | read the reviewed check
+  delegate_to: localhost
+  become: false
+  ansible.builtin.set_fact:
+    host_patch_reviewed: "{{ lookup('ansible.builtin.file', host_patch_reviewed_check) | from_json }}"
+
+- name: host-patch | the reviewed check is for this host and matches now
+  ansible.builtin.assert:
+    that:
+      - host_patch_reviewed.host == inventory_hostname
+      - host_patch_reviewed.mode == 'check'
+      - (host_patch_reviewed.would_upgrade | sort) == (host_patch_would_upgrade | sort)
+      - (host_patch_reviewed.held | sort) == (host_patch_held_before.stdout_lines | sort)
+    fail_msg: >-
+      The upgrade host-patch would make now is not the one reviewed in
+      {{ host_patch_reviewed_check }}. Run the check again and ask for a go on
+      its output. Now: {{ host_patch_would_upgrade | length }} packages,
+      held {{ host_patch_held_before.stdout_lines }}.
+
+- name: host-patch | health before (containers running, failed units, mesh)
+  ansible.builtin.include_tasks: health.yml
+  vars:
+    host_patch_health_stage: before
+
+- name: host-patch | hold goat's pinned packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ host_patch_held_names }}"
+
+- name: host-patch | with the holds in place, the upgrade is still the reviewed one
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      # One line per package apt would install, upgrade or remove, as
+      # name, action (Inst, Remv or Purg), old version, new version; '-' = none.
+      # "Inst <pkg> [<old>] (<new> <origin> [<arch>])", "Inst <pkg> (<new> ...)"
+      # for a new package, "Remv|Purg <pkg> [<old>]". Keep in step with main.yml.
+      apt-get {{ host_patch_apt_options }} -s full-upgrade \
+        | awk -v OFS='\t' '$1 == "Inst" || $1 == "Remv" || $1 == "Purg" {
+            old = "-"; new = "-"; i = 3
+            if ($i ~ /^\[/) { old = $i; i++ }
+            if ($1 == "Inst") new = $i
+            gsub(/\(|\)|\[|\]/, "", old); gsub(/\(|\)|\[|\]/, "", new)
+            print $2, $1, old, new }'
+    executable: /bin/bash
+  register: host_patch_sim_held
+  changed_when: false
+  failed_when: >-
+    host_patch_sim_held.rc != 0
+    or (host_patch_sim_held.stdout_lines | sort) != (host_patch_would_upgrade | sort)
+
+- name: host-patch | unattended-upgrades leaves the held packages alone and never reboots (D-8)
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/51goat-host-patch
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Written by goat's host-patch role (plan decision D-8). Planned updates
+      // and every reboot go through host-patch; unattended-upgrades applies
+      // security updates daily and never touches goat's pinned packages.
+      Unattended-Upgrade::Package-Blacklist {
+      {% for p in host_patch_held_names %}
+          "{{ p | regex_escape }}$";
+      {% endfor %}
+      };
+      Unattended-Upgrade::Automatic-Reboot "false";
+  when: host_patch_unattended_blacklist | bool
+
+- name: host-patch | full upgrade (bounded)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['apt-get'] + (host_patch_apt_options | split)
+         + ['-y', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold',
+            'full-upgrade'] }}
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: host_patch_upgrade
+  changed_when: host_patch_would_upgrade | length > 0
+
+- name: host-patch | read the host after the upgrade
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\n' \
+        | awk -F'\t' '$1 ~ /^ii/ {print $2 "\t" $3}' > /run/host-patch-after.tsv
+      # Every package changed, added or removed: name<TAB>before<TAB>after ('-' = absent).
+      join -t "$(printf '\t')" -a 1 -a 2 -e '-' -o 0,1.2,2.2 \
+        <(sort /run/host-patch-before.tsv) <(sort /run/host-patch-after.tsv) \
+        | awk -F'\t' '$2 != $3' | sed 's/^/moved=/'
+      for p in {{ host_patch_held_names | map('quote') | join(' ') }}; do
+        awk -F'\t' -v p="$p" '$1 == p {print "held=" $1 "=" $2}' /run/host-patch-after.tsv
+      done
+      awk -F'\t' '$1 ~ /^linux-image-[0-9]/ {print $1}' /run/host-patch-after.tsv \
+        | sed -E 's/^linux-image-[0-9][^-]*-[0-9]+-//' | sort -u | sed 's/^/flavour=/'
+      test -e /var/run/reboot-required && echo reboot=yes || echo reboot=no
+    executable: /bin/bash
+  register: host_patch_after
+  changed_when: false
+
+- name: host-patch | the after state, as facts
+  ansible.builtin.set_fact:
+    host_patch_moved: "{{ host_patch_after.stdout_lines | select('match', '^moved=') | map('regex_replace', '^moved=', '') | list }}"
+    host_patch_held_after: "{{ host_patch_after.stdout_lines | select('match', '^held=') | map('regex_replace', '^held=', '') | list }}"
+    host_patch_flavours_after: "{{ host_patch_after.stdout_lines | select('match', '^flavour=') | map('regex_replace', '^flavour=', '') | list }}"
+    host_patch_reboot_needed: "{{ 'reboot=yes' in host_patch_after.stdout_lines }}"
+
+- name: host-patch | write the apply evidence on the controller
+  delegate_to: localhost
+  become: false
+  ansible.builtin.copy:
+    dest: "{{ host_patch_evidence_dir }}/{{ inventory_hostname }}-apply-{{ ansible_date_time.iso8601_basic_short }}.json"
+    mode: "0644"
+    content: >-
+      {{ {'host': inventory_hostname, 'mode': 'apply', 'go': host_patch_go,
+          'reviewed_check': host_patch_reviewed_check,
+          'running_kernel_before': host_patch_running_before,
+          'kernel_flavours_before': host_patch_flavours_before,
+          'kernel_flavours_after': host_patch_flavours_after,
+          'held_before': host_patch_held_before.stdout_lines,
+          'held_after': host_patch_held_after,
+          'upgraded': host_patch_moved,
+          'reboot_needed': host_patch_reboot_needed} | to_nice_json }}
+
+# Checked after the evidence is written, so a failed run still leaves its record.
+- name: host-patch | no held package moved and no kernel flavour was added
+  ansible.builtin.assert:
+    that:
+      - (host_patch_held_after | sort) == (host_patch_held_before.stdout_lines | sort)
+      - host_patch_flavours_after | difference(host_patch_flavours_before) | length == 0
+    fail_msg: >-
+      A pinned package or the kernel flavour moved. Held before
+      {{ host_patch_held_before.stdout_lines }}, after {{ host_patch_held_after }};
+      kernel flavours before {{ host_patch_flavours_before }}, after
+      {{ host_patch_flavours_after }}. The host is not rebooted.
+
+- name: host-patch | reboot when apt asks, then the health gate
+  ansible.builtin.include_tasks: reboot.yml
+  when: host_patch_reboot_needed | bool
+
+# With no reboot, the same health gate runs here, so the next host still waits
+# for this one to be as healthy as it was before the upgrade.
+- name: host-patch | health after, when no reboot was needed
+  ansible.builtin.include_tasks: health.yml
+  vars:
+    host_patch_health_stage: after
+  when: not (host_patch_reboot_needed | bool)

@@ -1,0 +1,12 @@
+---
+# Parse-only fixture for the host-patch role.
+
+- name: host-patch | parse-only fixture
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    # Syntax only: the role reads and changes apt state on the host it runs on.
+    - name: import role for syntax-check only
+      ansible.builtin.import_role:
+        name: ../..
+      tags: [never]

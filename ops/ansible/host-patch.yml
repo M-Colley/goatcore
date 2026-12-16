@@ -1,0 +1,44 @@
+---
+# host-patch.yml — patch hosts one at a time without moving goat's pins.
+# Role and modes: roles/host-patch; design: docs/design/host-patch.md.
+#
+# Check (changes no package; refreshes the apt lists and simulates):
+#   ansible-playbook host-patch.yml -e target=<host>
+# Apply, for a host that has a go on the check output:
+#   ansible-playbook host-patch.yml -e target=<host> \
+#     -e host_patch_apply=true -e host_patch_go=<go reference> \
+#     -e host_patch_reviewed_check=<check evidence JSON>
+#   add -e host_patch_console_attended=true when the host needs its console
+#   passphrase at boot and someone is there.
+#
+# target names hosts, never the whole inventory: a go is given per host, so
+# apply refuses a target that resolves to more than one host.
+
+- name: host-patch — one host at a time
+  hosts: "{{ target | mandatory('set -e target=<host>: host-patch runs on the hosts you name') }}"
+  become: true
+  gather_facts: true
+  # One host at a time; a host that fails stops the run before the next starts.
+  serial: 1
+  any_errors_fatal: true
+
+  pre_tasks:
+    - name: host-patch | target is not the whole inventory
+      ansible.builtin.assert:
+        that: target not in ['all', '*']
+        fail_msg: host-patch refuses target={{ target }}; name the hosts.
+      run_once: true
+      delegate_to: localhost
+
+    - name: host-patch | apply runs on exactly one host
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | length == 1
+        fail_msg: >-
+          Apply is given a go per host, and this target resolves to
+          {{ ansible_play_hosts_all | length }} hosts. Name one host.
+      when: host_patch_apply | default(false) | bool
+      run_once: true
+      delegate_to: localhost
+
+  roles:
+    - role: host-patch

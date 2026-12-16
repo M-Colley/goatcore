@@ -1,0 +1,61 @@
+---
+# host-patch — patch one host's Ubuntu packages without moving goat's pins
+# (HOSTH-PATCH; Host OS hardening plan, piece "Patching (host_patch)").
+#
+# Two modes. Check (the default) refreshes the apt lists and simulates the
+# upgrade: it reports what would move and changes no package. Apply holds
+# goat's pinned packages, runs the full upgrade, checks that no held package
+# and no kernel flavour moved, and reboots when apt asks for one.
+
+# Apply mode. All three must be set, or the role stops after the check:
+#   host_patch_apply: true
+#   host_patch_go: the reference of the per-host go for THIS host
+#                  (the numbered ask it was given under), recorded in the evidence.
+#   host_patch_reviewed_check: (below)
+host_patch_apply: false
+host_patch_go: ""
+# The check evidence JSON the go was given on. Apply refuses when the upgrade it
+# would make now differs from the one in that file.
+host_patch_reviewed_check: ""
+
+# goat's pinned packages: held before the upgrade, and their versions must be
+# the same after it. Read from the roles that own each pin, not retyped here:
+#   docker_engine_packages   roles/docker-engine/defaults/main.yml
+#   netbird                  roles/netbird-client-pin (netbird_version, when set)
+# Only the ones installed on the host are held.
+# docker_engine_packages comes from the deployment's group_vars when it sets
+# one, else from the docker-engine role's own defaults file, read here so the
+# list is written once.
+host_patch_hold_packages: >-
+  {{ (docker_engine_packages
+      | default((lookup('ansible.builtin.file', role_path ~ '/../docker-engine/defaults/main.yml')
+                 | from_yaml).docker_engine_packages))
+     + ['netbird'] + host_patch_hold_extra }}
+# Further packages a goatnet pins, from its group_vars.
+host_patch_hold_extra: []
+
+# A Raspberry Pi, or any host whose encrypted root has no TPM2 unlock, waits at
+# boot for a passphrase typed at its console. The role reboots such a host only
+# when someone is at the console and says so with this flag; otherwise it
+# leaves the host up, with the reboot owed, and fails so the run says so.
+host_patch_console_attended: false
+
+# How long a reboot may take before the host counts as not back. A Pi waits on
+# the passphrase, so its limit is longer.
+host_patch_reboot_timeout_unattended: 900
+host_patch_reboot_timeout_console: 2700
+
+# apt waits on a stalled mirror with no limit of its own (F-368): every apt
+# call carries these options, so each request is bounded and retried.
+host_patch_apt_options: >-
+  -o Acquire::Retries=3
+  -o Acquire::http::Timeout=30
+  -o Acquire::https::Timeout=30
+
+# Evidence, one JSON file per host and run, written on the controller.
+host_patch_evidence_dir: "{{ lookup('ansible.builtin.env', 'GOAT_EVIDENCE_DIR') | default('.', true) }}/host-patch"
+
+# Plan decision D-8, built and off until it is decided: unattended-upgrades
+# keeps running with every held package blacklisted and automatic reboot off,
+# so planned updates and every reboot go through this role.
+host_patch_unattended_blacklist: false
