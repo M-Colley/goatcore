@@ -184,8 +184,16 @@ needs no restore, tracked or not: `bump` writes it again in place and removes it
 signature.
 `verify-report` checks each signature against OpenSSH `allowed_signers` lines; in CI they come from
 the repository variable `UPSTREAM_REPORT_SIGNERS`, because committed SSH public keys are refused
-(`ops/ci/check-no-identity-spillage.sh`). `ops/bootstrap/gen-allowed-signers.sh` renders the lines
-from the operator roster.
+(`ops/ci/check-no-identity-spillage.sh`).
+
+The signers are the members of the `goat-owners` team, the people who approve changes to the paths
+`CODEOWNERS` assigns them. Each key is one line, `<GitHub login> namespaces="goat-upstream-bump" <key>`,
+with the key copied from the SSH signing keys GitHub lists for that login
+(`gh api users/<login>/ssh_signing_keys`), and the signer passes the same login to `sign-report
+--principal`. Only a key the person alone holds is listed: a key an agent or a shared host signs
+commits with is not, since it would let that agent sign a bump report. A member with no such key
+on GitHub is added once they register one. A change to the team or to a member's signing keys is
+followed by the same change to the variable, made by a repository administrator.
 
 ## 4. Candidate suites
 
