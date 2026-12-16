@@ -95,6 +95,29 @@ docker_engine_log_max_file: "3"
 # up is the registry's identity, not the image's. 127.0.0.0/8 needs no entry.
 docker_engine_insecure_registries: []
 
+# Container runtime settings (the host OS hardening plan's "runtime engine
+# settings"; docs/design/container-runtime-settings.md).
+# OFF by default: daemon.json is then byte-identical to what it was before this
+# switch, and no daemon restarts. A host's vars turn it on, one host at a time,
+# after that host's go. Turning it on reloads dockerd first, so live-restore is in
+# force before the one restart; running containers keep running. A container
+# takes no-new-privileges when it is next recreated; icc and userland-proxy apply
+# at the host's next reboot (tasks/runtime-settings.yml).
+docker_engine_runtime_hardening: false
+# Containers keep running while dockerd restarts or upgrades. Required while
+# docker_engine_runtime_hardening is on: the role refuses to run without it.
+docker_engine_live_restore: true
+# Every container starts with no_new_privs: a process cannot gain privileges by
+# executing a set-user-ID or file-capability binary. A container that relies on
+# sudo, su or a setcap binary as a non-root user needs a reviewed exception.
+docker_engine_no_new_privileges: true
+# Containers on Docker's default bridge cannot reach each other. Containers on a
+# compose project's own network are not affected.
+docker_engine_icc: false
+# Published ports are forwarded by the kernel instead of a docker-proxy process
+# per port.
+docker_engine_userland_proxy: false
+
 # Docker group membership: OPT-IN, and root-equivalent. Empty by default,
 # so no new membership is granted unless explicitly configured. Accounts
 # without socket access use sudo. Existing membership is retained: clearing

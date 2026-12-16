@@ -38,19 +38,40 @@
     state: present
   when: docker_present_probe.rc != 0
 
+# Before anything is written: which running containers the runtime settings
+# change, so a check run (--check --diff) shows them beside the daemon.json diff.
+# The runtime settings restart dockerd; only live-restore keeps containers
+# running through that restart, so the switch refuses to run without it.
+- name: Refuse the runtime settings without live-restore
+  ansible.builtin.assert:
+    that:
+      - docker_engine_live_restore | bool
+    fail_msg: >-
+      docker_engine_runtime_hardening is on and docker_engine_live_restore is off.
+      The runtime settings restart dockerd, and without live-restore that restart
+      stops every container. Set docker_engine_live_restore true, or turn
+      docker_engine_runtime_hardening off. Nothing was changed.
+    quiet: true
+  when: docker_engine_runtime_hardening | bool
+
+- name: Report the running containers the runtime settings affect
+  ansible.builtin.include_tasks: runtime-settings-report.yml
+  when: docker_engine_runtime_hardening | bool
+
 - name: Render /etc/docker/daemon.json (data-root + log bounds)
   # Closes the disk-fill class: production mgmt-host group_vars
   # set `docker_engine_data_root: /opt/docker-data/docker` so Docker stores
   # images + volumes on the NVMe instead of the eMMC default. Empty string
   # leaves Docker on its default (single-disk hosts). Log driver bounds prevent
   # stdout/stderr alone from filling
-  # disk independent of data-root.
+  # disk independent of data-root. The runtime settings appear only when
+  # docker_engine_runtime_hardening is on; off, the file is what it was before.
   ansible.builtin.copy:
     dest: /etc/docker/daemon.json
     owner: root
     group: root
     mode: "0644"
-    content: |
+    content: &docker_engine_daemon_json |
       {
       {%- if docker_engine_data_root | length > 0 %}
         "data-root": "{{ docker_engine_data_root }}",
@@ -61,6 +82,12 @@
       {%- if docker_engine_insecure_registries | default([]) | length > 0 %}
         "insecure-registries": {{ docker_engine_insecure_registries | to_json }},
       {%- endif %}
+      {%- if docker_engine_runtime_hardening | bool %}
+        "live-restore": {{ docker_engine_live_restore | bool | to_json }},
+        "no-new-privileges": {{ docker_engine_no_new_privileges | bool | to_json }},
+        "icc": {{ docker_engine_icc | bool | to_json }},
+        "userland-proxy": {{ docker_engine_userland_proxy | bool | to_json }},
+      {%- endif %}
         "log-driver": "json-file",
         "log-opts": {
           "max-size": "{{ docker_engine_log_max_size }}",
@@ -68,6 +95,21 @@
         }
       }
   notify: restart docker
+  when: not (docker_engine_runtime_hardening | bool)
+
+# With the runtime settings on, no handler restarts dockerd: the handler would
+# restart it before live-restore is in force and stop every container. The
+# restart happens in tasks/runtime-settings.yml, after the data-root and
+# containerd root guards below, reload first.
+- name: Render /etc/docker/daemon.json (data-root + log bounds + runtime settings)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+    content: *docker_engine_daemon_json
+  register: docker_engine_daemon_json_written
+  when: docker_engine_runtime_hardening | bool
 
 - name: Pre-flight — fail loud if data-root is configured but doesn't match running daemon
   # Catches recurrence: if an operator forgets to migrate the existing
@@ -294,6 +336,10 @@
     name: docker
     enabled: true
     state: started
+
+- name: Apply and verify the container runtime settings
+  ansible.builtin.include_tasks: runtime-settings.yml
+  when: docker_engine_runtime_hardening | bool
 
 # Authenticate the host's Docker to ghcr.io so private packages pull, and check
 # the credential reads a private package (tasks/ghcr-login.yml, tag ghcr-login).

@@ -1,0 +1,46 @@
+---
+# Which running containers the container runtime settings change, read before
+# daemon.json is written. Read-only, so it runs in a check run too: a person
+# reads it beside the daemon.json diff before the host's go. It never fails the
+# play; on a host where dockerd is not running yet it says so.
+#
+#   default bridge   icc off: after the host's next reboot, the container cannot
+#                    reach other containers on Docker's default bridge (a compose
+#                    project's own network is not affected)
+#   non-root user    no-new-privileges: once recreated, sudo, su or a setcap
+#                    binary run by this user no longer gains privileges
+#   published ports  userland-proxy off: after the host's next reboot, the port is
+#                    forwarded by the kernel, not by a docker-proxy process
+#   privileged       listed for the review
+#   unconfined       a seccomp or AppArmor profile is turned off for it
+- name: Runtime settings | list the running containers they affect
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      if ! ids="$(docker ps -q 2>/dev/null)"; then
+        echo "dockerd is not running: no container to report"
+        exit 0
+      fi
+      if [ -z "$ids" ]; then
+        echo "no running container"
+        exit 0
+      fi
+      # shellcheck disable=SC2086
+      docker inspect --format '{% raw %}{{.Name}}|{{.HostConfig.NetworkMode}}|{{.Config.User}}|{{json .HostConfig.PortBindings}}|{{.HostConfig.Privileged}}|{{json .HostConfig.SecurityOpt}}{% endraw %}' $ids \
+        | awk -F'|' '
+          { name = substr($1, 2); n++ }
+          $2 == "default" || $2 == "bridge"                { print name ": default bridge" }
+          $3 != "" && $3 != "0" && $3 !~ /^root(:|$)/ && $3 !~ /^0:/ { print name ": non-root user " $3 }
+          $4 != "null" && $4 != "{}"                       { print name ": published ports" }
+          $5 == "true"                                     { print name ": privileged" }
+          $6 ~ /unconfined/                                { print name ": unconfined " $6 }
+          END { print n " running container(s) read" }'
+    executable: /bin/bash
+  register: docker_engine_runtime_report
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Runtime settings | show the containers they affect
+  ansible.builtin.debug:
+    var: docker_engine_runtime_report.stdout_lines

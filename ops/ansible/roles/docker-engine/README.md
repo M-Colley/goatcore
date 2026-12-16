@@ -62,6 +62,22 @@ After adding an account, reconnect its login session so supplementary groups ref
 Revoking an existing grant requires a deliberate host access change; clearing this
 setting is not a revocation command.
 
+## Container runtime settings (off by default)
+
+`docker_engine_runtime_hardening: true` adds `live-restore`, `no-new-privileges`,
+`icc: false` and `userland-proxy: false` to `daemon.json`. Turn it on one host at a
+time, in that host's vars. Run the role with `--check --diff` first: it prints the
+file's diff and the running containers the settings change
+(`tasks/runtime-settings-report.yml`). On the real run the role reloads dockerd so
+`live-restore` is in force, restarts it once with containers still running, and fails
+unless the running daemon reports `live-restore` and `no-new-privileges`
+(`tasks/runtime-settings.yml`). A container takes `no-new-privileges` when it is next
+recreated; `icc` and `userland-proxy` apply at the host's next reboot, and the role
+reports them as pending until then. Off, `daemon.json` is unchanged; switching it off
+again restarts dockerd and stops the running containers, as the restart handler does. Each setting has its own variable in
+`defaults/main.yml`; the design is in
+[container-runtime-settings.md](../../../../docs/design/container-runtime-settings.md).
+
 ## inotify ceiling
 
 The role raises `fs.inotify.max_user_instances` to 1024 (and

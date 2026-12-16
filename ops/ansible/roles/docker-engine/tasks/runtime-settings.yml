@@ -1,0 +1,137 @@
+---
+# Apply and verify the container runtime settings (docker_engine_runtime_hardening).
+# Runs after the data-root and containerd root guards in tasks/main.yml, so a
+# restart here never moves Docker onto an unmigrated root.
+#
+# Order, so running containers keep running:
+#   1. reload dockerd (SIGHUP): live-restore is one of the options a reload applies
+#   2. read back that live-restore is in force
+#   3. restart dockerd: with live-restore in force the containers keep running
+#   4. read the running daemon and fail unless it reports live-restore,
+#      no-new-privileges, the default seccomp profile and AppArmor
+# A running container takes no-new-privileges when it is next recreated (its next
+# deploy). icc and userland-proxy belong to Docker's default bridge, which a dockerd
+# restart under live-restore keeps as it was while containers run: they apply when
+# dockerd next starts with no container running, which is the host's next reboot.
+# Until then the role reports them as pending and does not restart for them.
+#
+# A restart is due when this run changed daemon.json, or when the running daemon
+# does not yet report live-restore or no-new-privileges as configured (a run that
+# wrote the file and stopped before its restart).
+
+- name: Runtime settings | read the running daemon
+  ansible.builtin.command: docker info --format '{% raw %}{{json .}}{% endraw %}'
+  register: docker_engine_rt_info_before
+  changed_when: false
+  check_mode: false
+  # A check run on a host whose dockerd is not running yet (Docker is installed by
+  # this run) reports that below instead of failing; a real run needs the daemon.
+  failed_when: docker_engine_rt_info_before.rc != 0 and not ansible_check_mode
+
+- name: Runtime settings | report that a check run found no running dockerd
+  ansible.builtin.debug:
+    msg: >-
+      dockerd is not running, so this check run cannot read its settings. A real
+      run starts it, applies the runtime settings and restarts it.
+  when:
+    - ansible_check_mode
+    - docker_engine_rt_info_before.rc != 0
+
+- name: Runtime settings | decide whether dockerd must restart
+  vars:
+    _info: "{{ (docker_engine_rt_info_before.stdout | from_json) if docker_engine_rt_info_before.rc == 0 else {} }}"
+  ansible.builtin.set_fact:
+    docker_engine_rt_restart_due: >-
+      {{ (docker_engine_daemon_json_written is changed)
+         or (docker_engine_rt_info_before.rc != 0)
+         or ((_info.LiveRestoreEnabled | default(false) | bool) != (docker_engine_live_restore | bool))
+         or (('name=no-new-privileges' in (_info.SecurityOptions | default([])))
+             != (docker_engine_no_new_privileges | bool)) }}
+
+- name: Runtime settings | reload dockerd so live-restore is in force before the restart
+  ansible.builtin.systemd:
+    name: docker
+    state: reloaded
+  when:
+    - docker_engine_rt_restart_due | bool
+    - docker_engine_live_restore | bool
+
+- name: Runtime settings | read live-restore after the reload
+  ansible.builtin.command: docker info --format '{% raw %}{{.LiveRestoreEnabled}}{% endraw %}'
+  register: docker_engine_rt_live_restore
+  changed_when: false
+  when:
+    - docker_engine_rt_restart_due | bool
+    - docker_engine_live_restore | bool
+    - not ansible_check_mode
+
+- name: Runtime settings | refuse to restart dockerd until live-restore is in force
+  ansible.builtin.assert:
+    that:
+      - docker_engine_rt_live_restore.stdout | trim == 'true'
+    fail_msg: >-
+      dockerd reports live-restore {{ docker_engine_rt_live_restore.stdout | trim }} after
+      the reload, so a restart now would stop every container. Nothing was restarted.
+      Read `journalctl -u docker` for the reload, and check /etc/docker/daemon.json parses.
+  when:
+    - docker_engine_rt_restart_due | bool
+    - docker_engine_live_restore | bool
+    - not ansible_check_mode
+
+- name: Runtime settings | restart dockerd to apply the settings
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted
+  when: docker_engine_rt_restart_due | bool
+
+- name: Runtime settings | read the running daemon after the restart
+  ansible.builtin.command: docker info --format '{% raw %}{{json .}}{% endraw %}'
+  register: docker_engine_rt_info_after
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Runtime settings | read the default bridge after the restart
+  ansible.builtin.command: >-
+    docker network inspect bridge
+    --format '{% raw %}{{index .Options "com.docker.network.bridge.enable_icc"}}{% endraw %}'
+  register: docker_engine_rt_icc_after
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Runtime settings | does the kernel run AppArmor
+  ansible.builtin.stat:
+    path: /sys/kernel/security/apparmor
+  register: docker_engine_rt_apparmor
+
+- name: Runtime settings | assert the running daemon reports every setting
+  vars:
+    _info: "{{ docker_engine_rt_info_after.stdout | from_json }}"
+    _secopts: "{{ _info.SecurityOptions | default([]) }}"
+  ansible.builtin.assert:
+    that:
+      - (_info.LiveRestoreEnabled | bool) == (docker_engine_live_restore | bool)
+      - ('name=no-new-privileges' in _secopts) == (docker_engine_no_new_privileges | bool)
+      - _secopts | select('match', '^name=seccomp') | list | length == 1
+      - _secopts | select('match', '^name=seccomp.*profile=unconfined') | list | length == 0
+      - (not docker_engine_rt_apparmor.stat.exists) or ('name=apparmor' in _secopts)
+    fail_msg: >-
+      The running dockerd does not report the runtime settings in daemon.json.
+      Reported: live-restore {{ _info.LiveRestoreEnabled }}, security options {{ _secopts | to_json }}.
+      Wanted: live-restore {{ docker_engine_live_restore | bool }}, no-new-privileges
+      {{ docker_engine_no_new_privileges | bool }}, the default seccomp profile, and
+      AppArmor where the kernel runs it.
+    quiet: true
+  when: not ansible_check_mode
+
+# The default bridge states icc; userland-proxy has no read-back, and is applied
+# by the same daemon start that applies icc.
+- name: Runtime settings | report icc and userland-proxy until the next reboot applies them
+  ansible.builtin.debug:
+    msg: >-
+      Docker's default bridge reports enable_icc {{ docker_engine_rt_icc_after.stdout | trim }};
+      daemon.json sets icc {{ docker_engine_icc | bool | lower }} and userland-proxy
+      {{ docker_engine_userland_proxy | bool | lower }}. Both apply when dockerd next starts
+      with no container running: reboot this host to apply them.
+  when:
+    - not ansible_check_mode
+    - (docker_engine_rt_icc_after.stdout | trim | bool) != (docker_engine_icc | bool)
