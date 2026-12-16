@@ -95,7 +95,10 @@ jobs:
 
   per-role-syntax-check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Passing runs took 980 to 1,200 seconds in the last 30 runs (to 16 Dec),
+    # and at 20 minutes a slow runner was cancelled in its last steps. 30
+    # leaves half again the slowest pass.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
