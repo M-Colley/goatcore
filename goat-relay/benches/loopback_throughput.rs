@@ -43,13 +43,13 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use aws_lc_rs::{digest, hmac};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use goat_relay_protocol::messages::auth::{Auth, AuthResponse};
 use goat_relay_protocol::messages::close::HEALTH_CHECK_BYTES;
 use goat_relay_protocol::messages::payload::{Transport, TRANSPORT_PAYLOAD_OFFSET};
 use goat_relay_protocol::messages::{read_msg_type, MsgType, PeerId, PEER_ID_SIZE};
-use ring::{digest, hmac};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Peer-bound HMAC token, algorithm byte 2 (ADR 1021): the client-side
@@ -424,9 +424,9 @@ fn one_run(
 /// `mktemp -d` makes one: `create_dir` fails if the path exists, so nothing
 /// another user placed there beforehand is written through.
 fn scratch_dir() -> std::path::PathBuf {
-    use ring::rand::SecureRandom;
+    use aws_lc_rs::rand::SecureRandom;
     use std::os::unix::fs::DirBuilderExt;
-    let rng = ring::rand::SystemRandom::new();
+    let rng = aws_lc_rs::rand::SystemRandom::new();
     let mut b = [0u8; 8];
     rng.fill(&mut b).expect("random scratch name");
     let name: String = b.iter().map(|x| format!("{x:02x}")).collect();
@@ -456,7 +456,7 @@ fn main() {
         cfg.runs >= 1 && cfg.seconds >= 1,
         "PERF_RUNS and PERF_SECONDS must be at least 1"
     );
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let dir = scratch_dir();
     let key = rcgen::KeyPair::generate().expect("key");
@@ -477,9 +477,9 @@ fn main() {
     );
     // The relay secret is made for this run and never leaves it.
     let secret: String = {
-        let rng = ring::rand::SystemRandom::new();
+        let rng = aws_lc_rs::rand::SystemRandom::new();
         let mut b = [0u8; 32];
-        ring::rand::SecureRandom::fill(&rng, &mut b).expect("random secret");
+        aws_lc_rs::rand::SecureRandom::fill(&rng, &mut b).expect("random secret");
         b.iter().map(|x| format!("{x:02x}")).collect()
     };
 
