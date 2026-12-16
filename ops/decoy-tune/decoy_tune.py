@@ -570,10 +570,11 @@ def _parse_ip(text, kind=ipaddress.ip_address):
 
 def _addresses_in(command):
     """Every IP address a command names, parsed: each token between shell and URL delimiters (a query's '?'
-    and a fragment's '#' included) is read as an
-    address; a token that is not one is split on ':' and each piece is read as an IPv4 address, which
-    finds ssh -L 15432:ADDR:5432 and curl --resolve host:443:ADDR. A longer number, a hostname that starts
-    with an address and an IPv4 address written inside an IPv6 literal are not the IPv4 address."""
+    and a fragment's '#' included) is read as an address; a token that is not one is split on ':' and each
+    piece is read as an IPv4 address, which finds ssh -L 15432:ADDR:5432 and curl --resolve host:443:ADDR.
+    The IPv4-mapped form ::ffff:ADDR is the IPv4 address itself and counts. A longer number, a hostname
+    that starts with an address and an IPv4 address written inside any other IPv6 literal are not the
+    IPv4 address."""
     found = set()
     for tok in _ADDRESS_SPLIT.split(command):
         tok = tok.strip(".")
