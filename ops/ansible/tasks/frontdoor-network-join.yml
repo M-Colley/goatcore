@@ -1,31 +1,42 @@
 ---
 # SPDX-License-Identifier: Apache-2.0
 #
-# frontdoor-network-join.yml — put the running front door on one web service's
-# own network (hop 2, ADR 1323 decision 5; ops/ci/frontdoor-networks.yaml).
+# frontdoor-network-join.yml — put a running container on one of the networks
+# of ops/ci/frontdoor-networks.yaml (hop 2, ADR 1323 decision 5): the front
+# door on a web service's own network, or the other member of a pair network.
 #
-# docker-compose.yml names every such network under traefik, and the traefik
-# role recreates traefik from it. A role that moves its service onto its own
-# network can run before that recreate on a host; until then traefik would not
-# reach the service. This connects the running traefik to the network, the same
-# membership docker-compose.yml gives it, so the order of the two roles does not
-# matter. A host with no running traefik is left alone. A later recreate of
-# traefik from a docker-compose.yml that predates the move would drop this
-# connection; tasks/frontdoor-networks-rejoin.yml runs after those recreates.
+# docker-compose.yml names every front-door network under traefik, and the
+# traefik role recreates traefik from it. A role that moves its service onto its
+# own network can run before that recreate on a host; until then traefik would
+# not reach the service. This connects the running container to the network, the
+# same membership its compose file gives it, so the order of the roles does not
+# matter. A host where the container is not running is left alone. A
+# later recreate of traefik from a docker-compose.yml that predates the move
+# would drop this connection; tasks/frontdoor-networks-rejoin.yml runs after
+# those recreates.
 #
 # vars:
 #   frontdoor_network   the network's name, e.g. fd-dashboard
-- name: Read the front door's networks
+#   frontdoor_member    the container to connect (default traefik)
+#   frontdoor_member_alias  optional: the name other members call it by on
+#                       the network. Compose gives a container its service name
+#                       on the networks it creates the container on, and
+#                       docker network connect does not; a member with no
+#                       container_name needs its service name here.
+- name: Read {{ frontdoor_member | default('traefik') }}'s networks
   ansible.builtin.command:
-    argv: [docker, inspect, traefik, --format, "{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}"]
-  register: _frontdoor_traefik_networks
+    argv: [docker, inspect, "{{ frontdoor_member | default('traefik') }}", --format, "{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}"]
+  register: _frontdoor_member_networks
   changed_when: false
   check_mode: false   # a read: run it under --check too, or the connect below cannot be evaluated
   failed_when: false
 
-- name: Connect the front door to {{ frontdoor_network }}
+- name: Connect {{ frontdoor_member | default('traefik') }} to {{ frontdoor_network }}
   ansible.builtin.command:
-    argv: [docker, network, connect, "{{ frontdoor_network }}", traefik]
+    argv: >-
+      {{ [ 'docker', 'network', 'connect' ]
+         + ([ '--alias', frontdoor_member_alias ] if frontdoor_member_alias is defined else [])
+         + [ frontdoor_network, frontdoor_member | default('traefik') ] }}
   when:
-    - _frontdoor_traefik_networks.rc == 0
-    - frontdoor_network not in (_frontdoor_traefik_networks.stdout | from_json)
+    - _frontdoor_member_networks.rc == 0
+    - frontdoor_network not in (_frontdoor_member_networks.stdout | from_json)

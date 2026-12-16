@@ -38,7 +38,6 @@ networks:
     members: [traefik, signal-a]
   fd-management-a:
     subnet: 192.168.224.16/28
-    state: declared
     members: [traefik, management-a]
   fd-kratos:
     subnet: 192.168.224.32/28
@@ -92,7 +91,6 @@ networks:
     call: kratos reaches Hydra's admin API (hydra:4445) as the OAuth2 login provider
   pair-hydra--management-a:
     subnet: 192.168.225.32/28
-    state: declared
     members: [management-a, hydra]
     call: management-a reads the site Hydra's discovery document (hydra:4444)
   pair-kratos--selfservice-ui:
@@ -174,7 +172,6 @@ networks:
   # ---- database clients ----
   db-management-a:
     subnet: 192.168.226.0/28
-    state: declared
     members: [postgres-a, management-a, mgmt-host-bootstrap]
     call: NetBird management and its one-shot account tool use the netbird database
   db-kratos:
@@ -213,7 +210,6 @@ networks:
     call: the peer's mesh address and its relay-tunnelled route
   egress-management-a:
     subnet: 192.168.227.48/28
-    state: declared
     egress: true
     members: [management-a]
     call: the sign-in names through the host (host-gateway), and a founder site's Hydra at a joiner
@@ -311,8 +307,6 @@ mgmt:
     - isitup
     - kratos
     - kratos-migrate
-    - management-a
-    - mgmt-host-bootstrap
     - node-exporter
     - oauth2-proxy-compliance
     - oauth2-proxy-id-console
@@ -332,7 +326,7 @@ mgmt:
 # Ports a service publishes on the host, each with the reason. A port not here
 # fails the check. A container cannot reach the host's loopback, so a
 # 127.0.0.1 port is no path between services; each is a host-side tool's way in
-# and closes when its service moves.
+# and closes when its service moves, unless a host-side tool still needs it.
 published:
   traefik:
     - port: "0.0.0.0:443:443"

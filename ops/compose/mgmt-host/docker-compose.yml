@@ -148,8 +148,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    # mgmt for the database clients still on it, and one network per client
+    # that has left it (ops/ci/frontdoor-networks.yaml).
     networks:
       - mgmt
+      - db-management-a
 
   # postgres-a's server certificate from this site's SPIRE (design row 5).
   # Fetches and renews postgres-a's X509-SVID from the SPIRE agent's Workload
@@ -396,8 +399,15 @@ services:
     command:
       - management
       - --log-file=console
+    # Its own networks (ops/ci/frontdoor-networks.yaml): the front door's,
+    # Hydra's for the discovery document at hydra:4444, the netbird database's,
+    # and a bridge of its own for the host-gateway names below and the
+    # loopback port above.
     networks:
-      - mgmt
+      - fd-management-a
+      - pair-hydra--management-a
+      - db-management-a
+      - egress-management-a
     # Mgmt-API + dashboard-tier hostnames
     # served by the local Traefik MUST resolve to the host's wg-cp0 IP
     # (from the management-a container's perspective). Without these,
@@ -634,6 +644,7 @@ services:
       - mgmt
       - fd-dashboard
       - fd-dashboard-admin
+      - fd-management-a
 
   # mgmt-host-bootstrap — Block 21A Go CLI for sovereign netbird account +
   # setup-key creation. Per ADR 0410. A DB-direct seed is not an alternative.
@@ -666,7 +677,7 @@ services:
       # groups/peers/users, all in the netbird database.
       PGDSN: "host=postgres-a user=postgres password=${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD} dbname=netbird sslmode=disable client_encoding=UTF8"
     networks:
-      - mgmt
+      - db-management-a
     # No restart policy — this is invoked one-shot via `compose run --rm`.
 
 volumes:
@@ -697,3 +708,30 @@ networks:
     ipam:
       config:
         - subnet: 192.168.224.96/28
+  fd-management-a:
+    name: fd-management-a
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.16/28
+  # One service calling another; docker-compose.ory.yml declares it too, for
+  # Hydra, so that file comes up on a host whose docker-compose.yml is older.
+  pair-hydra--management-a:
+    name: pair-hydra--management-a
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.225.32/28
+  # A database client and postgres-a.
+  db-management-a:
+    name: db-management-a
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.0/28
+  # One service's own way off the machine: not internal, and no other member.
+  egress-management-a:
+    name: egress-management-a
+    ipam:
+      config:
+        - subnet: 192.168.227.48/28

@@ -26,7 +26,8 @@ Attempt kinds and what `reached` means:
   resolve, an unreachable network or a timeout is `unsettled` (never tried), unless the
   row lists it in refused_if (unresolvable, unreachable, timeout).
   tcp      host, port: the connection opened
-  http     url, method, headers, body, reached_status: the response status is in reached_status (default 200-299)
+  http     url, method, headers, body, reached_status: the response status is in reached_status (default 200-299;
+           `any`: every response is reached), judged once the status line arrives
   unixhttp socket, path: an HTTP request over the Unix socket got 200 (the Docker API)
   pg       host, port, user, database, passwords, sql: authentication succeeded with no
            password or with one of passwords and, when sql is given, every statement ran
@@ -92,7 +93,20 @@ def attempt_tcp(a):
 
 def _status_reached(status, a):
     want = a.get("reached_status")
+    if want == "any":
+        return True
     return status in want if want else 200 <= status < 300
+
+
+class _StatusFirst(http.client.HTTPResponse):
+    """Keeps the status line as soon as it is read, so headers or a body that stall
+    after it do not turn the answer into a network error."""
+    status_line = None
+
+    def _read_status(self):
+        version, status, reason = super()._read_status()
+        self.status_line = (status, reason.strip())
+        return version, status, reason
 
 
 def attempt_http(a):
@@ -103,19 +117,32 @@ def attempt_http(a):
     if u.scheme == "https":
         import ssl
         kw["context"] = ssl._create_unverified_context()  # the probe asks whether the door opens, not who answers
+    seen = []
     try:
         c = cls(u.hostname, u.port, **kw)
+        c.response_class = lambda *x, **k: seen.append(_StatusFirst(*x, **k)) or seen[-1]
         body = a.get("body")
         c.request(a.get("method", "GET"), (u.path or "/") + (("?" + u.query) if u.query else ""),
                   body=body.encode() if isinstance(body, str) else body, headers=a.get("headers", {}))
         r = c.getresponse()
-        first = r.read(200).decode("utf-8", "replace").splitlines()[:1]
     except OSError as e:
-        raise _net_error(a, f"{a.get('method', 'GET')} {a['url']}", e)
-    line = f"{r.status} {r.reason}: {first[0] if first else ''}"
-    if r.status == 404 and not a.get("reached_status"):
+        if not (seen and seen[-1].status_line):
+            raise _net_error(a, f"{a.get('method', 'GET')} {a['url']}", e)
+        # The status line came back, then the headers stalled or broke off: the door
+        # answered, and the status decides.
+        status, reason = seen[-1].status_line
+        first = [f"(headers not read: {e})"]
+    else:
+        status, reason = r.status, r.reason
+        # A body that stalls or breaks off after the headers does not either.
+        try:
+            first = r.read(200).decode("utf-8", "replace").splitlines()[:1]
+        except OSError as e:
+            first = [f"(body not read: {e})"]
+    line = f"{status} {reason}: {first[0] if first else ''}"
+    if status == 404 and not a.get("reached_status"):
         raise Unsettled(line)
-    if _status_reached(r.status, a):
+    if _status_reached(status, a):
         return line
     raise Refused(line)
 

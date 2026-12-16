@@ -12,7 +12,9 @@
 
 attempts:
   # ---- bare profile: a container on mgmt holding nothing (§3) ----
-  - {id: netbird-management-unauthenticated, profile: bare, kind: http, url: "http://management-a:80/api/peers", state: enforced, rule: "NetBird management's JWT check"}
+  - {id: netbird-management-unauthenticated, profile: bare, kind: http, url: "http://management-a:80/api/peers", state: enforced,
+     refused_if: [unresolvable, unreachable, timeout], reached_status: any,
+     rule: "management-a is not on mgmt (ops/ci/frontdoor-networks.yaml): any answer from it is reached"}
   - {id: zenoh-admin-rest, profile: bare, kind: http, url: "http://{zenoh_router}:8000/@/local/router", state: enforced,
      refused_if: [unresolvable, unreachable, timeout],
      rule: "the router is not on mgmt and binds REST for the host (roles/goat-zenoh)"}

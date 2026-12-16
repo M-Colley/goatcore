@@ -962,6 +962,34 @@
             - not (_mgmt_wait_for_issuer | bool)
           changed_when: true
 
+        # management-a reads Hydra's discovery document over
+        # pair-hydra--management-a, which the up above creates. The ory role
+        # recreates Hydra on it from docker-compose.ory.yml; until that runs on
+        # this host, connect the running Hydra here. management-a, restarting
+        # until then, reads the document once Hydra is connected. A host with no
+        # Hydra of this compose project is left alone.
+        - name: Find this stack's Hydra
+          ansible.builtin.command:
+            argv:
+              - docker
+              - ps
+              - --quiet
+              - --filter
+              - "label=com.docker.compose.project.working_dir={{ compose_dir }}"
+              - --filter
+              - label=com.docker.compose.service=hydra
+          register: _mgmt_hydra_id
+          changed_when: false
+          check_mode: false   # a read: run it under --check too
+
+        - name: Hydra joins pair-hydra--management-a
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/frontdoor-network-join.yml"
+          vars:
+            frontdoor_network: pair-hydra--management-a
+            frontdoor_member: "{{ _mgmt_hydra_id.stdout_lines | first }}"
+            frontdoor_member_alias: hydra
+          when: _mgmt_hydra_id.stdout_lines | length == 1
+
         # =====================================================================
         # F-471 — prove the resolver survived the converge.
         #

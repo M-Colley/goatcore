@@ -196,8 +196,11 @@ services:
     command: ["serve", "-c", "/etc/config/hydra.yaml", "all"]
     volumes:
       - ./ory/hydra.yaml:/etc/config/hydra.yaml:ro
+    # mgmt for its callers still on it, and pair-hydra--management-a for NetBird
+    # management's discovery read (ops/ci/frontdoor-networks.yaml).
     networks:
       - mgmt
+      - pair-hydra--management-a
     # A GET, never --spider: see the kratos healthcheck.
     healthcheck:
       test: ["CMD-SHELL", "wget --quiet --tries=1 -O /dev/null http://localhost:4445/health/ready || exit 1"]
@@ -262,3 +265,13 @@ services:
     restart: unless-stopped
     labels:
       - "block=21D.1.b"
+
+# Declared as in docker-compose.yml, so this file comes up on a host whose
+# docker-compose.yml is older.
+networks:
+  pair-hydra--management-a:
+    name: pair-hydra--management-a
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.225.32/28

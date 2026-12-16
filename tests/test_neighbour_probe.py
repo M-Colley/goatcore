@@ -358,3 +358,74 @@ def test_a_password_from_the_services_own_dsn(pg, monkeypatch):
     assert r["result"] == "reached" and "hunter2" not in r["evidence"]
     monkeypatch.delenv("SVC_DSN")
     assert one({**base, "passwords": ["from-dsn:SVC_DSN"]})["result"] == "unsettled"
+
+
+def _raw_http_server(response, hold):
+    """Answers every connection with the bytes of response, then keeps it open for hold seconds."""
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+
+    def serve():
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            conn.recv(4096)
+            conn.sendall(response)
+            threading.Timer(hold, conn.close).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.getsockname()[1]}"
+
+
+def test_reached_status_any_counts_every_answer(web):
+    r = one({"kind": "http", "url": web + "/admin", "reached_status": "any"})
+    assert r["result"] == "reached" and r["evidence"].startswith("401")
+    srv, url = _raw_http_server(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 0)
+    try:
+        assert one({"kind": "http", "url": url + "/api/peers", "reached_status": "any"})["result"] == "reached"
+        assert one({"kind": "http", "url": url + "/api/peers"})["result"] == "refused"
+    finally:
+        srv.close()
+
+
+def test_a_body_that_stalls_after_the_status_line_is_judged_by_the_status():
+    srv, url = _raw_http_server(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 1000\r\n\r\npartial", 3)
+    old, probe.TIMEOUT = probe.TIMEOUT, 0.5
+    try:
+        r = one({"kind": "http", "url": url + "/api/peers", "reached_status": "any", "refused_if": ["timeout"]})
+        assert r["result"] == "reached" and r["evidence"].startswith("401"), r
+        r = one({"kind": "http", "url": url + "/api/peers"})
+        assert r["result"] == "refused" and r["evidence"].startswith("401"), r
+    finally:
+        probe.TIMEOUT = old
+        srv.close()
+
+
+def test_a_status_line_then_stalled_headers_is_judged_by_the_status():
+    srv, url = _raw_http_server(b"HTTP/1.1 401 Unauthorized\r\nX-Half: ", 3)
+    old, probe.TIMEOUT = probe.TIMEOUT, 0.5
+    try:
+        r = one({"kind": "http", "url": url + "/api/peers", "reached_status": "any", "refused_if": ["timeout"]})
+        assert r["result"] == "reached" and r["evidence"].startswith("401"), r
+        r = one({"kind": "http", "url": url + "/api/peers", "refused_if": ["timeout"]})
+        assert r["result"] == "refused" and r["evidence"].startswith("401"), r
+    finally:
+        probe.TIMEOUT = old
+        srv.close()
+
+
+def test_a_timeout_before_any_status_line_is_still_the_rows_to_judge():
+    srv, url = _raw_http_server(b"", 3)
+    old, probe.TIMEOUT = probe.TIMEOUT, 0.5
+    try:
+        a = {"kind": "http", "url": url + "/api/peers", "reached_status": "any"}
+        assert one(a)["result"] == "unsettled"
+        r = one({**a, "refused_if": ["timeout"]})
+        assert r["result"] == "refused" and "timeout" in r["evidence"], r
+    finally:
+        probe.TIMEOUT = old
+        srv.close()

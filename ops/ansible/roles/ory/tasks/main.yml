@@ -187,6 +187,13 @@
     - not (ory_kratos_password_enabled | bool)
     - ory_passkey_gaps.rc is defined
 
+# Hydra joins pair-hydra--management-a, which Compose creates on the up below
+# when the host has none yet. Refused here, before the role writes anything
+# (config files whose restart handlers a refusal would drop, the Kratos and Hydra
+# databases), so a refused host is left as it was.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+
 - name: Ensure Ory config directory exists
   ansible.builtin.file:
     path: "{{ ory_compose_dir }}/{{ ory_config_subdir }}"
