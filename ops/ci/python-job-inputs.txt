@@ -131,6 +131,8 @@ goat-relay/benches/ready_gate.rs
 goat-relay/benches/routing_dispatch.rs
 goat-relay/src/**
 goat-relay/tests/bench_ready_gate.rs
+ops/**/*compose*.yml
+ops/**/*compose*.yml.j2
 ops/README.md
 ops/__init__.py
 ops/admit-audit/**
@@ -173,14 +175,12 @@ ops/errors/catalog.d/**
 ops/errors/catalog.yaml
 ops/errors/catalog_files.py
 ops/federation-e2e/**
-ops/federation-smoke/docker-compose.yml
 ops/federation-smoke/test-fabric.sh
 ops/federation/**
 ops/goat-id-console/**
 ops/goat-pod-api/tests/probe.sh
 ops/goat-relay/canary/iperf3-24h-driver.sh
 ops/goat-relay/canary/ssm-probe-loop.sh
-ops/goat-relay/docker-compose.yml
 ops/goat-zenoh-portal/**
 ops/goatbuilder/**
 ops/goatnets/cross-env-apply.sh
@@ -230,11 +230,9 @@ ops/loadtest/rca-throughput-decomposition.sh
 ops/mesh-info.sh
 ops/mgmt-host-bootstrap/**
 ops/monitoring/README.md
-ops/monitoring/docker-compose.yml
 ops/monitoring/prometheus/prometheus.yml
 ops/monitoring/prometheus/rules/spock.yml
 ops/nat-check.sh
-ops/netbird-loadtest/stack/compose.yml
 ops/netbird-loadtest/stack/run.sh
 ops/netbird-loadtest/submit.sh
 ops/netbird-relay-fips/tests/probe.sh
@@ -303,9 +301,7 @@ ops/restore.sh
 ops/rpi-base-image/**
 ops/scripts/**
 ops/secrets/**
-ops/serve/docker-compose.yml
 ops/serve/tests/test_blast.py
-ops/signal-federation-probe/docker-compose.yml
 ops/signal-federation-probe/tests/probe.sh
 ops/simple-bn/bn_monitor.py
 ops/simple-bn/fips-probe/host.sh
@@ -318,11 +314,11 @@ ops/simple-bn/tests/test_sim_status.py
 ops/smoke-test.sh
 ops/smoketest/apptests/conftest.py
 ops/smoketest/cmd/smoketest/main.go
-ops/smoketest/docker-compose.yml
 ops/snitch/**
 ops/spire-fips/Dockerfile
 ops/spire-fips/tests/probe.sh
 ops/time-hygiene/**
+ops/traefik-fips/Dockerfile
 ops/traefik-fips/tests/dnsadapter/main.go
 ops/traefik-fips/tests/probe.sh
 ops/tutorials/check-hardware-commands.py
@@ -345,7 +341,6 @@ ops/wg-cp0-mesh-reach/entrypoint.sh
 ops/zenoh-ingress-gateway/Cargo.lock
 ops/zenoh-ingress-gateway/probes/acl-baseline-probe.py
 ops/zenoh-ingress-gateway/probes/acl-squat-probe.py
-ops/zenoh/docker-compose.yml
 ops/zenoh/loadgen/main.go
 ops/zenoh/pqc-image/fips-probe/Cargo.lock
 ops/zenoh/pqc-image/smoke-fips.sh

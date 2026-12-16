@@ -162,6 +162,10 @@ NARROW = {
         ("ops/ansible/**", "ops/compose/**"),
         "it walks ops/ansible and ops/compose (ROUTER_TEMPLATES, rglob); `ROOT / 'ops'` is the base of relative_to",
     ),
+    ("ops/**", "tests/test_traefik_fips_keeps_fips140_only.py"): (
+        ("ops/**/*compose*.yml", "ops/**/*compose*.yml.j2"),
+        "it walks ops for compose files only (rglob('*compose*'), .yml and .yml.j2) and reads each one's services",
+    ),
     ("**", "tests/test_rust_inputs.py"): (
         (),
         "its `git ls-files` is the set of tracked names paths are checked against; the text it reads is the "

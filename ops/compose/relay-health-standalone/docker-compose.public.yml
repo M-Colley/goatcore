@@ -61,6 +61,8 @@ services:
       # request one by default. GODEBUG keeps this Go listener plain TCP on any
       # kernel; a container sysctl would refuse to start on Tegra, which has no
       # MPTCP. Remove with the host sysctl once the fixed Ubuntu kernel is live.
+      # Never name fips140 here: it would override goat-traefik-fips's built-in
+      # fips140=only (validated-encryption-every-hop.md row 8).
       - GODEBUG=multipathtcp=0
       # Zone Cloudflare token (DNS-01); from /opt/relay-health/.env.
       - CLOUDFLARE_DNS_API_TOKEN=${CLOUDFLARE_DNS_API_TOKEN:?CLOUDFLARE_DNS_API_TOKEN must be set in /opt/relay-health/.env}

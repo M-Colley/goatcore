@@ -55,6 +55,12 @@ jobs:
         run: docker build -t traefik-fips:probe ops/traefik-fips
       - name: Probe the module, the TLS hop and the key-exchange group
         run: bash ops/traefik-fips/tests/probe.sh traefik-fips:probe
+      # A compose file's GODEBUG replaces the image's environment; this one does
+      # not name fips140, so the binary's built-in fips140=only stays in force.
+      - name: Probe again under a compose file's GODEBUG (multipathtcp=0)
+        env:
+          TRAEFIK_PROBE_GODEBUG: multipathtcp=0
+        run: bash ops/traefik-fips/tests/probe.sh traefik-fips:probe
 
   image:
     needs: probe

@@ -8,10 +8,17 @@
 #   GOFIPS140=v1.0.0-c2097c7c  links the frozen, validated module snapshot that
 #                              ships with the Go toolchain (lib/fips140/), not the
 #                              toolchain's own crypto tree.
-#   GODEBUG=fips140=only       runs the module in approved mode and makes every
+#   fips140=only               runs the module in approved mode and makes every
 #                              non-approved call in the standard library's crypto
 #                              fail instead of going ahead. TLS negotiates only
-#                              approved versions, suites and key exchanges.
+#                              approved versions, suites and key exchanges. It is
+#                              the binary's built-in default (a godebug line in
+#                              go.mod, so DefaultGODEBUG in its build info), not
+#                              an image ENV: a GODEBUG in Compose replaces an ENV,
+#                              but Go applies GODEBUG one key at a time, so
+#                              GODEBUG=multipathtcp=0 keeps fips140=only. Only a
+#                              GODEBUG that names fips140 changes it, so no
+#                              compose file sets fips140.
 #                              The probe (tests/probe.sh) proves it at runtime.
 #
 # Source is the upstream release's source archive, checked by its SHA-256:
@@ -51,16 +58,17 @@ RUN curl -fsSL -o /tmp/traefik-src.tar.gz \
  && tar -xzf /tmp/traefik-src.tar.gz -C /src \
  && rm /tmp/traefik-src.tar.gz \
  && test -f webui/static/index.html
+RUN go mod edit -godebug=fips140=only
 RUN go build \
       -ldflags "-s -w -X github.com/traefik/traefik/v3/pkg/version.Version=${TRAEFIK_VERSION} -X github.com/traefik/traefik/v3/pkg/version.Codename=${TRAEFIK_CODENAME}" \
       -o /out/traefik ./cmd/traefik \
- && go version -m /out/traefik | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c'
+ && go version -m /out/traefik | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c' \
+ && go version -m /out/traefik | grep -qE '^	build	DefaultGODEBUG=(.*,)?fips140=only(,.*)?$'
 
 FROM ${BASE_RUNTIME_SHELL}
 RUN apk add --no-cache ca-certificates tzdata
 LABEL io.goat.fips140.module="Go Cryptographic Module v1.0.0-c2097c7c" \
       io.goat.fips140.cmvp="5247"
-ENV GODEBUG=fips140=only
 COPY --from=build /out/traefik /usr/local/bin/traefik
 COPY --chmod=0755 entrypoint.sh /entrypoint.sh
 EXPOSE 80

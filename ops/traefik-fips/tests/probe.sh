@@ -4,6 +4,10 @@
 #
 # Usage: ops/traefik-fips/tests/probe.sh <traefik-image>
 #
+# TRAEFIK_PROBE_GODEBUG, when set, is the GODEBUG both Traefik containers run
+# with, as a compose file's environment sets it (GODEBUG=multipathtcp=0 in
+# ops/compose/mgmt-host/docker-compose.yml); unset, they run with none.
+#
 # It starts Traefik with one TLS entry point and two TLS option sets that
 # mirror the ones goatcore renders, chosen by server name:
 #
@@ -16,8 +20,9 @@
 # Neither option set names a group or a cipher suite, which is how both
 # templates ship. Against the running container it proves:
 #   1. The module. The binary was built with GOFIPS140=v1.0.0-c2097c7c (the
-#      snapshot CMVP certificate 5247 covers), and the serving process runs
-#      with GODEBUG=fips140=only, read from the process's own environment.
+#      snapshot CMVP certificate 5247 covers) and carries fips140=only in its
+#      built-in DefaultGODEBUG, and the serving process's GODEBUG does not name
+#      fips140, so that default is the one in force.
 #   2. The hop accepts an approved handshake. TLS 1.3 with
 #      TLS_AES_256_GCM_SHA384 and ECDHE P-256 connects on both names and the
 #      server certificate verifies; on mtls.probe, with a SPIFFE client
@@ -61,6 +66,8 @@ ACME_PORT="${TRAEFIK_PROBE_ACME_PORT:-$((PORT + 1))}"
 PEBBLE_IMAGE="${PEBBLE_IMAGE:-ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef}"
 CHALLTESTSRV_IMAGE="${CHALLTESTSRV_IMAGE:-ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c}"
 ACME_NAME="acme.zagros.example"
+GODEBUG_ARGS=()
+[ -z "${TRAEFIK_PROBE_GODEBUG+x}" ] || GODEBUG_ARGS=(-e "GODEBUG=$TRAEFIK_PROBE_GODEBUG")
 
 TAG="traefik-fips-probe-$$"
 WORK="$(mktemp -d)"
@@ -152,7 +159,7 @@ EOF
 # --- bring-up ---------------------------------------------------------------
 docker network create "$NET" >/dev/null
 docker run -d --name "$TAG" --network "$NET" --network-alias traefik \
-    -p "127.0.0.1:${PORT}:8443" -v "$WORK/etc:/etc/traefik:ro" \
+    -p "127.0.0.1:${PORT}:8443" -v "$WORK/etc:/etc/traefik:ro" ${GODEBUG_ARGS[@]+"${GODEBUG_ARGS[@]}"} \
     "$IMAGE" --configFile=/etc/traefik/traefik.yml >/dev/null
 
 C=(curl -sS --max-time 15 --cacert "$WORK/etc/ca.pem"
@@ -177,11 +184,23 @@ if grep -a -q -F "$(printf '\tGOFIPS140=%s' "$MODULE")" "$WORK/traefik.bin"; the
 else
     fail "traefik binary does not carry GOFIPS140=$MODULE"
 fi
-if docker exec "$TAG" cat /proc/1/environ | tr '\0' '\n' | grep -qx "GODEBUG=fips140=only"; then
-    pass "traefik serving process runs with GODEBUG=fips140=only"
+if grep -a -q -E "$(printf '\tDefaultGODEBUG=')(.*,)?fips140=only(,|\$)" "$WORK/traefik.bin"; then
+    pass "traefik binary carries fips140=only in its built-in DefaultGODEBUG"
 else
-    fail "traefik serving process does not run with GODEBUG=fips140=only"
+    fail "traefik binary does not carry fips140=only in its built-in DefaultGODEBUG"
 fi
+env_godebug() { # <container>: the serving process's GODEBUG, or nothing
+    docker exec "$1" cat /proc/1/environ | tr '\0' '\n' | sed -n 's/^GODEBUG=//p'
+}
+check_env() { # <container> <what>
+    g="$(env_godebug "$1")"
+    if printf '%s\n' "$g" | tr ',' '\n' | grep -q '^fips140='; then
+        fail "$2 runs with GODEBUG='$g', which overrides the built-in fips140=only"
+    else
+        pass "$2 runs with GODEBUG='$g', so the built-in fips140=only is in force"
+    fi
+}
+check_env "$TAG" "traefik serving process"
 
 # --- 2 and 3. the TLS hop ---------------------------------------------------
 tls() { # <server name> <openssl s_client args...>; prints the negotiated cipher or nothing
@@ -314,7 +333,7 @@ docker run -d --name "$TAG-pebble" --network "$NET" --network-alias pebble \
 docker run -d --name "$TAG-acme" --network "$NET" \
     -p "127.0.0.1:${ACME_PORT}:8443" -e HTTPREQ_ENDPOINT=http://dnsadapter:8080 \
     -e LEGO_CA_CERTIFICATES=/etc/traefik/pebble.minica.pem \
-    -v "$WORK/acme:/etc/traefik:ro" -v "$WORK/acme-data:/data" \
+    -v "$WORK/acme:/etc/traefik:ro" -v "$WORK/acme-data:/data" ${GODEBUG_ARGS[@]+"${GODEBUG_ARGS[@]}"} \
     "$IMAGE" --configFile=/etc/traefik/traefik.yml >/dev/null
 
 issuer=""
@@ -329,11 +348,7 @@ case "$issuer" in
     *Pebble*) pass "traefik obtained and serves an ACME certificate for $ACME_NAME by DNS-01 ($issuer)" ;;
     *)        fail "traefik did not obtain an ACME certificate for $ACME_NAME (served issuer: '${issuer}')" ;;
 esac
-if docker exec "$TAG-acme" cat /proc/1/environ | tr '\0' '\n' | grep -qx "GODEBUG=fips140=only"; then
-    pass "the ACME traefik runs with GODEBUG=fips140=only"
-else
-    fail "the ACME traefik does not run with GODEBUG=fips140=only"
-fi
+check_env "$TAG-acme" "the ACME traefik"
 # The resolver sets no keyType, as the front door's does not, so the
 # certificate key is lego's default, RSA 4096.
 certkey="$(openssl s_client -connect "127.0.0.1:${ACME_PORT}" -servername "$ACME_NAME" </dev/null 2>/dev/null \
