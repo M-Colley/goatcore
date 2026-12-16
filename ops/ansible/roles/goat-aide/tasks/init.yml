@@ -20,6 +20,7 @@
       async: 3600
       poll: 30
       changed_when: true
+      register: _goat_aide_built
 
     - name: goat-aide | the database exists
       ansible.builtin.stat:
@@ -46,3 +47,16 @@
     enabled: true
     state: started
   when: _goat_aide_db_now.stat.exists
+
+# A rebuilt database replaces the reference, but the last result in
+# goat_aide.prom (and any alert on it) would stay until the next daily run, up
+# to a day away. Check once now, in the background, so the result matches the
+# new database within minutes.
+- name: goat-aide | a fresh result for the new database
+  ansible.builtin.systemd:
+    name: goat-aide-check.service
+    state: started
+    no_block: true
+  when:
+    - _goat_aide_db_now.stat.exists
+    - _goat_aide_built is changed

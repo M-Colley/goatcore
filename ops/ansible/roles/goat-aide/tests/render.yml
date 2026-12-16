@@ -97,15 +97,29 @@
 
     # The timer is turned on only in tasks/init.yml, after the database is
     # there; tasks/main.yml only writes it and turns Ubuntu's own job off.
+    # After a build, init.yml runs the check once, so the result is not the
+    # old database's until the next daily run.
     - name: check where the timer is turned on
       vars:
         _main_text: "{{ lookup('file', role_dir ~ '/tasks/main.yml') }}"
-        _last: "{{ (lookup('file', role_dir ~ '/tasks/init.yml') | from_yaml) | last }}"
-        _last_unit: "{{ _last['ansible.builtin.systemd'] | default({}) }}"
+        _init: "{{ lookup('file', role_dir ~ '/tasks/init.yml') | from_yaml }}"
+        # Each init.yml task that drives a systemd unit, in order. Read with a
+        # loop: selectattr/map read the dots in ansible.builtin.systemd as nesting.
+        _units: "{{ _units_json | from_json }}"
+        _units_json: >-
+          [{% for t in _init if 'ansible.builtin.systemd' in t %}{{ {'unit': t['ansible.builtin.systemd'].name,
+          'enabled': t['ansible.builtin.systemd'].enabled | default(false),
+          'no_block': t['ansible.builtin.systemd'].no_block | default(false),
+          'when': t.when | default([])} | to_json }}{{ '' if loop.last else ',' }}{% endfor %}]
       ansible.builtin.assert:
         that:
           - _main_text is not search('enabled:\\s*true')
-          - _last_unit.name | default('') == 'goat-aide-check.timer'
-          - _last_unit.enabled | default(false)
-          - _last.when | default('') == '_goat_aide_db_now.stat.exists'
-        fail_msg: "last task of init.yml: {{ _last }}"
+          - _units | length == 2
+          - _units[0].unit == 'goat-aide-check.timer'
+          - _units[0].enabled
+          - _units[0].when == '_goat_aide_db_now.stat.exists'
+          - _units[1].unit == 'goat-aide-check.service'
+          - _units[1].no_block
+          - "'_goat_aide_built is changed' in _units[1].when"
+          - "'_goat_aide_db_now.stat.exists' in _units[1].when"
+        fail_msg: "{{ _units | to_json }}"
