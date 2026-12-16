@@ -1316,3 +1316,58 @@ def test_an_answer_from_a_barred_model_is_charged_its_ceiling_before_the_run_sto
     err, meter, led, ceiling, ran = _refused_run(name, body, monkeypatch)
     assert err.code == dt.E_PROVIDER and "claude-x" in str(err)
     assert ran == [] and meter.usd == [pytest.approx(ceiling)]
+
+
+@pytest.mark.parametrize("line", ['{"month": "2026-12", "usd": -100, "alert": 0.5}',
+                                  '{"month": "2026-12", "usd": 5, "alert": 0.5}',
+                                  '{"month": "2026-12", "usd": 5, "provider": "bedrock", "alert": "x"}',
+                                  '{"month": "2026-12", "usd": 5, "provider": 7}',
+                                  '{"month": "2026-12", "usd": 5, "provider": "bedrock", "extra": 1}',
+                                  '{"month": "2026-12", "alert": 0.5, "provider": "bedrock"}'])
+def test_a_meter_line_is_exactly_a_spend_line_or_an_alert_line(tmp_path, line):
+    (tmp_path / "spend.jsonl").write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(dt.Refused) as e:
+        meter(tmp_path).spent()
+    assert e.value.code == dt.E_CAP and "line 1" in str(e.value)
+
+
+def test_both_meter_line_shapes_are_read(tmp_path):
+    (tmp_path / "spend.jsonl").write_text('{"month": "2026-12", "usd": 5.0, "provider": "bedrock"}\n'
+                                          '{"month": "2026-12", "alert": 0.5}\n', encoding="utf-8")
+    assert meter(tmp_path).spent() == 5.0
+
+
+def test_a_meter_file_that_is_not_utf8_is_a_cap_refusal(tmp_path, capsys):
+    (tmp_path / "spend.jsonl").write_bytes(b'{"month": "2026-12", "usd": 5.0, "provider": "bedrock"}\n\xff\n')
+    with pytest.raises(dt.Refused) as e:
+        meter(tmp_path).spent()
+    assert e.value.code == dt.E_CAP
+
+
+def test_an_alert_that_exits_0_is_sent_whatever_it_prints(tmp_path):
+    cmd = [sys.executable, "-c", "import sys; sys.stdin.read(); sys.stdout.buffer.write(b'\\xff'); "
+                                 "sys.stderr.buffer.write(b'\\xfe')"]
+    dt.send_alert(cmd, {"alert": 0.5})
+
+
+def test_an_alert_that_fails_and_prints_bytes_is_a_cap_refusal(tmp_path):
+    cmd = [sys.executable, "-c", "import sys; sys.stdin.read(); sys.stderr.buffer.write(b'\\xff'); sys.exit(3)"]
+    with pytest.raises(dt.Refused) as e:
+        dt.send_alert(cmd, {"alert": 0.5})
+    assert e.value.code == dt.E_CAP and "exited 3" in str(e.value)
+
+
+def test_a_meter_write_finishes_a_short_write(tmp_path):
+    data, got = b'{"month": "2026-12"}\n', []
+
+    def short(fd, b):
+        got.append(bytes(b[:3]))
+        return min(3, len(b))
+    dt._write_all(0, data, write=short)
+    assert b"".join(got) == data
+
+
+def test_a_meter_write_that_makes_no_progress_is_a_cap_refusal():
+    with pytest.raises(dt.Refused) as e:
+        dt._write_all(0, b"abc\n", write=lambda fd, b: 0)
+    assert e.value.code == dt.E_CAP

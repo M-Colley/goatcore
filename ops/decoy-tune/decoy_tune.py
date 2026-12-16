@@ -410,12 +410,23 @@ class Ledger:
                 self.meter.charge(provider, cost)
 
 
+def _write_all(fd, data, write=os.write):
+    """Write every byte of data, line ending included; a short write is continued, and a write that makes
+    no progress stops the campaign rather than leave half a meter line."""
+    view = memoryview(data)
+    while view:
+        n = write(fd, view)
+        if not n:
+            raise Refused(E_CAP, "a meter line could not be written in full; month-to-date spend is unknown")
+        view = view[n:]
+
+
 def send_alert(command, event):
     """Run the alert command with the event as one JSON object on its standard input. Exit 0 is sent;
     anything else is a failure, and a failure stops the campaign."""
     try:
         p = subprocess.run(command, input=json.dumps(event, sort_keys=True), capture_output=True, text=True,
-                           timeout=ALERT_TIMEOUT_S)
+                           encoding="utf-8", errors="replace", timeout=ALERT_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Refused(E_CAP, f"the alert command could not run: {e}") from None
     if p.returncode != 0:
@@ -462,6 +473,8 @@ class Meter:
             return []
         except OSError as e:
             raise Refused(E_CAP, f"the meter {self.path} cannot be read: {e.strerror}") from None
+        except UnicodeDecodeError:
+            raise Refused(E_CAP, f"the meter {self.path} is not UTF-8; month-to-date spend is unknown") from None
         out = []
         for n, text in enumerate(raw, 1):
             if not text.strip():
@@ -471,8 +484,9 @@ class Meter:
             except ValueError:
                 line = None
             ok = isinstance(line, dict) and isinstance(line.get("month"), str) and (
-                ("usd" in line and _finite(line["usd"]) and line["usd"] >= 0)
-                or line.get("alert") in CAP_ALERTS)
+                (set(line) == {"month", "usd", "provider"} and _finite(line["usd"]) and line["usd"] >= 0
+                 and isinstance(line["provider"], str))
+                or (set(line) == {"month", "alert"} and line["alert"] in CAP_ALERTS))
             if not ok:
                 raise Refused(E_CAP, f"line {n} of the meter {self.path} is not a spend or alert line; "
                                      "month-to-date spend is unknown")
@@ -491,7 +505,7 @@ class Meter:
     def _append(self, line):
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, (json.dumps(line, sort_keys=True) + "\n").encode())
+            _write_all(fd, (json.dumps(line, sort_keys=True) + "\n").encode())
             os.fsync(fd)
         finally:
             os.close(fd)
