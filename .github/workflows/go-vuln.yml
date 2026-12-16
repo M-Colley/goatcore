@@ -36,6 +36,7 @@ jobs:
       matrix:
         module:
           - ops/admit-audit
+          - ops/advisory-watch
           - ops/decoy/listen
           - ops/door-admit
           - ops/enrollment

@@ -6,6 +6,7 @@
 .github/actions
 .github/workflows/ci.yml
 .github/workflows/go-vuln.yml
+.github/workflows
 docs/operations/zenoh-trial-onboarding.md
 docs/operators
 ops/ansible/roles/goat-zenoh/tests/slot-fragment/golden.json5
@@ -15,5 +16,6 @@ ops/identity
 ops/lifecycle
 ops/operators
 ops/permissions
+ops/pins/fleet-pins.yaml
 ops/relay/metrics-publish.sh
 ops/scripts/ory-group-mirror.sh

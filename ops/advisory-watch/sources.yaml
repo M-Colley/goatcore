@@ -1,0 +1,42 @@
+# What ops/advisory-watch checks besides the lock files it finds (ADR 1340, decision 4).
+#
+# upstreams: a release goat builds from or runs as an image, read from
+# ops/upstream/deps/<deps or key>.yaml: its `version`, or `facts.<version_fact>`.
+# OSV is asked about <package> at <version_prefix><version> in <ecosystem>
+# (OSV's ecosystem names: Go, crates.io, PyPI, npm). An advisory against it is
+# an advisory against each listed fleet-pins component.
+#
+# lockfiles: the fleet-pins components a lock file builds, by path prefix (a
+# whole path names one file), for a lock file whose directories are not named
+# after a component. A lock file under a directory named like a component needs
+# no line. A lock file no component claims (a test
+# harness, a fuzz target, a build tool) is still checked; its advisories open
+# issues and never page.
+upstreams:
+  netbird: {ecosystem: Go, package: github.com/netbirdio/netbird, version_prefix: v, components: [netbird-mgmt]}
+  zenoh: {ecosystem: crates.io, package: zenoh, components: [zenoh-router]}
+  ory-kratos: {deps: ory, ecosystem: Go, package: github.com/ory/kratos, version_prefix: v, components: [ory-kratos]}
+  ory-hydra: {deps: ory, version_fact: hydra_version, ecosystem: Go, package: github.com/ory/hydra/v2, version_prefix: v, components: [ory-hydra]}
+
+lockfiles:
+  Cargo.lock: [goat-relay]
+  ops/federation/republisher/: [goat-fed-republisher]
+  crates/Cargo.lock: [goat-get]
+  ops/consistency/rust/Cargo.lock: [consistency-aggregator, consistency-console, consistency-health]
+  ops/grant-crypto/keyd/: [grant-keyd]
+  ops/goat-id-console/go.mod: [id-admin-console]
+  ops/goat-zenoh-portal/go.mod: [portal]
+
+# no_lock_file: components built in this repository from an upstream release
+# pinned in their Dockerfile, with no lock file of their own and no upstreams
+# line yet; an advisory against that release is not matched until it has one.
+# Every component whose image workflow is in this repository is claimed by a
+# lock file, an upstreams line or a line here (coverage_test.go).
+no_lock_file:
+  e2e-canary: a pinned busybox image with one file added, no packages of its own
+  kratos-selfservice-ui: Ory's self-service UI release, patched in its Dockerfile
+  oauth2-proxy-surface-upstream-mtls: the oauth2-proxy release, built FIPS in its Dockerfile
+  postgres-spock: the PostgreSQL and Spock releases, built in its Dockerfile
+  relay-health-oauth2-proxy-listener-mtls: the oauth2-proxy release, built FIPS in its Dockerfile
+  spire: the SPIRE release, built FIPS in its Dockerfile
+  spire-agent: the SPIRE release, built FIPS in its Dockerfile
