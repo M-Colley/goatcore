@@ -32,7 +32,11 @@ not placed.
 The record is written to ops/ansible/files/island-write-class-g3.json, where
 tasks/assert-admin-write-host.yml and `goatbuilder join-node` read it (GB-475).
 
-    island-g3-record.py           check the committed record is current (CI)
+    island-g3-record.py           check the committed record is current,
+                                  counting attestations unchecked
+    island-g3-record.py --verify  the check CI runs: each attestation read
+                                  from the Actions API; needs GITHUB_TOKEN
+                                  and GITHUB_REPOSITORY, refuses without
     island-g3-record.py --write   rewrite it (with --verify, and GITHUB_TOKEN and
                                   GITHUB_REPOSITORY set, as CI checks it)
     island-g3-record.py --explain what holds each class back
@@ -676,6 +680,15 @@ def render(classes):
 
 def main(argv):
     verify = "--verify" in argv
+    if verify and not (os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_REPOSITORY")):
+        # Without a token and a repository no attestation can be checked, and --verify would
+        # answer for a record with every attestation absent, which is not
+        # CI's answer. Run with GITHUB_TOKEN and GITHUB_REPOSITORY, as CI
+        # does, or without --verify for the unverified count.
+        print("island-g3-record: --verify needs GITHUB_TOKEN and GITHUB_REPOSITORY: without them no "
+              "attestation is checked and the answer is not CI's; set both, or run without --verify "
+              "for the unverified count", file=sys.stderr)
+        return 2
     try:
         classes = compute(verify, os.environ.get("GITHUB_TOKEN"))
         text = render(classes)

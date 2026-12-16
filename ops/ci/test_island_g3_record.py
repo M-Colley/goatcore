@@ -992,14 +992,37 @@ class Record(unittest.TestCase):
         self.assertIn("GITHUB_REPOSITORY=", err.getvalue())
         self.assertIn("ops/ci/island-g3-record.py --verify --write", err.getvalue())
 
+    def test_verify_without_a_token_or_repository_is_refused(self):
+        # Without a token and a repository no attestation can be checked, so
+        # --verify would answer for a record with every attestation absent,
+        # which is not CI's answer. It refuses instead, and --verify --write
+        # writes nothing.
+        self.classes([("P1", "1")], [measured("P1", "1", "portal-c1-a")])
+        (self.root / g3.RECORD).write_text(g3.render(g3.compute()))
+        before = (self.root / g3.RECORD).read_text()
+        bare = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GITHUB_REPOSITORY")}
+        for missing, env in {
+            "no token": {**bare, "GITHUB_REPOSITORY": "o/r"},
+            "no repository": {**bare, "GITHUB_TOKEN": "t"},
+            "neither": bare,
+        }.items():
+            for argv in (["--verify"], ["--verify", "--write"], ["--verify", "--explain"]):
+                err = io.StringIO()
+                with unittest.mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(err):
+                    self.assertEqual(g3.main(argv), 2, (missing, argv))
+                self.assertIn("--verify needs GITHUB_TOKEN and GITHUB_REPOSITORY", err.getvalue(), (missing, argv))
+                self.assertEqual((self.root / g3.RECORD).read_text(), before, (missing, argv))
+        with unittest.mock.patch.dict(os.environ, bare, clear=True):
+            self.assertEqual(g3.main([]), 0, "without --verify the unverified check still runs")
+
 
 class Committed(unittest.TestCase):
     def test_the_committed_record_is_current(self):
         # The same check as CI's 'record is current' step: an attestation
         # counts only once the Actions API confirms it, so without a token
         # there is no check to repeat here.
-        if not os.environ.get("GITHUB_TOKEN"):
-            self.skipTest("GITHUB_TOKEN is not set: CI's 'record is current' step checks the record with --verify")
+        if not (os.environ.get("GITHUB_TOKEN") and os.environ.get("GITHUB_REPOSITORY")):
+            self.skipTest("GITHUB_TOKEN or GITHUB_REPOSITORY is not set: CI's 'record is current' step checks the record with --verify")
         self.assertEqual(g3.main(["--verify"]), 0)
 
     def test_each_verdict_is_measured_by_a_scenario_its_path_row_names(self):
