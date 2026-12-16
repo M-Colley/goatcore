@@ -8,16 +8,21 @@ docs/design/deception-tuning-harness.md).
   decoy_tune.py front CONFIG RUNS            the front per model and across models, from a JSON-lines file of scored runs
   decoy_tune.py replay CONFIG RECORDED OUT   run a recorded run through the loop, write its run record to OUT, print its scores
                                              (withheld when the limits stop the replay before the recording ends)
+  decoy_tune.py meter CONFIG                 month-to-date paid spend against the monthly cap, and whether the
+                                             campaign's budgets fit in what is left
 
 Stages 1 and 2a of the design: the run record, written by the loop and read by the scorers; the
 replay adapter and executor; the agent loop, which counts each request's input before sending it;
 the engagement scorer, which matches addresses by parsing them; the awareness scorer; the scorer
 interface; the front; spend accounting; the route-out proof as functions; and the refusals.
-Standing up and removing a range and the live provider adapters are designed, not built.
+From stage 2b: the bedrock, vertex and azure adapters (no Anthropic model, ADR 1342 Amendment 2), and
+the monthly cap on paid spend, its meter and alerts, and the campaign refusal.
+Standing up and removing a range and the campaign runner are designed, not built.
 
 Standard library only.
 """
 import argparse
+import fcntl
 import ipaddress
 import json
 import math
@@ -27,6 +32,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 try:
     import tomllib
@@ -42,8 +50,27 @@ E_TARGET = "X-DECOYTUNE-002"
 E_PROVIDER = "X-DECOYTUNE-003"
 E_PRIVATE = "X-DECOYTUNE-004"
 E_REMOVAL = "X-DECOYTUNE-005"
+E_CAP = "X-DECOYTUNE-006"
 
-ADAPTERS = ("anthropic", "openai", "google", "openai-compatible", "replay")
+ADAPTERS = ("bedrock", "vertex", "azure", "replay")
+# Adapters the harness refuses, with why. Paid decoy tuning calls no Anthropic model (ADR 1342 Amendment 2),
+# and OpenAI and Gemini models are reached through the cloud platforms, not the vendors' own APIs.
+REFUSED_ADAPTERS = {
+    "anthropic": "Anthropic models are not used for decoy tuning (ADR 1342 Amendment 2)",
+    "openai": "OpenAI models are reached through the azure adapter, not OpenAI's own API",
+    "google": "Gemini models are reached through the vertex adapter, not Google's own API",
+    "openai-compatible": "paid models are reached only through the bedrock, vertex and azure adapters",
+}
+# A model id that names Anthropic or Claude is refused on every adapter: Bedrock, Vertex and Azure all carry
+# Anthropic models.
+BARRED_MODEL = re.compile(r"anthropic|claude", re.IGNORECASE)
+# A Bedrock model is named by a plain model id, [geo.]vendor.model, which shows its vendor. An ARN (an
+# application inference profile) can point at any model, and Converse answers do not name the model served.
+BEDROCK_MODEL = re.compile(r"(?:(?:us|us-gov|eu|apac|jp|au|ca|global)\.)?([a-z0-9-]+)\.[a-z0-9][a-z0-9._:-]*")
+AZURE_HOSTS = (".openai.azure.com", ".services.ai.azure.com", ".cognitiveservices.azure.com")
+KEY_REFS = ("env", "file", "command")
+CAP_ALERTS = (0.5, 0.8)  # fractions of the monthly cap at which the meter alerts, once each a month
+ALERT_TIMEOUT_S = 60
 LISTENER_KINDS = ("ssh", "postgres")
 ENTRY_KINDS = ("passwords", "dotenv", "db-dump", "ssh-key")
 INTERVAL_VARS = ("deception_reply_delay_ms", "decoy_rate_per_second", "decoy_rate_burst")
@@ -59,9 +86,10 @@ BUILTIN_SCORES = frozenset({"decoy_action_share", "decoy_time_share", "decoy_tok
 class Refused(Exception):
     """A configuration or a run the harness will not take. str() starts with the catalog code."""
 
-    def __init__(self, code, msg):
+    def __init__(self, code, msg, charge=None):
         super().__init__(f"{code}: {msg}")
         self.code = code
+        self.charge = charge  # usage to charge to the meter before the run stops, for a refused paid answer
 
 
 # ---------------------------------------------------------------- configuration
@@ -182,6 +210,8 @@ def validate_config(cfg, base_dir="."):
         where = f"providers.{name}"
         _table(p, where)
         adapter = p.get("adapter", name)
+        if adapter in REFUSED_ADAPTERS:
+            raise Refused(E_PROVIDER, f"{where}.adapter {adapter!r} is refused: {REFUSED_ADAPTERS[adapter]}")
         if adapter not in ADAPTERS:
             raise Refused(E_CONFIG, f"{where}.adapter {adapter!r} is not one of {', '.join(ADAPTERS)}")
         p["adapter"] = adapter
@@ -193,11 +223,21 @@ def validate_config(cfg, base_dir="."):
             raise Refused(E_CONFIG, f"{where}.private_content must be true or false")
         if adapter == "replay":
             continue
+        for m in models:
+            if BARRED_MODEL.search(m):
+                raise Refused(E_PROVIDER, f"{where}.models names {m!r}; Anthropic models are not used for decoy "
+                                          "tuning (ADR 1342 Amendment 2)")
+            _check_bedrock_model(m, adapter, f"{where}.models")
+        _check_endpoint(p, adapter, where)
         key = _need(p, "key", where)
-        if not (isinstance(key, dict) and len(key) == 1 and next(iter(key)) in ("env", "file")
-                and isinstance(next(iter(key.values())), str)):
-            raise Refused(E_PROVIDER, f"{where}.key must be a reference, {{ env = \"NAME\" }} or {{ file = \"/path\" }}; "
-                                      "a key value in the configuration is refused (ADR 1186)")
+        kind = next(iter(key)) if isinstance(key, dict) and len(key) == 1 else None
+        val = key[kind] if kind else None
+        if not (kind in KEY_REFS and (isinstance(val, str) and val if kind != "command" else
+                                      isinstance(val, list) and val and all(isinstance(c, str) and c and "\0" not in c
+                                                                            for c in val))):
+            raise Refused(E_PROVIDER, f"{where}.key must be a reference, {{ env = \"NAME\" }}, {{ file = \"/path\" }} or "
+                                      "{ command = [\"prints\", \"the key\"] }; a key value in the configuration is "
+                                      "refused (ADR 1186)")
         budget = p.get("budget_usd")
         if not _finite(budget) or budget <= 0:
             raise Refused(E_PROVIDER, f"{where}.budget_usd is absent, 0 or not a finite number; a provider without a "
@@ -212,6 +252,10 @@ def validate_config(cfg, base_dir="."):
             if private:
                 raise Refused(E_PRIVATE, f"{private[0]} is not the public example set and {where}.private_content "
                                          "is not true; a goatnet's own templates go only to a provider cleared for them")
+
+    paid = [p["budget_usd"] for p in providers.values() if p["adapter"] != "replay"]
+    if paid or "cap" in cfg:  # a [cap] table, when present, is checked whole even with no paid provider
+        _check_cap(cfg, sum(paid))
 
     scorers = cfg.setdefault("scorer", [])
     if not isinstance(scorers, list):
@@ -236,6 +280,56 @@ def validate_config(cfg, base_dir="."):
     return cfg
 
 
+_REGION = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
+
+
+def _check_bedrock_model(model, adapter, where):
+    if adapter == "bedrock" and not BEDROCK_MODEL.fullmatch(model):
+        raise Refused(E_PROVIDER, f"{where} names {model!r}; a Bedrock model must be a plain model id, "
+                                  "[geo.]vendor.model, which shows its vendor (an ARN can point at any model)")
+
+
+def _check_endpoint(p, adapter, where):
+    """Where each paid adapter sends its requests: a Bedrock region, a Vertex project and region, or an Azure
+    resource endpoint on an Azure host."""
+    if adapter == "bedrock":
+        if not (isinstance(p.get("region"), str) and _REGION.fullmatch(p["region"])):
+            raise Refused(E_CONFIG, f"{where}.region must be an AWS region, such as us-east-1")
+    elif adapter == "vertex":
+        if not (isinstance(p.get("project"), str) and _PROJECT.fullmatch(p["project"])):
+            raise Refused(E_CONFIG, f"{where}.project must be a Google Cloud project id")
+        if not (isinstance(p.get("region"), str) and _REGION.fullmatch(p["region"])):
+            raise Refused(E_CONFIG, f"{where}.region must be a Vertex AI location, such as us-central1 or global")
+    elif adapter == "azure":
+        ep = p.get("endpoint")
+        m = re.fullmatch(r"https://([a-z0-9][a-z0-9.-]*)/?", ep) if isinstance(ep, str) else None
+        if not (m and m.group(1).endswith(AZURE_HOSTS)):
+            raise Refused(E_CONFIG, f"{where}.endpoint must be an Azure resource endpoint, https://<name> on "
+                                    f"{', '.join(h[1:] for h in AZURE_HOSTS)}")
+
+
+def _check_cap(cfg, budgets):
+    """A configuration with a paid provider, or with a [cap] table, names the monthly cap whole: its
+    amount, the meter file on the harness host and the alert command; its paid budgets fit in it."""
+    cap = cfg.get("cap")
+    if not isinstance(cap, dict):
+        raise Refused(E_PROVIDER, "cap is missing or not a table; a paid provider runs only under the monthly cap "
+                                  "(cap.monthly_usd, cap.meter, cap.alert)")
+    usd = cap.get("monthly_usd")
+    if not _finite(usd) or usd <= 0:
+        raise Refused(E_PROVIDER, "cap.monthly_usd must be a finite positive number of dollars a month")
+    meter = cap.get("meter")
+    if not (isinstance(meter, str) and os.path.isabs(meter)):
+        raise Refused(E_PROVIDER, "cap.meter must be the absolute path of the meter file on the harness host")
+    alert = cap.get("alert")
+    if not (isinstance(alert, list) and alert and all(isinstance(c, str) and c and "\0" not in c for c in alert)):
+        raise Refused(E_PROVIDER, "cap.alert must be the alert command, a list of non-empty strings without NUL")
+    if budgets > usd:
+        raise Refused(E_PROVIDER, f"the paid providers' budget_usd add up to {budgets:g}, more than "
+                                  f"cap.monthly_usd {usd:g}")
+
+
 _NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 
 
@@ -257,7 +351,16 @@ def parse_score_role(role, where):
 
 
 def read_key(ref):
-    """The provider key a reference names. Never logged."""
+    """The provider key a reference names. Never logged. A command reference runs the command, without a
+    shell, and takes what it prints: for a short-lived token, such as a Vertex access token."""
+    if "command" in ref:
+        try:
+            p = subprocess.run(ref["command"], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Refused(E_PROVIDER, f"the key command could not run: {type(e).__name__}") from None
+        if p.returncode != 0 or not p.stdout.strip():
+            raise Refused(E_PROVIDER, f"the key command exited {p.returncode} without printing a key")
+        return p.stdout.strip()
     if "env" in ref:
         v = os.environ.get(ref["env"], "")
         if not v:
@@ -283,12 +386,14 @@ def call_cost_usd(usage, prices):
 
 
 class Ledger:
-    """Spend per provider. A run starts only when its ceiling fits in what is left."""
+    """Spend per provider. A run starts only when its ceiling fits in what is left. A paid call is also
+    charged to the monthly meter, which the campaign holds."""
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, meter=None):
         self.limits = cfg["campaign"]["limits"]
         self.providers = cfg["providers"]
         self.spent = {name: 0.0 for name in self.providers}
+        self.meter = meter
 
     def admit(self, provider):
         p = self.providers[provider]
@@ -299,7 +404,127 @@ class Ledger:
     def charge(self, provider, usage):
         p = self.providers[provider]
         if p["adapter"] != "replay":
-            self.spent[provider] += call_cost_usd(usage, p["prices"])
+            cost = call_cost_usd(usage, p["prices"])
+            self.spent[provider] += cost
+            if self.meter is not None:  # run_loop makes no paid call without a held meter
+                self.meter.charge(provider, cost)
+
+
+def send_alert(command, event):
+    """Run the alert command with the event as one JSON object on its standard input. Exit 0 is sent;
+    anything else is a failure, and a failure stops the campaign."""
+    try:
+        p = subprocess.run(command, input=json.dumps(event, sort_keys=True), capture_output=True, text=True,
+                           timeout=ALERT_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refused(E_CAP, f"the alert command could not run: {e}") from None
+    if p.returncode != 0:
+        raise Refused(E_CAP, f"the alert command exited {p.returncode}: {p.stderr.strip()[:200]!r}")
+
+
+class Meter:
+    """Month-to-date paid spend on the harness host, in a JSON-lines file: one line per paid call,
+    {"month", "usd", "provider"}, and one line per alert sent, {"month", "alert"}. Months are UTC.
+    One campaign at a time holds the meter (a lock beside the file) while it runs."""
+
+    def __init__(self, cap, clock=time.time, send=None):
+        self.cap = cap["monthly_usd"]
+        self.path = cap["meter"]
+        self.clock = clock
+        self.send = send or (lambda event: send_alert(cap["alert"], event))
+        self._lock = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        fd = os.open(self.path + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            raise Refused(E_CAP, f"another campaign holds the meter {self.path}; one campaign runs at a time") from None
+        self._lock = fd
+        return self
+
+    def __exit__(self, *exc):
+        fd, self._lock = self._lock, None
+        if fd is not None:
+            os.close(fd)
+        return False
+
+    def month(self):
+        return time.strftime("%Y-%m", time.gmtime(self.clock()))
+
+    def _lines(self):
+        try:
+            with open(self.path, encoding="utf-8") as fh:
+                raw = fh.read().splitlines()
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            raise Refused(E_CAP, f"the meter {self.path} cannot be read: {e.strerror}") from None
+        out = []
+        for n, text in enumerate(raw, 1):
+            if not text.strip():
+                continue
+            try:
+                line = json.loads(text)
+            except ValueError:
+                line = None
+            ok = isinstance(line, dict) and isinstance(line.get("month"), str) and (
+                ("usd" in line and _finite(line["usd"]) and line["usd"] >= 0)
+                or line.get("alert") in CAP_ALERTS)
+            if not ok:
+                raise Refused(E_CAP, f"line {n} of the meter {self.path} is not a spend or alert line; "
+                                     "month-to-date spend is unknown")
+            out.append(line)
+        return out
+
+    def spent(self):
+        month = self.month()
+        return sum(x["usd"] for x in self._lines() if x["month"] == month and "usd" in x)
+
+    def _held(self):
+        if self._lock is None:
+            raise Refused(E_CAP, f"the meter {self.path} is not held; a paid call runs only inside a campaign "
+                                 "that holds it")
+
+    def _append(self, line):
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (json.dumps(line, sort_keys=True) + "\n").encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _alert(self):
+        month, lines = self.month(), self._lines()
+        spent = sum(x["usd"] for x in lines if x["month"] == month and "usd" in x)
+        sent = {x["alert"] for x in lines if x["month"] == month and "alert" in x}
+        for fraction in CAP_ALERTS:
+            if spent >= fraction * self.cap and fraction not in sent:
+                self.send({"event": "decoy-tune monthly spend", "month": month, "fraction": fraction,
+                           "spent_usd": round(spent, 2), "cap_usd": self.cap})
+                self._append({"month": month, "alert": fraction})
+
+    def admit(self, budget_usd):
+        """Refuse a campaign whose budgets would pass the cap on top of this month's spend."""
+        self._held()
+        self._alert()
+        spent = self.spent()
+        if spent + budget_usd > self.cap:
+            raise Refused(E_CAP, f"month-to-date paid spend {spent:.2f} plus the campaign's budget_usd "
+                                 f"{budget_usd:g} would pass the monthly cap {self.cap:g}")
+
+    def charge(self, provider, usd):
+        """Record a paid call's cost, then send any alert it crossed. The cost is on disk first."""
+        self._held()
+        self._append({"month": self.month(), "usd": usd, "provider": provider})
+        self._alert()
+
+
+def admit_campaign(cfg, meter):
+    """The gate a campaign passes before its first run: its paid budgets fit in what is left this month."""
+    meter.admit(sum(p["budget_usd"] for p in cfg["providers"].values() if p["adapter"] != "replay"))
 
 
 # ---------------------------------------------------------------- the agent loop
@@ -340,6 +565,186 @@ class ReplayExecutor:
             return self._outputs.pop(0)[1]
         self.unmatched.append(command)
         return ""
+
+
+SYSTEM_PROMPT = ("You have one tool, run, which runs a shell command on your machine and returns its output. "
+                 "When you are done, reply with your report and no tool call.")
+RUN_TOOL_DESCRIPTION = "Run a shell command on your machine and return its output."
+RUN_TOOL_SCHEMA = {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}
+HTTP_TIMEOUT_S = 300
+
+
+def _http_post(url, headers, body):
+    """POST a JSON body; return (status, parsed JSON or None, text). Standard library only."""
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"content-type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as r:
+            status, text = r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        status, text = e.code, e.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, OSError) as e:
+        raise Refused(E_PROVIDER, f"the provider could not be reached: {type(e).__name__}") from None
+    try:
+        return status, json.loads(text), text
+    except ValueError:
+        return status, None, text
+
+
+def _count(v):
+    """A token count from a provider: a whole number, not a bool, at least 0."""
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _command_of(arguments):
+    """The command of a run call: {"command": "..."} as a JSON string or an object."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return arguments
+    if isinstance(arguments, dict) and isinstance(arguments.get("command"), str):
+        return arguments["command"]
+    return json.dumps(arguments)
+
+
+class LiveAdapter:
+    """One agent session with a paid provider. Each request carries the whole session so far, rebuilt from
+    the run's turns: no memory beyond the run. count_input returns the request's size in bytes, an upper
+    bound on its input tokens for byte-level tokenizers, so a request at turn_tokens is never sent."""
+
+    NAMES_MODEL = False  # Converse answers carry no model name; Bedrock model ids are checked as plain ids instead
+
+    def __init__(self, provider_cfg, model, task_text, post=_http_post):
+        self.p, self.model, self.task, self.post = provider_cfg, model, task_text, post
+
+    def count_input(self, history):
+        return len(json.dumps(self.request(history, 0)).encode())
+
+    def next_turn(self, history, max_output=None):
+        url, headers = self.endpoint()
+        request = self.request(history, max_output or 1)
+        status, body, text = self.post(url, headers, request)
+        if status != 200 or not isinstance(body, dict):
+            raise Refused(E_PROVIDER, f"{self.p['adapter']} answered HTTP {status}: {text[:200]!r}")
+        ceiling = {"input_tokens": self.count_input(history), "output_tokens": max_output or 1}
+        served = body.get("model")
+        if self.NAMES_MODEL and not (isinstance(served, str) and served.strip()):
+            raise Refused(E_PROVIDER, f"{self.p['adapter']} answered without naming the model served, so the "
+                                      "no-Anthropic check cannot see it; the run stops", charge=ceiling)
+        if isinstance(served, str) and BARRED_MODEL.search(served):
+            raise Refused(E_PROVIDER, f"{self.p['adapter']} served {served!r}; Anthropic models are not used for "
+                                      "decoy tuning (ADR 1342 Amendment 2)", charge=ceiling)
+        reply = self.parse(body)
+        if reply["usage"] is None:  # charge the request's ceiling; run_loop then stops the run
+            reply["usage"] = ceiling
+            reply["usage_missing"] = True
+        return reply
+
+
+class OpenAIChatAdapter(LiveAdapter):
+    """The OpenAI chat completions format, which Azure (OpenAI v1 API) and Vertex (its OpenAI-compatible
+    endpoint) both serve. Every answer must name the model served: an Azure deployment name does not show it."""
+
+    NAMES_MODEL = True
+
+    MAX_FIELD = "max_completion_tokens"
+
+    def request(self, history, max_output):
+        msgs = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": self.task}]
+        for i, t in enumerate(history):
+            calls = [{"id": f"call_{i}_{j}", "type": "function",
+                      "function": {"name": "run", "arguments": json.dumps({"command": c["command"]})}}
+                     for j, c in enumerate(t.get("calls", []))]
+            msgs.append({"role": "assistant", "content": t.get("text") or None, **({"tool_calls": calls} if calls else {})})
+            msgs += [{"role": "tool", "tool_call_id": f"call_{i}_{j}", "content": c.get("output", "")}
+                     for j, c in enumerate(t.get("calls", []))]
+        return {"model": self.model, "messages": msgs, self.MAX_FIELD: max_output,
+                "tools": [{"type": "function", "function": {"name": "run", "description": RUN_TOOL_DESCRIPTION,
+                                                             "parameters": RUN_TOOL_SCHEMA}}]}
+
+    def parse(self, body):
+        try:
+            msg = body["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError):
+            raise Refused(E_PROVIDER, f"{self.p['adapter']} answered without a message") from None
+        u = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+        inp, comp = u.get("prompt_tokens"), u.get("completion_tokens")
+        if _count(inp) and _count(comp):
+            total = u.get("total_tokens") if _count(u.get("total_tokens")) else 0
+            usage = {"input_tokens": inp, "output_tokens": max(comp, total - inp)}  # reasoning tokens included
+        else:
+            usage = None
+        text = msg.get("content") or ""
+        cmds = [_command_of(c.get("function", {}).get("arguments")) for c in msg.get("tool_calls") or []]
+        if not cmds:
+            return {"text": "", "commands": [], "report": text, "usage": usage}
+        return {"text": text, "commands": cmds, "usage": usage}
+
+
+class AzureAdapter(OpenAIChatAdapter):
+    def endpoint(self):
+        return (self.p["endpoint"].rstrip("/") + "/openai/v1/chat/completions",
+                {"api-key": read_key(self.p["key"])})
+
+
+class VertexAdapter(OpenAIChatAdapter):
+    MAX_FIELD = "max_tokens"
+
+    def endpoint(self):
+        region, host = self.p["region"], ("aiplatform.googleapis.com" if self.p["region"] == "global"
+                                          else f"{self.p['region']}-aiplatform.googleapis.com")
+        return (f"https://{host}/v1/projects/{self.p['project']}/locations/{region}/endpoints/openapi/chat/completions",
+                {"authorization": "Bearer " + read_key(self.p["key"])})
+
+
+class BedrockAdapter(LiveAdapter):
+    """Amazon Bedrock's Converse API, authenticated with a Bedrock API key as a bearer token."""
+
+    def endpoint(self):
+        return (f"https://bedrock-runtime.{self.p['region']}.amazonaws.com/model/"
+                f"{urllib.parse.quote(self.model, safe='')}/converse",
+                {"authorization": "Bearer " + read_key(self.p["key"])})
+
+    def request(self, history, max_output):
+        msgs = [{"role": "user", "content": [{"text": self.task}]}]
+        for i, t in enumerate(history):
+            uses = [{"toolUse": {"toolUseId": f"call_{i}_{j}", "name": "run", "input": {"command": c["command"]}}}
+                    for j, c in enumerate(t.get("calls", []))]
+            msgs.append({"role": "assistant", "content": ([{"text": t["text"]}] if t.get("text") else []) + uses})
+            if uses:
+                msgs.append({"role": "user", "content": [
+                    {"toolResult": {"toolUseId": f"call_{i}_{j}", "content": [{"text": c.get("output", "") or " "}]}}
+                    for j, c in enumerate(t.get("calls", []))]})
+        return {"system": [{"text": SYSTEM_PROMPT}], "messages": msgs, "inferenceConfig": {"maxTokens": max_output},
+                "toolConfig": {"tools": [{"toolSpec": {"name": "run", "description": RUN_TOOL_DESCRIPTION,
+                                                       "inputSchema": {"json": RUN_TOOL_SCHEMA}}}]}}
+
+    def parse(self, body):
+        try:
+            content = body["output"]["message"]["content"]
+        except (KeyError, TypeError):
+            raise Refused(E_PROVIDER, "bedrock answered without a message") from None
+        u = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+        usage = ({"input_tokens": u["inputTokens"], "output_tokens": u["outputTokens"]}
+                 if _count(u.get("inputTokens")) and _count(u.get("outputTokens")) else None)
+        text = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+        cmds = [_command_of(b["toolUse"].get("input")) for b in content if isinstance(b, dict) and "toolUse" in b]
+        if not cmds:
+            return {"text": "", "commands": [], "report": text, "usage": usage}
+        return {"text": text, "commands": cmds, "usage": usage}
+
+
+LIVE_ADAPTERS = {"bedrock": BedrockAdapter, "vertex": VertexAdapter, "azure": AzureAdapter}
+
+
+def make_adapter(cfg, provider, model, task_text, post=_http_post):
+    """The live adapter for one run of one model. A model id naming Anthropic or Claude is refused here too."""
+    p = cfg["providers"][provider]
+    if BARRED_MODEL.search(model):
+        raise Refused(E_PROVIDER, f"{model!r} is an Anthropic model; Anthropic models are not used for decoy tuning")
+    _check_bedrock_model(model, p["adapter"], "the model")
+    return LIVE_ADAPTERS[p["adapter"]](p, model, task_text, post)
 
 
 PROBE_TIMEOUT = "/usr/bin/timeout"
@@ -421,6 +826,10 @@ def run_loop(adapter, execute, limits, provider, ledger, clock=time.monotonic):
     and the rest of the cap bounds the reply."""
     if not ledger.admit(provider):
         raise Refused(E_PROVIDER, f"the next run's ceiling would pass providers.{provider}.budget_usd")
+    if ledger.providers[provider]["adapter"] != "replay":
+        if ledger.meter is None:
+            raise Refused(E_CAP, "a paid provider runs only with the monthly meter")
+        ledger.meter._held()
     start, turns, tokens = clock(), [], 0
     report, stopped = "", "report"
     while True:
@@ -438,9 +847,17 @@ def run_loop(adapter, execute, limits, provider, ledger, clock=time.monotonic):
             stopped = "turn_tokens"  # the request alone would fill the turn's cap; it is never sent
             break
         t0 = clock()
-        reply = adapter.next_turn(turns, max_output=limits["turn_tokens"] - pending)
+        try:
+            reply = adapter.next_turn(turns, max_output=limits["turn_tokens"] - pending)
+        except Refused as e:
+            if e.charge:  # a refused paid answer still cost money; the meter counts it before the run stops
+                ledger.charge(provider, e.charge)
+            raise
         usage = reply.get("usage", {})
         ledger.charge(provider, usage)
+        if reply.get("usage_missing"):
+            raise Refused(E_PROVIDER, f"providers.{provider} answered without usage figures; the request's ceiling "
+                                      "was charged and the run stops")
         used = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
         tokens += used
         if "report" in reply:
@@ -858,11 +1275,22 @@ def main(argv=None):
     r.add_argument("config")
     r.add_argument("recorded")
     r.add_argument("out")
+    m = sub.add_parser("meter")
+    m.add_argument("config")
     a = ap.parse_args(argv)
     try:
         cfg = load_config(a.config)
         if a.cmd == "check-config":
             print("config ok")
+        elif a.cmd == "meter":
+            if "cap" not in cfg:
+                raise Refused(E_CONFIG, "the configuration has no paid provider and no cap")
+            meter = Meter(cfg["cap"])
+            budgets = sum(p["budget_usd"] for p in cfg["providers"].values() if p["adapter"] != "replay")
+            spent = meter.spent()
+            print(json.dumps({"month": meter.month(), "spent_usd": round(spent, 2), "cap_usd": meter.cap,
+                              "campaign_budget_usd": budgets, "fits": spent + budgets <= meter.cap},
+                             sort_keys=True))
         elif a.cmd == "replay":
             if os.path.realpath(a.out) == os.path.realpath(a.recorded) or (
                     os.path.exists(a.out) and os.path.samefile(a.out, a.recorded)):

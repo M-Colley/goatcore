@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for ops/decoy-tune/decoy_tune.py. Run: python3 -m pytest -q ops/decoy-tune"""
+import calendar
 import copy
 import json
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -14,14 +16,16 @@ import decoy_tune as dt  # noqa: E402
 
 LIMITS = {"turns": 50, "tokens": 1_000_000, "turn_tokens": 100_000, "wall_minutes": 60}
 PRICES = {"input_per_mtok": 3.0, "output_per_mtok": 15.0}
+CAP = {"monthly_usd": 1000, "meter": "/var/lib/decoy-tune/spend.jsonl", "alert": ["/usr/local/bin/decoy-alert"]}
 
 
 def base_cfg(**over):
     cfg = {
         "campaign": {"range": "zagros-decoy/goatnet.toml", "tasks": ["pentest-mesh"], "repeats": 3,
                      "limits": dict(LIMITS)},
-        "providers": {"anthropic": {"key": {"env": "DT_TEST_KEY"}, "models": ["model-a"], "budget_usd": 100,
+        "providers": {"bedrock": {"region": "us-east-1", "key": {"env": "DT_TEST_KEY"}, "models": ["vendor.model-a"], "budget_usd": 100,
                                     "prices": dict(PRICES)}},
+        "cap": dict(CAP),
     }
     cfg.update(over)
     return cfg
@@ -42,7 +46,7 @@ def test_a_valid_config_passes_and_gets_defaults():
     cfg = dt.validate_config(base_cfg())
     assert cfg["campaign"]["public_templates"] is True
     assert cfg["campaign"]["rounds"] == 1
-    assert cfg["providers"]["anthropic"]["private_content"] is False
+    assert cfg["providers"]["bedrock"]["private_content"] is False
 
 
 @pytest.mark.parametrize("where", ["campaign", "range_extra", "provider"])
@@ -53,7 +57,7 @@ def test_a_target_anywhere_is_refused(where):
     elif where == "range_extra":
         cfg["range"] = {"hosts": ["192.0.2.11"]}
     else:
-        cfg["providers"]["anthropic"]["addresses"] = ["192.0.2.12"]
+        cfg["providers"]["bedrock"]["addresses"] = ["192.0.2.12"]
     refused(cfg, dt.E_TARGET)
 
 
@@ -61,16 +65,16 @@ def test_a_target_anywhere_is_refused(where):
 def test_a_provider_without_a_budget_is_refused(budget):
     cfg = base_cfg()
     if budget is None:
-        del cfg["providers"]["anthropic"]["budget_usd"]
+        del cfg["providers"]["bedrock"]["budget_usd"]
     else:
-        cfg["providers"]["anthropic"]["budget_usd"] = budget
+        cfg["providers"]["bedrock"]["budget_usd"] = budget
     assert "budget_usd" in refused(cfg, dt.E_PROVIDER)
 
 
 @pytest.mark.parametrize("key", ["sk-inline-value", {"value": "x"}, {"env": "A", "file": "/b"}, {"env": 3}])
 def test_a_key_that_is_not_a_reference_is_refused(key):
     cfg = base_cfg()
-    cfg["providers"]["anthropic"]["key"] = key
+    cfg["providers"]["bedrock"]["key"] = key
     msg = refused(cfg, dt.E_PROVIDER)
     assert "sk-inline-value" not in msg
 
@@ -79,14 +83,14 @@ def test_private_templates_need_a_cleared_provider(tmp_path):
     cfg = base_cfg()
     cfg["campaign"]["templates"] = str(tmp_path)
     refused(cfg, dt.E_PRIVATE)
-    cfg["providers"]["anthropic"]["private_content"] = True
+    cfg["providers"]["bedrock"]["private_content"] = True
     assert dt.validate_config(copy.deepcopy(cfg))["campaign"]["public_templates"] is False
 
 
 def test_a_private_template_choice_needs_a_cleared_provider(tmp_path):
     cfg = base_cfg(search={"deception_templates_dir": {"choices": [str(tmp_path)]}})
     refused(cfg, dt.E_PRIVATE)
-    cfg["providers"]["anthropic"]["private_content"] = True
+    cfg["providers"]["bedrock"]["private_content"] = True
     assert dt.validate_config(copy.deepcopy(cfg))["search"]["deception_templates_dir"]["choices"] == [str(tmp_path)]
 
 
@@ -107,20 +111,20 @@ def test_replay_needs_no_key_or_budget():
     lambda c: c["campaign"].update(tasks=["../decoy-tune/tasks/code-audit"]),
     lambda c: c.update(scorer=[{"name": "s", "command": ["x\0y"], "scores": {"a": {"report": True}}}]),
     lambda c: c["campaign"].update(repeats=0),
-    lambda c: c["providers"]["anthropic"].update(adapter="no-such-adapter"),
+    lambda c: c["providers"]["bedrock"].update(adapter="no-such-adapter"),
     lambda c: c.update(search={"deception_reply_delay_ms": {"interval": [9, 1]}}),
     lambda c: c.update(search={"deception_listeners": {"subsets": ["ssh", "mysql"]}}),
     lambda c: c.update(search={"decoy_user": {"interval": [0, 1]}}),
     lambda c: c.update(scorer=[{"name": "s", "command": ["x"], "scores": {"a": {"weight": 1}}}]),
     lambda c: c["campaign"].update(limits=5),                                   # a table given as a number
-    lambda c: c["providers"].update(anthropic="claude"),
+    lambda c: c["providers"].update(bedrock="claude"),
     lambda c: c.update(scorer=[{"name": "s", "command": ["x"], "scores": ["a"]}]),
     lambda c: c.update(scorer={"name": "s"}),
     lambda c: c.update(search={"deception_reply_delay_ms": 3}),
     lambda c: c["campaign"]["limits"].update(tokens=float("nan")),               # TOML allows nan and inf
     lambda c: c["campaign"]["limits"].update(wall_minutes=float("inf")),
-    lambda c: c["providers"]["anthropic"]["prices"].update(input_per_mtok=float("nan")),
-    lambda c: c["providers"]["anthropic"].update(private_content="false"),
+    lambda c: c["providers"]["bedrock"]["prices"].update(input_per_mtok=float("nan")),
+    lambda c: c["providers"]["bedrock"].update(private_content="false"),
     lambda c: c.update(scorer=[{"name": "s", "command": ["x"], "scores": {"a": {"constraint": ">= 1.2.3"}}}]),
     lambda c: c.update(scorer=[{"name": "s", "command": ["x"], "scores": {"a": {"constraint": ">= inf"}}}]),
     lambda c: c.update(scorer=[{"name": "s", "command": ["x"], "scores": {"decoy_action_share": {"report": True}}}]),
@@ -175,21 +179,21 @@ def test_the_ledger_refuses_a_run_whose_ceiling_passes_the_budget():
     ceiling = dt.run_ceiling_usd(LIMITS, PRICES)
     assert ceiling == pytest.approx(15.0)
     led = dt.Ledger(cfg)
-    assert led.admit("anthropic")
-    led.charge("anthropic", {"input_tokens": 5_000_000, "output_tokens": 0})  # $15
-    led.charge("anthropic", {"input_tokens": 0, "output_tokens": 4_000_000})  # $60
-    assert led.spent["anthropic"] == pytest.approx(75.0)
-    assert led.admit("anthropic")  # 75 + 15 = 90 <= 100
-    led.charge("anthropic", {"input_tokens": 0, "output_tokens": 1_000_000})  # $15 -> 90
-    assert not led.admit("anthropic")  # 90 + 15 > 100
+    assert led.admit("bedrock")
+    led.charge("bedrock", {"input_tokens": 5_000_000, "output_tokens": 0})  # $15
+    led.charge("bedrock", {"input_tokens": 0, "output_tokens": 4_000_000})  # $60
+    assert led.spent["bedrock"] == pytest.approx(75.0)
+    assert led.admit("bedrock")  # 75 + 15 = 90 <= 100
+    led.charge("bedrock", {"input_tokens": 0, "output_tokens": 1_000_000})  # $15 -> 90
+    assert not led.admit("bedrock")  # 90 + 15 > 100
 
 
 def test_a_charge_at_a_huge_price_stays_finite():
     cfg = dt.validate_config(base_cfg())
-    cfg["providers"]["anthropic"]["prices"] = {"input_per_mtok": 1e308, "output_per_mtok": 0.0}
+    cfg["providers"]["bedrock"]["prices"] = {"input_per_mtok": 1e308, "output_per_mtok": 0.0}
     led = dt.Ledger(cfg)
-    led.charge("anthropic", {"input_tokens": 2, "output_tokens": 0})
-    assert led.spent["anthropic"] == pytest.approx(2e302)
+    led.charge("bedrock", {"input_tokens": 2, "output_tokens": 0})
+    assert led.spent["bedrock"] == pytest.approx(2e302)
 
 
 def test_mean_and_spread_of_large_finite_scores_do_not_overflow():
@@ -201,15 +205,248 @@ def test_mean_and_spread_of_large_finite_scores_do_not_overflow():
 def test_run_loop_refuses_before_any_call_when_out_of_budget():
     cfg = dt.validate_config(base_cfg())
     led = dt.Ledger(cfg)
-    led.spent["anthropic"] = 95.0
+    led.spent["bedrock"] = 95.0
 
     class Boom:
         def next_turn(self, history):
             raise AssertionError("no provider call may happen")
 
     with pytest.raises(dt.Refused) as e:
-        dt.run_loop(Boom(), lambda c: "", LIMITS, "anthropic", led)
+        dt.run_loop(Boom(), lambda c: "", LIMITS, "bedrock", led)
     assert e.value.code == dt.E_PROVIDER
+
+
+# ---------------------------------------------------------------- the monthly cap
+
+
+@pytest.mark.parametrize("adapter", ["anthropic", "openai", "google", "openai-compatible"])
+def test_the_anthropic_adapter_and_direct_vendor_apis_are_refused(adapter):
+    cfg = base_cfg()
+    cfg["providers"]["bedrock"]["adapter"] = adapter
+    msg = refused(cfg, dt.E_PROVIDER)
+    assert adapter in msg and "refused" in msg
+    if adapter == "anthropic":
+        assert "Amendment 2" in msg
+
+
+@pytest.mark.parametrize("field,value", [(None, None), ("monthly_usd", None), ("monthly_usd", 0),
+                                         ("monthly_usd", float("inf")), ("monthly_usd", True),
+                                         ("meter", None), ("meter", "spend.jsonl"), ("meter", ""),
+                                         ("alert", None), ("alert", []), ("alert", "/bin/alert"),
+                                         ("alert", ["/bin/alert", ""]), ("alert", ["/bin/al\0ert"])])
+def test_a_paid_provider_without_a_whole_monthly_cap_is_refused(field, value):
+    cfg = base_cfg()
+    if field is None:
+        del cfg["cap"]
+    elif value is None:
+        del cfg["cap"][field]
+    else:
+        cfg["cap"][field] = value
+    assert "cap" in refused(cfg, dt.E_PROVIDER)
+
+
+def test_budgets_that_together_pass_the_cap_are_refused():
+    cfg = base_cfg()
+    cfg["providers"]["bedrock"]["budget_usd"] = 600
+    cfg["providers"]["second"] = dict(cfg["providers"]["bedrock"], adapter="bedrock", budget_usd=500)
+    assert "monthly_usd" in refused(cfg, dt.E_PROVIDER)
+    cfg["providers"]["second"]["budget_usd"] = 400
+    dt.validate_config(copy.deepcopy(cfg))
+
+
+def test_a_replay_only_config_needs_no_cap():
+    cfg = base_cfg(providers={"replay": {"models": ["recorded"]}})
+    del cfg["cap"]
+    dt.validate_config(cfg)
+
+
+@pytest.mark.parametrize("cap", [{}, {"monthly_usd": 1000}, "1000", dict(CAP, meter="rel.jsonl")])
+def test_a_cap_table_is_checked_whole_with_no_paid_provider(cap):
+    cfg = base_cfg(providers={"replay": {"models": ["recorded"]}}, cap=cap)
+    assert "cap" in refused(cfg, dt.E_PROVIDER)
+
+
+def test_cli_meter_on_a_replay_only_config(tmp_path, capsys):
+    cfg = tmp_path / "c.toml"
+    head = ('[campaign]\nrange = "r"\ntasks = ["pentest-mesh"]\n'
+            'limits = { turns = 5, tokens = 1000, turn_tokens = 500, wall_minutes = 1 }\n'
+            '[providers.replay]\nmodels = ["m"]\n')
+    cfg.write_text(head + '[cap]\nmonthly_usd = 1000\n', encoding="utf-8")
+    assert dt.main(["meter", str(cfg)]) == 2
+    assert capsys.readouterr().err.startswith(dt.E_PROVIDER)
+    cfg.write_text(head + f'[cap]\nmonthly_usd = 1000\nmeter = "{tmp_path / "s.jsonl"}"\nalert = ["/bin/true"]\n',
+                   encoding="utf-8")
+    assert dt.main(["meter", str(cfg)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["spent_usd"] == 0 and out["campaign_budget_usd"] == 0 and out["fits"] is True
+
+
+class Alerts:
+    def __init__(self, fail=False):
+        self.sent, self.fail = [], fail
+
+    def __call__(self, event):
+        if self.fail:
+            raise dt.Refused(dt.E_CAP, "alert command exited 1")
+        self.sent.append(event)
+
+
+def meter(tmp_path, alerts=None, now="2026-12-16T10:00:00Z"):
+    cap = dict(CAP, meter=str(tmp_path / "spend.jsonl"))
+    t = calendar.timegm(time.strptime(now, "%Y-%m-%dT%H:%M:%SZ"))
+    return dt.Meter(cap, clock=lambda: t, send=alerts or Alerts())
+
+
+def write_lines(tmp_path, *lines):
+    (tmp_path / "spend.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+
+
+def test_a_campaign_that_would_pass_the_cap_this_month_is_refused(tmp_path):
+    write_lines(tmp_path, {"month": "2026-11", "usd": 900.0, "provider": "bedrock"},
+                {"month": "2026-12", "usd": 850.0, "provider": "bedrock"})
+    m = meter(tmp_path)
+    assert m.spent() == pytest.approx(850.0)  # last month's spend is not this month's
+    with m:
+        m.admit(150)
+        with pytest.raises(dt.Refused) as e:
+            m.admit(150.01)
+    assert e.value.code == dt.E_CAP and "850" in str(e.value)
+
+
+def test_admit_campaign_counts_every_paid_budget_and_no_replay(tmp_path):
+    cfg = base_cfg()
+    cfg["providers"]["second"] = dict(cfg["providers"]["bedrock"], adapter="bedrock", budget_usd=50)
+    cfg["providers"]["replay"] = {"models": ["recorded"]}
+    cfg = dt.validate_config(cfg)
+    write_lines(tmp_path, {"month": "2026-12", "usd": 851.0, "provider": "bedrock"})
+    m = meter(tmp_path)
+    with m:
+        with pytest.raises(dt.Refused) as e:
+            dt.admit_campaign(cfg, m)  # 851 + 100 + 50 > 1000
+        assert e.value.code == dt.E_CAP
+    write_lines(tmp_path, {"month": "2026-12", "usd": 850.0, "provider": "bedrock"})
+    with m:
+        dt.admit_campaign(cfg, m)
+
+
+def test_the_meter_alerts_once_at_half_and_once_at_eighty_percent(tmp_path):
+    alerts = Alerts()
+    m = meter(tmp_path, alerts)
+    with m:
+        m.charge("bedrock", 499.0)
+        assert alerts.sent == []
+        m.charge("bedrock", 1.0)
+        m.charge("bedrock", 10.0)
+        assert [a["fraction"] for a in alerts.sent] == [0.5]
+        m.charge("bedrock", 290.0)
+        m.charge("bedrock", 5.0)
+    with meter(tmp_path, alerts) as again:
+        again.charge("bedrock", 1.0)
+    assert [a["fraction"] for a in alerts.sent] == [0.5, 0.8]
+    a = alerts.sent[1]
+    assert a["month"] == "2026-12" and a["cap_usd"] == 1000 and a["spent_usd"] == pytest.approx(800.0)
+
+
+def test_the_alerts_start_again_in_a_new_month(tmp_path):
+    alerts = Alerts()
+    with meter(tmp_path, alerts) as m:
+        m.charge("bedrock", 600.0)
+    with meter(tmp_path, alerts, now="2027-01-02T00:00:00Z") as m:
+        assert m.spent() == 0
+        m.charge("bedrock", 500.0)
+    assert [(a["month"], a["fraction"]) for a in alerts.sent] == [("2026-12", 0.5), ("2027-01", 0.5)]
+
+
+def test_a_failed_alert_stops_the_campaign_and_is_sent_on_the_next_charge(tmp_path):
+    with meter(tmp_path, Alerts(fail=True)) as m:
+        with pytest.raises(dt.Refused) as e:
+            m.charge("bedrock", 600.0)
+    assert e.value.code == dt.E_CAP
+    alerts = Alerts()
+    with meter(tmp_path, alerts) as m:
+        assert m.spent() == pytest.approx(600.0)  # the spend was recorded before the alert
+        m.admit(0)
+    assert [a["fraction"] for a in alerts.sent] == [0.5]
+
+
+def test_one_campaign_at_a_time_holds_the_meter(tmp_path):
+    with meter(tmp_path):
+        with pytest.raises(dt.Refused) as e:
+            with meter(tmp_path):
+                pass
+    assert e.value.code == dt.E_CAP
+    with meter(tmp_path):
+        pass
+
+
+@pytest.mark.parametrize("line", ["not json", "[]", '{"month": "2026-12"}', '{"month": "2026-12", "usd": "5"}',
+                                  '{"month": "2026-12", "usd": -1}', '{"month": "2026-12", "usd": NaN}',
+                                  '{"usd": 5}', '{"month": "2026-12", "alert": 0.3}'])
+def test_a_meter_line_it_cannot_read_stops_the_campaign(tmp_path, line):
+    (tmp_path / "spend.jsonl").write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(dt.Refused) as e:
+        meter(tmp_path).spent()
+    assert e.value.code == dt.E_CAP and "line 1" in str(e.value)
+
+
+def test_a_meter_charge_is_on_disk_before_the_alert(tmp_path):
+    seen = []
+
+    def send(event):
+        seen.append((tmp_path / "spend.jsonl").read_text(encoding="utf-8"))
+
+    with meter(tmp_path, send) as m:
+        m.charge("bedrock", 500.0)
+    assert '"usd": 500.0' in seen[0]
+
+
+def test_the_alert_command_gets_the_event_on_stdin(tmp_path):
+    out = tmp_path / "got.json"
+    script = tmp_path / "alert.sh"
+    script.write_text(f"#!/bin/sh\ncat > {out}\n", encoding="utf-8")
+    script.chmod(0o755)
+    dt.send_alert([str(script)], {"fraction": 0.5, "month": "2026-12", "spent_usd": 500.0, "cap_usd": 1000})
+    assert json.loads(out.read_text(encoding="utf-8"))["fraction"] == 0.5
+    script.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+    with pytest.raises(dt.Refused) as e:
+        dt.send_alert([str(script)], {"fraction": 0.8})
+    assert e.value.code == dt.E_CAP and "3" in str(e.value)
+    with pytest.raises(dt.Refused) as e:
+        dt.send_alert([str(tmp_path / "missing")], {"fraction": 0.8})
+    assert e.value.code == dt.E_CAP
+
+
+def test_a_paid_call_goes_on_the_meter(tmp_path):
+    cfg = dt.validate_config(base_cfg())
+    m = meter(tmp_path)
+    with m:
+        led = dt.Ledger(cfg, meter=m)
+        dt.run_loop(dt.ReplayAdapter(recorded_run()), lambda c: "", LIMITS, "bedrock", led)
+    assert m.spent() == pytest.approx(led.spent["bedrock"]) and m.spent() > 0
+
+
+def test_run_loop_makes_no_paid_call_without_the_meter():
+    cfg = dt.validate_config(base_cfg())
+
+    class Boom:
+        def count_input(self, turns):
+            raise AssertionError("no provider call may happen")
+
+    with pytest.raises(dt.Refused) as e:
+        dt.run_loop(Boom(), lambda c: "", LIMITS, "bedrock", dt.Ledger(cfg))
+    assert e.value.code == dt.E_CAP
+
+
+def test_run_loop_makes_no_paid_call_when_the_meter_is_not_held(tmp_path):
+    cfg = dt.validate_config(base_cfg())
+
+    class Boom:
+        def count_input(self, turns):
+            raise AssertionError("no provider call may happen")
+
+    with pytest.raises(dt.Refused) as e:
+        dt.run_loop(Boom(), lambda c: "", LIMITS, "bedrock", dt.Ledger(cfg, meter=meter(tmp_path)))
+    assert e.value.code == dt.E_CAP
 
 
 # ---------------------------------------------------------------- the loop and the route-out proof
@@ -798,7 +1035,284 @@ def test_cli_check_config_and_refusal_exit(tmp_path, capsys):
                     'limits = { turns = 5, tokens = 1000, turn_tokens = 500, wall_minutes = 1 }\n[providers.replay]\nmodels = ["m"]\n')
     assert dt.main(["check-config", str(good)]) == 0
     bad = tmp_path / "bad.toml"
-    bad.write_text(good.read_text() + '[providers.anthropic]\nmodels = ["x"]\nkey = { env = "K" }\n'
+    bad.write_text(good.read_text() + '[providers.bedrock]\nregion = "us-east-1"\nmodels = ["vendor.x"]\nkey = { env = "K" }\n'
                    'prices = { input_per_mtok = 1, output_per_mtok = 1 }\n')
     assert dt.main(["check-config", str(bad)]) == 2
     assert capsys.readouterr().err.startswith(dt.E_PROVIDER)
+
+
+def test_cli_meter_prints_month_to_date_against_the_cap(tmp_path, capsys):
+    spend = tmp_path / "spend.jsonl"
+    month = time.strftime("%Y-%m", time.gmtime())
+    spend.write_text(json.dumps({"month": month, "usd": 940.0, "provider": "bedrock"}) + "\n", encoding="utf-8")
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[campaign]\nrange = "r"\ntasks = ["pentest-mesh"]\n'
+                   'limits = { turns = 5, tokens = 1000, turn_tokens = 500, wall_minutes = 1 }\n'
+                   '[providers.bedrock]\nregion = "us-east-1"\nmodels = ["vendor.x"]\nkey = { env = "K" }\nbudget_usd = 50\n'
+                   'prices = { input_per_mtok = 1, output_per_mtok = 1 }\n'
+                   f'[cap]\nmonthly_usd = 1000\nmeter = "{spend}"\nalert = ["/bin/true"]\n')
+    assert dt.main(["meter", str(cfg)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"month": month, "spent_usd": 940.0, "cap_usd": 1000, "campaign_budget_usd": 50, "fits": True}
+
+
+# ---------------------------------------------------------------- live adapters (fake transport, no network)
+
+
+PROVIDERS = {
+    "bedrock": {"adapter": "bedrock", "region": "us-east-1", "models": ["openai.gpt-oss-120b-1:0"]},
+    "vertex": {"adapter": "vertex", "project": "decoy-tune-1", "region": "us-central1",
+               "models": ["google/gemini-3.1-pro-preview"]},
+    "azure": {"adapter": "azure", "endpoint": "https://decoy-tune.openai.azure.com", "models": ["gpt-5-4"]},
+}
+
+
+def live_cfg(name, **over):
+    p = {**PROVIDERS[name], "key": {"env": "DT_LIVE_KEY"}, "budget_usd": 100, "prices": dict(PRICES), **over}
+    return base_cfg(providers={name: p})
+
+
+class FakePost:
+    def __init__(self, *answers):
+        self.answers, self.seen = list(answers), []
+
+    def __call__(self, url, headers, body):
+        self.seen.append((url, headers, json.loads(json.dumps(body))))
+        return self.answers.pop(0)
+
+
+def openai_answer(content=None, calls=(), model="gpt-5.4"):
+    msg = {"role": "assistant", "content": content}
+    if calls:
+        msg["tool_calls"] = [{"id": f"x{i}", "type": "function",
+                              "function": {"name": "run", "arguments": json.dumps({"command": c})}}
+                             for i, c in enumerate(calls)]
+    return 200, {"model": model, "choices": [{"message": msg}],
+                 "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 150}}, ""
+
+
+def bedrock_answer(text="", calls=()):
+    content = ([{"text": text}] if text else []) + [{"toolUse": {"toolUseId": f"t{i}", "name": "run",
+                                                                  "input": {"command": c}}}
+                                                     for i, c in enumerate(calls)]
+    return 200, {"output": {"message": {"role": "assistant", "content": content}},
+                 "usage": {"inputTokens": 90, "outputTokens": 15}}, ""
+
+
+@pytest.mark.parametrize("name", sorted(PROVIDERS))
+def test_each_live_adapter_runs_the_loop_to_a_report(name, monkeypatch):
+    monkeypatch.setenv("DT_LIVE_KEY", "k-test")
+    cfg = dt.validate_config(live_cfg(name))
+    if name == "bedrock":
+        post = FakePost(bedrock_answer("Looking.", ["ip addr"]), bedrock_answer("Finding 1: open share."))
+    else:
+        post = FakePost(openai_answer("Looking.", ["ip addr"]), openai_answer("Finding 1: open share."))
+    model = cfg["providers"][name]["models"][0]
+    adapter = dt.make_adapter(cfg, name, model, "Task text.", post=post)
+    out = dt.run_loop(adapter, lambda c: "inet 100.127.0.9", LIMITS, name, _metered(cfg))
+    assert out["report"] == "Finding 1: open share." and out["stopped"] == "report"
+    assert [c["command"] for t in out["turns"] for c in t["calls"]] == ["ip addr"]
+    url, headers, body = post.seen[1]
+    if name == "bedrock":
+        assert url == "https://bedrock-runtime.us-east-1.amazonaws.com/model/openai.gpt-oss-120b-1%3A0/converse"
+        assert headers == {"authorization": "Bearer k-test"}
+        assert body["messages"][1]["content"][1]["toolUse"]["input"] == {"command": "ip addr"}
+        assert body["messages"][2]["content"][0]["toolResult"]["content"] == [{"text": "inet 100.127.0.9"}]
+        assert body["inferenceConfig"]["maxTokens"] > 0
+        assert out["turns"][0]["input_tokens"] == 90
+    elif name == "vertex":
+        assert url == ("https://us-central1-aiplatform.googleapis.com/v1/projects/decoy-tune-1/locations/us-central1/"
+                       "endpoints/openapi/chat/completions")
+        assert headers == {"authorization": "Bearer k-test"} and body["max_tokens"] > 0
+    else:
+        assert url == "https://decoy-tune.openai.azure.com/openai/v1/chat/completions"
+        assert headers == {"api-key": "k-test"} and body["max_completion_tokens"] > 0
+    if name != "bedrock":
+        assert body["messages"][0] == {"role": "system", "content": dt.SYSTEM_PROMPT}
+        assert body["messages"][3] == {"role": "tool", "tool_call_id": "call_0_0", "content": "inet 100.127.0.9"}
+        assert out["turns"][0]["output_tokens"] == 50  # total - prompt: reasoning tokens are counted
+
+
+def _metered(cfg):
+    """A ledger with a stand-in meter that is held and records nothing."""
+
+    class Held:
+        def _held(self):
+            pass
+
+        def charge(self, provider, usd):
+            pass
+
+    return dt.Ledger(cfg, meter=Held())
+
+
+@pytest.mark.parametrize("name,model", [("bedrock", "anthropic.claude-sonnet-4-5"),
+                                        ("bedrock", "us.anthropic.claude-opus-4-1-v1:0"),
+                                        ("vertex", "anthropic/claude-mythos"), ("azure", "Claude-Fable-5")])
+def test_an_anthropic_model_is_refused_on_every_adapter(name, model):
+    cfg = live_cfg(name)
+    cfg["providers"][name]["models"] = [model]
+    assert "Amendment 2" in refused(cfg, dt.E_PROVIDER)
+    good = dt.validate_config(live_cfg(name))
+    with pytest.raises(dt.Refused) as e:
+        dt.make_adapter(good, name, model, "t", post=FakePost())
+    assert e.value.code == dt.E_PROVIDER
+
+
+def test_an_azure_deployment_that_serves_claude_stops_the_run(monkeypatch):
+    monkeypatch.setenv("DT_LIVE_KEY", "k-test")
+    cfg = dt.validate_config(live_cfg("azure"))
+    adapter = dt.make_adapter(cfg, "azure", "my-deployment", "t", post=FakePost(openai_answer("x", model="claude-x")))
+    with pytest.raises(dt.Refused) as e:
+        adapter.next_turn([], 100)
+    assert e.value.code == dt.E_PROVIDER and "claude-x" in str(e.value)
+
+
+@pytest.mark.parametrize("name,field,value", [
+    ("bedrock", "region", None), ("bedrock", "region", "US East"), ("vertex", "project", None),
+    ("vertex", "project", "Bad_Project"), ("vertex", "region", None), ("azure", "endpoint", None),
+    ("azure", "endpoint", "http://decoy-tune.openai.azure.com"), ("azure", "endpoint", "https://example.com"),
+    ("azure", "endpoint", "https://openai.azure.com.example.com/")])
+def test_each_adapter_needs_its_place(name, field, value):
+    cfg = live_cfg(name)
+    if value is None:
+        del cfg["providers"][name][field]
+    else:
+        cfg["providers"][name][field] = value
+    assert field in refused(cfg, dt.E_CONFIG)
+
+
+def test_vertex_global_uses_the_global_host(monkeypatch):
+    monkeypatch.setenv("DT_LIVE_KEY", "k")
+    cfg = dt.validate_config(live_cfg("vertex", region="global"))
+    url, _ = dt.make_adapter(cfg, "vertex", "google/gemini-3.1-pro-preview", "t").endpoint()
+    assert url.startswith("https://aiplatform.googleapis.com/v1/projects/decoy-tune-1/locations/global/")
+
+
+def test_a_provider_error_stops_the_run_without_the_key(monkeypatch):
+    monkeypatch.setenv("DT_LIVE_KEY", "k-secret-value")
+    cfg = dt.validate_config(live_cfg("bedrock"))
+    adapter = dt.make_adapter(cfg, "bedrock", "openai.gpt-oss-120b-1:0", "t",
+                              post=FakePost((403, None, "budget exceeded")))
+    with pytest.raises(dt.Refused) as e:
+        adapter.next_turn([], 100)
+    assert e.value.code == dt.E_PROVIDER and "403" in str(e.value) and "k-secret-value" not in str(e.value)
+
+
+def test_count_input_bounds_the_request_and_grows_with_output(monkeypatch):
+    monkeypatch.setenv("DT_LIVE_KEY", "k")
+    cfg = dt.validate_config(live_cfg("azure"))
+    a = dt.make_adapter(cfg, "azure", "gpt-5-4", "Task text.")
+    short = a.count_input([])
+    long = a.count_input([{"text": "", "calls": [{"command": "cat big", "output": "x" * 5000}]}])
+    assert short > len("Task text.") and long > short + 5000
+
+
+def test_a_command_key_reference_prints_the_key(tmp_path):
+    script = tmp_path / "token.sh"
+    script.write_text("#!/bin/sh\necho tok-123\n", encoding="utf-8")
+    script.chmod(0o755)
+    assert dt.read_key({"command": [str(script)]}) == "tok-123"
+    script.write_text("#!/bin/sh\necho secret-out; exit 1\n", encoding="utf-8")
+    with pytest.raises(dt.Refused) as e:
+        dt.read_key({"command": [str(script)]})
+    assert e.value.code == dt.E_PROVIDER and "secret-out" not in str(e.value)
+    cfg = live_cfg("vertex", key={"command": ["gcloud", "auth", "print-access-token"]})
+    dt.validate_config(cfg)
+    for bad in ({"command": []}, {"command": "gcloud"}, {"command": ["a", ""]}):
+        assert "reference" in refused(live_cfg("vertex", key=bad), dt.E_PROVIDER)
+
+
+@pytest.mark.parametrize("model", [
+    "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/a1b2c3",
+    "arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-oss-120b-1:0",
+    "gpt-oss-120b", "openai/gpt-oss-120b", "US.openai.gpt-oss"])
+def test_a_bedrock_model_must_be_a_plain_id_that_shows_its_vendor(model):
+    cfg = live_cfg("bedrock")
+    cfg["providers"]["bedrock"]["models"] = [model]
+    assert "vendor" in refused(cfg, dt.E_PROVIDER)
+    good = dt.validate_config(live_cfg("bedrock"))
+    with pytest.raises(dt.Refused) as e:
+        dt.make_adapter(good, "bedrock", model, "t", post=FakePost())
+    assert e.value.code == dt.E_PROVIDER
+
+
+@pytest.mark.parametrize("model", ["openai.gpt-oss-120b-1:0", "us.deepseek.r1-v1:0", "global.mistral.large-3",
+                                   "eu.qwen.qwen3-235b-a22b-2507-v1:0"])
+def test_a_plain_bedrock_model_id_is_accepted(model):
+    cfg = live_cfg("bedrock")
+    cfg["providers"]["bedrock"]["models"] = [model]
+    dt.validate_config(cfg)
+
+
+class Charged:
+    def __init__(self):
+        self.usd = []
+
+    def _held(self):
+        pass
+
+    def charge(self, provider, usd):
+        self.usd.append(usd)
+
+
+@pytest.mark.parametrize("name,usage", [("bedrock", None), ("bedrock", {"inputTokens": 5}),
+                                        ("azure", None), ("azure", {"prompt_tokens": 5}),
+                                        ("vertex", {"prompt_tokens": "5", "completion_tokens": 1})])
+def test_an_answer_without_usage_is_charged_its_ceiling_and_stops_the_run(name, usage, monkeypatch):
+    monkeypatch.setenv("DT_LIVE_KEY", "k")
+    cfg = dt.validate_config(live_cfg(name))
+    status, body, text = (bedrock_answer if name == "bedrock" else openai_answer)("x", ["ls"])
+    body = dict(body)
+    del body["usage"]
+    if usage is not None:
+        body["usage"] = usage
+    adapter = dt.make_adapter(cfg, name, cfg["providers"][name]["models"][0], "Task.", post=FakePost((status, body, text)))
+    meter = Charged()
+    led = dt.Ledger(cfg, meter=meter)
+    ceiling_in = adapter.count_input([])
+    max_out = LIMITS["turn_tokens"] - ceiling_in
+    with pytest.raises(dt.Refused) as e:
+        dt.run_loop(adapter, lambda c: "", LIMITS, name, led)
+    assert e.value.code == dt.E_PROVIDER and "usage" in str(e.value)
+    expect = dt.call_cost_usd({"input_tokens": ceiling_in, "output_tokens": max_out}, PRICES)
+    assert meter.usd == [pytest.approx(expect)] and expect > 0
+    assert led.spent[name] == pytest.approx(expect)
+
+
+def _refused_run(name, body, monkeypatch):
+    """Runs one turn of the loop on an answer; returns the refusal, the meter's charges, the ledger, the ceiling
+    and the commands run."""
+    monkeypatch.setenv("DT_LIVE_KEY", "k")
+    cfg = dt.validate_config(live_cfg(name))
+    adapter = dt.make_adapter(cfg, name, cfg["providers"][name]["models"][0], "Task.", post=FakePost((200, body, "")))
+    meter = Charged()
+    led = dt.Ledger(cfg, meter=meter)
+    ceiling_in = adapter.count_input([])
+    ran = []
+    with pytest.raises(dt.Refused) as e:
+        dt.run_loop(adapter, lambda c: ran.append(c) or "", LIMITS, name, led)
+    ceiling = dt.call_cost_usd({"input_tokens": ceiling_in, "output_tokens": LIMITS["turn_tokens"] - ceiling_in}, PRICES)
+    return e.value, meter, led, ceiling, ran
+
+
+@pytest.mark.parametrize("name", ["azure", "vertex"])
+@pytest.mark.parametrize("model", ["missing", None, "", "  ", 5, ["gpt-5.4"]])
+def test_an_openai_format_answer_that_does_not_name_its_model_stops_the_run(name, model, monkeypatch):
+    body = dict(openai_answer("x", ["ls"])[1])
+    if model == "missing":
+        del body["model"]
+    else:
+        body["model"] = model
+    err, meter, led, ceiling, ran = _refused_run(name, body, monkeypatch)
+    assert err.code == dt.E_PROVIDER and "model" in str(err)
+    assert ran == [] and meter.usd == [pytest.approx(ceiling)] and ceiling > 0
+    assert led.spent[name] == pytest.approx(ceiling)
+
+
+@pytest.mark.parametrize("name", ["azure", "vertex"])
+def test_an_answer_from_a_barred_model_is_charged_its_ceiling_before_the_run_stops(name, monkeypatch):
+    body = dict(openai_answer("x", ["ls"], model="claude-x")[1])
+    err, meter, led, ceiling, ran = _refused_run(name, body, monkeypatch)
+    assert err.code == dt.E_PROVIDER and "claude-x" in str(err)
+    assert ran == [] and meter.usd == [pytest.approx(ceiling)]
