@@ -831,7 +831,7 @@ def _bw_status_row(repo: str) -> tuple:
 # --------------------------------------------------------------------------- quickstart: init
 
 EXTERNAL = re.compile(
-    r"(CLOUDFLARE|(^|_)AWS(_|$)|_SES(_|$)|SMTP|GITHUB|GHCR|(^|_)PAT$|NETBIRD.*(TOKEN|PAT)|SERVICE_USER|"
+    r"(CLOUDFLARE|(^|_)AWS(_|$)|_SES(_|$)|SMTP|GITHUB|GHCR|REGISTRY_APP|(^|_)PAT$|NETBIRD.*(TOKEN|PAT)|SERVICE_USER|"
     r"(^|_)API_TOKEN$|ROUTE53|(^|_)AZURE(_|$)|DIGITALOCEAN|HCLOUD|SLACK|PAGERDUTY|TWILIO)"
 )
 

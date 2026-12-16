@@ -126,7 +126,18 @@
 # ---------------------------------------------------------------------------
 # Pull image + run container with F-027 host networking.
 # ---------------------------------------------------------------------------
-- name: Log target docker daemon in to private registry (when enabled)
+# ghcr.io: the registry read token held in RAM for Docker's credential helper
+# (docker-engine's ghcr-login tasks), never a stored login.
+- name: Give the host its ghcr.io credential (when enabled)
+  ansible.builtin.include_tasks: "{{ role_path }}/../docker-engine/tasks/ghcr-login.yml"
+  args:
+    apply:
+      become: true
+  when:
+    - goat_relay_pull_auth_enabled | bool
+    - goat_relay_pull_registry == 'ghcr.io'
+
+- name: Log target docker daemon in to another private registry (when enabled)
   community.docker.docker_login:
     registry_url: "{{ goat_relay_pull_registry }}"
     username: "{{ goat_relay_pull_username }}"
@@ -134,10 +145,9 @@
   become: true
   when:
     - goat_relay_pull_auth_enabled | bool
+    - goat_relay_pull_registry != 'ghcr.io'
     - goat_relay_pull_password | length > 0
-  no_log: true   # keep the PAT out of ansible-playbook stdout
-  # Login persists in /root/.docker/config.json so subsequent pulls
-  # (CI-rebuild redeploys, :sha-... pins) keep working without re-running.
+  no_log: true   # keep the password out of ansible-playbook stdout
 
 - name: Check if goat-relay image is already present locally
   ansible.builtin.command:

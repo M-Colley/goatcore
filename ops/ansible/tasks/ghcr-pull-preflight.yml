@@ -2,8 +2,8 @@
 # ops/ansible/tasks/ghcr-pull-preflight.yml
 #
 # A deploy's first step on each host, before anything there changes (before
-# mgmt-host-compose-watch is paused, before a service stops): the host logs in to
-# ghcr.io with the docker-engine role's own task, then reads the manifest of each
+# mgmt-host-compose-watch is paused, before a service stops): the host gets its
+# ghcr.io credential from the docker-engine role's own tasks, then reads the manifest of each
 # pinned image the deploy installs from ghcr.io/<ghcr_org>. A package the host
 # cannot read (a private image and a host with no ghcr login, or a credential that
 # does not reach it) stops the deploy here, in seconds, with GB-683, instead of at
@@ -20,9 +20,10 @@
 # a site that cannot reach ghcr.io still deploys what it holds. A caller whose pull
 # asks the registry even for a held digest (a plain `docker pull`) sets
 # ghcr_preflight_read_held: true, and every image is read. In check mode nothing is
-# logged in and nothing is read. The login reads
-# GHCR_READ_TOKEN from the controller's environment and is a no-op without it, as
-# in the docker-engine role. An answer from the network or registry in
+# logged in and nothing is read. The login puts the registry read token from the
+# controller's environment (GOAT_REGISTRY_READ_TOKEN, which goatbuilder mints for the
+# play, else GHCR_READ_TOKEN) in the host's RAM for Docker's credential helper, and
+# is a no-op without either, as in the docker-engine role. An answer from the network or registry in
 # ghcr_preflight_retry_errors is tried again; a refusal is not.
 
 - name: ghcr-pull-preflight | the pinned images this deploy installs from ghcr.io/{{ ghcr_org }}
@@ -34,7 +35,9 @@
       {{ ghcr_preflight_retry_errors | default(mgmt_host_pull_network_errors | default(
          'timeout awaiting response headers|i/o timeout|TLS handshake timeout|context deadline exceeded|connection reset by peer|connection refused|temporary failure in name resolution|no such host|unexpected EOF|toomanyrequests|429 Too Many Requests|500 Internal Server Error|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out')) }}
     _ghcr_preflight_untrusted_errors: 'x509:|certificate signed by unknown authority|tls: failed to verify certificate'
-    _ghcr_preflight_token_set: "{{ (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0 }}"
+    _ghcr_preflight_token_set: >-
+      {{ (lookup('env', 'GOAT_REGISTRY_READ_TOKEN') | default('')) | length > 0
+         or (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0 }}
 
 - name: ghcr-pull-preflight | which of them this host already holds by digest
   ansible.builtin.command:
@@ -57,32 +60,33 @@
     msg: "check mode: {{ _ghcr_preflight_to_read | length }} pinned image(s) not read from ghcr.io: {{ _ghcr_preflight_to_read | join(', ') }}"
   when: ansible_check_mode and _ghcr_preflight_to_read | length > 0
 
-- name: ghcr-pull-preflight | log this host in to ghcr.io (the docker-engine role's ghcr-login tasks)
+- name: ghcr-pull-preflight | give this host its ghcr.io credential (the docker-engine role's ghcr-login tasks)
   when: _ghcr_preflight_to_read | length > 0 and not ansible_check_mode
   block:
     - name: ghcr-pull-preflight | the docker-engine role's ghcr-login tasks
       ansible.builtin.import_tasks: ../roles/docker-engine/tasks/ghcr-login.yml
   rescue:
-    # The login's output is classified, never printed: its task hides the token.
-    - name: ghcr-pull-preflight | GB-683 when the login fails on a certificate this host does not trust
+    # The credential tasks' output is classified, never printed: they hide the token.
+    - name: ghcr-pull-preflight | GB-683 when the private probe fails on a certificate this host does not trust
       ansible.builtin.fail:
         msg: >-
-          GB-683: {{ inventory_hostname }}'s docker login to ghcr.io failed because the host does not trust
+          GB-683: {{ inventory_hostname }}'s credential check against ghcr.io failed because the host does not trust
           the certificate ghcr.io presented, before any pinned image was read
           ({{ _ghcr_preflight_to_read | join(', ') }}). The host's docker trusts a registry through
           /etc/docker/certs.d/ghcr.io and the system certificate store; this is not the token. The token is
-          not printed. Nothing on the host was changed; mgmt-host-compose-watch was not paused.
+          not printed. Nothing the deploy runs was changed; mgmt-host-compose-watch was not paused.
       when: >-
-        ((ghcr_login_result.stderr | default('')) ~ ' ' ~ (ghcr_probe.stderr | default('')))
+        (ghcr_probe.stderr | default(''))
         is search(_ghcr_preflight_untrusted_errors, ignorecase=true)
-    - name: ghcr-pull-preflight | GB-683 when the host's login to ghcr.io fails
+    - name: ghcr-pull-preflight | GB-683 when the host's ghcr.io credential cannot be put in place or read
       ansible.builtin.fail:
         msg: >-
-          GB-683: {{ inventory_hostname }}'s docker login to ghcr.io with GHCR_READ_TOKEN failed, or the
-          credential could not read the private probe package, before any pinned image was read
-          ({{ _ghcr_preflight_to_read | join(', ') }}): the token is expired, revoked or lacks
-          read:packages on {{ ghcr_org }}, or ghcr.io did not answer. The token is not printed. Nothing
-          on the host was changed; mgmt-host-compose-watch was not paused.
+          GB-683: {{ inventory_hostname }}'s registry credential for ghcr.io could not be put in place, or
+          could not read the private probe package, before any pinned image was read
+          ({{ _ghcr_preflight_to_read | join(', ') }}): the host's token directory is not on tmpfs or
+          could not be written, or the token is expired, revoked or lacks read access to packages on
+          {{ ghcr_org }}, or ghcr.io did not answer. The token is not printed. Nothing the deploy runs
+          was changed; mgmt-host-compose-watch was not paused.
 
 - name: ghcr-pull-preflight | read each pinned image's manifest from this host
   ansible.builtin.shell: >-
@@ -123,12 +127,16 @@
     msg: >-
       GB-683: {{ inventory_hostname }} cannot read {{ _refused | join(', ') }} from ghcr.io
       ({{ _refused_why | join('; ') }}).
-      {% if _ghcr_preflight_token_set | bool %}GHCR_READ_TOKEN is set on the controller and the
-      host logged in with it, so that token does not reach this package: give it read:packages
-      on {{ ghcr_org }} (and SSO authorization if the organization requires it).
-      {% else %}GHCR_READ_TOKEN is not set on the controller, so the host was not logged in to
-      ghcr.io and a private package refuses it: run the deploy with GHCR_READ_TOKEN set
-      (ops/scripts/with-secrets).
+      {% if _ghcr_preflight_token_set | bool %}A registry read token was given to the host
+      (GOAT_REGISTRY_READ_TOKEN or GHCR_READ_TOKEN on the controller), so that token does not
+      reach this package: install the registry App on {{ ghcr_org }} with read access to its
+      packages (or give GHCR_READ_TOKEN read:packages, and SSO authorization if the organization
+      requires it).
+      {% else %}GHCR_READ_TOKEN is not set on the controller and goatbuilder minted no
+      GOAT_REGISTRY_READ_TOKEN, so the host holds no credential for ghcr.io and a private package
+      refuses it: configure the registry App for goatbuilder (GOAT_REGISTRY_APP_ID,
+      GOAT_REGISTRY_APP_INSTALLATION_ID, GOAT_REGISTRY_APP_KEY) or run the deploy with
+      GHCR_READ_TOKEN set (ops/scripts/with-secrets).
       {% endif %}Nothing on the host was changed; mgmt-host-compose-watch was not paused.
   when: not ansible_check_mode and _refused | length > 0
   vars:

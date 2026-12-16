@@ -1,0 +1,21 @@
+code: GB-685
+tool: goatbuilder
+title: goatbuilder could not mint the registry read token from the registry App
+what: "When the checkout configures the registry App (GOAT_REGISTRY_APP_ID, GOAT_REGISTRY_APP_INSTALLATION_ID and GOAT_REGISTRY_APP_KEY in the controller's environment, resolved from the secret store), goatbuilder asks the GitHub API for an installation token with read access to packages before each play, and hands it to the play as GOAT_REGISTRY_READ_TOKEN; the hosts pull private images with it. It could not: the App is configured in part, a value is malformed, or GitHub refused the request or did not answer. The message names which. The play runs without a minted token, so a host that must pull a private image stops at its read check (GB-683) before anything there changes."
+causes:
+  - "only some of GOAT_REGISTRY_APP_ID, GOAT_REGISTRY_APP_INSTALLATION_ID and GOAT_REGISTRY_APP_KEY are set"
+  - "GOAT_REGISTRY_APP_ID or GOAT_REGISTRY_APP_INSTALLATION_ID is not a number, or GOAT_REGISTRY_APP_KEY is not the App's RSA private key in PEM form"
+  - "GitHub answered 401: the key is not the App's, or this machine's clock is more than a minute off"
+  - "GitHub answered 404: the installation id is not an installation of this App"
+  - "GitHub answered 422: the App is not granted read access to packages"
+  - "the GitHub API (GOAT_REGISTRY_APP_API, default api.github.com) could not be reached"
+  - "GOAT_REGISTRY_APP_API is not an https:// address (plain http:// is accepted for a loopback address only)"
+  - "GitHub's answer carried no expires_at time, so the token could not be held for its lifetime only"
+  - "the secret store declares the App and ops/scripts/with-secrets could not read it"
+fixes:
+  - "set all three variables from the secret store for the command (ops/scripts/with-secrets); `goatbuilder doctor` shows the row secret:registry-app"
+  - "on 401, check the key and the clock; on 404, take the installation id from the App's installation page; on 422, grant the App read access to packages and accept the change on the organization"
+read: docs/design/ghcr-private-pull.md
+exit: 1
+matches:
+  - 'GB-685: '

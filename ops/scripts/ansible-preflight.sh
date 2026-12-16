@@ -792,9 +792,11 @@ fi
 # credential that reads neither namespace — WARNS and proceeds, so island-mode
 # and airgap runs are never blocked by a check that could not reach the registry.
 #
-# CREDENTIAL. The hosts pull private packages with GHCR_READ_TOKEN (the
-# docker-engine role logs each host in with it). The check asks the registry
-# with that same token when it is set, so it verifies what the hosts will be
+# CREDENTIAL. The hosts pull private packages with GOAT_REGISTRY_READ_TOKEN,
+# the token goatbuilder mints for each play from the registry App, else with
+# GHCR_READ_TOKEN (the docker-engine role holds it in each host's RAM for
+# Docker's credential helper). The check asks the registry with that same
+# token when it is set, so it verifies what the hosts will be
 # able to pull; it is handed to the checker as GHCR_TOKEN, in the environment
 # only. Without it the checker keeps its own order: GHCR_TOKEN, then
 # MIRROR_GHCR_TOKEN, then `gh auth token`. The login user name plays no part:
@@ -824,7 +826,8 @@ goat_ghcr_parity_check() {
 
   # The NAME of the variable the credential comes from; never its value.
   local cred="gh auth token"
-  if   [ -n "${GHCR_READ_TOKEN:-}" ];   then cred="GHCR_READ_TOKEN"
+  if   [ -n "${GOAT_REGISTRY_READ_TOKEN:-}" ]; then cred="GOAT_REGISTRY_READ_TOKEN"
+  elif [ -n "${GHCR_READ_TOKEN:-}" ];   then cred="GHCR_READ_TOKEN"
   elif [ -n "${GHCR_TOKEN:-}" ];        then cred="GHCR_TOKEN"
   elif [ -n "${MIRROR_GHCR_TOKEN:-}" ]; then cred="MIRROR_GHCR_TOKEN"
   fi
@@ -858,7 +861,9 @@ goat_ghcr_parity_check() {
   # probe that merely could not decide (rc 75) and then went on. A command on
   # the left of `||` fires no ERR trap.
   local rc=0 out=""
-  if [ "$cred" = "GHCR_READ_TOKEN" ]; then
+  if [ "$cred" = "GOAT_REGISTRY_READ_TOKEN" ]; then
+    out="$(GHCR_TOKEN="$GOAT_REGISTRY_READ_TOKEN" "$parity" --live-only --require "$org" --quiet 2>&1)" || rc=$?
+  elif [ "$cred" = "GHCR_READ_TOKEN" ]; then
     out="$(GHCR_TOKEN="$GHCR_READ_TOKEN" "$parity" --live-only --require "$org" --quiet 2>&1)" || rc=$?
   else
     out="$("$parity" --live-only --require "$org" --quiet 2>&1)" || rc=$?
@@ -895,12 +900,12 @@ goat_ghcr_parity_check() {
   {
     echo "ansible-preflight: WARN — ghcr namespace parity for '$org' was NOT verified (rc=$rc, credential: $cred); proceeding."
     [ -z "$out" ] || printf '%s\n' "$out" | tail -4
-    if [ "$cred" = "GHCR_READ_TOKEN" ]; then
-      echo "GHCR_READ_TOKEN is the token the hosts pull with: if it cannot read a package"
+    if [ "$cred" = "GOAT_REGISTRY_READ_TOKEN" ] || [ "$cred" = "GHCR_READ_TOKEN" ]; then
+      echo "$cred is the token the hosts pull with: if it cannot read a package"
       echo "under '$org', the pull of that image on the host fails too."
     else
-      echo "Set GHCR_READ_TOKEN to the token the hosts pull with (read access to the"
-      echo "packages under '$org') and this check verifies with it."
+      echo "Configure the registry App for goatbuilder (the token the hosts pull with,"
+      echo "read access to the packages under '$org') and this check verifies with it."
     fi
     if [ -n "$stamp" ]; then
       echo "Said once for this tree state: later plays skip the check until the pins or the"

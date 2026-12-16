@@ -1,30 +1,123 @@
 ---
-# The host's login to ghcr.io and the check that it reads a private package.
-# The docker-engine role imports this file under the ghcr-login tag (so
+# The host's credential for ghcr.io and the check that it reads a private
+# package. The docker-engine role imports this file under the ghcr-login tag (so
 # `--tags ghcr-login` runs exactly these tasks), and a deploy whose pinned image is
 # private runs it before anything on the host changes
 # (ops/ansible/tasks/ghcr-pull-preflight.yml).
-
-# Authenticate the host's Docker to ghcr.io so PRIVATE packages pull.
-# Most images are public packages and pull anonymously, but private ones fail
-# `docker compose pull` with `unauthorized` until the host is logged in. The
-# token is read from the CONTROLLER env (operator's GHCR_READ_TOKEN) and given to
-# the login on the host on stdin. No-op when the token is unset (hosts with only public
-# images). Persists in the host's docker config.json across recreates.
 #
-# A successful login does not establish access to a particular private package:
-# package visibility and organization token policy still apply. Host
-# authentication follows GitHub's documented classic-PAT package-read workflow,
-# including applicable organization/SSO policy.
-- name: Authenticate Docker to ghcr.io for private image pulls (when GHCR_READ_TOKEN set)
-  ansible.builtin.command:
-    argv: [docker, login, ghcr.io, -u, "{{ ghcr_login_user | default('goat-deploy') }}", --password-stdin]
-    stdin: "{{ lookup('env', 'GHCR_READ_TOKEN') }}"
-    stdin_add_newline: false
-  when: (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
-  register: ghcr_login_result
-  no_log: true
-  changed_when: false
+# The credential is a registry read token that expires within the hour:
+# goatbuilder mints it on the controller for each play from the registry App
+# (GOAT_REGISTRY_READ_TOKEN, crates/goatbuilder/src/registry_token.rs). A
+# controller that supplies GHCR_READ_TOKEN instead has it used the same way, for
+# one release (`goatbuilder doctor` warns). Either is held on the host only in
+# RAM, in docker_registry_token_dir, and Docker reads it through the
+# docker-credential-goat helper, so no credential is written to the host's disk
+# and `docker login` cannot write one back. Every pull on the host (docker pull,
+# docker compose pull, community.docker) reads root's Docker config, so all of
+# them use it. No-op when neither variable is set (hosts with only public images).
+#
+# A host already holding a ghcr.io login in its Docker config from an earlier
+# release has it removed here, the first time a token is put in its place.
+
+- name: Hold the registry read token for ghcr.io in RAM (when the controller supplies one)
+  when: >-
+    (lookup('env', 'GOAT_REGISTRY_READ_TOKEN') | default('')) | length > 0
+    or (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
+  # Set here, not in the role's defaults: the preflight imports this file
+  # outside the role, where those are not read.
+  vars:
+    _token_dir: "{{ docker_registry_token_dir | default('/run/goat/registry') }}"
+    _owner: "{{ docker_registry_token_owner | default('root') }}"
+    _helper_path: "{{ docker_credential_helper_path | default('/usr/local/bin/docker-credential-goat') }}"
+    _client_config: "{{ docker_client_config | default('/root/.docker/config.json') }}"
+  block:
+    - name: The token directory, root only
+      ansible.builtin.file:
+        path: "{{ _token_dir }}"
+        state: directory
+        owner: "{{ _owner }}"
+        mode: "0700"
+
+    - name: The token directory's filesystem
+      ansible.builtin.command:
+        # The filesystem the path is on, from the kernel: one word, whatever
+        # is mounted over or under it.
+        argv: [stat, --file-system, --format, "%T", "{{ _token_dir }}"]
+      register: ghcr_token_dir_fs
+      changed_when: false
+      check_mode: false
+
+    - name: The token directory is in RAM, so the token is gone on reboot
+      ansible.builtin.assert:
+        that: ghcr_token_dir_fs.stdout | trim in ['tmpfs', 'ramfs']
+        fail_msg: >-
+          {{ _token_dir }} is on {{ ghcr_token_dir_fs.stdout | trim }}, not tmpfs: the registry token
+          would be written to disk, so it was not. Set docker_registry_token_dir to a directory on tmpfs.
+        quiet: true
+      when: docker_registry_token_dir_require_tmpfs | default(true) | bool
+
+    # Given on stdin, never as a copy's content: `copy` stages its content in a
+    # temp file under the controller's ~/.ansible/tmp and the host's remote_tmp,
+    # both on disk. A command's stdin travels inside the module's arguments, which
+    # pipelining (ops/ansible/ansible.cfg) sends over the SSH session with no file
+    # on either side. The file is written beside its final name in the RAM
+    # directory and renamed into place, so a reader sees the old token or the new.
+    - name: The token for ghcr.io (user name, token, when it expires)
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - 'umask 077 && cat > "$1.new" && chown "$2" "$1.new" && mv -f "$1.new" "$1"'
+          - sh
+          - "{{ _token_dir }}/ghcr.io"
+          - "{{ _owner }}"
+        # Third line: when a minted token expires (seconds since the epoch), so the
+        # helper stops serving it then; empty for GHCR_READ_TOKEN.
+        stdin: "{{ ghcr_login_user | default('goat-deploy') }}\n{{ lookup('env', 'GOAT_REGISTRY_READ_TOKEN') | default(lookup('env', 'GHCR_READ_TOKEN'), true) }}\n{{ lookup('env', 'GOAT_REGISTRY_READ_TOKEN_EXPIRES') if (lookup('env', 'GOAT_REGISTRY_READ_TOKEN') | default('')) | length > 0 else '' }}"
+      no_log: true
+      # Replaced by each run's token, which is the point; not a drift to report.
+      changed_when: false
+
+    - name: The credential helper Docker reads the token through
+      ansible.builtin.copy:
+        # Resolves to the role's files/ from the role and from the preflight's import.
+        src: ../files/docker-credential-goat
+        dest: "{{ _helper_path }}"
+        owner: "{{ _owner }}"
+        mode: "0755"
+      diff: false
+
+    - name: Read the host's Docker client config
+      ansible.builtin.slurp:
+        src: "{{ _client_config }}"
+      register: ghcr_docker_config
+      failed_when: false
+      no_log: true
+
+    - name: The Docker client config directory
+      ansible.builtin.file:
+        path: "{{ _client_config | dirname }}"
+        state: directory
+        owner: "{{ _owner }}"
+        mode: "0700"
+
+    # On stdin, as the token: the config holds the host's other registry logins.
+    - name: Docker asks the helper for ghcr.io, and holds no stored ghcr.io login
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - 'umask 077 && cat > "$1.new" && chown "$2" "$1.new" && mv -f "$1.new" "$1"'
+          - sh
+          - "{{ _client_config }}"
+          - "{{ _owner }}"
+        stdin: "{{ _cfg | to_nice_json }}"
+      no_log: true
+      changed_when: false
+      vars:
+        _was: "{{ (ghcr_docker_config.content | default('') | b64decode | from_json) if (ghcr_docker_config.content | default('') | length > 0) else {} }}"
+        _helper: "{{ _helper_path | basename | regex_replace('^docker-credential-', '') }}"
+        _cfg: "{{ _was | combine({'credHelpers': (_was.credHelpers | default({})) | combine({'ghcr.io': _helper}), 'auths': (_was.auths | default({})) | dict2items | rejectattr('key', 'match', '^(https?:\\/\\/)?ghcr\\.io\\/?$') | list | items2dict}) }}"
 
 # Inspect an explicitly configured, independently verified PRIVATE target.
 # Public targets can succeed anonymously, and a skipped probe establishes no
@@ -40,5 +133,7 @@
   failed_when: ghcr_probe.rc != 0
   changed_when: false
   when:
-    - (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
+    - >-
+      (lookup('env', 'GOAT_REGISTRY_READ_TOKEN') | default('')) | length > 0
+      or (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
     - ghcr_private_probe_image | default('') | length > 0

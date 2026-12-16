@@ -144,10 +144,11 @@ goat_relay_use_uring: false
 # Private-registry pull auth (Block 75 image-distribution tier). The goat-relay
 # image lives in a private GHCR package (ghcr.io/{{ ghcr_org }}/goat-relay, published by
 # .github/workflows/goat-relay-image.yml). Set `goat_relay_pull_auth_enabled: true`
-# and provide `goat_relay_pull_password` (typically sourced from GHCR_READ_TOKEN
-# in .envrc.local.d/) to log the target host's docker daemon in to GHCR before
-# the image-pull step. Credential persists in /root/.docker/config.json on the
-# target host after first login. Mirrors the brief/dataflows role pattern.
+# and the host gets its ghcr.io credential before the image-pull step from the
+# docker-engine role's ghcr-login tasks: the registry read token goatbuilder mints
+# for the play (or GHCR_READ_TOKEN), held in RAM for Docker's credential helper.
+# For a registry other than ghcr.io, `goat_relay_pull_username` and
+# `goat_relay_pull_password` log the host in to it instead.
 goat_relay_pull_auth_enabled: false
 goat_relay_pull_registry: "ghcr.io"
 goat_relay_pull_username: ""

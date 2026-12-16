@@ -351,6 +351,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -1530,6 +1540,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -2743,6 +2763,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -3922,6 +3952,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -5135,6 +5175,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -6314,6 +6364,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -7527,6 +7587,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -8706,6 +8776,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -9919,6 +9999,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -11098,6 +11188,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -12311,6 +12411,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -13490,6 +13600,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -14703,6 +14823,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -15882,6 +16012,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -17095,6 +17235,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -18274,6 +18424,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -19487,6 +19647,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -20666,6 +20836,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -21879,6 +22059,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -23058,6 +23248,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -24271,6 +24471,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -25450,6 +25660,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -26663,6 +26883,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -27842,6 +28072,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -29055,6 +29295,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -30234,6 +30484,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -31447,6 +31707,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -32626,6 +32896,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -33839,6 +34119,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -35018,6 +35308,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -36231,6 +36531,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -37410,6 +37720,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -38623,6 +38943,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -39802,6 +40132,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -41015,6 +41355,16 @@
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -42194,6 +42544,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",

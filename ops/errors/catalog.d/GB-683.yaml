@@ -1,16 +1,16 @@
 code: GB-683
 tool: goatbuilder
 title: a target host cannot read a pinned ghcr.io image, so the deploy stopped before changing it
-what: "Before a deploy changes a host (before `mgmt-host-compose-watch` is paused or a service stops), `ops/ansible/tasks/ghcr-pull-preflight.yml` logs the host in to ghcr.io with the docker-engine role's ghcr-login tasks and reads the manifest of each image the deploy pins from ghcr.io/<ghcr_org> with `docker manifest inspect`, on that host. An image the host already holds by its digest is not read, since the deploy does not pull it. The registry refused one of the others, or the host's docker login with GHCR_READ_TOKEN failed before any read: the package is private and the host has no login that reaches it. The login reads GHCR_READ_TOKEN from the controller's environment. The message names the host, the image, the registry's answer, and whether GHCR_READ_TOKEN was set. Nothing on the host was changed and the watcher was not paused."
+what: "Before a deploy changes a host (before `mgmt-host-compose-watch` is paused or a service stops), `ops/ansible/tasks/ghcr-pull-preflight.yml` gives the host its ghcr.io credential with the docker-engine role's ghcr-login tasks (the registry read token, held in the host's RAM for Docker's credential helper) and reads the manifest of each image the deploy pins from ghcr.io/<ghcr_org> with `docker manifest inspect`, on that host. An image the host already holds by its digest is not read, since the deploy does not pull it. The registry refused one of the others, or the host's credential could not be put in place or could not read the private probe package before any read: the package is private and the host has no credential that reaches it. The token comes from the controller's environment: GOAT_REGISTRY_READ_TOKEN, which goatbuilder mints for each play from the registry App, else GHCR_READ_TOKEN. The message names the host, the image, the registry's answer, and whether a token was given. Nothing the deploy runs was changed and the watcher was not paused."
 causes:
-  - "GHCR_READ_TOKEN was not set in the controller's environment for this run, so the host was not logged in, and a private package refuses an anonymous read"
-  - "GHCR_READ_TOKEN is set but does not reach the package: it lacks read:packages, it is not authorized for the organization's SSO, or it has expired"
+  - "no registry read token was given for this run (the registry App is not configured and GHCR_READ_TOKEN is not set, or minting failed with GB-685), so the host holds no credential and a private package refuses an anonymous read"
+  - "the token does not reach the package: the registry App is not installed on the organization or not granted read access to packages, or GHCR_READ_TOKEN lacks read:packages, is not authorized for the organization's SSO, or has expired"
   - "the pinned digest is not in the package (a pin to an image that was never pushed there)"
-  - "the host's docker login with GHCR_READ_TOKEN failed: the token is expired or revoked, or ghcr.io did not answer the login"
+  - "the host's token directory (docker_registry_token_dir, /run/goat/registry) is not on tmpfs, so the token was not written"
   - "the host does not trust the certificate the registry presented (x509): its docker reads trust from /etc/docker/certs.d/ghcr.io and the system store, for pulls as for this read"
 fixes:
-  - "run the deploy again with GHCR_READ_TOKEN set from the operator's secret store for that one command (ops/scripts/with-secrets), so the host logs in before the read"
-  - "if GHCR_READ_TOKEN was set: give the token read:packages on the organization, authorize it for SSO if the organization requires it, or rotate it, then run again"
+  - "configure the registry App for goatbuilder (GOAT_REGISTRY_APP_ID, GOAT_REGISTRY_APP_INSTALLATION_ID, GOAT_REGISTRY_APP_KEY from the secret store; `goatbuilder doctor` row secret:registry-app), or run the deploy with GHCR_READ_TOKEN set for that one command (ops/scripts/with-secrets)"
+  - "if a token was given: install the registry App on the organization with read access to packages, or give GHCR_READ_TOKEN read:packages and SSO authorization, then run again"
   - "if the registry says the manifest is unknown: check that the pinned digest was pushed to that package (ops/pins/fleet-pins.yaml and the image workflow's run)"
   - "if the host does not trust the certificate: install the registry's CA on the host (/etc/docker/certs.d/ghcr.io/ca.crt, or the system store) and run again"
 read: docs/design/ghcr-private-pull.md

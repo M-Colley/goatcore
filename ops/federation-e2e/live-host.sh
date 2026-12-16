@@ -64,6 +64,14 @@ docker_source() {
     > /etc/apt/sources.list.d/docker.list
 }
 
+# The docker-engine role's credential helper answers for ghcr.io on this host
+# (roles/docker-engine/tasks/ghcr-login.yml), so its token is a file in RAM.
+GHCR_TOKEN_DIR=/run/goat/registry
+ghcr_helper() {
+  [ -r /root/.docker/config.json ] &&
+    python3 -c 'import json,sys; sys.exit(json.load(open("/root/.docker/config.json")).get("credHelpers", {}).get("ghcr.io") != "goat")' 2>/dev/null
+}
+
 case "$VERB" in
 prereqs)
   need_images
@@ -103,9 +111,16 @@ packages)
 
 login)
   # The token arrives on stdin and goes to docker on stdin; it is never an
-  # argument and never a file here before docker writes its own config.
-  docker login ghcr.io -u "${1:?user}" --password-stdin >/dev/null
-  echo "login ok: ghcr.io as $1"
+  # argument. A host whose Docker asks the docker-engine role's credential
+  # helper for ghcr.io refuses `docker login` there: the token goes, as the
+  # role puts it, into the helper's file in RAM instead.
+  if ghcr_helper; then
+    (umask 077; mkdir -p "$GHCR_TOKEN_DIR"; { printf '%s\n' "${1:?user}"; cat; printf '\n'; } > "$GHCR_TOKEN_DIR/ghcr.io")
+    echo "login ok: ghcr.io as $1 (credential helper)"
+  else
+    docker login ghcr.io -u "${1:?user}" --password-stdin >/dev/null
+    echo "login ok: ghcr.io as $1"
+  fi
   ;;
 
 images)
@@ -119,8 +134,14 @@ images)
   ;;
 
 logout)
-  docker logout ghcr.io >/dev/null 2>&1 || true
-  rm -f /root/.docker/config.json
+  # With the role's helper, the Docker config is the role's and stays: only the
+  # token this harness wrote goes.
+  if ghcr_helper; then
+    rm -f "$GHCR_TOKEN_DIR/ghcr.io"
+  else
+    docker logout ghcr.io >/dev/null 2>&1 || true
+    rm -f /root/.docker/config.json
+  fi
   echo "logout ok"
   ;;
 

@@ -71,6 +71,7 @@ mod push;
 mod rebuild_check;
 mod rebuild_record;
 mod redact;
+mod registry_token;
 mod release;
 mod release_deploy;
 mod release_file;

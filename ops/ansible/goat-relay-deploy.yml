@@ -56,8 +56,9 @@
   # Offline/air-gapped image-transport path. With the registry tier
   # (ghcr.io/{{ ghcr_org }}/goat-relay, published by goat-relay-image.yml), skip this
   # whole play + the phase1 docker-load task with `--skip-tags archive_load`
-  # and let the goat-relay role pull from GHCR (set goat_relay_pull_auth_enabled
-  # + goat_relay_pull_password). See the header note above.
+  # and let the goat-relay role pull from GHCR (set goat_relay_pull_auth_enabled;
+  # the host gets its ghcr.io credential from docker-engine's ghcr-login tasks).
+  # See the header note above.
   tags: ["archive_load"]
   vars:
     goat_relay_image_archive: "{{ lookup('env', 'GOAT_RELAY_IMAGE_ARCHIVE') | default('/tmp/goat-relay-phase1.tar.gz', true) }}"

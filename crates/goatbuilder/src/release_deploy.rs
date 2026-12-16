@@ -647,6 +647,7 @@ pub(crate) fn rollback(
             checks.push(row(format!("{g}: DRY: would read /var/lib/goat/{}/deploy-history.jsonl on {g} and require a rollback row", c.ledger)));
             continue;
         }
+        crate::registry_token::apply(repo, &mut cmd);
         // The rows before the play: a rollback row that was there already is not
         // this run's.
         let (before, _) = push::read_tails_status(repo, &inv, g, &c.ledger)?;

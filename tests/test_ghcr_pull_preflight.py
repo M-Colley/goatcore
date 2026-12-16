@@ -2,9 +2,10 @@
 """A deploy reads each pinned ghcr.io image from the target host before it changes the host.
 
 ops/ansible/tasks/ghcr-pull-preflight.yml logs the host in with the docker-engine role's
-ghcr-login tasks, then runs `docker manifest inspect <pinned ref>` on the host for every
-image pinned from ghcr.io/<ghcr_org>. A refusal fails in seconds with GB-683, naming
-GHCR_READ_TOKEN; a network error is tried again and is never GB-683.
+ghcr-login tasks, which hold the registry read token in RAM for Docker's credential
+helper, then runs `docker manifest inspect <pinned ref>` on the host for every image
+pinned from ghcr.io/<ghcr_org>. A refusal fails in seconds with GB-683; a network error
+is tried again and is never GB-683.
 
 Two kinds of check:
   * the wiring, read from the YAML: mgmt-host.yml runs it in pre_tasks (before the
@@ -15,10 +16,13 @@ Two kinds of check:
     `docker`, followed by a stand-in for the pause (skipped, and saying so, when
     ansible-playbook is not on PATH).
 """
+import getpass
+import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import textwrap
@@ -63,13 +67,28 @@ class Wiring(unittest.TestCase):
         self.assertEqual(len(imp), 1, "docker-engine imports tasks/ghcr-login.yml once")
         self.assertIn("ghcr-login", imp[0].get("tags", []), "the role's import carries the ghcr-login tag")
         login = load(LOGIN)
-        self.assertEqual(len(login), 2, "the login and the private-package probe")
+        self.assertEqual(len(login), 2, "the credential block and the private-package probe")
         for t in login:
             self.assertNotIn("tags", t, f"{t['name']}: untagged, so --tags ghcr-login selects no preflight task")
-        self.assertTrue(login[0].get("no_log"), "the login hides the token")
-        self.assertIn("GHCR_READ_TOKEN", str(login[0]))
+        self.assertIn("GOAT_REGISTRY_READ_TOKEN", str(login[0]["when"]))
+        self.assertIn("GHCR_READ_TOKEN", str(login[0]["when"]))
+        for t in login[0]["block"]:
+            if "token" in str(t.get("ansible.builtin.copy", {}).get("content", "")).lower() \
+                    or "slurp" in str(t) or "_cfg" in str(t):
+                self.assertTrue(t.get("no_log"), f"{t['name']}: hides the token and the host's other logins")
+        tok = [t for t in login[0]["block"] if "READ_TOKEN" in str(t)]
+        self.assertEqual(len(tok), 1, "one task handles the token")
+        self.assertIn("ansible.builtin.command", tok[0], "the token goes on stdin, not as a copy's content")
+        self.assertIn("READ_TOKEN", tok[0]["ansible.builtin.command"]["stdin"])
+        self.assertNotIn("READ_TOKEN", str(tok[0]["ansible.builtin.command"]["argv"]), "never in argv")
+        self.assertTrue(tok[0].get("no_log"))
+        for t in flat(login[0]["block"]):
+            self.assertNotIn("READ_TOKEN", str(t.get("ansible.builtin.copy", {})),
+                             f"{t['name']}: a copy's content is staged in a temp file on disk")
+        self.assertNotIn("docker login", LOGIN.read_text().replace("`docker login` cannot", ""),
+                         "the host is never logged in with a stored credential")
         for t in main:
-            self.assertNotIn("docker login ghcr.io", str(t), "the login lives in ghcr-login.yml only")
+            self.assertNotIn("docker login ghcr.io", str(t), "the credential lives in ghcr-login.yml only")
 
     def test_mgmt_host_reads_every_pinned_image_before_the_pause(self):
         play = load(MGMT_HOST)[0]
@@ -196,6 +215,14 @@ FAKE_DOCKER = textwrap.dedent("""\
 """)
 
 
+# Answers the token directory's filesystem question; any other use is the real stat.
+FAKE_STAT = textwrap.dedent("""\
+    #!/bin/sh
+    if [ "$1 $2 $3" = "--file-system --format %T" ]; then echo "${FAKE_FS:-tmpfs}"; exit 0; fi
+    exec /usr/bin/stat "$@"
+""")
+
+
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook not installed")
 class Behaviour(unittest.TestCase):
     IMAGES = [
@@ -206,17 +233,30 @@ class Behaviour(unittest.TestCase):
         "",
     ]
 
-    def run_play(self, mode, token=None, held=(), login="ok", check=False, read_held=False):
+    def run_play(self, mode, token=None, held=(), fs="tmpfs", check=False, read_held=False,
+                 minted=None, docker_config=None, probe="", expires="1797433200"):
         d = Path(tempfile.mkdtemp(prefix="ghcr-preflight-"))
         self.addCleanup(shutil.rmtree, d)
+        self.d = d
         (d / "bin").mkdir()
         (d / "bin/docker").write_text(FAKE_DOCKER)
         (d / "bin/docker").chmod(0o755)
+        (d / "bin/stat").write_text(FAKE_STAT)
+        (d / "bin/stat").chmod(0o755)
+        (d / "docker").mkdir()
+        (d / "helper").mkdir()  # /usr/local/bin on a host
+        if docker_config is not None:
+            (d / "docker/config.json").write_text(docker_config)
         marker = d / "paused"
         (d / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "localhost", "connection": "local", "gather_facts": False,
             "vars": {"ghcr_org": "zagros", "ghcr_preflight_retry_delay": 0, "ghcr_preflight_images": self.IMAGES,
-                     "ghcr_preflight_read_held": read_held},
+                     "ghcr_preflight_read_held": read_held,
+                     "ghcr_private_probe_image": probe,
+                     "docker_registry_token_dir": str(d / "run/registry"),
+                     "docker_registry_token_owner": getpass.getuser(),
+                     "docker_credential_helper_path": str(d / "helper/docker-credential-goat"),
+                     "docker_client_config": str(d / "docker/config.json")},
             "tasks": [
                 {"name": "preflight", "ansible.builtin.import_tasks": str(PREFLIGHT)},
                 {"name": "stand-in for the watcher pause",
@@ -228,15 +268,26 @@ class Behaviour(unittest.TestCase):
                    ANSIBLE_LOCALHOST_WARNING="false", ANSIBLE_INVENTORY_UNPARSED_WARNING="false",
                    ANSIBLE_CACHE_PLUGIN_CONNECTION=str(d / "facts"))
         env.pop("GHCR_READ_TOKEN", None)
+        env.pop("GOAT_REGISTRY_READ_TOKEN", None)
+        env.pop("GOAT_REGISTRY_READ_TOKEN_EXPIRES", None)
         if token:
             env["GHCR_READ_TOKEN"] = token
+        if minted:
+            env["GOAT_REGISTRY_READ_TOKEN"] = minted
+            env["GOAT_REGISTRY_READ_TOKEN_EXPIRES"] = expires
         env["FAKE_HELD"] = " ".join(held)
-        env["FAKE_LOGIN"] = login
+        env["FAKE_FS"] = fs
         p = subprocess.run(["ansible-playbook", "-i", "localhost,", str(d / "play.yml")] + (["--check"] if check else []),
                            capture_output=True, text=True, env=env, cwd=d, timeout=300)
         calls = (d / "calls").read_text().splitlines() if (d / "calls").exists() else []
-        self.stdin = (d / "calls.stdin").read_text() if (d / "calls.stdin").exists() else None
         return p, calls, marker.exists()
+
+    def held_token(self):
+        f = self.d / "run/registry/ghcr.io"
+        return f.read_text() if f.exists() else None
+
+    def docker_config(self):
+        return json.loads((self.d / "docker/config.json").read_text())
 
     def run_standalone(self, mode, extra):
         d = Path(tempfile.mkdtemp(prefix="ghcr-preflight-play-"))
@@ -248,6 +299,7 @@ class Behaviour(unittest.TestCase):
                    FAKE_LOG=str(d / "calls"), ANSIBLE_NOCOLOR="1", ANSIBLE_BECOME="false",
                    ANSIBLE_LOCALHOST_WARNING="false", ANSIBLE_CACHE_PLUGIN_CONNECTION=str(d / "facts"))
         env.pop("GHCR_READ_TOKEN", None)
+        env.pop("GOAT_REGISTRY_READ_TOKEN", None)
         args = ["ansible-playbook", "-i", "localhost,", str(ANSIBLE / "ghcr-pull-preflight.yml"),
                 "-e", "ansible_connection=local", "-e", "ansible_become=false", "-e", "target=localhost",
                 "-e", "ghcr_org=zagros", "-e", "ghcr_preflight_retry_delay=0"]
@@ -290,11 +342,47 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue(paused, "the step after the preflight ran")
         self.assertEqual(self.inspected(calls), self.IMAGES[:2], "only refs under ghcr.io/<ghcr_org>, any case")
-        calls = [c for c in calls if not c.startswith("image inspect")]
-        self.assertTrue(calls[0].startswith("login ghcr.io"), "the host logs in before it reads")
-        self.assertEqual(calls[0], "login ghcr.io -u goat-deploy --password-stdin")
-        self.assertEqual(self.stdin, "t0ken", "the token reaches docker login on stdin, exactly")
+        self.assertFalse(any(c.startswith("login") for c in calls), "no docker login: nothing stored")
+        self.assertEqual(self.held_token(), "goat-deploy\nt0ken\n\n", "user name, the token, and no expiry for GHCR_READ_TOKEN")
+        self.assertEqual(stat.S_IMODE((self.d / "run/registry/ghcr.io").stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((self.d / "run/registry").stat().st_mode), 0o700)
+        self.assertEqual(self.docker_config(), {"credHelpers": {"ghcr.io": "goat"}, "auths": {}})
+        self.assertTrue(os.access(self.d / "helper/docker-credential-goat", os.X_OK))
         self.assertNotIn("t0ken", "\n".join(calls), "the token is in no command line")
+        self.assertNotIn("t0ken", p.stdout + p.stderr, "the token is never printed")
+
+    def test_the_minted_token_is_used_before_the_operators(self):
+        p, calls, paused = self.run_play("ok", token="pat0", minted="ghs_minted0")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.held_token(), "goat-deploy\nghs_minted0\n1797433200\n", "with when it expires")
+        p, calls, paused = self.run_play("ok", minted="ghs_minted0")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.held_token(), "goat-deploy\nghs_minted0\n1797433200\n", "the minted token alone suffices")
+
+    def test_a_stored_ghcr_login_is_removed_and_other_logins_kept(self):
+        before = {"auths": {"ghcr.io": {"auth": "b2xk"}, "https://ghcr.io": {"auth": "b2xk"},
+                            "http://ghcr.io/": {"auth": "b2xk"},
+                            "ghcr.io.example.org": {"auth": "eDp5"},
+                            "registry.example.org": {"auth": "eDp5"}},
+                  "credHelpers": {"registry.example.org": "pass"}, "credsStore": "secretservice"}
+        p, calls, paused = self.run_play("ok", minted="ghs_minted0", docker_config=json.dumps(before))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.docker_config(), {
+            "auths": {"ghcr.io.example.org": {"auth": "eDp5"}, "registry.example.org": {"auth": "eDp5"}},
+            "credHelpers": {"registry.example.org": "pass", "ghcr.io": "goat"},
+            "credsStore": "secretservice"})
+        self.assertNotIn("b2xk", p.stdout + p.stderr, "the host's stored logins are never printed")
+
+    def test_a_token_directory_on_disk_is_gb683_and_holds_no_token(self):
+        p, calls, paused = self.run_play("ok", token="t0ken", fs="ext4")
+        out = p.stdout + p.stderr
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("GB-683: ", out)
+        self.assertIn("token directory is not on tmpfs", out)
+        self.assertIsNone(self.held_token(), "nothing was written to disk")
+        self.assertNotIn("t0ken", out)
+        self.assertEqual(self.inspected(calls), [])
+        self.assertFalse(paused)
 
     def test_an_untrusted_certificate_is_gb683_naming_the_trust_not_the_token(self):
         p, calls, paused = self.run_play("untrusted", token="t0ken")
@@ -311,7 +399,7 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue(paused, "the deploy goes on: it pulls nothing it holds")
         self.assertEqual(self.inspected(calls), [], "nothing held is read, so no registry is needed")
-        self.assertFalse(any(c.startswith("login") for c in calls), "nothing to read, no login")
+        self.assertIsNone(self.held_token(), "nothing to read, no credential given to the host")
 
     def test_a_caller_that_pulls_held_images_has_them_read(self):
         p, calls, paused = self.run_play("refused", held=self.IMAGES[:2], read_held=True)
@@ -328,7 +416,7 @@ class Behaviour(unittest.TestCase):
                                env=dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="false"))
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertNotIn("ghcr-pull-preflight |", p.stdout, play)
-            self.assertNotIn("Authenticate Docker to ghcr.io", p.stdout, play)
+            self.assertNotIn("Hold the registry read token", p.stdout, play)
 
     def test_only_the_images_not_held_are_read(self):
         p, calls, paused = self.run_play("refused", held=self.IMAGES[:1])
@@ -336,24 +424,24 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(self.inspected(calls), [self.IMAGES[1]])
         self.assertFalse(paused)
 
-    def test_a_failed_login_is_gb683_and_reads_nothing(self):
-        p, calls, paused = self.run_play("ok", token="t0ken", login="fail")
+    def test_a_private_probe_the_credential_cannot_read_is_gb683_and_reads_nothing(self):
+        p, calls, paused = self.run_play("refused", token="t0ken", probe="private-probe:1")
         out = p.stdout + p.stderr
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("docker login to ghcr.io with GHCR_READ_TOKEN failed", out)
+        self.assertIn("registry credential for ghcr.io could not be put in place, or", out)
         self.assertIn("GB-683: ", out)
         self.assertNotIn("t0ken", out)
-        self.assertEqual(self.inspected(calls), [])
+        self.assertEqual(self.inspected(calls), ["ghcr.io/zagros/private-probe:1"], "only the probe")
         self.assertFalse(paused)
 
-    def test_a_login_refused_on_an_untrusted_certificate_names_the_trust_not_the_token(self):
-        p, calls, paused = self.run_play("ok", token="t0ken", login="untrusted")
+    def test_a_probe_refused_on_an_untrusted_certificate_names_the_trust_not_the_token(self):
+        p, calls, paused = self.run_play("untrusted", token="t0ken", probe="private-probe:1")
         out = p.stdout + p.stderr
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("failed because the host does not trust the certificate ghcr.io presented", out)
-        self.assertNotIn("lacks read:packages", out)
+        self.assertNotIn("read access to packages", out)
         self.assertNotIn("t0ken", out)
-        self.assertEqual(self.inspected(calls), [])
+        self.assertEqual(self.inspected(calls), ["ghcr.io/zagros/private-probe:1"], "only the probe")
         self.assertFalse(paused)
 
     def test_check_mode_logs_in_to_nothing_and_reads_nothing(self):
@@ -370,14 +458,14 @@ class Behaviour(unittest.TestCase):
         self.assertIn("GB-683: localhost cannot read", out)
         self.assertIn("GHCR_READ_TOKEN is not set on the controller", out)
         self.assertFalse(paused, "the watcher pause never ran")
-        self.assertFalse(any(c.startswith("login") for c in calls), "no token, no login")
+        self.assertIsNone(self.held_token(), "no token, no credential")
         self.assertEqual(len(self.inspected(calls)), 2, "a refusal is not tried again")
 
     def test_a_token_that_does_not_reach_the_package_says_so(self):
         p, calls, paused = self.run_play("refused", token="t0ken")
         out = p.stdout + p.stderr
         self.assertIn("GB-683: ", out)
-        self.assertIn("GHCR_READ_TOKEN is set on the controller", out)
+        self.assertIn("A registry read token was given to the host", out)
         self.assertNotIn("t0ken", out, "the token is never printed")
         self.assertFalse(paused)
 

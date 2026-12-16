@@ -10,8 +10,10 @@
 #   ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini \
 #     ghcr-pull-preflight.yml -e target=zagros_hosts -e ghcr_preflight_var=netbird_mgmt_image
 #
-# Reads only: it logs the host in to ghcr.io (when GHCR_READ_TOKEN is set) and
-# reads manifests; it starts, stops and writes nothing else.
+# Reads only: it gives the host its ghcr.io credential (when the controller supplies
+# a registry read token: a token file in RAM, the credential helper and the helper's
+# line in root's Docker config) and reads manifests; it starts, stops and writes
+# nothing else.
 - name: read the pinned ghcr.io image from each target host
   hosts: "{{ target | mandatory }}"
   become: true

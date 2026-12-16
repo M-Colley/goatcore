@@ -254,6 +254,7 @@ pub(crate) fn rollback(
         let extra = vec![rollback_vars(&r.var, &want)];
         let args = push::deploy_args(repo, &inv, &r.play, &r.target_flag, g, None, &extra);
         let mut cmd = push::ansible_cmd(repo, "preflight", &args);
+        crate::registry_token::apply(repo, &mut cmd);
         crate::runner::phase(&format!("rollback:{g}"), &format!("{play} on {g}"), "");
         if !trunk.is_empty() {
             cmd.env(crate::fresh::TRUNK_ENV, &trunk);

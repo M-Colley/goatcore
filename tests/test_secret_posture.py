@@ -379,6 +379,36 @@ class Injector(Base):
         r = self.run_with(env, ["sh", "-c", 'echo "${SITE_DB_PASS:-unset}"'])
         self.assertEqual(r.stdout.strip(), "unset", r.stderr)
 
+    def _masking_op(self):
+        # A stand-in for `op run` that, as the real one does, conceals every resolved
+        # value in the command's output unless it is given --no-masking.
+        bindir = os.path.join(self.tmp, "mbin")
+        os.makedirs(bindir)
+        with open(os.path.join(bindir, "op"), "w") as fh:
+            fh.write('#!/usr/bin/env python3\n'
+                     'import os, subprocess, sys\n'
+                     'a = sys.argv[1:]\n'
+                     'assert a[0] == "run" and "--" in a, a\n'
+                     'opts, cmd = a[1:a.index("--")], a[a.index("--") + 1:]\n'
+                     'env = {k: ("resolved-" + v[5:].replace("/", "-") if v.startswith("op://") else v) for k, v in os.environ.items()}\n'
+                     'out = subprocess.run(cmd, env=env, stdout=subprocess.PIPE).stdout.decode()\n'
+                     'if "--no-masking" not in opts:\n'
+                     '    for k, v in env.items():\n'
+                     '        if os.environ.get(k, "").startswith("op://"):\n'
+                     '            out = out.replace(v, "<concealed by 1Password>")\n'
+                     'sys.stdout.write(out)\n')
+        os.chmod(os.path.join(bindir, "op"), 0o700)
+        return bindir
+
+    def test_op_run_conceals_printed_values_unless_asked_not_to(self):
+        bindir = self._masking_op()
+        base = dict(CLEAN, GOAT_SECRET_STORE="1password", OP_ACCOUNT="x", H_SECRET="op://v/i/f",
+                    PATH=bindir + os.pathsep + os.environ["PATH"], GOAT_BUILDER_CONFIG=self.cfg)
+        cmd = ["sh", "-c", 'echo "$H_SECRET ${GOAT_SECRETS_NO_MASKING:-gone}"']
+        self.assertEqual(self.run_with(base, cmd).stdout.strip(), "<concealed by 1Password> gone")
+        r = self.run_with(dict(base, GOAT_SECRETS_NO_MASKING="1"), cmd)
+        self.assertEqual(r.stdout.strip(), "resolved-v-i-f gone", "unmasked, and the switch does not reach the command")
+
     def test_an_unknown_store_names_the_choices(self):
         env = dict(CLEAN, GOAT_SECRET_STORE="nosuch", GOAT_BUILDER_CONFIG=self.cfg)
         r = self.run_with(env, ["true"])

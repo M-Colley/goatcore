@@ -341,6 +341,16 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -1166,6 +1176,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -1998,6 +2018,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -2900,6 +2930,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -4244,6 +4284,16 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -5498,6 +5548,16 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -6358,6 +6418,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -7290,6 +7360,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -8614,6 +8694,16 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -9818,6 +9908,16 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -10678,6 +10778,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -11612,6 +11722,16 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -12529,6 +12649,16 @@
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -13359,6 +13489,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -14196,6 +14336,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -15103,6 +15253,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/door-open.sh' zagros"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -16472,6 +16632,16 @@
       "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-zagros-b-node-x-usb' --node node-x"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -17720,6 +17890,16 @@
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -18572,6 +18752,16 @@
       "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-zagros-node-x-usb' --node node-x"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -19416,6 +19606,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -20308,6 +20508,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-zagros-b-node-x-usb' --node node-x"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -21681,6 +21891,16 @@
       "name": "probe",
       "ok": true,
       "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -23392,6 +23612,16 @@
       "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-delta-node-x-usb' --node node-x"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of alpha_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
@@ -24675,6 +24905,16 @@
       "detail": "*          join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -25956,6 +26196,16 @@
       "detail": "*            join the cross-goatnet surfaces (this goatnet's own relay-health box)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -26977,6 +27227,16 @@
       "detail": "*      [obs] observability host: stack (Prometheus/Alertmanager/Grafana)"
     },
     {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+    },
+    {
       "name": "phase",
       "ok": true,
       "detail": "=== Phase 1 [GATE] the goatnet's mutation lock is free or yours (ADR 1294) ==="
@@ -27701,6 +27961,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",
@@ -28802,6 +29072,16 @@
       "name": "graph",
       "ok": true,
       "detail": "*        join the cross-goatnet surfaces (this goatnet's own relay-health box)"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
     },
     {
       "name": "phase",

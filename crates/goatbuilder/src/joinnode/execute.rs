@@ -356,9 +356,20 @@ pub(super) fn execute(repo: &Path, o: &Options) -> Result<Report> {
             }
         }
     }
+    // The registry token's store probes: a real run starts them with its first
+    // play (registry_token::apply), so a dry run prints them there.
+    let mut token_probes = if o.dry_run {
+        crate::registry_token::dry_run_probes(repo)
+    } else {
+        Vec::new()
+    };
     for ph in &phases {
         if ph.n < o.from || ph.n > o.to {
             continue;
+        }
+        let plays = ph.kind != "MANUAL" && ph.cmd.contains("ansible-preflight.sh");
+        if plays {
+            checks.extend(token_probes.drain(..).map(|l| row("probe", l)));
         }
         checks.push(row(
             "phase",
@@ -386,6 +397,10 @@ pub(super) fn execute(repo: &Path, o: &Options) -> Result<Report> {
             .collect();
         let t0 = std::time::Instant::now();
         let mut bash = phase_bash(repo, &ph.cmd, trunk.as_deref());
+        // A play's hosts pull with the registry read token minted for it.
+        if plays {
+            crate::registry_token::apply(repo, &mut bash);
+        }
         // A phase that calls goatbuilder calls this one, on PATH or not.
         if let (None, Ok(exe)) = (std::env::var_os("GOATBUILDER_BIN"), std::env::current_exe()) {
             bash.env("GOATBUILDER_BIN", exe);

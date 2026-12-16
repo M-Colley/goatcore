@@ -57,6 +57,13 @@ calls() { grep -c '^call' "$LOG" || true; }
   [[ "$output" != *pull-credential* ]]
 }
 
+@test "the token goatbuilder minted for the play comes before GHCR_READ_TOKEN" {
+  run_check GOAT_REGISTRY_READ_TOKEN=minted-credential GHCR_READ_TOKEN=pull-credential STUB_EXPECT=minted-credential
+  [ "$status" -eq 0 ]
+  [ "$(cat "$LOG")" = "call credential=expected" ]
+  [[ "$output" != *minted-credential* ]]
+}
+
 @test "without GHCR_READ_TOKEN, the checker keeps the credential it had" {
   run_check GHCR_TOKEN=some-other-credential STUB_EXPECT=some-other-credential
   [ "$status" -eq 0 ]
@@ -77,7 +84,7 @@ calls() { grep -c '^call' "$LOG" || true; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"was NOT verified (rc=75, credential: gh auth token)"* ]]
   [[ "$output" == *"INDETERMINATE"* ]]
-  [[ "$output" == *"Set GHCR_READ_TOKEN"* ]]
+  [[ "$output" == *"Configure the registry App for goatbuilder"* ]]
   [[ "$output" == *passed* ]]
   run_check STUB_RC=75
   [ "$status" -eq 0 ]

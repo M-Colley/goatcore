@@ -517,6 +517,16 @@
           "detail": "(cd ops/ansible && ../scripts/with-aws default -- ansible -i inventory/mgmt-hosts.ini zagros_hosts -m shell -a 'tail -n 1 /var/lib/goat/portal/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER' -o)"
         },
         {
+          "name": "probe",
+          "ok": true,
+          "detail": "python3 <repo>/ops/secrets/posture.py available GOAT_REGISTRY_APP_ID GOAT_REGISTRY_APP_INSTALLATION_ID GOAT_REGISTRY_APP_KEY"
+        },
+        {
+          "name": "probe",
+          "ok": true,
+          "detail": "<repo>/ops/scripts/with-secrets sh -c 'printf '\\''%s\\0'\\'' \"${GOAT_REGISTRY_APP_ID:-}\" \"${GOAT_REGISTRY_APP_INSTALLATION_ID:-}\" \"${GOAT_REGISTRY_APP_KEY:-}\" \"${GOAT_REGISTRY_APP_API:-}\"'"
+        },
+        {
           "name": "zagros/zagros_hosts/deploy",
           "ok": true,
           "detail": "DRY: deploying ghcr.io/zagros/portal:v1.3.2@sha256:9f8e00000000000000000000000000000000000000000000000000000000aa01: (cd ops/ansible && ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini portal-deploy.yml -e target=zagros_hosts -l zagros_hosts) > /tmp/goat-deploy-portal-zagros_hosts-<stamp>.log"

@@ -167,7 +167,7 @@ REF_SCHEMES = ("op://", "bao://", "bw://")
 # Set by the route itself, kept from the copy's preflight to ansible-playbook;
 # and the namespace and credentials of the preflight's image check.
 ROUTE_SET = {"GOAT_DEPLOY_SOURCE_TREE", "GOAT_DEPLOY_LADDER_SKIP", "GOAT_ONE_ROLE_COPY",
-             "GHCR_ORG", "GHCR_READ_TOKEN", "GHCR_TOKEN", "MIRROR_GHCR_TOKEN"}
+             "GHCR_ORG", "GHCR_READ_TOKEN", "GOAT_REGISTRY_READ_TOKEN", "GHCR_TOKEN", "MIRROR_GHCR_TOKEN"}
 # The copy's scripts the route runs; the GOAT_* names they read are kept.
 ROUTE_SCRIPTS = ("ops/scripts/ansible-preflight.sh", "ops/scripts/with-secrets", "ops/scripts/fresh-source.sh",
                  "ops/scripts/project-setting.sh", "ops/scripts/lib/", "ops/secrets/", "ops/release/ladder_gate.py")

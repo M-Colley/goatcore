@@ -1845,10 +1845,21 @@ fn a_deploy_dry_run_names_its_probes_under_two_headings() {
         !ran.iter().any(|l| l.contains("posture.py")),
         "no variable to ask about, so no posture probe: {ran:?}"
     );
-    assert_eq!(real.len(), 1, "the real run's probes: {real:?}");
+    // The ledger read, then, before the first play, the registry token's
+    // secret-store probes (src/registry_token.rs): the store's presence probe
+    // for the registry App, and its read through ops/scripts/with-secrets.
+    assert_eq!(real.len(), 3, "the real run's probes: {real:?}");
     assert!(
         real[0].starts_with("(cd ops/ansible && ") && real[0].contains("deploy-history.jsonl"),
         "the ledger read, runnable from the checkout: {real:?}"
+    );
+    assert!(
+        real[1].contains("posture.py available GOAT_REGISTRY_APP_ID"),
+        "{real:?}"
+    );
+    assert!(
+        real[2].contains("ops/scripts/with-secrets") && real[2].contains("GOAT_REGISTRY_APP_KEY"),
+        "{real:?}"
     );
     // On the page, each row sits under its own heading: after it, and before
     // the next heading of the other kind.

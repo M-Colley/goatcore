@@ -165,16 +165,15 @@
     group: root
     mode: "0644"
 
-- name: grant-keyd | log the host in to GHCR (the package is private)
-  community.docker.docker_login:
-    registry_url: ghcr.io
-    username: "{{ ghcr_login_user | default('goat-deploy') }}"
-    password: "{{ lookup('env', 'GHCR_READ_TOKEN') }}"
-  become: true
-  when:
-    - grant_keyd_image is match('ghcr\\.io/')
-    - (lookup('env', 'GHCR_READ_TOKEN') | default('')) | length > 0
-  no_log: true
+# The package is private: the host's ghcr.io credential, the registry read
+# token held in RAM for Docker's credential helper (docker-engine's ghcr-login
+# tasks; a no-op when the controller supplies no token).
+- name: grant-keyd | give the host its ghcr.io credential (the package is private)
+  ansible.builtin.include_tasks: "{{ role_path }}/../docker-engine/tasks/ghcr-login.yml"
+  args:
+    apply:
+      become: true
+  when: grant_keyd_image is match('ghcr\\.io/')
 
 - name: grant-keyd | pull images
   # pull-needed.py: no registry question for a digest the host holds.

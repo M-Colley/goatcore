@@ -176,7 +176,7 @@ export FORGEJO_PUBSUB_TOKEN=""  # SECRET
 # ops/scripts/test_join_readiness.py
 export GAMMA_OBS_DISK_PASS=""  # SECRET
 
-# docs/design/ghcr-private-pull.md, ops/ansible/roles/docker-engine/tasks/ghcr-login.yml …
+# ops/ansible/roles/docker-engine/tasks/ghcr-login.yml, ops/ansible/roles/goat-docs/defaults/main.yml …
 export GHCR_READ_TOKEN=""  # SECRET
 
 # ops/ci/ansible-collections.sh, ops/ci/peering-fixtures.sh …
@@ -221,6 +221,12 @@ export GOAT_PREFLIGHT_SECRETS_LOADED=""  # SECRET
 # ops/oci-substrate/scripts/push-from-host.sh
 export GOAT_PUBLISHER_TOKEN=""  # SECRET
 
+# ops/ansible/roles/docker-engine/tasks/ghcr-login.yml, ops/ansible/tasks/ghcr-pull-preflight.yml …
+export GOAT_REGISTRY_READ_TOKEN=""  # SECRET
+
+# ops/ansible/roles/docker-engine/tasks/ghcr-login.yml
+export GOAT_REGISTRY_READ_TOKEN_EXPIRES=""  # SECRET
+
 # ops/goat-relay/docker-compose.yml
 export GOAT_RELAY_AUTH_SECRET=""  # SECRET
 
@@ -229,6 +235,9 @@ export GOAT_SECRETS_KEYSTORE=""  # SECRET
 
 # ops/scripts/with-secrets
 export GOAT_SECRETS_LOAD_REFS=""  # SECRET
+
+# ops/scripts/with-secrets
+export GOAT_SECRETS_NO_MASKING=""  # SECRET
 
 # ops/scripts/ansible-preflight.sh, ops/scripts/with-secrets
 export GOAT_SECRETS_RESOLVED=""  # SECRET
@@ -2024,6 +2033,9 @@ export GOAT_REFS_DIR=""
 
 # ops/scripts/goat-image-import.sh
 export GOAT_REGISTRY=""
+
+# ops/ansible/roles/docker-engine/files/docker-credential-goat
+export GOAT_REGISTRY_DIR=""
 
 # ops/relay/metrics-publish.sh
 export GOAT_RELAY_CONTAINER=""

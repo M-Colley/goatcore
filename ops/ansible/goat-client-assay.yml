@@ -45,7 +45,7 @@
 #
 # Secrets sourced from group_vars (env-backed, never committed):
 #   relay_secret                  <- $GOAT_CLIENT_ASSAY_RELAY_SECRET
-#   goat_relay_pull_password      <- $GHCR_READ_TOKEN
+#   (ghcr.io credential)          <- the registry read token goatbuilder mints, or $GHCR_READ_TOKEN
 #
 # =============================================================================
 # Run

@@ -400,6 +400,7 @@ tests/deploy-component-transport.bats
 tests/deploy-component-typed-inventory.bats
 tests/deploy-component-verify.bats
 tests/deploy.bats
+tests/docker-credential-goat.bats
 tests/door-open-close.bats
 tests/door-proxy-reopen.bats
 tests/fastlane-registry-read.bats

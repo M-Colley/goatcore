@@ -54,6 +54,7 @@ docs/design/federation-package-v2-spec.md
 docs/design/federation-router-discovery.md
 docs/design/federation-two-drivers.md
 docs/design/fuzzing-and-property-tests.md
+docs/design/ghcr-private-pull.md
 docs/design/goat-cli-i18n.md
 docs/design/goat-cli-mesh-download.md
 docs/design/goat-cli-onboarding-and-delight.md

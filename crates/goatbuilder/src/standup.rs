@@ -412,9 +412,24 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
         .map(|l| row("graph", l)),
     );
     crate::progress::graph(graph_event(&events, &load_graph(repo), o));
+    // The registry token's store probes: a real run starts them with its first
+    // step's command (registry_token::apply), so a dry run prints them there.
+    let mut token_probes = if o.dry_run {
+        crate::registry_token::dry_run_probes(repo)
+    } else {
+        Vec::new()
+    };
     'run: for ev in &events {
         if exit != EXIT_OK {
             break 'run;
+        }
+        let starts_a_step = match ev {
+            Event::LegStart { .. } | Event::PullStart { .. } | Event::RenewalStart { .. } => true,
+            Event::Phase(ph) => in_range(ph.n, o) && ph.kind != "MANUAL",
+            _ => false,
+        };
+        if starts_a_step {
+            checks.extend(token_probes.drain(..).map(|l| row("probe", l)));
         }
         let leaving_12 = !matches!(ev, Event::Phase(ph) if ph.n == 12);
         if leaving_12 && !queue.is_empty() {
@@ -570,7 +585,7 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
                     } else {
                         String::new()
                     };
-                    checks.push(Check { name: "failed".into(), ok: false, detail: format!("!! Image pull FAILED — exit {rc} (GB-333; full log: {log}). Phase {at} and every later phase run these images, so the run stops here; the log names each image that could not be pulled."), fix: Some(format!("a private package needs GHCR_READ_TOKEN on the laptop (phase 2 logs the box in with it); a pin naming an image the registry no longer has needs a new pin in ops/pins/. Then resume: {resume} --from {at}{prof}")) });
+                    checks.push(Check { name: "failed".into(), ok: false, detail: format!("!! Image pull FAILED — exit {rc} (GB-333; full log: {log}). Phase {at} and every later phase run these images, so the run stops here; the log names each image that could not be pulled."), fix: Some(format!("a private package needs the registry App configured for goatbuilder, or GHCR_READ_TOKEN, on the laptop (phase 2 gives the box its credential; goatbuilder doctor, row secret:registry-app); a pin naming an image the registry no longer has needs a new pin in ops/pins/. Then resume: {resume} --from {at}{prof}")) });
                     checks.extend(interpreted("image-pull", Some(&log)));
                     exit = EXIT_REFUSED;
                     break 'run;

@@ -1052,6 +1052,7 @@ impl Exec for Real<'_> {
         };
         let args = self.args(&t, site, step);
         let mut cmd = crate::push::ansible_cmd(self.repo, "preflight", &args);
+        crate::registry_token::apply(self.repo, &mut cmd);
         cmd.stdout(std::process::Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(c) => c,

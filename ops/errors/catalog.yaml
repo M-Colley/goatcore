@@ -4218,10 +4218,10 @@ entries:
     title: an image pull failed
     what: "goatbuilder standup pulls the pinned images beside phases 3 and 4, and the pull exited non-zero. The row prints its exit code and its log, which names each image that could not be pulled. The phase that first runs those images, and every phase after it, did not run."
     causes:
-      - "a private package and no GHCR_READ_TOKEN on the laptop (phase 2 logs the box in with it)"
+      - "a private package and no registry read token on the laptop: the registry App is not configured for goatbuilder and GHCR_READ_TOKEN is not set (phase 2 gives the box its credential)"
       - "a pin that names an image the registry no longer has"
     fixes:
-      - "set GHCR_READ_TOKEN, or pin an image the registry has in ops/pins/, then resume from the phase the row names"
+      - "configure the registry App for goatbuilder (goatbuilder doctor, row secret:registry-app) or set GHCR_READ_TOKEN, or pin an image the registry has in ops/pins/, then resume from the phase the row names"
     read: docs/operations/goatnet-standup.md
     exit: 1
 
