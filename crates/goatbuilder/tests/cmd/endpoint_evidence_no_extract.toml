@@ -1,0 +1,9 @@
+# endpoint-evidence verify with an extract that is not there is a usage error (GB-242).
+bin.name = "goatbuilder"
+args = ["endpoint-evidence", "verify", "tests/fixtures/restore-check-absent.json", "--env", "zagros", "--extract", "tests/fixtures/absent.extract.json", "--scope", "zagros", "--compromised-since", "2026-01-01T00:00:00Z"]
+status.code = 2
+stdout = ""
+stderr = """
+goatbuilder: --extract tests/fixtures/absent.extract.json: No such file or directory (os error 2)
+  (GB-242 — goatbuilder explain GB-242)
+"""

@@ -1,0 +1,17 @@
+code: GB-676
+tool: goatbuilder
+title: an endpoint's evidence did not hold, so the machine stays held
+what: "goatbuilder endpoint-evidence verify gives each goat-endpoint-evidence/v1 record its verdict (ADR 1319 decision 6). A record is accepted when an approver on goatnet_rebuild_approvers signed it for this eviction (environment, scope and compromised_since, made after it), it names this extract and one of its machines, and it records a fresh install from media whose SHA-256 is on goatnet_known_good_media. Any other record is held, with the reason; a TPM quote is held because attestation is not built. The message names each held machine. A malformed goatnet_known_good_media also refuses with this code. Nothing was changed."
+causes:
+  - "the installation media's SHA-256 is not on goatnet_known_good_media, or the list is empty"
+  - "the record names another extract, a machine the extract does not hold, or another eviction"
+  - "the record is not signed beside it by an approver in namespace goat-endpoint-evidence, or was made before compromised_since"
+  - "the evidence is a TPM quote, which is not verified yet"
+fixes:
+  - "read each held record's reason in the output (--json for the record)"
+  - "reinstall the device from media listed on goatnet_known_good_media, then have an approver write and sign a new record for it (docs/design/phoenix-endpoints.md §2)"
+  - "add the media's SHA-256 to goatnet_known_good_media in group_vars/all through a reviewed commit, if it is known-good"
+read: docs/design/phoenix-endpoints.md
+exit: 1
+matches:
+  - "GB-676: "

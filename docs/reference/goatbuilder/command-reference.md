@@ -40,6 +40,7 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 - [`goatbuilder admit-site`](#goatbuilder-admit-site) — At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an admit_site directive into the hub's ledger, which every site's spock-hub-directives timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
 - [`goatbuilder restore-check`](#goatbuilder-restore-check) — The data-only check on a restore in an eviction rebuild (ADR 1319 decision 9): walks a restored directory, or one file, and refuses executables and scripts, private keys and certificates, SSH keys and authorized_keys, container images and archives it cannot look inside, systemd units, cron entries, links and setuid files, naming each path (GB-674). gzip is read through. With --kind postgres, a pg_dump archive holding anything but tables and their rows, or rows of an identity table, is refused. Reads only
 - [`goatbuilder extract`](#goatbuilder-extract) — One site's people, machines and processes as a signed extract, the only thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only transaction per store, written as <site>-<UTC time>.extract.json (goat-site-extract/v1) and signed with the signer's hardware key, who must be on goatnet_rebuild_approvers (GB-652). Refused while any live mesh peer has no provenance row naming its site (GB-651). Beside it, <site>-<UTC time>.drift.json (goat-site-drift/v1), signed the same way, lists every NetBird setting the configuration does not declare; nothing applies it (ADR 1319 decision 5)
+- [`goatbuilder endpoint-evidence`](#goatbuilder-endpoint-evidence) — The evidence a machine needs before it re-enrols in an eviction rebuild (ADR 1319 decision 6): `verify` gives each signed goat-endpoint-evidence/v1 record its verdict, accepted or held (GB-676). Reads only
 - [`goatbuilder rebuild-check`](#goatbuilder-rebuild-check) — The root-of-trust check an eviction rebuild passes before the first site is burnt down (ADR 1319 decision 8): the release, images, configuration commits, approvers' keys, offline CA and administrative workstation, each PASS, FAIL or NOT BUILT. Exit 0 only when every row passes; otherwise refused, naming each row (GB-673). A hygiene rebuild needs no such check. Reads only
 - [`goatbuilder import`](#goatbuilder-import) — Comb a rebuilt site's extract (ADR 1237 D3/D4): verify its signature and that it is this goatnet's, this site's and the hub's (GB-675), sort each person, machine and process into a tier, run the machine checks the extract can answer and list its indicators of concern, then write the signed validation record <site>-<UTC time>.validation.json (goat-rebuild-validation/v1). The hub's copy of each element is read (still enrolled, not revoked) unless --offline. Report-only: nothing is held or released
 - [`goatbuilder bundle`](#goatbuilder-bundle) — Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that release's archive holding the site's packages and their dependencies. Each file the roles download with a declared digest, fetched into bin/<sha256> and checked
@@ -381,6 +382,34 @@ One site's people, machines and processes as a signed extract, the only thing a 
 | `--mode <MODE>` | The rebuild's mode, signed into the file (ADR 1319 decision 1): hygiene (routine upkeep) or eviction (a presumed compromise) |  |
 | `--scope <SCOPE>` | For an eviction: the sites presumed compromised, comma-separated; it names the site being rebuilt |  |
 | `--compromised-since <COMPROMISED_SINCE>` | For an eviction: the earliest time the compromise is presumed to have begun, RFC 3339 |  |
+
+## `goatbuilder endpoint-evidence`
+
+The evidence a machine needs before it re-enrols in an eviction rebuild (ADR 1319 decision 6): `verify` gives each signed goat-endpoint-evidence/v1 record its verdict, accepted or held (GB-676). Reads only
+
+**Subcommands**
+
+- [`goatbuilder endpoint-evidence verify`](#goatbuilder-endpoint-evidence-verify) — Each record's verdict: accepted when an approver recorded a fresh install from media on goatnet_known_good_media, for this eviction and a machine of this extract; otherwise held, with the reason. Exit 0 only when every record is accepted (GB-676)
+
+## `goatbuilder endpoint-evidence verify`
+
+Each record's verdict: accepted when an approver recorded a fresh install from media on goatnet_known_good_media, for this eviction and a machine of this extract; otherwise held, with the reason. Exit 0 only when every record is accepted (GB-676)
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<FILES>` | The goat-endpoint-evidence/v1 records, each signed beside it (<FILE>.sig) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--env <ENV>` | The environment (goatnet) |  |
+| `--extract <EXTRACT>` | The site's signed extract (goat-site-extract/v1) the machines come from |  |
+| `--scope <SCOPE>` | The sites presumed compromised, comma-separated: every record must name the same |  |
+| `--compromised-since <COMPROMISED_SINCE>` | When the compromise is presumed to have begun (RFC 3339): every record must name it and be made after it |  |
+| `--json` | Print one canonical goat-endpoint-verdicts/v1 JSON object (RFC 8785) for the validation record |  |
 
 ## `goatbuilder rebuild-check`
 

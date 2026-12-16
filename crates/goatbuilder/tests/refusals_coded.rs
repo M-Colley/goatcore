@@ -102,6 +102,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ("join_node_unknown_class", "GB-247"),
     ("join_node_unknown_env", "GB-241"),
     ("plan_needs_out", "GB-242"),
+    ("endpoint_evidence_no_extract", "GB-242"),
     ("rebuild_check_eviction_json", "GB-673"),
     ("rebuild_check_eviction_needs_release", "GB-242"),
     ("rebuild_check_eviction_refused", "GB-673"),

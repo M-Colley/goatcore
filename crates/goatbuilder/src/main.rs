@@ -63,6 +63,7 @@ mod progress;
 mod promote;
 // The pull converger's stage 1 (docs/design/goatbuilder-pull-converger-stages.md):
 // tested, and chosen by no verb until stage 4 selects it from `converger:`.
+mod endpoint_evidence;
 #[cfg_attr(not(test), allow(dead_code))]
 mod pull;
 mod push;
@@ -780,6 +781,15 @@ pub enum Cmd {
         /// begun, RFC 3339.
         #[arg(long, value_name = "TIME")]
         compromised_since: Option<String>,
+    },
+    /// The evidence a machine needs before it re-enrols in an eviction rebuild
+    /// (ADR 1319 decision 6): `verify` gives each signed
+    /// goat-endpoint-evidence/v1 record its verdict, accepted or held (GB-676).
+    /// Reads only
+    #[command(name = "endpoint-evidence")]
+    EndpointEvidence {
+        #[command(subcommand)]
+        what: EndpointEvidenceCmd,
     },
     /// The root-of-trust check an eviction rebuild passes before the first site
     /// is burnt down (ADR 1319 decision 8): the release, images, configuration
@@ -1776,6 +1786,42 @@ fn takes_fixture(cmd: &Cmd) -> bool {
     )
 }
 
+/// What `goatbuilder endpoint-evidence` does.
+#[derive(clap::Subcommand, Debug)]
+pub enum EndpointEvidenceCmd {
+    /// Each record's verdict: accepted when an approver recorded a fresh
+    /// install from media on goatnet_known_good_media, for this eviction and a
+    /// machine of this extract; otherwise held, with the reason. Exit 0 only
+    /// when every record is accepted (GB-676)
+    Verify(EndpointVerifyArgs),
+}
+
+/// `goatbuilder endpoint-evidence verify`'s arguments.
+#[derive(clap::Args, Debug)]
+pub struct EndpointVerifyArgs {
+    /// The goat-endpoint-evidence/v1 records, each signed beside it (<FILE>.sig).
+    #[arg(required = true)]
+    pub files: Vec<PathBuf>,
+    /// The environment (goatnet).
+    #[arg(long)]
+    pub env: String,
+    /// The site's signed extract (goat-site-extract/v1) the machines come from.
+    #[arg(long, value_name = "FILE")]
+    pub extract: PathBuf,
+    /// The sites presumed compromised, comma-separated: every record must name
+    /// the same.
+    #[arg(long, value_name = "SITE,...", value_delimiter = ',', required = true)]
+    pub scope: Vec<String>,
+    /// When the compromise is presumed to have begun (RFC 3339): every record
+    /// must name it and be made after it.
+    #[arg(long, value_name = "TIME")]
+    pub compromised_since: String,
+    /// Print one canonical goat-endpoint-verdicts/v1 JSON object (RFC 8785)
+    /// for the validation record.
+    #[arg(long)]
+    pub json: bool,
+}
+
 /// What `goatbuilder migrate` moves.
 #[derive(clap::Subcommand, Debug)]
 pub enum MigrateCmd {
@@ -1947,6 +1993,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Extract { .. } => "extract",
         Cmd::RebuildCheck { .. } => "rebuild-check",
         Cmd::Import { .. } => "import",
+        Cmd::EndpointEvidence { .. } => "endpoint-evidence",
         Cmd::Grow { .. } => "grow",
         Cmd::Bundle(_) => "bundle",
         Cmd::Explain { .. } => "explain",
@@ -1993,6 +2040,8 @@ fn writes_no_record(cmd: &Cmd) -> bool {
             | Cmd::RebuildCheck { .. }
             // `import` is report-only: it reads files and writes only its record.
             | Cmd::Import { .. }
+            // `endpoint-evidence verify` reads the records and the extract.
+            | Cmd::EndpointEvidence { .. }
             // `federate plan` and the six federation verbs read packages, hosts or
             // the plan and write only their own output files; `federate backout`
             // and the whole peering change hosts and keep their record.
@@ -2594,6 +2643,16 @@ fn main() {
         }
         Cmd::Pins { check } => pins::run(&repo, *check),
         Cmd::ObsTargets { site, check, dry_run } => obs_targets::run(&repo, site, *check, *dry_run),
+        Cmd::EndpointEvidence { what: EndpointEvidenceCmd::Verify(a) } => {
+            if a.json && !matches!(cli.output, OutputFormat::Table) {
+                Err(goat_errors::coded("GB-242", "endpoint-evidence verify --json prints its own document: leave out -o json|yaml, or --json").into())
+            } else {
+                let mut scope: Vec<String> = a.scope.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                scope.sort();
+                scope.dedup();
+                endpoint_evidence::run(&repo, &endpoint_evidence::Options { env: &a.env, files: &a.files, extract: &a.extract, scope: &scope, compromised_since: &a.compromised_since, json: a.json, table: matches!(cli.output, OutputFormat::Table).then_some(cli.color) })
+            }
+        }
         Cmd::RebuildCheck { env, mode, release_dir, version, bundle, compromised_since, scope, workstation, ca_custody, token_statement, json } => {
             if *json && !matches!(cli.output, OutputFormat::Table) {
                 Err(goat_errors::coded("GB-242", "rebuild-check --json prints its own document: leave out -o json|yaml, or --json").into())

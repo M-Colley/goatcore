@@ -21,6 +21,8 @@ pub enum Kind {
     Workstation,
     Custody,
     Token,
+    /// An endpoint's evidence (crate::endpoint_evidence).
+    Endpoint,
 }
 
 impl Kind {
@@ -29,6 +31,7 @@ impl Kind {
             Kind::Workstation => "goat-rebuild-workstation/v1",
             Kind::Custody => "goat-rebuild-custody/v1",
             Kind::Token => "goat-rebuild-token/v1",
+            Kind::Endpoint => "goat-endpoint-evidence/v1",
         }
     }
 
@@ -38,6 +41,7 @@ impl Kind {
             Kind::Workstation => "goat-rebuild-workstation",
             Kind::Custody => "goat-rebuild-custody",
             Kind::Token => "goat-rebuild-token",
+            Kind::Endpoint => "goat-endpoint-evidence",
         }
     }
 
@@ -47,6 +51,7 @@ impl Kind {
             Kind::Workstation => "operator",
             Kind::Custody => "custodian",
             Kind::Token => "approver",
+            Kind::Endpoint => "recorder",
         }
     }
 }
@@ -63,7 +68,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn is_sha256(s: &str) -> bool {
+pub fn is_sha256(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
