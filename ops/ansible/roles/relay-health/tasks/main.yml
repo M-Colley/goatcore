@@ -20,6 +20,9 @@
 #    dashboard (a separate host, relay_health_enabled: true) is untouched —
 #    a mesh-only health surface is unreachable exactly when the mesh is broken.
 #    docs/design/relay-health-dashboard.md §"Mesh-dashboard sunset".
+#    The teardown also removes the SPIRE entries the enabled path registers
+#    (relay-metrics-ingest, oauth2-proxy-relay-health) where the host's SPIRE
+#    server answers, since their switch-off removal comes after end_host.
 #
 #    DELIBERATELY NOT torn down: the Thor-side cloud FEEDERS — the peer-id→name
 #    resolver (relay-peer-names.timer, ADR 1055), the fail-closed gate-allowlist
@@ -188,6 +191,33 @@
       loop:
         - relay-health.prom       # written by the now-disabled fleet prober
         - zenoh-health.prom       # the ingest bridge's band; the probe writes zenoh-router-probe.prom instead
+
+    # The SPIRE entries the enabled path made for the ingest's and the gate's
+    # spiffe-helpers. Their switch-off removal comes after end_host, so the
+    # sunset removes them here, where this host's SPIRE server answers (a
+    # goatnet without SPIRE has no entry). Removing an absent entry changes
+    # nothing, so a repeated sunset leaves no registration.
+    - name: relay-health | sunset — SPIRE server answers (the role's entries)
+      ansible.builtin.command:
+        argv: [docker, exec, spire-server, "{{ spire_bin_dir | default('/opt/spire/bin') }}/spire-server", healthcheck]
+      register: relay_health_sunset_spire_server
+      changed_when: false
+      failed_when: false  # read by the two removals below: rc 0 means there may be entries to remove
+      become: true
+
+    - name: relay-health | sunset — remove the ingest's SPIRE entry
+      ansible.builtin.include_tasks: "{{ role_path }}/../spire/tasks/entry.yml"
+      vars:
+        spire_entry_spiffe_id: relay-metrics-ingest
+        spire_entry_state: absent
+      when: relay_health_sunset_spire_server.rc == 0
+
+    - name: relay-health | sunset — remove the gate's SPIRE entry
+      ansible.builtin.include_tasks: "{{ role_path }}/../spire/tasks/entry.yml"
+      vars:
+        spire_entry_spiffe_id: oauth2-proxy-relay-health
+        spire_entry_state: absent
+      when: relay_health_sunset_spire_server.rc == 0
 
     - name: relay-health | sunset — done, end the play for this host
       ansible.builtin.meta: end_host
