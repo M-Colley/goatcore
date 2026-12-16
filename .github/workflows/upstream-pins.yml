@@ -39,6 +39,15 @@ jobs:
         run: python3 ops/upstream/upstream.py self-test
       - name: Every place agrees with its manifest
         run: python3 ops/upstream/upstream.py check
+      # A bump carries a report a person signed (ADR 1324 decision 9). The
+      # allowed signers are OpenSSH allowed_signers lines in the repository
+      # variable UPSTREAM_REPORT_SIGNERS (public keys are kept out of the tree:
+      # ops/ci/check-no-identity-spillage.sh). With no report in the tree the
+      # step passes; with a report and no variable it fails.
+      - name: Every bump report is signed by a listed signer
+        env:
+          UPSTREAM_REPORT_SIGNERS: ${{ vars.UPSTREAM_REPORT_SIGNERS }}
+        run: python3 ops/upstream/upstream.py verify-report
       # The entry point the zenoh docs name (ADR 1262).
       - name: The documented zenoh entry point runs
         run: bash ops/ci/check-zenoh-pinning.sh

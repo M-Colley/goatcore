@@ -30,7 +30,7 @@ moves_with:
   - "host agents (netbird_version in each goatnet's vars.yml)"
   - "goat-client's embedded fork branch, then a goat-client release"
   - "goat-relay and goat-relay-protocol before any release that changes the relay auth envelope"
-candidate_suite: "designed, not built: old and new clients against new management, two-site Spock upgrade drill, goat-relay against new clients, dashboard against the pinned management"
+candidate_suite: "built: ops/upstream/candidate/netbird/migrate-and-peer.sh (management migrates forward on a copy; old and new clients connect through management, signal and relay, relay forced and any path). Designed, not built: two-site Spock upgrade drill, goat-relay against new clients, goat signal-server against new clients, dashboard against the pinned management"
 patch_dirs: [ops/netbird/patches, ops/netbird/client-patches]
 # Applied by ops/netbird/Dockerfile in this order. Dropped at 0.85.0:
 # peer-id-bound-relay-tokens (ADR 1021, off everywhere; upstream #8493 in

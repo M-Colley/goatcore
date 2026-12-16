@@ -116,6 +116,9 @@ callers:
   - path: ops/scripts/sync-onboarded-manifests.py
     count: 1
     check: "reads only"
+  - path: ops/upstream/candidate/ory/ory_client.py
+    count: 1
+    check: "a candidate-row script against its own Kratos (migrate-and-sign-in.sh starts Kratos and PostgreSQL in containers and removes them on exit): it creates its own test identity there"
   - path: ops/validation/identity-roundtrip.sh
     count: 7
     check: "a lab or proof script against its own Kratos: it creates, reads and deletes its own test identity"

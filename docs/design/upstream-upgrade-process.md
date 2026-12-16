@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built:** the tool (`check`, `bump`, `patches`, `watch`), `check` in CI, the 7-day minimum age and the source-ref check in `bump` with the `adoption` record `check` enforces (§3.1, ADR 1324), manifests for Zenoh, NetBird and Ory, the Zenoh mixed-version candidate row. **Written, not yet run:** the private weekly watcher and the Zenoh candidate workflow. **Designed, not built:** NetBird and Ory candidate suites, manifests for the other dependencies in the inventory |
+| Status | **Built:** the tool (`check`, `bump`, `patches`, `watch`, `sign-report`, `verify-report`), `check` in CI, the 7-day minimum age and the source-ref check in `bump` with the `adoption` record `check` enforces (§3.1, ADR 1324), the signed bump report (§3.2, ADR 1324 decision 9), manifests for Zenoh, NetBird and Ory, the candidate rows for Zenoh (mixed versions), NetBird (management migrates forward, mixed-version peers connect) and Ory (Kratos and Hydra migrate forward, sign-in end to end) (§4). **Written, not yet run:** the private weekly watcher and the Zenoh candidate workflow. **Designed, not built:** the remaining §4 rows, manifests for the other dependencies in the inventory |
 | Decision | [ADR 1262](../adr/1262-one-upgrade-process-for-load-bearing-upstream-dependencies.md) |
 | Tool | [`ops/upstream/upstream.py`](../../ops/upstream/upstream.py) |
 | Manifests | [`ops/upstream/deps/`](../../ops/upstream/deps/) |
@@ -23,7 +23,7 @@ tests differ.
 | 1. Manifest | — | `ops/upstream/deps/<name>.yaml` holds version, facts, rules, patches, moves-with | goatcore, goatstuff | `upstream.py check` in CI on every pull request | goat-owners review |
 | 2. Watch | Weekly schedule or by hand | `upstream.py watch --json`: newer releases of the dependency and its companions, keyword hits in release notes, carried patches whose upstream pull request has shipped | Private overlay (scheduled workflow, one private issue per dependency) | None; a notice | — |
 | 3. Assess | The issue | An engineer reads the notes against our findings and patches and writes go or no-go in the issue | Private issue | Written decision | One platform admin |
-| 4. Bump | Go, and the release is 7 days old (§3.1) | `upstream.py bump <name> <version> --set fact=value --lockfiles`; deletes patches whose fix shipped; `patches --src` proves the rest still apply | A branch in goatcore (and goatstuff) | `bump` refuses a younger release and a `source_ref` outside the release; `check` passes; the image builds apply every remaining patch | goat-owners |
+| 4. Bump | Go, and the release is 7 days old (§3.1) | `upstream.py bump <name> <version> --src <upstream checkout> --set fact=value --lockfiles` writes the bump report (§3.2); deletes patches whose fix shipped; `patches --src` proves the rest still apply | A branch in goatcore (and goatstuff) | `bump` refuses a younger release and a `source_ref` outside the release; a person signs the report; `check` passes; the image builds apply every remaining patch | goat-owners |
 | 5. Embargo stop | Before first push | The private public-push scan refuses a push that changes a file an open embargo's patch changes | Operator laptop and session hooks | Fails closed | Embargo owner, in writing |
 | 6. Build | Candidate branch pushed | The dependency's existing image workflows, dispatched on the branch (a workflow that calls `_image-build.yml`, such as `netbird-mgmt-fips-image.yml` or `ory-fips-image.yml`, builds there without publishing; its image is published from `main`); when the tree pins images built from itself (Zenoh's router images), a second `bump --set` points those pins at the candidate builds | goatcore CI | Plugin or service boot test, FIPS probe where applicable | — |
 | 7. Candidate suite | Build green | `upstream-candidate-<name>.yml` (§4), dispatched with the candidate image; reusable rows in `ops/upstream/candidate/<name>/` | Private overlay CI on throwaway runners (finding rigs and advance builds are private) | Every row passes; results attached to the candidate record | — |
@@ -135,23 +135,73 @@ The fast path for a security fix, in order of preference:
 `bump` writes the `adoption` record on every bump. `check`, which runs in CI, refuses a
 manifest with no record, a record that names another version (a version edited by hand), or a
 recorded age under 7 days with no fast path. The four manifests at the versions they held when
-the minimum age began (`PRE_GATE` in `upstream.py`) may lack a record until their next bump.
+the minimum age began (`PRE_GATE` in `upstream.py`, and for NetBird the `source_ref` it held then,
+`PRE_GATE_REF`) may lack a record until their next bump; a `source_ref` move needs the record and its report.
+
+### 3.2 The bump report
+
+**Plain.** Before a load-bearing upstream moves, a person reads what changed upstream and signs
+that they read it. A malicious change that waits out the seven days still has to pass a reader.
+
+**Detail.** `bump --src DIR` reads an upstream checkout that holds both versions' tags (or the
+`source_ref` commits) and writes `ops/upstream/reports/<name>-<version>.md`. The From and To refs
+are the manifest's `source_ref` fact when it has one, else `v<version>` or `<version>`;
+`--from-ref` and `--to-ref` name them for an upstream that tags its releases another way (for
+example `aws-lc-fips-sys/v0.13.11`). A manifest with a `source_ref` fact needs `--set
+source_ref=<the release's commit>` on every bump; `--to-ref`, if given, must equal it, and
+`--from-ref`, if given, must equal the pinned `source_ref`. `bump` resolves both refs before it
+changes any file and writes the report before the pins and the manifest, so a ref it cannot resolve
+or a report it cannot write leaves them untouched. `bump` refuses a shallow clone (its history between
+the refs may be cut short), a range with no commit (the To ref is the From ref or an ancestor of it),
+and the version already pinned unless `source_ref` changes, so a signed report is never replaced by
+one over an empty range:
+
+| Section | What it holds |
+|---|---|
+| Header | Upstream, the From and To refs with their commits, publish and adoption dates, the fast path if any, commit and file counts |
+| Lock file changes | Every `go.mod`, `go.sum` and `Cargo.lock` entry added, removed or moved, per file (a `go.sum` `/go.mod` line is its own entry). Only names and versions are compared: a checksum, source or replace target that changes under the same version is not listed, and the section tells the reader to read each lock file's diff |
+| Build scripts and workflows changed | Upstream's `.github/`, Makefiles, Dockerfiles, shell scripts, `build.rs`, release configuration and similar, with line counts |
+| Authors with no commit before the From ref | Names new to the project in this range |
+| Commits | Every non-merge commit in the range |
+
+Paths are read raw (`git diff -z`) and escaped only where the report shows them. `bump` records
+the report's path and SHA-256 in the `adoption` record. The reader signs it with
+`upstream.py sign-report <name> --key <ssh key> --principal <name>` (`ssh-keygen -Y sign`,
+namespace `goat-upstream-bump`), which writes `<report>.sig` and `report_signer`; it signs a copy
+and replaces the old signature only when the new one exists, then replaces the manifest by renaming
+a complete copy over it, restoring the old signature if that fails. `check` refuses a manifest past its
+`PRE_GATE` version whose report is missing, edited since `bump`, unsigned, or for another subject:
+`check`, `sign-report` and `verify-report` each compare the report's dependency, To version and To
+ref with the manifest's `name`, `version` and `source_ref`, and its Published, Adopted and Fast path
+rows with the `adoption` record (a record with no `fast_path` matches only `none`). A report that has to be redone (edited,
+or for another subject) is redone from the state before the bump, since `bump` refuses the version
+already pinned. Commit any other edits to the files the bump changed (`git status` lists them: the
+manifest, the files `bump` listed as rewritten, any lock files `--lockfiles` regenerated, and the
+version's earlier report and signature when a same-version `source_ref` correction wrote over them), take
+those files back (`git revert` the bump's commit; before it is committed, `git restore --staged
+--worktree <files>`, which restores from `HEAD`), and run `bump` again. The report of a bump to a new version
+needs no restore, tracked or not: `bump` writes it again in place and removes its old
+signature.
+`verify-report` checks each signature against OpenSSH `allowed_signers` lines; in CI they come from
+the repository variable `UPSTREAM_REPORT_SIGNERS`, because committed SSH public keys are refused
+(`ops/ci/check-no-identity-spillage.sh`). `ops/bootstrap/gen-allowed-signers.sh` renders the lines
+from the operator roster.
 
 ## 4. Candidate suites
 
 **Plain.** Before a new version goes anywhere near a goatnet, CI starts it on throwaway hosts
 and runs the checks that our past failures with that dependency taught us.
 
-**Detail.** Common rows, then the rows each dependency adds. Status: **designed, not built.**
+**Detail.** Common rows, then the rows each dependency adds. Each row's status is in its last column; a built row is a script under [`ops/upstream/candidate/`](../../ops/upstream/candidate/).
 
-| Row | Applies to | Pass bar |
-|---|---|---|
-| Service or plugin boots from the candidate image | All | Healthy within its start timeout; plugins load (exact compiler match, F-122) |
-| Old clients against the new server, new clients against the old server | Zenoh, NetBird | Publish, subscribe, query and liveliness round-trip both ways; NetBird peers connect through management, signal and relay at mixed versions |
-| Access-control proofs | Zenoh, Ory | `ops/ansible/roles/goat-zenoh/tests/isolation-proof.sh` and `rr3p-live-proof.sh` pass; Ory permission checks return the recorded answers |
-| Schema migration forward on a copy | Ory, NetBird management, PostgreSQL | Migrations complete on a restored copy; services start on the result; replication keeps applying |
-| Finding rigs | Zenoh | F-253 accept-loop repro, F-268 and F-524 wedge rigs, M-119 slow-subscriber rig: each meets the bar recorded in its finding |
-| Advanced Pub/Sub catch-up | Zenoh | A late subscriber receives history within the configured window |
+| Row | Applies to | Pass bar | Status |
+|---|---|---|---|
+| Service or plugin boots from the candidate image | All | Healthy within its start timeout; plugins load (exact compiler match, F-122) | built for NetBird management, Kratos and Hydra (inside their rows); designed, not built for the Zenoh plugins |
+| Old clients against the new server, new clients against the old server | Zenoh, NetBird | Publish, subscribe, query and liveliness round-trip both ways; NetBird peers connect through management, signal and relay at mixed versions | built: `zenoh/mixed-version.sh`, `netbird/migrate-and-peer.sh` (stock signal and relay; designed, not built: goat signal-server and goat-relay) |
+| Access-control proofs | Zenoh, Ory | `ops/ansible/roles/goat-zenoh/tests/isolation-proof.sh` and `rr3p-live-proof.sh` pass; Ory permission checks return the recorded answers | designed, not built |
+| Schema migration forward on a copy | Ory, NetBird management, PostgreSQL | Migrations complete on a restored copy; services start on the result; replication keeps applying | built for Ory and NetBird management on one database, fresh or restored from a dump: `ory/migrate-and-sign-in.sh`, `netbird/migrate-and-peer.sh`. Designed, not built: replication across two Spock sites, PostgreSQL itself |
+| Finding rigs | Zenoh | F-253 accept-loop repro, F-268 and F-524 wedge rigs, M-119 slow-subscriber rig: each meets the bar recorded in its finding | designed, not built |
+| Advanced Pub/Sub catch-up | Zenoh | A late subscriber receives history within the configured window | built: history check in `zenoh/mixed-version.sh` |
 
 ## 5. Public and private
 

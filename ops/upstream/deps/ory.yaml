@@ -26,7 +26,7 @@ moves_with:
   - "Kratos and the consent image in the same window, every site of a goatnet at once (Spock, ory_narrow repset)"
   - "Hydra, one site at a time"
   - "goat-id-console and any reader of /admin/sessions (x-total-count removed in 25.4)"
-candidate_suite: "designed, not built: migrate a restored copy of each site's Kratos and Hydra databases forward, two-site Spock drill with the ory_narrow repset, consent verify-patched.sh on the rebuilt image, sign-in end to end"
+candidate_suite: "built: ops/upstream/candidate/ory/migrate-and-sign-in.sh (Kratos and Hydra migrate forward on a fresh or restored copy; password sign-in and whoami through Kratos; a Hydra client_credentials token, introspected active). Designed, not built: the drill on restored copies of each site's databases, two-site Spock drill with the ory_narrow repset, consent verify-patched.sh on the rebuilt image"
 patch_dirs: [ops/ory-consent/patches]
 patches:
   - file: ops/ory-consent/patches/0001-forward-traits-groups-to-id-token.patch

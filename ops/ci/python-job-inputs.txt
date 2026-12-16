@@ -331,6 +331,9 @@ ops/tutorials/check.sh
 ops/tutorials/lib/apt-fresh-control.sh
 ops/tutorials/sync-goatnet-from-scratch.sh
 ops/tutorials/test_check_hardware_commands.py
+ops/upstream/candidate/netbird/migrate-and-peer.sh
+ops/upstream/candidate/ory/migrate-and-sign-in.sh
+ops/upstream/candidate/ory/ory_client.py
 ops/upstream/candidate/zenoh/client.py
 ops/upstream/candidate/zenoh/mixed-version.sh
 ops/upstream/upstream.py

@@ -50,6 +50,15 @@ export CANARY_REMOTE_KEY=""  # SECRET
 # ops/relay/health/canary-publish.sh
 export CANARY_TOKEN=""  # SECRET
 
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh, ops/upstream/candidate/ory/ory_client.py
+export CANDIDATE_CLIENT_SECRET=""  # SECRET
+
+# ops/upstream/candidate/netbird/migrate-and-peer.sh
+export CANDIDATE_ENCRYPTION_KEY=""  # SECRET
+
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh
+export CANDIDATE_PASSWORD=""  # SECRET
+
 # docs/operations/cgnat-validation-runbook.md
 export CGNAT_NB_ENCKEY=""  # SECRET
 
@@ -785,6 +794,15 @@ export CANARY_TARGET=""
 
 # ops/relay/health/canary-publish.sh
 export CANARY_VANTAGE=""
+
+# ops/upstream/candidate/netbird/migrate-and-peer.sh
+export CANDIDATE_ACCOUNT_ID=""
+
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh
+export CANDIDATE_CLIENT_ID=""
+
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh
+export CANDIDATE_IDENTIFIER=""
 
 # ops/ci/reproduce/env.sh
 export CARGO_ENCODED_RUSTFLAGS=""
@@ -2175,6 +2193,9 @@ export GUIDE_URL=""
 # ops/ci/check-env-coverage.sh, ops/ci/check-site-config-bleed.sh
 export GV_ROOT=""
 
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh
+export HADM=""
+
 # ops/e2e/vm/founder.sh
 export HARNESS=""
 
@@ -2225,6 +2246,9 @@ export HOST_NAME=""
 
 # ops/compose/mgmt-host/docker-compose.relay-health.yml, ops/compose/relay-health-standalone/docker-compose.public.yml …
 export HOST_NET_ALLOWED_NAMES=""
+
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh
+export HPUB=""
 
 # ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
 export HUB_DIRECTIVES_DBS=""
@@ -2364,6 +2388,9 @@ export JOIN_FOUNDER_SITE=""
 # ops/scripts/join-node-reach.sh
 export JOIN_NODE_REACH_LIMIT=""
 
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh
+export KADM=""
+
 # ops/federation-e2e/lib/unit.sh, ops/postgres/sever-list/test-two-site.sh
 export KEEP=""
 
@@ -2372,6 +2399,9 @@ export KILL_AT=""
 
 # ops/ci/check-alerting-receiver-not-noop.sh, ops/ci/check-partition-render-consistency.sh
 export KNOWN_OPEN_FILE=""
+
+# ops/upstream/candidate/ory/migrate-and-sign-in.sh
+export KPUB=""
 
 # ops/identity/aal2-oidc-repro/repro.sh, ops/identity/cac-live-test/catcher.py …
 export KRATOS_ADMIN=""
@@ -2658,11 +2688,17 @@ export NB_BIN=""
 # ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh
 export NB_DB=""
 
+# ops/upstream/candidate/netbird/migrate-and-peer.sh
+export NB_MPORT=""
+
 # ops/compose/mgmt-host/docker-compose.yml
 export NB_PEER_UPDATE_INTERVAL_MS=""
 
 # ops/compose/mgmt-host/docker-compose.yml
 export NB_PEER_UPDATE_STARTUP_PERIOD_S=""
+
+# ops/upstream/candidate/netbird/migrate-and-peer.sh
+export NB_PGPORT=""
 
 # ops/ansible/roles/netbird-dashboard/tasks/main.yml, ops/compose/mgmt-host/docker-compose.dashboard-admin.yml …
 export NETBIRD_DASHBOARD_IMAGE=""
@@ -3018,7 +3054,7 @@ export PGDSN=""
 # ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh, ops/postgres/admin-stores-merge/drive.sh …
 export PG_CONTAINER=""
 
-# ops/compose/goat-obs/postgres-exporter/test-queries.sh
+# ops/compose/goat-obs/postgres-exporter/test-queries.sh, ops/upstream/candidate/netbird/migrate-and-peer.sh
 export PG_IMAGE=""
 
 # ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh
@@ -3237,6 +3273,9 @@ export RELAY_DNS_NAME=""
 # ops/smoke-test.sh
 export RELAY_DNS_NAMES=""
 
+# ops/upstream/candidate/netbird/migrate-and-peer.sh
+export RELAY_FORCE=""
+
 # ops/scripts/relay-fleet-healthcheck.py
 export RELAY_HC_TIMEOUT=""
 
@@ -3254,6 +3293,9 @@ export RELAY_HEALTH_OAUTH2_PROXY_IMAGE=""
 
 # ops/compose/relay-health-standalone/docker-compose.public.yml
 export RELAY_HEALTH_TRAEFIK_IMAGE=""
+
+# ops/upstream/candidate/netbird/migrate-and-peer.sh
+export RELAY_IMAGE=""
 
 # docs/measurements/relay-same-machine-comparison-2026-11/scripts/pass2-drive.sh, ops/relay/capture-tunnel-wedge.sh
 export RELAY_IP=""
@@ -3533,6 +3575,9 @@ export SIGNAL_FEDERATION_FORWARD_TIMEOUT_MS=""
 
 # ops/signal-federation-probe/docker-compose.yml
 export SIGNAL_FEDERATION_PROBE_IMAGE=""
+
+# ops/upstream/candidate/netbird/migrate-and-peer.sh
+export SIGNAL_IMAGE=""
 
 # ops/compose/mgmt-host/docker-compose.yml
 export SIGNAL_NEGATIVE_CACHE_TTL=""
@@ -3896,6 +3941,9 @@ export UNIT_RC=""
 
 # ops/goatbuilder/upgrade-candidate.sh
 export UPGRADE_CANDIDATE_CARGO=""
+
+# ops/upstream/upstream.py
+export UPSTREAM_REPORT_SIGNERS=""
 
 # ops/bootstrap/first-boot/integration-test/drive-test.sh
 export USERDATA_OVERRIDE=""
