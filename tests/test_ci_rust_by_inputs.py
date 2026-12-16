@@ -68,9 +68,22 @@ class RustByInputs(unittest.TestCase):
         cls.doc_goatbuilder_docs_only = pick(
             lambda f: f.startswith("docs/") and f.endswith(".md") and listed(f) and CP.matches([f], gbpr)
             and not f.startswith(("docs/tutorials/", "docs/reference/goatbuilder/")))
+        # docs/design/ci-economy.md, change 2: the closure rust-build's -p selection reads.
+        cls.closure = {}
+        for ln in (ROOT / "ops/ci/rust-crate-closure.txt").read_text().splitlines():
+            if ln.strip() and not ln.startswith("#"):
+                d, *p = ln.split()
+                cls.closure[d] = p
+        cls.pull_src = pick(lambda f: f.startswith("crates/goat-pull/src/") and f.endswith(".rs"))
+        cls.relay_src = pick(lambda f: f.startswith("goat-relay/src/") and f.endswith(".rs"))
+        # A document the Rust jobs read that lies in no package's directory.
+        cls.doc_outside = next(f for f in docs if listed(f) and f.startswith("docs/")
+                               and not any(f.startswith(d + "/") for d in cls.closure))
 
-    def run_classify(self, changed: str, event: str, lists: dict[str, str] | None = None) -> dict[str, str]:
-        """lists: an ops/ci file name and the text it holds in the scratch repository."""
+    def run_classify(self, changed: str, event: str, lists: dict[str, str] | None = None,
+                     moved_from: str | None = None) -> dict[str, str]:
+        """lists: an ops/ci file name and the text it holds in the scratch repository.
+        moved_from: a file the base commit holds that the change moves to `changed`."""
         with tempfile.TemporaryDirectory() as t:
             repo = Path(t) / "r"
             (repo / "ops/ci").mkdir(parents=True)
@@ -78,16 +91,24 @@ class RustByInputs(unittest.TestCase):
                       "peering-job-inputs.txt", "firewall-job-inputs.txt", "go-job-inputs.txt",
                       "rust-job-inputs.txt", "python-job-inputs.txt", "bats-job-inputs.txt",
                       "changed-paths.py", "goatbuilder-pr-tests.py",
+                      "rust-affected-crates.py", "rust-crate-closure.txt",
                       "goatbuilder-pr-tests.txt", "goatbuilder-pr-scope.sh"):
                 shutil.copy(ROOT / "ops/ci" / f, repo / "ops/ci" / f)
             for f, text in (lists or {}).items():
                 (repo / "ops/ci" / f).write_text(text)
+            moved = "".join(f"line {i}\n" for i in range(40))
+            if moved_from:
+                (repo / moved_from).parent.mkdir(parents=True, exist_ok=True)
+                (repo / moved_from).write_text(moved)
             git(repo, "init", "-q")
             git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "add", "-A")
             git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--no-gpg-sign", "-m", "base")
             base = git(repo, "rev-parse", "HEAD")
             (repo / changed).parent.mkdir(parents=True, exist_ok=True)
-            (repo / changed).write_text("changed\n")
+            if moved_from:
+                git(repo, "mv", moved_from, changed)
+            else:
+                (repo / changed).write_text("changed\n")
             git(repo, "add", "-A")
             git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--no-gpg-sign", "-m", "change")
             out = Path(t) / "out"
@@ -97,7 +118,8 @@ class RustByInputs(unittest.TestCase):
             r = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", classify_script()], cwd=repo, env=env,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-            return dict(l.split("=", 1) for l in out.read_text().split() if "=" in l)
+            # One output per line, as GitHub reads $GITHUB_OUTPUT: a value may hold spaces.
+            return dict(l.split("=", 1) for l in out.read_text().splitlines() if "=" in l)
 
     def test_pull_request_a_rust_source_starts_rust(self):
         o = self.run_classify(self.rust_source, "pull_request")
@@ -162,6 +184,59 @@ class RustByInputs(unittest.TestCase):
     def test_queue_another_document_skips_rust(self):
         o = self.run_classify(self.doc_not_listed, "merge_group")
         self.assertEqual((o["code"], o["rust"]), ("false", "none"), self.doc_not_listed)
+
+    def test_a_crate_source_selects_its_closure_line(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event):
+                o = self.run_classify(self.pull_src, event)
+                want = " ".join(f"-p {p}" for p in sorted(self.closure["crates/goat-pull"]))
+                self.assertEqual(o["tools"], want)
+                self.assertIn("-p goatbuilder", o["tools"])  # goatbuilder depends on goat-pull
+
+    def test_a_moved_file_selects_the_package_it_left(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event):
+                o = self.run_classify("crates/goat-edr/src/moved.rs", event,
+                                      moved_from="crates/goat-edr-sensor/src/moved.rs")
+                got = set(o["tools"].split()) - {"-p"}
+                want = set(self.closure["crates/goat-edr"]) | set(self.closure["crates/goat-edr-sensor"])
+                self.assertEqual(got, want)  # the package it left as well as the one it joined
+
+    def test_the_relay_workspace_alone_selects_no_tools_package(self):
+        self.assertEqual(self.run_classify(self.relay_src, "pull_request")["tools"], "none")
+
+    def test_a_lock_file_selects_the_workspace(self):
+        self.assertEqual(self.run_classify("crates/Cargo.lock", "pull_request")["tools"], "--workspace")
+
+    def test_a_document_the_rust_jobs_read_selects_the_workspace(self):
+        self.assertEqual(self.run_classify(self.doc_outside, "pull_request")["tools"], "--workspace")
+
+    def test_a_push_archives_the_workspace(self):
+        self.assertEqual(self.run_classify(self.pull_src, "push")["tools"], "--workspace")
+
+    def test_no_rust_run_keeps_the_default(self):
+        o = self.run_classify(self.doc_not_listed, "pull_request")
+        self.assertEqual((o["rust"], o["tools"]), ("none", "--workspace"))
+
+    def test_rust_test_passes_every_tools_value_to_the_filter(self):
+        """rust-test hands `tools` to goatbuilder-pr-tests.py --filter; a value that
+        starts with "-" must reach --packages as its argument."""
+        wf = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn('goatbuilder-pr-tests.py --filter --packages="$TOOLS"', wf)
+        script = ROOT / "ops/ci/goatbuilder-pr-tests.py"
+        for tools in ("--workspace", "none", "-p goat-cli", "-p goat-fun -p goatbuilder"):
+            with self.subTest(tools):
+                r = subprocess.run(["python3", str(script), "--filter", f"--packages={tools}"],
+                                   cwd=ROOT / "crates", capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if tools in ("none", "-p goat-cli"):
+                    self.assertEqual(r.stdout.strip(), "")
+
+    def test_every_member_is_in_the_closure(self):
+        import tomllib
+        members = tomllib.loads((ROOT / "crates/Cargo.toml").read_text())["workspace"]["members"]
+        for m in members:
+            self.assertIn(f"crates/{m}", self.closure, m)
 
 
 class PushReport(unittest.TestCase):

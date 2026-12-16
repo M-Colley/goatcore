@@ -3840,6 +3840,9 @@ export THEN=""
 # ops/ansible/roles/luks-unlock/files/tpm2-enroll-helper.sh
 export TIMEOUT_S=""
 
+# .github/workflows/ci.yml
+export TOOLS=""
+
 # ops/ansible/roles/enrolment-watch/files/enrolment-watch.sh
 export TOTAL_FAILS=""
 

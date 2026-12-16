@@ -30,6 +30,9 @@ Usage:
                                                 job runs in full on this pull
                                                 request (pull_request checkout)
   goatbuilder-pr-tests.py --filter              the nextest filterset of the tests
+  goatbuilder-pr-tests.py --filter --packages="-p a -p b"
+                                                only those packages' tests (ci.yml's
+                                                tools output; --workspace keeps all)
   goatbuilder-pr-tests.py --self-test
 
 --check exits 1 when the committed file is not what goatbuilder-pr.yml says
@@ -108,6 +111,15 @@ def read_list(root: Path) -> tuple[list[str], list[tuple[str, ...]]]:
     return paths, tests
 
 
+def only(tests, packages: str | None):
+    """The list's tests of the packages rust-build archived: `packages` is ci.yml's
+    `tools` output (`--workspace`, `none` or `-p <a> -p <b>`); None keeps all."""
+    if packages is None or packages.strip() in ("", "--workspace"):
+        return list(tests)
+    keep = set(packages.split()) - {"-p", "none"}
+    return [t for t in tests if t[0] in keep]
+
+
 def filterset(tests) -> str:
     """The nextest filterset matching every test of the list."""
     whole = [p for p, k, *_ in tests if k == "all"]
@@ -158,13 +170,17 @@ def self_test() -> int:
                  "(kind(lib) | kind(bin) | (kind(test) & binary(=cli_golden)) | "
                  "(kind(test) & binary(=tutor)) | (kind(test) & binary(=flows)) | "
                  "(kind(test) & binary(=goat_get))))"), f
+    tests = [tuple(x for x in t if x) for t in want]
+    assert only(tests, "--workspace") == tests
+    assert only(tests, "-p goat-fun -p goat-cli") == [("goat-fun", "all")], only(tests, "-p goat-fun -p goat-cli")
+    assert only(tests, "-p goat-cli") == [] and filterset([]) == ""
     for bad in ("cargo test --locked -p goatbuilder --features x", "cargo test --locked --test a"):
         try:
             cargo_tests(bad)
         except ValueError:
             continue
         raise AssertionError(f"accepted {bad!r}")
-    print("[self-test ok] 3 cases")
+    print("[self-test ok] 4 cases")
     return 0
 
 
@@ -173,6 +189,7 @@ def main() -> int:
     m = ap.add_mutually_exclusive_group(required=True)
     for f in ("--write", "--check", "--runs-full", "--filter", "--self-test"):
         m.add_argument(f, action="store_true")
+    ap.add_argument("--packages", help="with --filter: only these packages (ci.yml's tools output)")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
@@ -184,7 +201,7 @@ def main() -> int:
             print("false")
         return 0
     if a.filter:
-        print(filterset(read_list(ROOT)[1]))
+        print(filterset(only(read_list(ROOT)[1], a.packages)))
         return 0
     import yaml
     lines = derive(yaml.safe_load((ROOT / WORKFLOW).read_text()))

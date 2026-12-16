@@ -60,6 +60,7 @@ jobs:
       goatbuilder_pr: ${{ steps.classify.outputs.goatbuilder_pr }}
       rust: ${{ steps.classify.outputs.rust }}
       rust_cache: ${{ steps.classify.outputs.rust_cache }}
+      tools: ${{ steps.classify.outputs.tools }}
       bats: ${{ steps.classify.outputs.bats }}
       rpi: ${{ steps.classify.outputs.rpi }}
       go: ${{ steps.classify.outputs.go }}
@@ -92,7 +93,9 @@ jobs:
           # The files changed between a base commit and HEAD.
           changed_since() {
             git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$1" || return 1
-            git diff --name-only "$1" HEAD
+            # --no-renames: a moved file is listed by its old path too, so the
+            # package it left is selected as well as the one it joined.
+            git diff --no-renames --name-only "$1" HEAD
           }
           # Whether one path is a document (yes) or read by a build job (no).
           # ops/ci/doc-test-inputs.txt lists the Markdown files tests read
@@ -162,7 +165,7 @@ jobs:
               echo "cannot match the $1 job's inputs: running it" >&2; echo true
             fi
           }
-          code=false; rust=none; python=false; bats=false; rpi=false; go=false; portal=false; goatbuilder_pr=false; rust_cache=false
+          code=false; rust=none; python=false; bats=false; rpi=false; go=false; portal=false; goatbuilder_pr=false; rust_cache=false; tools=--workspace
           federation=false; peering=false; firewall=false
           case "$EVENT" in
             # A pull request and a merge queue entry run the jobs whose inputs the
@@ -175,7 +178,7 @@ jobs:
             pull_request|merge_group)
               files_ok=true
               if [ "$EVENT" = pull_request ]; then
-                files=$(git diff --name-only HEAD^1 HEAD) || files_ok=false
+                files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files_ok=false
               elif [ -z "$MERGE_GROUP_BASE" ]; then
                 files_ok=false
               else
@@ -193,6 +196,14 @@ jobs:
                 # keeps every test there.
                 if [ "$EVENT" = pull_request ] && [ "$rust" = full ]; then
                   goatbuilder_pr=$(python3 ops/ci/goatbuilder-pr-tests.py --runs-full)
+                fi
+                # tools: the crates/ packages rust-build archives and rust-test runs,
+                # each changed package and every member that depends on it or reads
+                # its files (ops/ci/rust-affected-crates.py; docs/design/ci-economy.md,
+                # change 2). A push and workflow_dispatch archive the whole workspace.
+                if [ "$rust" = full ]; then
+                  tools=$(printf '%s\n' "$files" | python3 ops/ci/rust-affected-crates.py) || tools=--workspace
+                  echo "tools workspace: $tools"
                 fi
                 python=$(on_list python)
                 bats=$(on_list bats)
@@ -237,7 +248,7 @@ jobs:
               ;;
             *) everything "event $EVENT" ;;
           esac
-          printf '%s\n' "goatbuilder_pr=$goatbuilder_pr" "code=$code" "rust=$rust" "rust_cache=$rust_cache" "python=$python" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
+          printf '%s\n' "goatbuilder_pr=$goatbuilder_pr" "code=$code" "rust=$rust" "rust_cache=$rust_cache" "tools=$tools" "python=$python" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
             "federation=$federation" "peering=$peering" "firewall=$firewall" | tee -a "$GITHUB_OUTPUT"
 
   rust:
@@ -320,12 +331,22 @@ jobs:
           cargo build --workspace --locked
           cargo test --workspace --locked --doc
           cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/relay.tar.zst"
+      # The tests of the packages `changes` names (tools): --workspace, none, or
+      # -p for each affected package. The whole workspace is built either way:
+      # the tutorials' rehearsals below run its goatbuilder.
       - name: tools workspace (goat, goatbuilder, goat-errors, panoscope-core)
         working-directory: crates
+        env:
+          TOOLS: ${{ needs.changes.outputs.tools }}
         run: |
           cargo build --workspace --locked
           cargo test --workspace --locked --doc
-          cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/tools.tar.zst"
+          if [ "$TOOLS" = none ]; then
+            echo "no tools package is affected: no tools archive"
+          else
+            read -ra sel <<< "${TOOLS:---workspace}"
+            cargo nextest archive "${sel[@]}" --locked --archive-file "$RUNNER_TEMP/tools.tar.zst"
+          fi
       # i18n-embed-fl below 0.10 emits fl! arguments in hash-map order, so the
       # released binaries would differ between builds (ADR 1316).
       - name: No released binary is built with i18n-embed-fl below 0.10
@@ -381,20 +402,28 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/archives/relay.tar.zst" --workspace-remap . \
             --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --partition "hash:$SHARD/3" --no-fail-fast --no-tests=pass \
             -E 'not test(end_to_end_steering_pins_same_src_to_same_socket)'
-      # On a pull request where goatbuilder-pr.yml's host job runs its tests in
-      # full, the tests it runs are left out here (ops/ci/goatbuilder-pr-tests.txt);
-      # the merge queue and pushes run the whole workspace.
+      # The archive holds the tests of the packages `changes` named (tools). On a
+      # pull request where goatbuilder-pr.yml's host job runs its tests in full,
+      # the tests it runs are left out here (ops/ci/goatbuilder-pr-tests.txt), for
+      # the packages in the archive; the merge queue and pushes run every test
+      # the archive holds.
       - name: tools workspace, shard ${{ matrix.shard }} of 3
+        if: needs.changes.outputs.tools != 'none'
         working-directory: crates
         env:
           SHARD: ${{ matrix.shard }}
           GOATBUILDER_PR: ${{ needs.changes.outputs.goatbuilder_pr }}
+          TOOLS: ${{ needs.changes.outputs.tools }}
         run: |
           mkdir -p target/tmp
           skip=()
           if [ "$GOATBUILDER_PR" = true ]; then
-            skip=(-E "not ($(python3 ../ops/ci/goatbuilder-pr-tests.py --filter))")
-            echo "goatbuilder-pr.yml runs its tests on this pull request: leaving them out (${skip[1]})"
+            # --packages=: the value starts with "-" (--workspace, -p <a>).
+            f=$(python3 ../ops/ci/goatbuilder-pr-tests.py --filter --packages="$TOOLS")
+            if [ -n "$f" ]; then
+              skip=(-E "not ($f)")
+              echo "goatbuilder-pr.yml runs its tests on this pull request: leaving them out (${skip[1]})"
+            fi
           fi
           cargo nextest run --archive-file "$RUNNER_TEMP/archives/tools.tar.zst" --workspace-remap . \
             --extract-to "$GITHUB_WORKSPACE/crates" --extract-overwrite --partition "hash:$SHARD/3" --no-fail-fast --no-tests=pass \
@@ -1068,7 +1097,9 @@ jobs:
         run: python3 ops/ci/check-doc-test-inputs.py
       - name: queue-built-green --self-test
         run: python3 ops/ci/queue-built-green.py --self-test
-      - name: the Rust jobs' input list is what ops/ci/rust-inputs.py derives
+      - name: rust-affected-crates --self-test
+        run: python3 ops/ci/rust-affected-crates.py --self-test
+      - name: the Rust jobs' input list and crate closure are what ops/ci/rust-inputs.py derives
         run: python3 ops/ci/rust-inputs.py --check
       - name: rust-test leaves out exactly the tests goatbuilder-pr.yml runs (ops/ci/goatbuilder-pr-tests.py)
         run: |
