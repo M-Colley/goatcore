@@ -3,9 +3,9 @@
     {
       "workflow": ".github/workflows/partition-harness.yml",
       "job": "partition-harness-delay",
-      "job_id": 152997841743,
-      "run_id": 49671858206,
-      "head_sha": "f4abfab43446e3df4536f87883f370e6d7479536",
+      "job_id": 153358091155,
+      "run_id": 49779308285,
+      "head_sha": "dea64e995728d9b911545ed8bf1f2d18683e1327",
       "conclusion": "success",
       "names": [
         "cross-c3-hold-at-a-release-at-b",
@@ -39,9 +39,9 @@
     {
       "workflow": ".github/workflows/partition-harness.yml",
       "job": "partition-harness-delay-console",
-      "job_id": 152997842075,
-      "run_id": 49671858206,
-      "head_sha": "f4abfab43446e3df4536f87883f370e6d7479536",
+      "job_id": 153358091162,
+      "run_id": 49779308285,
+      "head_sha": "dea64e995728d9b911545ed8bf1f2d18683e1327",
       "conclusion": "success",
       "names": [
         "console-c1-admin-invite-mint-both-sides",
@@ -54,6 +54,7 @@
         "console-c1-recovery-use-both-sides",
         "console-c2-claim-both-runners",
         "console-c2-decide-off-owner-refused",
+        "console-c2-github-lifecycle-at-hub",
         "console-c2-invite-edit-owner-only",
         "console-c2-operator-key-approve-owner-only",
         "console-c2-org-edit-owner-only",
@@ -86,9 +87,9 @@
     {
       "workflow": ".github/workflows/partition-harness.yml",
       "job": "partition-harness-delay-owner-hub",
-      "job_id": 152997841405,
-      "run_id": 49671858206,
-      "head_sha": "f4abfab43446e3df4536f87883f370e6d7479536",
+      "job_id": 153358091204,
+      "run_id": 49779308285,
+      "head_sha": "dea64e995728d9b911545ed8bf1f2d18683e1327",
       "conclusion": "success",
       "names": [
         "hub-directive-from-non-hub-refused",
@@ -111,9 +112,9 @@
     {
       "workflow": ".github/workflows/partition-harness.yml",
       "job": "partition-harness-delay-portal",
-      "job_id": 152997842029,
-      "run_id": 49671858206,
-      "head_sha": "f4abfab43446e3df4536f87883f370e6d7479536",
+      "job_id": 153358090404,
+      "run_id": 49779308285,
+      "head_sha": "dea64e995728d9b911545ed8bf1f2d18683e1327",
       "conclusion": "success",
       "names": [
         "portal-c1-access-request-both-sides",
@@ -157,9 +158,9 @@
     {
       "workflow": ".github/workflows/partition-harness.yml",
       "job": "partition-harness-delay-portal-2",
-      "job_id": 152997841886,
-      "run_id": 49671858206,
-      "head_sha": "f4abfab43446e3df4536f87883f370e6d7479536",
+      "job_id": 153358091114,
+      "run_id": 49779308285,
+      "head_sha": "dea64e995728d9b911545ed8bf1f2d18683e1327",
       "conclusion": "success",
       "names": [
         "portal-c1-leaf-quarantine-after-range-move",
