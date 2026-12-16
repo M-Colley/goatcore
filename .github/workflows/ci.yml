@@ -711,7 +711,7 @@ jobs:
         run: |
           set -uo pipefail
           dep() { what="$1"; shift; "$@" || { rc=$?; echo "::error title=deps::$what failed (exit $rc)"; exit "$rc"; }; }
-          dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest pytest-xdist ansible-core yamllint
+          dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest pytest-xdist 'pytest-timeout==2.4.0' ansible-core yamllint
           dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
           dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server libpcsclite-dev
           dep "ansible collections" ops/ci/ansible-collections.sh install
@@ -724,6 +724,13 @@ jobs:
         # The tests split by test file: ops/ci/pytest-shard.py
         # deals whole files, largest first, to the shard holding the fewest tests,
         # so each shard runs about a third. Every collected file is in one shard.
+        # A test that runs past 300 s fails with its traceback through the frame it
+        # hung in, and the shard goes on (pytest-timeout, signal method: SIGALRM in
+        # the xdist worker's main thread). A test stuck in C code that never returns
+        # to Python is not interrupted; the step's bound, under the job's, ends it
+        # and the step after prints the output: a job at its own bound keeps no log.
+        id: shard
+        timeout-minutes: 26
         env:
           GOAT_TEST_REQUIRE_SSHD: "1"
           GOAT_TEST_REQUIRE_ANSIBLE: "1"
@@ -734,7 +741,10 @@ jobs:
           python3 -m pytest --collect-only -q --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py --ignore=tests/test_vm_tap_farend.py ops/ci ops/consistency/python ops/goatbuilder tests \
             ops/ansible/roles/goat-get/tests/test_installers.py ops/ansible/roles/ory/tests/test_admins_import_render.py ops/identity/test_backfill_authz_traits.py ops/node-net-health/test_attribution.py ops/node-net-health/test_inventory.py ops/node-net-health/test_undeclared.py ops/scripts/test_deployed_vs_declared.py ops/scripts/test_goatnet_lock.py ops/scripts/test_lifecycle_sweep_ledger.py ops/scripts/test_pr_readiness_checks.py ops/scripts/test_pr_readiness_ci.py ops/scripts/test_standup_images_role_coverage.py ops/scripts/test_sync_slot_anchors.py ops/scripts/test_traefik_compression_metrics.py ops/scripts/test_vm_harness_join_node_from.py ops/warrant/test_reconcile_network.py > "$RUNNER_TEMP/ids"
           python3 ops/ci/pytest-shard.py 3 "$SHARD" < "$RUNNER_TEMP/ids" > "$RUNNER_TEMP/files"
-          xargs -a "$RUNNER_TEMP/files" -d '\n' python3 -m pytest -q -n auto 2>&1 | tail -40
+          xargs -a "$RUNNER_TEMP/files" -d '\n' python3 -m pytest -q -n auto --timeout=300 --timeout-method=signal > "$RUNNER_TEMP/pytest-shard.log" 2>&1
+      - name: Python tests, this shard's output
+        if: always() && steps.shard.outcome != 'skipped'
+        run: tail -n 200 "$RUNNER_TEMP/pytest-shard.log" 2>/dev/null || echo "the shard wrote no output"
       - name: the far-end files, in one process
         # They bind host-wide ports and locks, so no other test runs beside them.
         if: matrix.shard == 2
