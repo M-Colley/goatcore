@@ -1,10 +1,11 @@
 # CodeQL coverage
 
-Built: `.github/workflows/codeql.yml` uses the same Go, Python,
-JavaScript/TypeScript and Rust analysis categories for every main, scheduled
-and manual run, and for every pull request that changes Rust. A pull request
-that changes no Rust is analyzed for the other languages. Go traces builds of all tracked
-modules on both branches. Python, JavaScript/TypeScript and Rust use source
+Built: `.github/workflows/codeql.yml` analyzes Go, Python,
+JavaScript/TypeScript, GitHub Actions and Rust, each under its own category.
+A pull request or a push to `main` analyzes a language when that language's
+inputs changed; the scheduled and manual runs analyze every language (see
+"A language is analyzed when its inputs change"). Go traces builds of all
+tracked modules. Python, JavaScript/TypeScript, Actions and Rust use source
 extraction.
 
 Rust is the largest language in the repository. GitHub's default setup
@@ -22,37 +23,18 @@ extractor has no input and its one run under default setup failed. That
 failed run is the stale `c-cpp` entry on the code-scanning tool status page;
 a repository administrator can delete that configuration there.
 
-Selecting only changed languages on a pull request leaves configurations
-present on main without matching results. GitHub then reports incomplete
-coverage, even when the selected language analysis succeeds. The workflow
-accepts that for one language. Built: on a pull request whose diff holds no
-Rust input (no `.rs` file, Cargo manifest or lock file, toolchain file or
-`.cargo/` entry anywhere, nothing under `crates/`, and neither the workflow nor
-`.github/codeql/`), the `detect` job leaves Rust out of the matrix. Rust is
-about 24 of the workflow's 28 minutes on such a pull request, and a change
-with no Rust source cannot add a Rust alert. The pull request's CodeQL check
-then names `/language:rust` as a configuration it did not find. Go, Python,
-JavaScript/TypeScript and Actions keep their categories on every pull
-request, so every pull request still carries a CodeQL result. Pushes to `main`
-analyze Rust on every commit. Over the 40 pull requests in
-`ops/ci/ci-minutes/baseline-2026-12-03-to-2026-12-06.md`, 26 changed no Rust
-input and the change saves 21 runner-minutes per merged pull request on
-average.
-
 The two CodeQL rulesets on `main` (`codeql-gate-high` and
 `codeql-gate-strict`) are in Evaluate mode. Before either is made Active,
-Rule Insights shows whether a pull request with Rust left out would have been
-held for the missing configuration; if so, Rust goes back into every
-pull-request run in the same change that activates the ruleset.
+Rule Insights shows whether a pull request with a language left out would
+have been held for the missing configuration; if so, every language goes back
+into every pull-request run in the same change that activates the ruleset.
 
-The workflow has no path filter. It runs for every pull request and every
-push to `main`, whatever files changed, so that every merged commit
-carries a code-scanning result. A run that does not start leaves its commit
-with no result, and a reader of the commit cannot tell that case from a
-commit that was never analyzed. Go, Python and
-JavaScript/TypeScript finish in about three minutes, most of it the Go builds.
-Rust took 11 to 19 minutes under default setup and has a 50 minute limit; the
-others have 30. `ops/ci/unfiltered-pr-workflows.txt` lists it with this reason.
+The workflow has no path filter. It starts on every pull request and every
+push to `main`, whatever files changed, and reports `codeql-result`, so a
+commit's checks show that CodeQL ran and which languages it chose (the
+`detect` job's log names, per language, the first input that selected it).
+Rust has a 50 minute limit; the others have 30. `ops/ci/unfiltered-pr-workflows.txt`
+lists the workflow with this reason.
 
 The workflow reports one check, `codeql-result` (**built**, not yet required). It
 runs after `detect` and every `Analyze` job, whatever they did, and fails when any
@@ -78,6 +60,75 @@ excluded. Files called `test_*.py` outside them stay in, because some are live
 checks: the four security alerts fixed in `ops/smoketest/apptests/` came from
 those. Go is built under the tracer, so the setting does not change Go.
 
+### A language is analyzed when its inputs change
+
+Built. The rule: CodeQL scans a language only when that language's inputs
+change, on pull requests and on push to `main`, and every change to a
+language's files is still scanned.
+
+A language's inputs are the files its extractor, its build or its queries
+read. `ops/ci/codeql-language-inputs.py` lists them, and the `detect` job runs
+it to choose the matrix:
+
+| Language | Inputs |
+|---|---|
+| Go | `*.go`, `go.mod`, `go.sum`, `go.work`, the C and assembly a cgo package compiles (`*.c`, `*.h`, `*.s`), every HTML file (`*.html`, `*.htm`, `*.xhtml`, `*.xht`: the extractor stores them for `html/template`), `signal-server/proto/` (the job generates bindings from it), and the two local actions the job runs (`setup-go-main-cache`, `apt-failover`) |
+| Python | `*.py`, `*.pyi`, scripts named without `.py` whose first line is a `python` shebang, and every YAML file |
+| JavaScript/TypeScript | script and markup files (`*.js`, `*.mjs`, `*.cjs`, `*.ts`, `*.tsx`, `*.vue`, `*.html` and the rest the extractor reads), `package.json`, `tsconfig.json`, and every YAML file |
+| Actions | `.github/workflows/`, `.github/actions/` |
+| Rust | `*.rs`, Cargo manifests and lock files, toolchain files, `.cargo/` entries, and everything under `crates/` |
+| every language | `codeql.yml`, `.github/codeql/`, `ops/ci/codeql-language-inputs.py`, `ops/ci/check-codeql-database-coverage.py` |
+
+The lists were set from the source archives of databases built by the CLI
+version the workflow pins (2.27.6), not from file extensions alone. Python's
+and JavaScript's extractors store every YAML file. JavaScript's
+`js/empty-password-in-configuration-file` reads every YAML and JSON file in
+the database, and both languages' serverless models read handler definitions
+from YAML, so a YAML change can change their results. Test directories are
+not inputs of Python and JavaScript/TypeScript, because
+`.github/codeql/codeql-config.yml` leaves them out of the database. After each
+analysis, `ops/ci/check-codeql-database-coverage.py` fails the run when the
+database holds a file of the checkout that the language's list does not
+match, so a file type an extractor starts reading cannot stay out of the list
+unnoticed (see "A module missing from the database").
+
+Which change is read:
+
+- **Pull request:** the pull request's diff (its merge commit against the
+  base).
+- **Push to `main`:** the diff from the commit of the last successful
+  `codeql.yml` push run on `main` to this commit. `detect` reads that run from
+  the Actions API. A push run that failed, was cancelled, or was dropped while
+  waiting (the `main` concurrency group keeps one waiting run and replaces it
+  when a newer push arrives) leaves its changes in the next run's diff, so they
+  are analyzed then. When no successful push run among the last 100 has a
+  commit that is an ancestor of this one, every language is analyzed.
+- **Schedule and manual runs:** every language, so query-pack updates reach
+  every baseline each week.
+- A diff that cannot be read, or an Actions API that does not answer, selects
+  every language.
+
+A language left out keeps its latest analysis on `main`: GitHub keeps the
+newest analysis per category, so open alerts stay open and nothing about the
+unchanged files changes. A pull request's CodeQL check names the categories
+it did not run as configurations it did not find. A run that selects no
+language skips `Analyze`, and `codeql-result` still reports.
+
+**Measured** (16 December 2026). Wall minutes a job, the last 15 push runs
+and 30 pull-request runs to that day: Rust 32.7, Go 3.8, Python 3.0,
+JavaScript/TypeScript 1.5, Actions 1.0. Of the 300 first-parent commits on
+`main` from 10 to 16 December (back from `4d421284a`), the share that touched
+each language's inputs: Go 26, Python 164, JavaScript/TypeScript 145,
+Actions 58, Rust 73; 77 touched none. A push run analyzed every language
+before, about 42.0 minutes; with the rule, about 10.9 on average. A
+pull-request run analyzed the four short languages every time, about 8.7
+minutes, and Rust when Rust changed; with the rule the four take about 2.6.
+A merged pull request has one push run and 1.67 pull-request runs, so the
+saving is about 31 minutes on push and 10 on pull requests, about 41
+runner-minutes per merged pull request.
+These are estimates from the commit shares; the minutes after the change are
+measured from runs once it has run on `main` for a day.
+
 ### A module missing from the database
 
 A run fails when the database is missing code it was configured to analyze.
@@ -89,7 +140,10 @@ language's database: the run fails when the language has no database, when its
 source archive holds no file (the extractor read nothing), and, for Go, when a
 tracked module has no `.go` file in the archive (a file counts for the deepest
 module holding it, so a nested module does not stand in for its parent). The
-detect job runs the script's self-test. Status: built. The check runs on every
+run also fails when the database holds a file of the checkout that is not one of
+the language's inputs (`ops/ci/codeql-language-inputs.py`): files outside the
+checkout, such as a toolchain's or a dependency's, are not checked. The
+detect job runs both scripts' self-tests. Status: built. The check runs on every
 pull request and every push to main; whether it blocks a merge follows from
 CodeQL's place in the result job and the code-scanning rulesets, which the
 repository administrator sets.

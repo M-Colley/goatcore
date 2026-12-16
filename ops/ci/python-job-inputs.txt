@@ -5,6 +5,7 @@
 **/go.mod
 .envrc.example
 .github/actions/**
+.github/codeql/**
 .github/commit-identity/allowed-addresses.txt
 .github/commit-identity/check.py
 .github/commit-identity/effective-from.txt
@@ -352,6 +353,8 @@ setup.cfg
 setup.py
 signal-server/Dockerfile
 signal-server/cmd/signal-server/main.go
+signal-server/go.sum
+signal-server/proto/**
 signal-server/testdata/offerprobe/**
 terraform/modules/**
 tests/**/*_test.py

@@ -11,7 +11,13 @@ passes with nothing analyzed. This check reads the database's source archive
   - when the database's source archive holds no file;
   - for Go, when a tracked module (MODULES, the directories holding a go.mod)
     has no .go file in the archive. A file counts for the deepest module that
-    contains it, so a nested module's files do not stand in for its parent.
+    contains it, so a nested module's files do not stand in for its parent;
+  - when the archive holds a file of the checkout that is not one of the
+    language's inputs (ops/ci/codeql-language-inputs.py). codeql.yml analyzes a
+    language only when its inputs change, so a file the extractor reads and the
+    list misses would change the language's results without starting its
+    analysis. Files outside the checkout (a toolchain's or a dependency's) are
+    not inputs of this repository and are not checked.
 
 Environment (set by codeql.yml):
   LANGUAGE      the matrix language
@@ -30,8 +36,24 @@ import json
 import os
 import sys
 import tempfile
+import importlib.util
 import zipfile
 from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location(
+    "codeql_language_inputs", Path(__file__).with_name("codeql-language-inputs.py"))
+inputs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(inputs)
+
+
+def first_line_in(workspace: str):
+    def read(rel: str) -> bytes:
+        try:
+            with open(Path(workspace) / rel, "rb") as f:
+                return f.readline().rstrip(b"\n")
+        except OSError:
+            return b""
+    return read
 
 
 def archived_paths(db: Path) -> list[str]:
@@ -77,9 +99,16 @@ def problems(language: str, db_locations: dict, modules: list[str], workspace: s
         archived += archived_paths(Path(p))
     if not archived:
         return [f"{language}: the database holds no source file: the extractor read nothing"]
-    if language != "go":
-        return []
     root = workspace.strip("/") + "/"
+    found = []
+    if language in inputs.INPUTS:
+        read = first_line_in(workspace)
+        ours = {a[len(root):] for a in archived if a.startswith(root)}
+        stray = sorted(r for r in ours if not inputs.is_input(language, r, read))
+        found += [f"{language}: {r} is in the database but is not one of the language's inputs "
+                  "(ops/ci/codeql-language-inputs.py)" for r in stray]
+    if language != "go":
+        return found
     seen = set()
     for a in archived:
         if not a.endswith(".go") or not a.startswith(root):
@@ -87,7 +116,7 @@ def problems(language: str, db_locations: dict, modules: list[str], workspace: s
         m = owner(a[len(root):], modules)
         if m:
             seen.add(m)
-    return [f"go: module {m} has no source in the CodeQL database" for m in modules if m not in seen]
+    return found + [f"go: module {m} has no source in the CodeQL database" for m in modules if m not in seen]
 
 
 def main() -> int:
@@ -119,10 +148,12 @@ def self_test() -> int:
             return str(d)
 
         full = db("full", [f"{ws[1:]}/ops/a/a.go", f"{ws[1:]}/ops/a/sub/s.go", f"{ws[1:]}/ops/b/b.go"])
-        no_b = db("no_b", [f"{ws[1:]}/ops/a/a.go", f"{ws[1:]}/ops/a/sub/s.go", f"{ws[1:]}/ops/b/README"])
+        no_b = db("no_b", [f"{ws[1:]}/ops/a/a.go", f"{ws[1:]}/ops/a/sub/s.go", f"{ws[1:]}/ops/b/b.c"])
         only_sub = db("only_sub", [f"{ws[1:]}/ops/a/sub/s.go", f"{ws[1:]}/ops/b/b.go"])
         empty = db("empty", [])
         py = db("py", [f"{ws[1:]}/ops/x.py"])
+        js = db("js", [f"{ws[1:]}/ops/x.js", f"{ws[1:]}/ops/y.yml", "usr/lib/node/z.js"])
+        stray = db("stray", [f"{ws[1:]}/ops/x.py", f"{ws[1:]}/ops/notes.txt"])
         cases = [
             ("all modules present", problems("go", {"go": full}, mods, ws), []),
             ("a module with no .go file", problems("go", {"go": no_b}, mods, ws),
@@ -133,9 +164,14 @@ def self_test() -> int:
              ["python: the database holds no source file: the extractor read nothing"]),
             ("no database for the language", problems("rust", {}, [], ws),
              ["rust: the analyze step reported no database for this language"]),
-            ("a combined matrix name finds its database", problems("javascript-typescript", {"javascript": py}, [], ws), []),
+            ("a combined matrix name finds its database", problems("javascript-typescript", {"javascript": js}, [], ws), []),
             ("a non-Go language with files", problems("python", {"python": py}, mods, ws), []),
             ("the list shape is accepted too", problems("go", {"go": [full]}, mods, ws), []),
+            ("every file is an input; files outside the checkout are not checked",
+             problems("javascript-typescript", {"javascript": js}, [], ws), []),
+            ("a file the input list misses", problems("python", {"python": stray}, [], ws),
+             ["python: ops/notes.txt is in the database but is not one of the language's inputs "
+              "(ops/ci/codeql-language-inputs.py)"]),
         ]
         bad = 0
         for name, got, want in cases:
