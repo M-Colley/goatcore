@@ -42,6 +42,9 @@ pub struct Resolved {
     pub hosts_play: PathBuf,
     pub target_flag: String,
     pub write_role: String,
+    /// GB-373: a host with no ledger row may carry it as a streaming standby of
+    /// its group's primary (fleet-pins `replicated_standby: true`, [`crate::standby`]).
+    pub replicated_standby: bool,
     pub members: Vec<String>,
     pub skipped: Vec<String>,
 }
@@ -242,6 +245,7 @@ pub fn resolve(
                 &s(comp.get("one_host_var")),
                 &s(comp.get("single_homed_role")),
             ),
+            replicated_standby: replicated_standby(&comp),
             members: d.members,
             skipped: d.skipped,
         });
@@ -285,6 +289,7 @@ pub fn resolve(
             &s(comp.get("one_host_var")),
             &s(comp.get("single_homed_role")),
         ),
+        replicated_standby: replicated_standby(&comp),
         members: d.members,
         skipped: d.skipped,
     })
@@ -327,10 +332,16 @@ pub fn resolve_to_read(
             &s(comp.get("one_host_var")),
             &s(comp.get("single_homed_role")),
         ),
+        replicated_standby: replicated_standby(&comp),
         members: d.members,
         skipped: d.skipped,
     };
     Ok((resolved, Some(format!("{e:#}"))))
+}
+
+/// `replicated_standby: true` in a component's fleet-pins entry (GB-373).
+fn replicated_standby(comp: &serde_yaml::Value) -> bool {
+    comp.get("replicated_standby").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// Where in each member group a component runs, as `write_role` carries it: a
@@ -1835,6 +1846,9 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
             None => String::new(),
         };
         let mut answered = std::collections::HashSet::new();
+        // Hosts with no row for a component their primary carries by replication,
+        // judged once every host has answered (GB-373).
+        let mut standbys: Vec<String> = Vec::new();
         for line in rows.lines().filter(|l| !l.trim().is_empty()) {
             let host = line.split_whitespace().next().unwrap_or("").to_string();
             if skip.contains(&host) {
@@ -1993,6 +2007,8 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
                     &format!("{}/{host}", p.name),
                 ));
                 rc_not_converged = true;
+            } else if r.replicated_standby && line.contains("NO_LEDGER") {
+                standbys.push(host.clone());
             } else {
                 checks.push(not_done(
                     &format!("{}/{host}", p.name),
@@ -2013,6 +2029,47 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
                     &format!("{}/{host}", p.name),
                 ));
                 rc_not_converged = true;
+            }
+        }
+        // GB-373: such a host counts as converged only when, read live, its
+        // postgres-a is in recovery and streaming from a host of this group whose
+        // own row names the pin. A promoted standby needs a row of its own.
+        if !standbys.is_empty() {
+            // With --node, the primary's row was not read above: read the group's.
+            let group_rows = match o.node {
+                Some(_) => read_tails(repo, &inv, g, &r.ledger)?,
+                None => rows.clone(),
+            };
+            let mut args = inv.clone();
+            args.push(g.to_string());
+            args.extend([
+                "-m".into(),
+                "shell".into(),
+                "-a".into(),
+                crate::standby::PROBE.into(),
+                "-o".into(),
+            ]);
+            let probe = ansible_cmd(repo, "ansible", &args).output().map_err(|e| {
+                goat_errors::coded("GB-320", format!("could not start ansible: {e}"))
+            })?;
+            let probe = String::from_utf8_lossy(&probe.stdout);
+            for v in crate::standby::judge(&r.ledger, g, &digest, &standbys, &group_rows, &probe) {
+                let (state, reason) = if v.converged {
+                    checks.push(ok(&format!("{}/{}", p.name, v.host), v.words));
+                    ("converged", "declared")
+                } else {
+                    checks.push(not_done(&format!("{}/{}", p.name, v.host), v.words));
+                    rc_not_converged = true;
+                    ("pending", "no-record")
+                };
+                graded.push(crate::Machine::new(
+                    &p.name,
+                    &v.host,
+                    &p.component,
+                    state,
+                    reason,
+                    &format!("{}/{}", p.name, v.host),
+                ));
             }
         }
         if let Some(code) = ledger_status {

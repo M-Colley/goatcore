@@ -76,6 +76,11 @@ components:
     image_workflow: null
     deploy_playbook: hub-authority-deploy.yml
     ledger_component: hub-authority
+    # The play ends on a B standby, which gets the guard from its primary by
+    # physical replication and writes no ledger row. Verify counts such a host
+    # converged only when, read live, its postgres-a is in recovery and streaming
+    # from a host of its group whose own row names this pin (GB-373).
+    replicated_standby: true
     fleet: hub-authority@sha256:37ded2540ecc44c282c89cef0e45c04a8480471fcd0ced3b9c8b39c0db8f2c39
   # The WAL retention governor (roles/pgbackrest, files/wal-retention-governor.sh),
   # installed alone by wal-retention-governor-deploy.yml, which records each run

@@ -17,6 +17,8 @@ setup() {
   mkdir -p "$FIXTURE/ops/release" && cp "$REPO_ROOT/ops/release/ladder_gate.py" "$FIXTURE/ops/release/"  # the release-ladder gate (GB-373); no ladder declared here, so it passes
   cp "$REPO_ROOT/ops/scripts/deploy-component.sh" "$REPO_ROOT/ops/scripts/served-payloads.py" \
     "$REPO_ROOT/ops/scripts/fresh-source.sh" "$FIXTURE/ops/scripts/"
+  mkdir -p "$FIXTURE/ops/scripts/lib"
+  [ ! -f "$REPO_ROOT/ops/scripts/lib/standby_judge.py" ] || cp "$REPO_ROOT/ops/scripts/lib/standby_judge.py" "$FIXTURE/ops/scripts/lib/"
   cat > "$FIXTURE/ops/pins/fleet-pins.yaml" <<'YAML'
 goatnets:
   test_site:
@@ -39,7 +41,10 @@ YAML
 shift 2
 case "$1" in
   ansible-inventory) cat "$STUBS/inventory"; exit "${INVENTORY_RC:-0}" ;;
-  ansible) cat "$STUBS/rows"; exit "${LEDGER_RC:-0}" ;;
+  ansible)
+    # The standby read (GB-373) answers apart from the ledger read.
+    case "$*" in *GBSTANDBY*) echo "$*" >> "$STUBS/standby-calls"; cat "$STUBS/standby"; exit 0 ;; esac
+    cat "$STUBS/rows"; exit "${LEDGER_RC:-0}" ;;
   ../scripts/ansible-preflight.sh)
     printf 'PLAY RECAP\nhost-a : ok=1 changed=1 unreachable=0 failed=0\nhost-b : ok=1 changed=1 unreachable=0 failed=0\n'
     exit "${DEPLOY_RC:-0}" ;;
@@ -259,4 +264,86 @@ no_play() {
   refused
   [[ "$output" == *"host-a: NOT converged"* ]]
   [[ "$output" != *"host-a: NOT converged — no ledger row came back"* ]]
+}
+
+# GB-373: a component the primary carries to its streaming standby by physical
+# replication (replicated_standby: true). A host with no ledger row counts as
+# converged only when, read live, its postgres-a is in recovery and streaming
+# from a host of the group that is itself converged on its own ledger row.
+replicated() {
+  local pins="$FIXTURE/ops/pins/fleet-pins.yaml"
+  awk '/^    var: widget_image$/ {print; print "    replicated_standby: true"; next} {print}' "$pins" > "$pins.new"
+  mv "$pins.new" "$pins"
+}
+no_ledger() { printf '%s | CHANGED | rc=0 | (stdout) NO_LEDGER\n' "$1"; }
+probe() { printf '%s | CHANGED | rc=0 | (stdout) GBSTANDBY %s ADDRS %s\n' "$1" "$2" "$3"; }
+# A two-core site, the shape that refused: zagros-core-a (router_role A, the primary at
+# 10.20.0.11) and zagros-core-b (router_role B, its streaming standby).
+b_standby_pair() {
+  printf '%s\n' '{"test_hosts":{"hosts":["zagros-core-a","zagros-core-b"]},"_meta":{"hostvars":{"zagros-core-a":{"router_role":"A"},"zagros-core-b":{"router_role":"B"}}}}' > "$STUBS/inventory"
+  { row zagros-core-a; no_ledger zagros-core-b; } > "$STUBS/rows"
+  { probe zagros-core-a "false none -" "10.20.0.11 100.64.1.11"
+    probe zagros-core-b "true streaming 10.20.0.11" "10.20.0.12 100.64.1.12"; } > "$STUBS/standby"
+}
+
+@test "GB-373: zagros-core-b, a streaming standby of a converged core-a, is converged through its primary" {
+  replicated; b_standby_pair
+  verify
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"zagros-core-a: converged on sha256:7e577e57"* ]]
+  [[ "$output" == *"zagros-core-b: converged through its primary zagros-core-a — no widget ledger row here; postgres-a is a streaming standby of 10.20.0.11 (read live)"* ]]
+  [[ "$output" == *"every host's ledger names the declared ref"* ]]
+}
+
+@test "GB-373: a promoted standby (postgres-a not in recovery) with no ledger row is not converged" {
+  replicated; b_standby_pair
+  { probe zagros-core-a "false none -" "10.20.0.11"
+    probe zagros-core-b "false none -" "10.20.0.12"; } > "$STUBS/standby"
+  verify
+  refused
+  [[ "$output" == *"zagros-core-b: NOT converged — no widget ledger row here, and postgres-a is not a streaming standby (read live: false none -)"* ]]
+}
+
+@test "GB-373: a standby streaming from a host that is not converged is not converged" {
+  replicated; b_standby_pair
+  { row zagros-core-a 0000000000000000000000000000000000000000000000000000000000000000
+    no_ledger zagros-core-b; } > "$STUBS/rows"
+  verify
+  refused
+  [[ "$output" == *"zagros-core-b: NOT converged — no widget ledger row here; postgres-a streams from zagros-core-a (10.20.0.11), which is not converged on sha256:7e577e57"* ]]
+}
+
+@test "GB-373: a standby whose primary names the pin only as its prior_ref is not converged" {
+  replicated; b_standby_pair
+  { printf '%s | CHANGED | rc=0 | (stdout) {"ref":"example/widget@sha256:%s","prior_ref":"example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57","action":"deploy"}\n' zagros-core-a 0000000000000000000000000000000000000000000000000000000000000000
+    no_ledger zagros-core-b; } > "$STUBS/rows"
+  verify
+  refused
+  [[ "$output" == *"zagros-core-b: NOT converged — no widget ledger row here; postgres-a streams from zagros-core-a (10.20.0.11), which is not converged on sha256:7e577e57"* ]]
+}
+
+@test "GB-373: a standby streaming from no host of the group is not converged" {
+  replicated; b_standby_pair
+  { probe zagros-core-a "false none -" "10.20.0.11"
+    probe zagros-core-b "true streaming 10.20.0.99" "10.20.0.12"; } > "$STUBS/standby"
+  verify
+  refused
+  [[ "$output" == *"zagros-core-b: NOT converged — no widget ledger row here; postgres-a streams from 10.20.0.99, which is no host of test_hosts"* ]]
+}
+
+@test "GB-373: a standby whose replication read fails is not converged" {
+  replicated; b_standby_pair
+  { probe zagros-core-a "false none -" "10.20.0.11"
+    printf 'zagros-core-b | FAILED | rc=1 | (stdout) \n'; } > "$STUBS/standby"
+  verify
+  refused
+  [[ "$output" == *"zagros-core-b: NOT converged — no widget ledger row here, and whether postgres-a is a streaming standby could not be read"* ]]
+}
+
+@test "GB-373: without replicated_standby a host with no ledger row is not converged and nothing is probed" {
+  b_standby_pair
+  verify
+  refused
+  [[ "$output" == *"zagros-core-b: NOT converged — ledger tail"* ]]
+  [ ! -e "$STUBS/standby-calls" ]
 }

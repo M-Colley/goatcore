@@ -238,7 +238,7 @@ amends [ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md)
 A second or joining site that lacks a surface is a site that cannot run that
 surface while cut off.
 
-Five placements, and the only reasons for each:
+Six placements, and the only reasons for each:
 
 | Placement | Applies to | Declared as |
 |---|---|---|
@@ -246,6 +246,7 @@ Five placements, and the only reasons for each:
 | One node per goatnet (single-homed) | An admin write class that ADR 1165 has not yet lifted: the surfaces ADR 1084 §D3 names (portal, id-console, dashboard, `goat admin`) and the engines that write the same stores | `single_homed_role: "<router_role>"` on the component; its play runs `tasks/assert-admin-write-host.yml` |
 | One node per site | A per-site roll-up publisher that writes one key for the whole site: the fabric, mesh, time and presence health roll-ups (`ops/<domain>/health/<site>`) and the single lazy crawler. Every site runs one; a site whose host group holds two nodes runs it on the node that runs the router, because a second copy is a second writer to the same key | `single_homed_role: "<router_role>"` on the component; its play runs `tasks/assert-admin-write-host.yml` |
 | One named host per site | A surface that is not a write class but runs on one host, which the goatnet chooses (a map that ends every other host of its group) | `one_host_var: <group variable>` on the component (built), the variable set in each member's group_vars to that host's inventory name. `goatbuilder deploy`, `deploy-component.sh` and `verify` expect a ledger row only on that host. A variable that is unset, empty, templated or not a host of the group is refused: the hosts that must answer are unknown, so the group does not read as converged. Not with `single_homed_role` |
+| Every host, a streaming standby through its primary | State inside postgres that a site's Spock node holds and its B standby receives by physical replication (the hub-authority guard): the play ends on the standby, which writes no ledger row | `replicated_standby: true` on the component (GB-373). Verify counts a host with no row converged only when, read live, its postgres-a is in recovery and streaming from a host of the group whose own row names the pin. A promoted standby needs a row of its own |
 | Absent at a named site, for a stated reason that is not single-homing | A dormant standby that routes nothing until promotion (ADR 1111 `route` trigger); a one-per-trust-domain singleton such as a certificate authority (ADR 1111 `singleton` trigger); a site that does not run the component yet, naming what it lacks | `absent: true` deviation whose `reason:` says which |
 
 A read-only surface is never single-homed. When ADR 1165 lifts a write class,

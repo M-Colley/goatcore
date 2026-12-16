@@ -203,6 +203,8 @@ print(json.dumps({"var": comp["var"], "ledger": comp.get("ledger_component") or 
                   # component on the one host a group variable names.
                   "write_role": ("host:" + comp["one_host_var"]) if comp.get("one_host_var") else (comp.get("single_homed_role") or ""),
                   "release": (comp.get("artifact_type") or "image") == "release",
+                  # GB-373: a streaming standby carries it from its primary (push::Resolved).
+                  "replicated_standby": comp.get("replicated_standby") is True,
                   "members": members, "skipped": skipped}))
 PY
 )" || die "$J"
@@ -238,6 +240,7 @@ WRITE_ROLE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sy
 MEMBERS="$(printf '%s' "$J" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["members"]))')"
 SKIPPED="$(printf '%s' "$J" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)["skipped"]))')"
 RELEASE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(1 if json.load(sys.stdin)["release"] else 0)')"
+REPLICATED_STANDBY="$(printf '%s' "$J" | python3 -c 'import json,sys; print(1 if json.load(sys.stdin)["replicated_standby"] else 0)')"
 if [ -n "$RELEASE_MODE" ] && [ "$RELEASE" = 0 ]; then die "$COMP is not a release component; use rollback.sh"; fi
 # A rollback or a read of a release component deploys nothing: no ladder, no secrets.
 if [ -n "$RELEASE_MODE" ]; then VERIFY_ONLY=1; fi
@@ -1137,6 +1140,7 @@ print(" ".join(skip))
     note "$G: no host of this group is expected to carry $LEDGER in the loaded inventories — nothing to verify"; continue
   fi
   SEENFILE="$LOGDIR/.deploy-$COMP-$G-$TS.seen"; : > "$SEENFILE"
+  STANDBYFILE="$LOGDIR/.deploy-$COMP-$G-$TS.standby"; : > "$STANDBYFILE"
   ROWS="$( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES GOAT_AWS_MODE="$READONLY_AWS_MODE" ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
       ansible $INV "$WHO" -m shell -a "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2> "$LOG.verify" )" \
     && LEDGER_RC=0 || LEDGER_RC=$?
@@ -1207,11 +1211,37 @@ else:
     print("NOT converged — ledger names the ref but the row is not action=deploy (the play did not finish on this host): " + tail)
 ')"
       echo FAIL > "$LOGDIR/.deploy-$COMP-$G-$TS.fail"
+    elif [ "$REPLICATED_STANDBY" = 1 ] && printf '%s' "$line" | grep -q 'NO_LEDGER'; then
+      # Judged below, once every host has answered: it may be a streaming standby (GB-373).
+      echo "$host" >> "$STANDBYFILE"
     else
       note "$host: NOT converged — ledger tail: $(printf '%s' "$line" | sed -E 's/^[^|]*\| (CHANGED|SUCCESS)[^>]*>>\s*//' | cut -c1-140)"
       echo FAIL > "$LOGDIR/.deploy-$COMP-$G-$TS.fail"
     fi
   done
+  # GB-373: a host with no row for a component its primary carries by physical
+  # replication counts as converged only when, read live, its postgres-a is in
+  # recovery and streaming from a host of this group whose own row names the pin.
+  # A promoted standby is not in recovery and needs a row of its own.
+  if [ -s "$STANDBYFILE" ]; then
+    SB_ROWS="$LOGDIR/.deploy-$COMP-$G-$TS.sbrows"; SB_PROBE="$LOGDIR/.deploy-$COMP-$G-$TS.sbprobe"
+    printf '%s\n' "$ROWS" > "$SB_ROWS"
+    # With --node, the primary's row was not read above: read the group's.
+    if [ -n "$NODE" ]; then
+      ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o > "$SB_ROWS" 2>> "$LOG.verify" || true
+    fi
+    ansible_read "$G" "$("$PY" "$HERE/lib/standby_judge.py" --print-probe)" -o > "$SB_PROBE" 2>> "$LOG.verify" || true
+    "$PY" "$HERE/lib/standby_judge.py" --ledger "$LEDGER" --group "$G" --digest "$WANT_DIGEST" \
+        --standbys "$(tr '\n' ' ' < "$STANDBYFILE")" --rows "$SB_ROWS" --probe "$SB_PROBE" > "$SB_PROBE.verdict" \
+      || { echo "no	$(head -1 "$STANDBYFILE")	NOT converged — the standby judgment did not run" > "$SB_PROBE.verdict"; }
+    while IFS="$(printf '\t')" read -r sb_v sb_h sb_w; do
+      [ -n "$sb_h" ] || continue
+      note "$sb_h: $sb_w"
+      [ "$sb_v" = ok ] || echo FAIL > "$LOGDIR/.deploy-$COMP-$G-$TS.fail"
+    done < "$SB_PROBE.verdict"
+    rm -f "$SB_ROWS" "$SB_PROBE" "$SB_PROBE.verdict"
+  fi
+  rm -f "$STANDBYFILE"
   GROUP_OK=1
   [ -f "$LOGDIR/.deploy-$COMP-$G-$TS.fail" ] && { rm -f "$LOGDIR/.deploy-$COMP-$G-$TS.fail"; GROUP_OK=0; }
   if [ "$LEDGER_RC" != 0 ]; then

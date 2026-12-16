@@ -90,6 +90,7 @@ mod shared;
 mod simple_bn_machine;
 mod small_computer;
 mod source;
+mod standby;
 mod standup;
 mod survey;
 mod tap;

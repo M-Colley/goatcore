@@ -251,6 +251,7 @@ pub fn validate(p: &Paths, t: &Table) -> Result<Vec<(String, String)>> {
             }
         };
         check_one_host(cname, spec)?;
+        check_replicated_standby(cname, spec)?;
         check_storage_tls(cname, spec)?;
         check_cutover(cname, spec)?;
         if let Some(o) = get(spec, "opt_in") {
@@ -489,6 +490,15 @@ pub fn check_one_host(cname: &str, spec: &Value) -> Result<()> {
     Ok(())
 }
 
+/// `replicated_standby:` is true or false (GB-373): a string such as "yes" would
+/// leave every streaming standby counted not converged, or read as on where it is not.
+pub fn check_replicated_standby(cname: &str, spec: &Value) -> Result<()> {
+    match get(spec, "replicated_standby") {
+        None | Some(Value::Bool(_)) => Ok(()),
+        Some(_) => die(format!("component '{cname}': `replicated_standby:` is true or false: true when its primary carries it to a streaming standby by physical replication, so the standby writes no ledger row of its own")),
+    }
+}
+
 /// The variable whose pinned image must say whether it reads audit storage over
 /// verified HTTPS only (`storage_tls:`, issue #1555).
 pub const STORAGE_TLS_VAR: &str = "portal_image";
@@ -699,6 +709,26 @@ mod tests {
             json!({"value": "x@sha256:1", "reason": "r", "storage_tls": "on"})
         ))
         .contains("`storage_tls:` is required or none"));
+    }
+
+    #[test]
+    fn replicated_standby_is_true_or_false() {
+        let c = |v: Value| {
+            check_replicated_standby("hub-authority", &v)
+                .err()
+                .map(coded_text)
+                .unwrap_or_default()
+        };
+        assert_eq!(c(json!({})), "");
+        assert_eq!(c(json!({"replicated_standby": true})), "");
+        assert_eq!(c(json!({"replicated_standby": false})), "");
+        for bad in [
+            json!({"replicated_standby": "yes"}),
+            json!({"replicated_standby": 1}),
+        ] {
+            assert!(c(bad)
+                .contains("component 'hub-authority': `replicated_standby:` is true or false"));
+        }
     }
 
     #[test]
