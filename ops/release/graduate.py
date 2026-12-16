@@ -18,6 +18,10 @@ Subcommands:
   hotfix <comp> --ref R --reason T --ack NAME   expedited prod path: record +
                                prod deviation edit; owes a backfill (status
                                shows it until the ref graduates normally).
+                               --urgent-security --approved-by NAME --into DIR:
+                               the urgent form of the security release (ADR
+                               1340 decision 3); the record is written under
+                               DIR, outside this checkout.
   review [--ack NAME] [--json] the start-of-day / end-of-day review: every open
                                record sorted by what a person must DO — ACT NOW
                                (all gates pass), SOAKING (runnable date, evidence
@@ -907,6 +911,53 @@ def cmd_graduate_set(args):
     return 0
 
 
+# The urgent form of the security release (ADR 1340 decision 3): one private fix
+# to one component, approved by a second owner. Its record is written outside
+# this checkout, with the private build it records, and reaches main only once
+# the advisory is published; until then nothing public names the fix. The
+# reason is the advisory's identifier and nothing else.
+ADVISORY_ID_RE = re.compile(r"GHSA(-[23456789cfghjmpqrvwx]{4}){3}|CVE-\d{4}-\d{4,}")
+
+
+def needs_restore_point(comp):
+    """A component whose rollback is not a pin revert: taken in the urgent form
+    only after its declared restore_from point is confirmed current."""
+    return comp.get("rollback", "pin-revert") != "pin-revert" or comp.get("reversible") is False
+
+
+def write_urgent(args, comp, rec, name, today):
+    if not ADVISORY_ID_RE.fullmatch(args.reason):
+        die("--urgent-security: the reason must be one advisory id (a GitHub advisory or CVE id), no description")
+    if not args.approved_by:
+        die("--urgent-security requires --approved-by '<second owner>': the owner who approved the private build")
+    if args.approved_by.strip().casefold() == args.ack.strip().casefold():
+        die("--approved-by names a second owner: not the person giving --ack")
+    if not args.into:
+        die("--urgent-security requires --into DIR: the record is written there, outside this checkout")
+    into = pathlib.Path(args.into).resolve()
+    if into == REPO or REPO in into.parents:
+        die(f"--into {args.into} is inside this checkout; the urgent record stays outside it "
+            "until the advisory is published")
+    if needs_restore_point(comp):
+        r = comp.get("restore_from")
+        if not isinstance(r, dict) or not r.get("pointer"):
+            die(f"{args.component} does not roll back by a pin revert and declares no restore_from: "
+                "declare restore_from (pointer, retention_days, as_of) in ops/pins/fleet-pins.yaml first")
+        if args.restore_confirmed != today:
+            die(f"{args.component} does not roll back by a pin revert: confirm its restore point "
+                f"({r['pointer']}) is current, then pass --restore-confirmed {today}")
+        rec["restore_from"] = {"pointer": r["pointer"], "confirmed": today}
+    rec["form"] = "urgent-security"
+    rec["approved_by"] = args.approved_by
+    out = into / args.component / name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(yaml.safe_dump(rec, sort_keys=False))
+    print(f"urgent hotfix record written outside this checkout: {out}")
+    print(f"it goes to ops/release/records/{args.component}/{name} once the advisory is published; "
+          "status then shows hotfix-backfill-owed until the fix graduates through the ladder")
+    return 0
+
+
 def cmd_hotfix(args):
     ladder, _, live = load_ladder()
     pins = load_pins()
@@ -918,9 +969,13 @@ def cmd_hotfix(args):
         die(bad)
     if not args.ack:
         die("hotfix requires --ack '<name>' — it is a prod change")
+    if not args.urgent_security and (args.approved_by or args.into or args.restore_confirmed):
+        die("--approved-by, --into and --restore-confirmed belong to --urgent-security")
     pre, prod = preprod_prod(live)
     today = dt.date.today().isoformat()
-    path = record_dir(args.component) / f"{today.replace('-','')}-hotfix-{args.ref.split(':')[-1][:12]}.yaml"
+    name = f"{today.replace('-','')}-hotfix-{args.ref.split(':')[-1][:12]}.yaml"
+    # The urgent form writes outside this checkout, so it makes no directory here.
+    path = (RECORDS / args.component / name) if args.urgent_security else (record_dir(args.component) / name)
     rec = {
         "component": args.component,
         "class": "hotfix",
@@ -946,6 +1001,8 @@ def cmd_hotfix(args):
             "pointer would name the ref being deployed. Pass --previous-ref with "
             "the ref you moved away from."
         )
+    if args.urgent_security:
+        return write_urgent(args, comp, rec, name, today)
     path.write_text(yaml.safe_dump(rec, sort_keys=False))
     print(f"hotfix record written: {path.relative_to(REPO)} (backfill owed — "
           f"status shows hotfix-backfill-owed until this ref graduates normally)")
@@ -2005,6 +2062,16 @@ def main():
     # previous_fleet_ref came out equal to candidate_ref.
     s.add_argument("--previous-ref", dest="previous_ref", default=None,
                    help="the ref being moved away from; required when fleet: has already been rewritten")
+    s.add_argument("--urgent-security", dest="urgent_security", action="store_true",
+                   help="the urgent form of the security release (ADR 1340 decision 3): --reason is the "
+                        "advisory id, --approved-by and --into are required")
+    s.add_argument("--approved-by", dest="approved_by", default=None, type=ack_name,
+                   help="the second owner who approved the private build")
+    s.add_argument("--into", default=None,
+                   help="the directory outside this checkout that holds the urgent record")
+    s.add_argument("--restore-confirmed", dest="restore_confirmed", default=None,
+                   help="today's date (YYYY-MM-DD), once the restore point of a component "
+                        "that does not roll back by a pin revert is confirmed current")
     s = sub.add_parser("review")
     s.add_argument("--json", action="store_true")
     s.add_argument("--ack", default=None, help="your name, filled into the printed graduate commands")

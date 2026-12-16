@@ -34,6 +34,20 @@ Security fixes are released together, in a security release, in this order:
 
 The published advisories are how partners and operators of other goat deployments are told. Each advisory names the release that fixes it and any workaround for those who cannot upgrade at once. If an issue is being exploited or becomes public before its release, the release is made at once with the fixes that are ready.
 
+### The urgent form
+
+When one confirmed issue cannot wait for the next security release, its fix is released alone, in the urgent form ([ADR 1340](docs/adr/1340-an-exposed-component-is-switched-off-within-ten-minutes-and-patched-on-every-goatnet-within-the-hour.md)).
+
+| Rule of the security release | In the urgent form |
+|---|---|
+| Fixes are batched to a cut-off | one fix to one component, released alone |
+| Deployed to one environment at a time, each verified | deployed to the first environment of the release ladder, checked once the component is up, then to every other environment together |
+| A second owner reviews the fix and approves the build | kept |
+| The build is private and nothing about the fix is public before disclosure | kept |
+| Advance notice, and the disclosure date agreed with the reporter | kept, as described below |
+
+A person starts the urgent form; nothing starts it automatically. A component that cannot be rolled back by redeploying its previous version is updated only after its owner confirms that its declared restore point is current. After the advisory is published, the release's record is added to this repository and the fix goes through the release ladder like any other change.
+
 ### A defect in an upstream project
 
 When goat is affected by a defect in a project it builds on, we report it privately to that project and tell it the date we intend to publish. Our own advisory then covers goat's exposure and leaves the detail of the defect to the upstream project's advisory. If the upstream project asks us to wait, we hold our public advisory and public fix for up to one month from our report. We do not hold longer: the fix lives in an open repository where related work must merge, and the people who run goat deployments would stay on a known defect.

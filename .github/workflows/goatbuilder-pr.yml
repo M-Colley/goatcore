@@ -468,6 +468,7 @@ jobs:
           python3 ops/release/tests/test_readiness.py
           python3 ops/release/tests/test_runtime_health.py
           python3 ops/release/tests/test_hotfix_shadow.py
+          python3 ops/release/tests/test_urgent_hotfix.py
           python3 ops/release/tests/test_ladder_gate.py
           python3 ops/release/tests/test_storage_tls_copy.py
           python3 ops/release/tests/test_ladder_shape.py
