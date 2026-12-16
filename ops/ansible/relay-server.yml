@@ -39,15 +39,19 @@
     # approved use only with a key of at least 112 bits (14 bytes). It must also
     # be one line: the relay's environment file would end the value at a line
     # break and read the rest as another entry. First, so a short secret stops
-    # the play before any task changes the host.
+    # the play before any task changes the host. The length is counted in UTF-8
+    # bytes: b64encode encodes the value as UTF-8, and unpadded base64 of n
+    # bytes is ceil(4n/3) characters, so (characters * 3) // 4 is exactly n.
     - name: Require an nb_relay_auth_secret of at least 14 bytes
       when: nb_relay_auth_secret is defined and nb_relay_auth_secret | length > 0
+      vars:
+        relay_secret_bytes: "{{ ((nb_relay_auth_secret | string | b64encode | replace('=', '') | length) * 3) // 4 }}"
       ansible.builtin.assert:
         that:
           - (nb_relay_auth_secret | string) is not search('[\r\n]')
-          - (nb_relay_auth_secret | string | length) >= 14
+          - (relay_secret_bytes | int) >= 14
         fail_msg: >-
-          nb_relay_auth_secret is {{ nb_relay_auth_secret | string | length }} characters
+          nb_relay_auth_secret is {{ relay_secret_bytes }} bytes
           {{- ' and holds a line break' if (nb_relay_auth_secret | string) is search('[\r\n]') else '' }}.
           The relay's HMAC-SHA256 peer authentication needs a key of at least 14 bytes
           (112 bits) on one line. Set a longer secret here and the same value in management's
@@ -422,8 +426,18 @@
 
         # The auth secret reaches the container through a 0600 env file that the
         # always section removes, so it is not on the host's command line.
+        # The image is pulled before the running relay is removed, so a pull that
+        # fails stops the play with the old relay still serving.
         - name: Deploy Netbird relay container, the auth secret from a 0600 env file
+          vars:
+            relay_image: "ghcr.io/{{ ghcr_org }}/netbird-relay-fips:sha-e4c84e1@sha256:8b23f14dfa0a13655ca8563e121c42472d60c5811e337ae106d606a60a0a5257"
           block:
+            - name: Pull the relay image before the running relay is removed
+              ansible.builtin.command:
+                argv: [docker, pull, "{{ relay_image }}"]
+              register: relay_pull
+              changed_when: "'Downloaded newer image' in relay_pull.stdout"
+
             - name: Create the relay env file (0600)
               ansible.builtin.tempfile:
                 state: file
@@ -458,7 +472,7 @@
                   -p 33073:33073/tcp \
                   -p 33073:33073/udp \
                   -v /etc/letsencrypt:/etc/letsencrypt:ro \
-                  ghcr.io/{{ ghcr_org }}/netbird-relay-fips:sha-e4c84e1@sha256:8b23f14dfa0a13655ca8563e121c42472d60c5811e337ae106d606a60a0a5257 \
+                  "{{ relay_image }}" \
                   --tls-cert-file /etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem \
                   --tls-key-file /etc/letsencrypt/live/{{ relay_dns_name }}/privkey.pem
           always:
