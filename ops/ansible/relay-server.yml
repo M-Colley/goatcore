@@ -35,6 +35,25 @@
   become: true
 
   tasks:
+    # The relay authenticates peers with HMAC-SHA256 under this secret, which is
+    # approved use only with a key of at least 112 bits (14 bytes). It must also
+    # be one line: the relay's environment file would end the value at a line
+    # break and read the rest as another entry. First, so a short secret stops
+    # the play before any task changes the host.
+    - name: Require an nb_relay_auth_secret of at least 14 bytes
+      when: nb_relay_auth_secret is defined and nb_relay_auth_secret | length > 0
+      ansible.builtin.assert:
+        that:
+          - (nb_relay_auth_secret | string) is not search('[\r\n]')
+          - (nb_relay_auth_secret | string | length) >= 14
+        fail_msg: >-
+          nb_relay_auth_secret is {{ nb_relay_auth_secret | string | length }} characters
+          {{- ' and holds a line break' if (nb_relay_auth_secret | string) is search('[\r\n]') else '' }}.
+          The relay's HMAC-SHA256 peer authentication needs a key of at least 14 bytes
+          (112 bits) on one line. Set a longer secret here and the same value in management's
+          relay configuration; nothing on the relay host was changed.
+        quiet: true
+
     # ==================================================================
     # Public IP discovery (used by both rathole + Coturn — set
     # unconditionally so the Coturn config has `external-ip` regardless
@@ -439,7 +458,7 @@
                   -p 33073:33073/tcp \
                   -p 33073:33073/udp \
                   -v /etc/letsencrypt:/etc/letsencrypt:ro \
-                  netbirdio/relay:0.82.0@sha256:8f6b9e4193653ede89e83dd4aa4e2cf2562579b3e2481dcf259a7ab28bcd5fa1 \
+                  ghcr.io/{{ ghcr_org }}/netbird-relay-fips:sha-e4c84e1@sha256:8b23f14dfa0a13655ca8563e121c42472d60c5811e337ae106d606a60a0a5257 \
                   --tls-cert-file /etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem \
                   --tls-key-file /etc/letsencrypt/live/{{ relay_dns_name }}/privkey.pem
           always:

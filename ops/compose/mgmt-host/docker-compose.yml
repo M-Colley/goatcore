@@ -235,7 +235,9 @@ services:
       # request one by default. GODEBUG keeps this Go listener plain TCP on any
       # kernel; a container sysctl would refuse to start on Tegra, which has no
       # MPTCP. Remove with the host sysctl once the fixed Ubuntu kernel is live.
-      - GODEBUG=multipathtcp=0
+      # This value replaces the image's GODEBUG, so it repeats the image's
+      # fips140=only (signal-server/Dockerfile).
+      - GODEBUG=multipathtcp=0,fips140=only
       # ADR 1081 Layer 2 — control-plane storm shedding. Both mechanisms are
       # DEFAULT OFF (0 = disabled) and stay off until an operator sets the var
       # in .env. Do NOT enable here; enablement is a per-goatnet decision made

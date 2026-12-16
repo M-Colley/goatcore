@@ -346,6 +346,7 @@ pyproject.toml
 pytest.ini
 setup.cfg
 setup.py
+signal-server/Dockerfile
 signal-server/cmd/signal-server/main.go
 signal-server/testdata/offerprobe/**
 terraform/modules/**
