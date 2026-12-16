@@ -794,7 +794,8 @@ BEGIN
   END IF;
   PERFORM goat_netbird_peer_lock(p_peer);
   -- Under the peer's lock, cancel only the rebuild hold events read once
-  -- (goat_netbird_hold_cancel_read); every hold cancelled is returned.
+  -- (goat_netbird_hold_cancel_read); the groups of those holds are
+  -- returned, less any a standing netbird.hold still covers.
   subs := goat_netbird_hold_cancel_read('netbird.rebuild_hold', p_peer, p_actor);
   SELECT coalesce(array_agg(x ORDER BY x), '{}') INTO gs
     FROM unnest(subs) x

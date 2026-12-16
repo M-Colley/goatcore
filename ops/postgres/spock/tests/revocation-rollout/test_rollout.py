@@ -805,6 +805,7 @@ def main():
                 BEGIN PERFORM pg_advisory_lock(4242); PERFORM pg_advisory_unlock(4242); RETURN NEW; END $$;
                 CREATE TRIGGER fixture_park_reinstate BEFORE INSERT ON goat_revocations
                   FOR EACH ROW WHEN (NEW.action = 'reinstate') EXECUTE FUNCTION fixture_park_reinstate();""")
+        hold("CREATE TABLE fixture_park_gate(x int);")
         for kind, peer, take, release, actor in (
                 ("netbird.hold", "r5", "goat_netbird_hold('r5', ARRAY['g1','g2'], 'prob', 'quarantine-lane')",
                  "goat_netbird_hold_release('r5', 'fixture')", "site-b-operator"),
@@ -812,7 +813,18 @@ def main():
                  f"goat_netbird_rebuild_release('r6', '{RR}')", RH)):
             hold(f"INSERT INTO peers(id, account_id) VALUES ('{peer}','acct');")
             assert hold(f"SELECT {take};") == "2"
-            parked = psql_background("fixture_nb_hold", "SELECT pg_advisory_lock(4242); SELECT pg_sleep(6);")
+            # The blocker keeps the lock until the replicated hold has
+            # committed and the test opens the gate, so the release cannot
+            # finish before that hold exists.
+            parked = psql_background("fixture_nb_hold", """SELECT pg_advisory_lock(4242);
+                DO $$ BEGIN
+                  FOR i IN 1..1200 LOOP
+                    EXIT WHEN EXISTS (SELECT 1 FROM fixture_park_gate);
+                    PERFORM pg_sleep(0.05);
+                  END LOOP;
+                  IF NOT EXISTS (SELECT 1 FROM fixture_park_gate) THEN RAISE EXCEPTION 'the park gate never opened'; END IF;
+                END $$;
+                SELECT pg_advisory_unlock(4242);""")
             wait_sleeping("fixture_nb_hold")
             releasing = psql_background("fixture_nb_hold", f"SELECT {release};")
             for _ in range(120):
@@ -824,14 +836,18 @@ def main():
             hold(f"""SET session_replication_role=replica;
                     INSERT INTO goat_revocations(kind, subject_id, action, actor, site) VALUES ('{kind}','{peer}/g2','revoke','{actor}','site-b');
                     SET session_replication_role=origin;""")
-            assert parked.wait(timeout=60) == 0, parked.stderr.read()
+            assert hold("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4242 AND NOT granted;") == "1", \
+                "the release was not still parked when the replicated hold committed"
+            hold("INSERT INTO fixture_park_gate VALUES (1);")
+            assert parked.wait(timeout=90) == 0, parked.stderr.read()
             assert releasing.wait(timeout=60) == 0, releasing.stderr.read()
             assert releasing.stdout.read().split()[0] == "{g1,g2}", "the release did not return the groups it read"
             check("fixture_nb_hold", f"goat_revoked('{kind}','{peer}/g2') AND NOT goat_revoked('{kind}','{peer}/g1')",
                   f"a {kind} replicated in during a release was cancelled with the holds the release read")
             hold(f"INSERT INTO group_peers(account_id, group_id, peer_id) VALUES ('acct','g1','{peer}'),('acct','g2','{peer}');")
             assert member("g1", peer) == "1" and member("g2", peer) == "0", "the guard did not keep the peer out of the group a late hold holds"
-        hold("DROP TRIGGER fixture_park_reinstate ON goat_revocations; DROP FUNCTION fixture_park_reinstate();")
+            hold("DELETE FROM fixture_park_gate;")
+        hold("DROP TRIGGER fixture_park_reinstate ON goat_revocations; DROP FUNCTION fixture_park_reinstate(); DROP TABLE fixture_park_gate;")
         print("PASS a hold replicated in while a release writes its cancels stands, and keeps the peer out", flush=True)
         hold("DROP ROLE IF EXISTS fixture_nb_caller; CREATE ROLE fixture_nb_caller;")
         check("fixture_nb_hold", "has_function_privilege('fixture_nb_caller', 'goat_netbird_peer_lock(text)', 'EXECUTE') "
