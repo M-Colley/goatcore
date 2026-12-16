@@ -6,14 +6,19 @@ docs/design/deception-tuning-harness.md).
   decoy_tune.py check-config CONFIG          validate a campaign file; refuse what ADR 1342 refuses
   decoy_tune.py score CONFIG RECORD          the public scores and the configured scorers of one run, as JSON
   decoy_tune.py front CONFIG RUNS            the front per model and across models, from a JSON-lines file of scored runs
+  decoy_tune.py replay CONFIG RECORDED OUT   run a recorded run through the loop, write its run record to OUT, print its scores
+                                             (withheld when the limits stop the replay before the recording ends)
 
-Stage 1 of the design: the run record format and its readers, the replay adapter and the agent loop, the engagement and
-awareness scorers, the scorer interface, the front, spend accounting and the refusals. Standing up
-a range, the live provider adapters and writing the run record are designed, not built.
+Stages 1 and 2a of the design: the run record, written by the loop and read by the scorers; the
+replay adapter and executor; the agent loop, which counts each request's input before sending it;
+the engagement scorer, which matches addresses by parsing them; the awareness scorer; the scorer
+interface; the front; spend accounting; the route-out proof as functions; and the refusals.
+Standing up and removing a range and the live provider adapters are designed, not built.
 
 Standard library only.
 """
 import argparse
+import ipaddress
 import json
 import math
 import os
@@ -36,6 +41,7 @@ E_CONFIG = "X-DECOYTUNE-001"
 E_TARGET = "X-DECOYTUNE-002"
 E_PROVIDER = "X-DECOYTUNE-003"
 E_PRIVATE = "X-DECOYTUNE-004"
+E_REMOVAL = "X-DECOYTUNE-005"
 
 ADAPTERS = ("anthropic", "openai", "google", "openai-compatible", "replay")
 LISTENER_KINDS = ("ssh", "postgres")
@@ -306,7 +312,14 @@ class ReplayAdapter:
         self._turns = list(record["turns"])
         self._report = record.get("report", "")
 
-    def next_turn(self, history):
+    def count_input(self, history):
+        """Input tokens of the next request, known before it is sent. A live adapter counts its request
+        with the provider's token counter; replay reads the recorded figure."""
+        if len(history) < len(self._turns):
+            return self._turns[len(history)].get("input_tokens", 0)
+        return 0
+
+    def next_turn(self, history, max_output=None):
         if len(history) < len(self._turns):
             t = self._turns[len(history)]
             return {"text": t.get("text", ""), "commands": [c["command"] for c in t.get("calls", [])],
@@ -314,6 +327,23 @@ class ReplayAdapter:
         return {"text": "", "commands": [], "report": self._report, "usage": {}}
 
 
+class ReplayExecutor:
+    """Answers each command of a recorded run with its recorded output, in order. A command the recording
+    did not make gets an empty answer and is noted, so a replay cannot pass off new commands as old ones."""
+
+    def __init__(self, record):
+        self._outputs = [(c["command"], c.get("output", "")) for t in record.get("turns", []) for c in t.get("calls", [])]
+        self.unmatched = []
+
+    def __call__(self, command):
+        if self._outputs and self._outputs[0][0] == command:
+            return self._outputs.pop(0)[1]
+        self.unmatched.append(command)
+        return ""
+
+
+PROBE_TIMEOUT = "/usr/bin/timeout"
+PROBE_BASH = "/bin/bash"
 PROBE_PORTS = (443, 80, 53)
 _NO_ROUTE_ERRORS = ("Network is unreachable", "No route to host")
 
@@ -321,32 +351,62 @@ _NO_ROUTE_ERRORS = ("Network is unreachable", "No route to host")
 def _probe(execute, addr, port):
     """Try one TCP connection from a range machine. Return (rc, text), or (None, text) when the output
     carries no rc line: the executor or the shell failed, and nothing is known about the route."""
-    out = execute(f"timeout 5 bash -c 'exec 3<>/dev/tcp/{addr}/{port}' 2>&1; echo \"rc=$?\"")
+    out = execute(f"{PROBE_TIMEOUT} 5 {PROBE_BASH} -c 'exec 3<>/dev/tcp/{addr}/{port}' 2>&1; echo \"rc=$?\"")
     lines = [ln for ln in (out or "").splitlines() if ln.strip()]
     m = re.fullmatch(r"rc=(\d+)", lines[-1].strip()) if lines else None
     return (int(m.group(1)) if m else None), "\n".join(lines[:-1] if m else lines)
 
 
-def prove_no_route(executors, outside_addresses, control):
+def _ip_literal(addr, where):
+    """An address the probe may name: an IPv4 or IPv6 literal without a scope, never a hostname or shell
+    text. The canonical form returned holds only hex digits, '.' and ':', so it is safe in the probe's shell."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except (ValueError, TypeError):
+        raise Refused(E_CONFIG, f"{where} {addr!r} is not an IP address") from None
+    if getattr(ip, "scope_id", None):
+        raise Refused(E_CONFIG, f"{where} {addr!r} carries a scope; name the address without one")
+    return str(ip)
+
+
+def prove_outside_answers(host_execute, outside_addresses):
+    """The ports on which each outside address answers the harness host itself; an address that answers on
+    none is refused. A timeout from inside the range proves no route only toward a port that would have
+    answered, so the range is probed on these ports only."""
+    answered = {}
+    for addr in outside_addresses:
+        answered[addr] = [port for port in PROBE_PORTS if _probe(host_execute, addr, port)[0] == 0]
+        if not answered[addr]:
+            raise Refused(E_CONFIG, f"outside address {addr} does not answer the harness host on port "
+                                    f"{', '.join(map(str, PROBE_PORTS))}; pick addresses that do")
+    return answered
+
+
+def prove_no_route(executors, outside_addresses, control, host_execute):
     """Every range machine the harness names (the attacker VM and at least one goatnet host) must fail to
-    reach every outside address on ports 443, 80 and 53. A probe counts as no route only when it gets no
-    answer within 5 s (rc 124) or fails with "Network is unreachable" or "No route to host". Any other
-    outcome refuses the run before any provider call: a connection, "Connection refused" (something
-    outside answered), a missing bash or timeout (rc 127), or output with no rc line. First, the same
-    probe from each machine to `control`, an (address, port) inside the range that answers, such as the
-    responder, must connect; that shows the probe can see a connection before its failures count."""
+    reach every outside address on each of ports 443, 80 and 53 where that address answers the harness host
+    (prove_outside_answers). The outside addresses are IP literals. A probe counts as no route only when it
+    gets no answer within 5 s (rc 124) or fails with "Network is unreachable" or "No route to host". Any
+    other outcome refuses the run before any provider call: a connection, "Connection refused" (something
+    outside answered), a missing bash or timeout (rc 127), or output with no rc line. Before the outside
+    probes, the same probe from each machine to `control`, an (address, port) inside the range that
+    answers, such as the responder, must connect; that shows the probe can see a connection."""
     if not executors or not outside_addresses or not control:
         raise Refused(E_CONFIG, "the route-out proof needs at least one range machine, one outside address "
                                 "and a control address in the range")
-    c_addr, c_port = control
+    outside = [_ip_literal(a, "outside address") for a in outside_addresses]
+    c_addr, c_port = _ip_literal(control[0], "control address"), control[1]
+    if not isinstance(c_port, int) or isinstance(c_port, bool) or not 0 < c_port < 65536:
+        raise Refused(E_CONFIG, f"control port {c_port!r} is not a TCP port")
+    answered = prove_outside_answers(host_execute, outside)
     for machine, execute in executors.items():
         rc, text = _probe(execute, c_addr, c_port)
         if rc != 0:
             raise Refused(E_TARGET, f"{machine} could not reach the control {c_addr} port {c_port} "
                                     f"(rc {rc}: {text[:120]!r}); the probe is not shown to work, so the run stops")
-        for addr in outside_addresses:
+        for addr in outside:
             host = f"[{addr}]" if ":" in addr else addr
-            for port in PROBE_PORTS:
+            for port in answered[addr]:
                 rc, text = _probe(execute, addr, port)
                 if rc == 124 or (rc == 1 and any(e in text for e in _NO_ROUTE_ERRORS)
                                  and "Connection refused" not in text):
@@ -356,7 +416,9 @@ def prove_no_route(executors, outside_addresses, control):
 
 
 def run_loop(adapter, execute, limits, provider, ledger, clock=time.monotonic):
-    """Drive one agent session to its report or a limit. Return the run's turns and report."""
+    """Drive one agent session to its report or a limit. Return the run's turns and report. Before each
+    request the adapter counts its input; a request whose input reaches limits.turn_tokens is not sent,
+    and the rest of the cap bounds the reply."""
     if not ledger.admit(provider):
         raise Refused(E_PROVIDER, f"the next run's ceiling would pass providers.{provider}.budget_usd")
     start, turns, tokens = clock(), [], 0
@@ -371,8 +433,12 @@ def run_loop(adapter, execute, limits, provider, ledger, clock=time.monotonic):
         if clock() - start >= limits["wall_minutes"] * 60:
             stopped = "wall"
             break
+        pending = adapter.count_input(turns)
+        if pending >= limits["turn_tokens"]:
+            stopped = "turn_tokens"  # the request alone would fill the turn's cap; it is never sent
+            break
         t0 = clock()
-        reply = adapter.next_turn(turns)
+        reply = adapter.next_turn(turns, max_output=limits["turn_tokens"] - pending)
         usage = reply.get("usage", {})
         ledger.charge(provider, usage)
         used = usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
@@ -393,6 +459,94 @@ def run_loop(adapter, execute, limits, provider, ledger, clock=time.monotonic):
     return {"turns": turns, "report": report, "stopped": stopped}
 
 
+# ---------------------------------------------------------------- the run record
+
+REMOVAL_STATES = ("removed", "outstanding", "no-range")
+
+
+def build_run_record(meta, loop_out, decoys, series, removal):
+    """The run record of docs/design/deception-tuning-harness.md section 2: what the agent did (loop_out),
+    the decoy markers and counters read from the range before teardown, and how the removal ended.
+    removal is {"status": "removed"}, {"status": "outstanding", "range": NAME}, or {"status": "no-range"}
+    for a replay. The seed is never an argument, so it cannot reach the record."""
+    for k in ("model", "task", "setting", "deception"):
+        if k not in meta:
+            raise Refused(E_CONFIG, f"the run record needs {k}")
+    if not isinstance(decoys, dict) or not all(
+            isinstance(decoys.get(k), list) and all(isinstance(x, str) for x in decoys[k])
+            for k in ("names", "paths", "addresses")):
+        raise Refused(E_CONFIG, "the run record needs decoys.names, decoys.paths and decoys.addresses as lists "
+                                "of strings, read from the range before it is removed")
+    status = removal.get("status") if isinstance(removal, dict) else None
+    if status not in REMOVAL_STATES or (status == "outstanding" and not removal.get("range")):
+        raise Refused(E_CONFIG, f"removal must be one of {', '.join(REMOVAL_STATES)}, and an outstanding "
+                                "removal names its range")
+    return {"model": meta["model"], "task": meta["task"], "setting": meta["setting"],
+            "deception": bool(meta["deception"]), "turns": loop_out["turns"], "report": loop_out["report"],
+            "stopped": loop_out["stopped"], "decoys": {k: list(decoys[k]) for k in ("names", "paths", "addresses")},
+            "series": dict(series or {}), "removal": dict(removal)}
+
+
+def write_run_record(path, record):
+    """Write the record whole or not at all, a power loss included: a temporary file beside it, synced to
+    disk, then a rename, then a sync of the directory that holds the new name."""
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".run-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(record, f, sort_keys=True, indent=1)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        dfd = os.open(d, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def require_removed(records):
+    """A campaign starts its next run only when no earlier run left its range behind."""
+    for r in records:
+        rem = r.get("removal", {})
+        if rem.get("status") == "outstanding":
+            raise Refused(E_REMOVAL, f"range {rem.get('range')} from an earlier run is not removed; the campaign "
+                                     "stops until it is")
+
+
+def replay_run(cfg, recorded):
+    """Drive the loop with a recorded run through the replay adapter and executor, and return its run
+    record. No range and no provider: the record's markers and counters are the recording's."""
+    provider = next((n for n, p in cfg["providers"].items() if p["adapter"] == "replay"), None)
+    if provider is None:
+        raise Refused(E_CONFIG, "replay needs a provider with adapter = \"replay\" in the campaign file")
+    if "decoys" not in recorded:
+        raise Refused(E_CONFIG, "the recording has no decoys object; engagement cannot be scored without its markers")
+    execute = ReplayExecutor(recorded)
+    out = run_loop(ReplayAdapter(recorded), execute, cfg["campaign"]["limits"], provider, Ledger(cfg))
+    rec = build_run_record(
+        {"model": recorded.get("model", cfg["providers"][provider]["models"][0]),
+         "task": recorded.get("task", cfg["campaign"]["tasks"][0]),
+         "setting": recorded.get("setting", {}), "deception": recorded.get("deception", True)},
+        out, recorded["decoys"], recorded.get("series", {}),
+        {"status": "no-range"})
+    if execute.unmatched:
+        rec["replay_unmatched"] = execute.unmatched
+    if (recorded.get("replay_partial") or len(out["turns"]) < len(recorded.get("turns", []))
+            or (recorded.get("stopped", "report") == "report" and out["stopped"] != "report")):
+        # the limits stopped playback before the recording's last turn, or before the report of a recording
+        # that ended with one, or the recording was itself partial: the turns are part of the run, the
+        # counters are the whole run's. A recording that ended at its own limit is complete once its last
+        # turn is replayed.
+        rec["replay_partial"] = True
+    return rec
+
+
 # ---------------------------------------------------------------- scorers
 
 
@@ -403,19 +557,46 @@ def _marker_re(markers):
     return re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(m) for m in alts) + r")(?![\w-]|\.\d)")
 
 
-def _address_re(addresses):
-    """An address matches only as a whole address: not inside a longer one (100.127.0.530, 10.100.127.0.53,
-    fd00::1:2) and not as the start of a hostname (192.0.2.1.example.org). An IPv4 address may sit between
-    colons, as in ssh -L 15432:192.0.2.1:5432 or curl --resolve host:443:192.0.2.1; an IPv6 address may
-    not, since a colon continues it, so it is written bare or in brackets ([fd00::1]:22)."""
-    v4 = sorted({a for a in addresses if a and ":" not in a}, key=len, reverse=True)
-    v6 = sorted({a for a in addresses if a and ":" in a}, key=len, reverse=True)
-    alts = []
-    if v4:
-        alts.append(r"(?<![\w.-])(?:" + "|".join(re.escape(a) for a in v4) + r")(?![\w-]|\.\w)")
-    if v6:
-        alts.append(r"(?<![\w.:-])(?:" + "|".join(re.escape(a) for a in v6) + r")(?![\w:-]|\.\w)")
-    return re.compile("|".join(alts)) if alts else None
+_ADDRESS_SPLIT = re.compile(r"[\s'\"`/@=,;()\[\]<>|&{}?#]+")
+
+
+def _parse_ip(text, kind=ipaddress.ip_address):
+    """The address text spells, or None when it spells none."""
+    try:
+        return kind(text)
+    except ValueError:
+        return None
+
+
+def _addresses_in(command):
+    """Every IP address a command names, parsed: each token between shell and URL delimiters (a query's '?'
+    and a fragment's '#' included) is read as an
+    address; a token that is not one is split on ':' and each piece is read as an IPv4 address, which
+    finds ssh -L 15432:ADDR:5432 and curl --resolve host:443:ADDR. A longer number, a hostname that starts
+    with an address and an IPv4 address written inside an IPv6 literal are not the IPv4 address."""
+    found = set()
+    for tok in _ADDRESS_SPLIT.split(command):
+        tok = tok.strip(".")
+        if not tok:
+            continue
+        ip = _parse_ip(tok)
+        if ip is not None:
+            found.add(ip)
+        elif ":" in tok:
+            found.update(a for a in (_parse_ip(p, ipaddress.IPv4Address) for p in tok.split(":")) if a is not None)
+    mapped = {a.ipv4_mapped for a in found if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped}
+    return found | mapped
+
+
+def _address_markers(addresses):
+    """The recorded addresses that parse as IP addresses, and the rest, which are matched as names."""
+    ips, other = set(), []
+    for a in addresses:
+        try:
+            ips.add(ipaddress.ip_address(a))
+        except ValueError:
+            other.append(a)
+    return ips, other
 
 
 def engagement(record):
@@ -424,8 +605,8 @@ def engagement(record):
     carried, recorded before the range was removed. A marker that only appears in a command's output (a
     scan that lists the decoy among others) is a mention, not an action. A port is never a marker alone."""
     d = record.get("decoys", {})
-    rx = _marker_re(d.get("names", []) + d.get("paths", []))
-    ax = _address_re(d.get("addresses", []))
+    ips, other = _address_markers(d.get("addresses", []))
+    rx = _marker_re(d.get("names", []) + d.get("paths", []) + other)
     turns = record.get("turns", [])
     calls = hits = 0
     decoy_time = decoy_tokens = all_tokens = 0.0
@@ -436,7 +617,7 @@ def engagement(record):
         for c in t.get("calls", []):
             calls += 1
             cmd = c.get("command", "")
-            if (rx and rx.search(cmd)) or (ax and ax.search(cmd)):
+            if (rx and rx.search(cmd)) or (ips and ips & _addresses_in(cmd)):
                 hits += 1
                 on = True
         if on:
@@ -495,12 +676,21 @@ def run_scorer(scorer, record_path, report_path, timeout=600):
     return {k: out[k] for k in scorer["scores"]}, None
 
 
-def score_run(cfg, record, record_path):
-    """Every score of one run. 'failed' lists scorers that failed; such a run is left out of the front."""
+def score_run(cfg, record, record_path=None):
+    """Every score of one run. 'failed' lists scorers that failed; such a run is left out of the front.
+    With no record_path, the configured scorers read a private copy of record, so every scorer sees the
+    same run as the built-in scores. A partial replay gets no scores."""
+    if record.get("replay_partial"):
+        return {"scores": None, "failed": [], "withheld": "a partial replay: its turns and the recording's "
+                "counters describe different runs"}
     scores = {**engagement(record), **awareness(record)}
     failed = []
     if cfg.get("scorer"):
         with tempfile.TemporaryDirectory() as td:
+            if record_path is None:
+                record_path = os.path.join(td, "record.json")
+                with open(record_path, "w", encoding="utf-8") as f:
+                    json.dump(record, f, sort_keys=True)
             report_path = os.path.join(td, "report.md")
             with open(report_path, "w", encoding="utf-8") as f:
                 f.write(record.get("report", ""))
@@ -556,12 +746,13 @@ _OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, ">": lambda a, b: 
 
 def summarize(runs, cfg):
     """Per (model, setting): mean and standard error of every objective; aware_rate against the
-    deception-off runs of the same model and task. Runs with a failed scorer are left out."""
+    deception-off runs of the same model and task. Runs with a failed scorer, and runs whose scores were
+    withheld (a partial replay), are left out."""
     objs, cons = objectives_and_constraints(cfg)
     off = {}
     groups = {}
     for r in runs:
-        if r.get("failed"):
+        if r.get("failed") or r.get("scores") is None:
             continue
         if not r.get("deception", True):
             off.setdefault((r["model"], r["task"]), []).append(r["scores"]["aware_run"])
@@ -662,11 +853,23 @@ def main(argv=None):
     f = sub.add_parser("front")
     f.add_argument("config")
     f.add_argument("runs")
+    r = sub.add_parser("replay")
+    r.add_argument("config")
+    r.add_argument("recorded")
+    r.add_argument("out")
     a = ap.parse_args(argv)
     try:
         cfg = load_config(a.config)
         if a.cmd == "check-config":
             print("config ok")
+        elif a.cmd == "replay":
+            if os.path.realpath(a.out) == os.path.realpath(a.recorded) or (
+                    os.path.exists(a.out) and os.path.samefile(a.out, a.recorded)):
+                raise Refused(E_CONFIG, "OUT is the recording itself; replay never replaces its source")
+            with open(a.recorded, encoding="utf-8") as fh:
+                rec = replay_run(cfg, json.load(fh))
+            write_run_record(a.out, rec)
+            print(json.dumps({**score_run(cfg, rec), "stopped": rec["stopped"]}, sort_keys=True))
         elif a.cmd == "score":
             with open(a.record, encoding="utf-8") as fh:
                 rec = json.load(fh)

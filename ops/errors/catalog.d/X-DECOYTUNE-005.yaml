@@ -1,0 +1,11 @@
+code: X-DECOYTUNE-005
+tool: decoy_tune.py
+title: the tuning campaign stopped because an earlier run's range is not removed
+what: "Each run records whether its range was removed (ADR 1342 Amendment 1). A run whose removal is outstanding names its range, and the campaign starts no further run until that range is gone, so no range outlives its run unnoticed. The message names the range."
+causes:
+  - "goatbuilder could not remove the range at the end of a run: a virtual machine, network or volume of the range still exists"
+fixes:
+  - "remove the named range with goatbuilder, check that none of its machines, networks or volumes remain, then mark the run's removal as removed and restart the campaign"
+read: docs/design/deception-tuning-harness.md
+matches:
+  - "X-DECOYTUNE-005"
