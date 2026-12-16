@@ -30,6 +30,12 @@
                                                         base64-encoded; env-sourced)
         - site_id, site_dns_zone
 
+# This role's compose up can create networks of ops/ci/frontdoor-networks.yaml.
+# Refused here, before the role writes anything (files whose restart handlers a
+# refusal would drop), so a refused host is left as it was.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+
 # Where the site's Traefik serves the issuer with a certificate from the
 # goatnet's own CA, place its root and render the read-only mount overlay; the
 # env file below then names it in OAUTH2_PROXY_PROVIDER_CA_FILES. public: true
@@ -104,13 +110,29 @@
     or 'Created' in (id_console_proxy_compose_up.stderr | default(''))
     or 'Recreated' in (id_console_proxy_compose_up.stderr | default(''))
 
-- name: Wait for oauth2-proxy-id-console healthy on :4180/ping (loopback diag port)
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ id_admin_console_oauth2_proxy_host_port | default(4182) }}/ping"
-    status_code: 200
+# The sidecar reaches the console, and the front door the sidecar, over
+# fd-goat-id-console. docker-compose.yml names it under traefik and the
+# id-admin-console role's file under goat-id-console; on a host where either
+# was created from an older file, connect it here.
+- name: The front door and the console join fd-goat-id-console
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: fd-goat-id-console
+    frontdoor_member: "{{ _id_console_fd_member }}"
+  loop: [traefik, goat-id-console]
+  loop_control:
+    loop_var: _id_console_fd_member
+
+# The sidecar publishes no port; the front door asks it for /ping over the
+# network they share.
+- name: Wait for the front door to reach oauth2-proxy-id-console on :4180/ping
+  ansible.builtin.command:
+    argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://oauth2-proxy-id-console:4180/ping"]
   retries: 10
   delay: 2
   register: id_console_proxy_ping
+  until: id_console_proxy_ping.rc == 0
+  changed_when: false
   failed_when: false
 
 - name: Print deploy summary

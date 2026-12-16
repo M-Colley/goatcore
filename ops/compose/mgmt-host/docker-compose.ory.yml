@@ -134,16 +134,17 @@ services:
       # The `ory` role always creates this dir; it is EMPTY + unreferenced unless
       # icam_federation.enabled, so default-off is a zero-behavior mount.
       - ./ory/claim-maps:/etc/config/claim-maps:ro
-    # mgmt for its callers still on it (the identity console, the portal, the
-    # onboard runner, the relay-health allowlist publisher), and its own
-    # networks (ops/ci/frontdoor-networks.yaml): the front door, Hydra's admin
-    # API, the sign-in pages, its database, and its own way off the machine for
-    # mail and upstream identity providers.
+    # mgmt for its callers still on it (the portal, the onboard runner, the
+    # relay-health allowlist publisher), and its own networks
+    # (ops/ci/frontdoor-networks.yaml): the front door, Hydra's admin API, the
+    # sign-in pages, the identity console, its database, and its own way off
+    # the machine for mail and upstream identity providers.
     networks:
       - mgmt
       - fd-kratos
       - pair-hydra--kratos
       - pair-kratos--selfservice-ui
+      - pair-goat-id-console--kratos
       - db-kratos
       - egress-kratos
     # A GET, never --spider: /health/ready answers GET only (ory/x healthx), and
@@ -353,3 +354,9 @@ networks:
     ipam:
       config:
         - subnet: 192.168.228.64/28
+  pair-goat-id-console--kratos:
+    name: pair-goat-id-console--kratos
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.225.80/28

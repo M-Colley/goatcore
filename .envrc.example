@@ -2319,9 +2319,6 @@ export ID_ADMIN_CONSOLE_HOST_PORT=""
 # ops/ansible/roles/id-admin-console/templates/docker-compose.id-admin-console.yml.j2
 export ID_ADMIN_CONSOLE_IMAGE=""
 
-# ops/ci/frontdoor-networks.yaml, ops/compose/mgmt-host/docker-compose.oauth2-proxy-id-console.yml
-export ID_ADMIN_CONSOLE_OAUTH2_PROXY_HOST_PORT=""
-
 # ops/ansible/roles/id-admin-console/templates/docker-compose.id-admin-console.yml.j2
 export ID_ADMIN_CONSOLE_PLATFORM=""
 

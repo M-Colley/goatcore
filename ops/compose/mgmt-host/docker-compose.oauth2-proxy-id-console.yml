@@ -14,7 +14,7 @@
 # client_secret + cookie secret + ADMINS gate), provisions the Hydra
 # OIDC client `oauth2-proxy-id-console` via the sibling
 # oauth2-proxy-id-console-oidc-client role, and brings up the sidecar
-# on the `mgmt` network.
+# on fd-goat-id-console.
 #
 # Routing (rendered into the Traefik dynamic file by traefik-acme.yml's
 # mgmt-dynamic.yml.j2 template when id_admin_console_enabled is true):
@@ -41,12 +41,12 @@ services:
       - "${OAUTH2_PROXY_ID_CONSOLE_OIDC_HOST_ENTRY:-localhost.invalid:127.0.0.1}"
     env_file:
       - oauth2-proxy-id-console.env
-    # Loopback-only diagnostic port. Production traffic comes via Traefik
-    # service-name resolution on the mgmt docker network.
-    ports:
-      - "127.0.0.1:${ID_ADMIN_CONSOLE_OAUTH2_PROXY_HOST_PORT:-4182}:4180"
+    # fd-goat-id-console: the front door, this sidecar and the console; its own
+    # bridge to the OIDC issuer. No published port: only the front door
+    # reaches it (ops/ci/frontdoor-networks.yaml).
     networks:
-      - mgmt
+      - fd-goat-id-console
+      - egress-oauth2-proxy-id-console
     # No exec healthcheck: the oauth2-proxy image is distroless (no wget / sh /
     # curl), so this wget probe is unrunnable and leaves the container
     # perpetually "unhealthy" despite the proxy serving fine. oauth2-
@@ -58,7 +58,18 @@ services:
       - "site_id=${SITE_ID:-unknown}"
       - "adr=0860"
 
+# fd-goat-id-console is declared here as well as in docker-compose.yml,
+# identically, so this overlay comes up on a host whose docker-compose.yml is
+# older than it.
 networks:
-  mgmt:
-    external: true
-    name: mgmt
+  fd-goat-id-console:
+    name: fd-goat-id-console
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.112/28
+  egress-oauth2-proxy-id-console:
+    name: egress-oauth2-proxy-id-console
+    ipam:
+      config:
+        - subnet: 192.168.227.112/28

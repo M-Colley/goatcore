@@ -75,6 +75,12 @@
     nsi_token: "{{ id_admin_console_enroll_watch_nb_token }}"
     nsi_enabled: "{{ id_admin_console_enabled | default(false) | bool }}"
 
+# This role's compose up can create networks of ops/ci/frontdoor-networks.yaml.
+# Refused here, before the role writes anything (files whose restart handlers a
+# refusal would drop), so a refused host is left as it was.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+
 # Per-host permissions YAML — sync from repo so the console's /permissions
 # page reads the canonical source-of-truth (ADR 0860 + ops/permissions/
 # group-permissions.yml). Bind-mounted read-only into the container.
@@ -289,6 +295,15 @@
     'Started' in (id_console_compose_up.stderr | default(''))
     or 'Created' in (id_console_compose_up.stderr | default(''))
     or 'Recreated' in (id_console_compose_up.stderr | default(''))
+
+# The front door reaches the console over fd-goat-id-console (its probation
+# check and the public onboarding routes). docker-compose.yml names it under
+# traefik; on a host where traefik was created from an older file, connect it
+# here.
+- name: The front door joins fd-goat-id-console
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: fd-goat-id-console
 
 - name: Wait for id-admin-console healthy on :8080/healthz (loopback diag port)
   ansible.builtin.uri:

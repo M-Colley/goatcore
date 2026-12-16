@@ -114,8 +114,16 @@ services:
     # network by name (goat-id-console:9443) — no host publish needed.
     ports:
       - "127.0.0.1:${ID_ADMIN_CONSOLE_HOST_PORT:-8088}:8080"
+    # mgmt for its callers still on it (the onboard runner, the onboard intake
+    # collector), and its own networks (ops/ci/frontdoor-networks.yaml): the
+    # front door with its sign-in sidecar, Kratos's admin API, its database,
+    # and its own way off the machine.
     networks:
       - mgmt
+      - fd-goat-id-console
+      - pair-goat-id-console--kratos
+      - db-goat-id-console
+      - egress-goat-id-console
 {% if id_admin_console_notify_mgmt_url | default('') | length > 0 and id_admin_console_notify_mgmt_host_addr | default('') | length > 0 %}
     # NetBird management API name -> the host's traefik
     # (id_admin_console_notify_mgmt_host_addr in defaults/main.yml).
@@ -159,7 +167,33 @@ services:
         max-file: "3"
 {% endif %}
 
+# The per-service networks are declared as in docker-compose.yml and
+# docker-compose.ory.yml, so this file comes up on a host whose other files
+# are older.
 networks:
   mgmt:
     external: true
     name: mgmt
+  fd-goat-id-console:
+    name: fd-goat-id-console
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.112/28
+  pair-goat-id-console--kratos:
+    name: pair-goat-id-console--kratos
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.225.80/28
+  db-goat-id-console:
+    name: db-goat-id-console
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.48/28
+  egress-goat-id-console:
+    name: egress-goat-id-console
+    ipam:
+      config:
+        - subnet: 192.168.227.176/28

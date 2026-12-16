@@ -56,7 +56,6 @@ networks:
     members: [traefik, oauth2-proxy-dashboard-admin, dashboard-admin]
   fd-goat-id-console:
     subnet: 192.168.224.112/28
-    state: declared
     members: [traefik, oauth2-proxy-id-console, goat-id-console]
   fd-relay-health:
     subnet: 192.168.224.128/28
@@ -97,7 +96,6 @@ networks:
     call: the sign-in pages accept login and consent on Hydra's admin API (hydra:4445)
   pair-goat-id-console--kratos:
     subnet: 192.168.225.80/28
-    state: declared
     members: [goat-id-console, kratos]
     call: the identity console manages identities on Kratos's admin API (kratos:4434)
   pair-goat-id-console--onboard-runner:
@@ -174,7 +172,6 @@ networks:
     members: [postgres-a, hydra, hydra-migrate]
   db-goat-id-console:
     subnet: 192.168.226.48/28
-    state: declared
     members: [postgres-a, goat-id-console]
   db-admit-audit:
     subnet: 192.168.226.64/28
@@ -220,7 +217,6 @@ networks:
     call: the OIDC issuer by its public name
   egress-oauth2-proxy-id-console:
     subnet: 192.168.227.112/28
-    state: declared
     egress: true
     members: [oauth2-proxy-id-console]
     call: the OIDC issuer by its public name
@@ -243,7 +239,6 @@ networks:
     call: the OIDC issuer by its public name
   egress-goat-id-console:
     subnet: 192.168.227.176/28
-    state: declared
     egress: true
     members: [goat-id-console]
     call: the site's own public names through the host (host-gateway) and outbound mail
@@ -293,7 +288,6 @@ mgmt:
     - kratos
     - node-exporter
     - oauth2-proxy-compliance
-    - oauth2-proxy-id-console
     - oauth2-proxy-isitup
     - postgres-b
     - postgres-exporter
@@ -342,9 +336,6 @@ published:
   management-a:
     - port: "127.0.0.1:${MGMT_CONTAINER_HOST_PORT:-8080}:80"
       why: the relay plays' host-side bridge and checks
-  oauth2-proxy-id-console:
-    - port: "127.0.0.1:${ID_ADMIN_CONSOLE_OAUTH2_PROXY_HOST_PORT:-4182}:4180"
-      why: loopback debugging
   prometheus:
     - port: "127.0.0.1:9092:9090"
       why: the bootstrap and observability plays read targets and alerts

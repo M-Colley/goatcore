@@ -155,6 +155,7 @@ services:
       - db-management-a
       - db-kratos
       - db-hydra
+      - db-goat-id-console
 
   # postgres-a's server certificate from this site's SPIRE (design row 5).
   # Fetches and renews postgres-a's X509-SVID from the SPIRE agent's Workload
@@ -656,6 +657,7 @@ services:
       - fd-kratos
       - fd-hydra
       - fd-selfservice-ui
+      - fd-goat-id-console
 
   # mgmt-host-bootstrap — Block 21A Go CLI for sovereign netbird account +
   # setup-key creation. Per ADR 0410. A DB-direct seed is not an alternative.
@@ -791,3 +793,17 @@ networks:
     ipam:
       config:
         - subnet: 192.168.226.32/28
+  # The identity console's front-door and database networks. Its compose file
+  # (roles/id-admin-console) and its sign-in sidecar's declare them too.
+  fd-goat-id-console:
+    name: fd-goat-id-console
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.112/28
+  db-goat-id-console:
+    name: db-goat-id-console
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.48/28
