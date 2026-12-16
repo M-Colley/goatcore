@@ -72,8 +72,8 @@ it to choose the matrix:
 
 | Language | Inputs |
 |---|---|
-| Go | `*.go`, `go.mod`, `go.sum`, `go.work`, the C and assembly a cgo package compiles (`*.c`, `*.h`, `*.s`), every HTML file (`*.html`, `*.htm`, `*.xhtml`, `*.xht`: the extractor stores them for `html/template`), `signal-server/proto/` (the job generates bindings from it), and the two local actions the job runs (`setup-go-main-cache`, `apt-failover`) |
-| Python | `*.py`, `*.pyi`, scripts named without `.py` whose first line is a `python` shebang, and every YAML file |
+| Go | `*.go`, `go.mod`, `go.sum`, `go.work`, the C and assembly a cgo package compiles (`*.c`, `*.h`, `*.s`), every HTML file (`*.html`, `*.htm`, `*.xhtml`, `*.xht`: the extractor stores them for `html/template`), every file a package embeds (named by a `//go:embed` line of a tracked `.go` file: the build reads it), `signal-server/proto/` (the job generates bindings from it), and the two local actions the job runs (`setup-go-main-cache`, `apt-failover`) |
+| Python | `*.py`, `*.pyi`, scripts named without `.py` whose first line is a `python` shebang at either end of the diff (or cannot be read), and every YAML file |
 | JavaScript/TypeScript | script and markup files (`*.js`, `*.mjs`, `*.cjs`, `*.ts`, `*.tsx`, `*.vue`, `*.html` and the rest the extractor reads), `package.json`, `tsconfig.json`, and every YAML file |
 | Actions | `.github/workflows/`, `.github/actions/` |
 | Rust | `*.rs`, Cargo manifests and lock files, toolchain files, `.cargo/` entries, and everything under `crates/` |
@@ -107,6 +107,9 @@ Which change is read:
   every baseline each week.
 - A diff that cannot be read, or an Actions API that does not answer, selects
   every language.
+- Both diffs list a moved file by its old and new paths (`--no-renames`) and
+  read the names NUL-separated (`-z`), so a name git would quote is matched
+  as it is.
 
 A language left out keeps its latest analysis on `main`: GitHub keeps the
 newest analysis per category, so open alerts stay open and nothing about the

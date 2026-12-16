@@ -23,8 +23,12 @@ Which change is read:
                 run. No such run among the last 100, or one whose commit is not
                 an ancestor of this one: every language.
 A moved file is listed by its old path as well as its new one (--no-renames),
-so the language it left is analyzed too. A diff that cannot be read selects
-every language.
+so the language it left is analyzed too. Paths are read NUL-separated (-z), so
+a name git would quote is read as it is. A diff that cannot be read selects
+every language. A file a Go package embeds (//go:embed in a tracked .go file of
+the checkout) is a Go input. A script named without an extension is a Python
+input when its first line is a python shebang at either end of the diff, or
+when that line cannot be read.
 
 Usage:
   ops/ci/codeql-language-inputs.py select --event EVENT
@@ -35,8 +39,10 @@ Usage:
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -112,13 +118,17 @@ def is_shared(path: str) -> bool:
     return any(path == s or (s.endswith("/") and path.startswith(s)) for s in SHARED)
 
 
-def is_input(language: str, path: str, first_line=lambda p: b"") -> bool:
+def is_input(language: str, path: str, first_line=lambda p: b"", embedded=lambda p: False) -> bool:
     """path (repository-relative) is one of language's inputs.
 
-    first_line(path) returns the file's first line, read only for a
-    Python candidate whose name has no extension.
+    first_line(path) returns the file's first line (bytes), or a list of the
+    first lines at each revision that holds it, or None when it cannot be
+    read; it is read only for a Python candidate whose name has no extension.
+    embedded(path) says whether a Go package embeds the file.
     """
     rule = INPUTS[language]
+    if language == "go" and embedded(path):
+        return True
     if rule["skip_test_dirs"] and TEST_DIR.search(path):
         return False
     name = path.rsplit("/", 1)[-1]
@@ -129,18 +139,23 @@ def is_input(language: str, path: str, first_line=lambda p: b"") -> bool:
     if rule.get("rust_extra") and (name.startswith("rust-toolchain") or "/.cargo/" in "/" + path):
         return True
     if rule.get("shebang") and "." not in name:
-        return bool(PY_SHEBANG.match(first_line(path)))
+        lines = first_line(path)
+        if lines is None:  # unreadable: analyze rather than skip
+            return True
+        if isinstance(lines, bytes):
+            lines = [lines]
+        return any(PY_SHEBANG.match(ln) for ln in lines)
     return False
 
 
-def select(paths: list[str], first_line=lambda p: b"") -> tuple[list[str], dict[str, str]]:
+def select(paths: list[str], first_line=lambda p: b"", embedded=lambda p: False) -> tuple[list[str], dict[str, str]]:
     """The languages paths need, in LANGUAGES order, and the input that chose each."""
     why: dict[str, str] = {}
     for p in paths:
         if is_shared(p):
             return list(LANGUAGES), {lang: p for lang in LANGUAGES}
         for lang in LANGUAGES:
-            if lang not in why and is_input(lang, p, first_line):
+            if lang not in why and is_input(lang, p, first_line, embedded):
                 why[lang] = p
     return [lang for lang in LANGUAGES if lang in why], why
 
@@ -150,14 +165,72 @@ def git(*args: str) -> str:
 
 
 def git_first_line(revs: list[str]):
-    """Reads a path's first line at the first of revs that holds it."""
-    def read(path: str) -> bytes:
+    """Reads a path's first line at every one of revs that holds it: a list,
+    or None when a revision holds the path and its content cannot be read."""
+    def read(path: str):
+        lines = []
         for rev in revs:
+            # Trees only: the checkout fetches no blob until one is read.
+            t = subprocess.run(["git", "ls-tree", "-z", rev, "--", path], capture_output=True)
+            if t.returncode:
+                return None
+            if not t.stdout:
+                continue  # not at this revision
             r = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True)
-            if r.returncode == 0:
-                return r.stdout.split(b"\n", 1)[0]
-        return b""
+            if r.returncode:
+                return None
+            lines.append(r.stdout.split(b"\n", 1)[0])
+        return lines
     return read
+
+
+EMBED = re.compile(r"^//go:embed\s+(.+)$")
+
+
+def embed_patterns(lines) -> list[tuple[str, str]]:
+    """(package directory, pattern) for each //go:embed line; lines are
+    (path of the .go file, line text)."""
+    out = []
+    for path, text in lines:
+        m = EMBED.match(text.strip())
+        if not m:
+            continue
+        d = posixpath.dirname(path)
+        for tok in re.findall(r'"[^"]*"|`[^`]*`|\S+', m.group(1)):
+            tok = tok.strip('"`')
+            if tok.startswith("all:"):
+                tok = tok[4:]
+            out.append((d, tok))
+    return out
+
+
+def embedded_by(patterns: list[tuple[str, str]]):
+    """embedded(path): a pattern names the file or a directory above it."""
+    def embedded(path: str) -> bool:
+        for d, pat in patterns:
+            rel = path[len(d) + 1:] if d else path
+            if d and not path.startswith(d + "/"):
+                continue
+            parts = rel.split("/")
+            for i in range(1, len(parts) + 1):
+                if fnmatch.fnmatchcase("/".join(parts[:i]), pat):
+                    return True
+        return False
+    return embedded
+
+
+def checkout_embeds():
+    """The //go:embed lines of the checkout's tracked .go files."""
+    r = subprocess.run(["git", "grep", "-z", "-e", "^[[:space:]]*//go:embed", "--", "*.go"],
+                       capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise RuntimeError(r.stderr.strip())
+    lines = []
+    for rec in r.stdout.split("\n"):
+        if "\0" in rec:
+            path, text = rec.split("\0", 1)
+            lines.append((path, text))
+    return embedded_by(embed_patterns(lines))
 
 
 def last_successful_push_base(head: str) -> str | None:
@@ -181,11 +254,15 @@ def last_successful_push_base(head: str) -> str | None:
     return None
 
 
+def names(z: str) -> list[str]:
+    return [p for p in z.split("\0") if p]
+
+
 def changed(event: str) -> tuple[list[str] | None, str, list[str]]:
     """(changed paths or None for every language, what was diffed, revisions to read from)."""
     if event == "pull_request":
         try:
-            return git("diff", "--no-renames", "--name-only", "HEAD^1", "HEAD").splitlines(), "HEAD^1..HEAD", ["HEAD", "HEAD^1"]
+            return names(git("diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD")), "HEAD^1..HEAD", ["HEAD", "HEAD^1"]
         except subprocess.CalledProcessError as e:
             return None, f"the pull request's diff could not be read ({e.stderr.strip()})", []
     if event == "push":
@@ -197,7 +274,7 @@ def changed(event: str) -> tuple[list[str] | None, str, list[str]]:
         if base is None:
             return None, "no successful codeql.yml push run on main is an ancestor of this commit", []
         try:
-            return git("diff", "--no-renames", "--name-only", base, head).splitlines(), f"{base}..{head}", [head, base]
+            return names(git("diff", "--no-renames", "--name-only", "-z", base, head)), f"{base}..{head}", [head, base]
         except subprocess.CalledProcessError as e:
             return None, f"{base}..{head} could not be read ({e.stderr.strip()})", []
     return None, f"{event} analyzes every language", []
@@ -209,7 +286,12 @@ def cmd_select(event: str) -> int:
         langs, why = list(LANGUAGES), {}
         print(f"every language: {what}")
     else:
-        langs, why = select(paths, git_first_line(revs))
+        try:
+            embedded = checkout_embeds()
+        except Exception as e:  # cannot read the embeds: every file counts for Go
+            print(f"the //go:embed lines could not be read ({e}): Go is analyzed")
+            embedded = lambda p: True
+        langs, why = select(paths, git_first_line(revs), embedded)
         print(f"{event}: {len(paths)} changed files in {what}")
         for lang in LANGUAGES:
             print(f"  {lang}: " + (f"analyzed ({why[lang]})" if lang in why else "no input changed, left out"))
@@ -257,6 +339,29 @@ def self_test() -> int:
     bad = 0
     for name, paths, want in cases:
         got, _ = select(paths, fl)
+        ok = got == want
+        bad += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": got {got}, want {want}"))
+    emb = embedded_by(embed_patterns([
+        ("ops/a/store.go", "//go:embed schema.sql"),
+        ("ops/b/db.go", "//go:embed migrations/*.sql"),
+        ("ops/c/web.go", '//go:embed all:static "install.sh"'),
+    ]))
+    lines = {"ops/scripts/was-py": [b"#!/bin/bash", b"#!/usr/bin/env python3"],
+             "ops/scripts/unread": None, "ops/scripts/gone": []}
+    more = [
+        ("an embedded file selects Go", ["ops/a/schema.sql"], emb, fl, ["go"]),
+        ("an embedded glob selects Go", ["ops/b/migrations/001.sql"], emb, fl, ["go"]),
+        ("a file the glob does not name", ["ops/b/other.sql"], emb, fl, []),
+        ("a file under an embedded directory", ["ops/c/static/a.css"], emb, fl, ["go"]),
+        ("a quoted embed name", ["ops/c/install.sh"], emb, fl, ["go"]),
+        ("the same name in another package", ["ops/z/schema.sql"], emb, fl, []),
+        ("python at one end of the diff", ["ops/scripts/was-py"], emb, lines.get, ["python"]),
+        ("a first line that cannot be read", ["ops/scripts/unread"], emb, lines.get, ["python"]),
+        ("a script at neither end", ["ops/scripts/gone"], emb, lines.get, []),
+    ]
+    for name, paths, e, f, want in more:
+        got, _ = select(paths, f, e)
         ok = got == want
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": got {got}, want {want}"))

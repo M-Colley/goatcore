@@ -10,6 +10,7 @@ change every language's selection exist and are the ones the workflow runs.
 
 import importlib.util
 import os
+import posixpath
 import subprocess
 import tempfile
 import unittest
@@ -101,6 +102,41 @@ class CodeqlLanguageInputs(unittest.TestCase):
             os.makedirs(f"{t}/ops/tests")
             g("mv", "ops/x.py", "ops/tests/x.py")
             g("commit", "-q", "--no-gpg-sign", "-m", "move")
+            env = {k: v for k, v in os.environ.items() if k != "GITHUB_OUTPUT"}
+            r = subprocess.run(["python3", str(SCRIPT), "select", "--event", "pull_request"],
+                               cwd=t, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('languages=["python"]', r.stdout)
+
+
+    def test_every_embedded_file_is_a_go_input(self):
+        """Each file a //go:embed line of the tree names selects Go."""
+        r = subprocess.run(["git", "grep", "-z", "-e", "^[[:space:]]*//go:embed", "--", "*.go"],
+                           cwd=ROOT, capture_output=True, text=True, check=True)
+        lines = [tuple(rec.split("\0", 1)) for rec in r.stdout.split("\n") if "\0" in rec]
+        self.assertTrue(lines, "the tree has //go:embed lines")
+        emb = M.embedded_by(M.embed_patterns(lines))
+        named = [p for p in tracked("*.sql", "*.json", "*.sh", "*.html")
+                 if any(p.startswith(posixpath.dirname(g) + "/") for g, _ in lines) and emb(p)]
+        self.assertTrue(named, "the embeds name tracked files")
+        for p in named:
+            self.assertIn("go", M.select([p], first_line, emb)[0], p)
+
+    def test_a_name_git_would_quote_is_read_as_it_is(self):
+        with tempfile.TemporaryDirectory() as t:
+            def g(*a):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *a],
+                               cwd=t, check=True, capture_output=True)
+            g("init", "-q")
+            with open(f"{t}/README", "w") as f:
+                f.write("x\n")
+            g("add", "-A")
+            g("commit", "-q", "--no-gpg-sign", "-m", "base")
+            os.makedirs(f"{t}/ops")
+            with open(f"{t}/ops/caf\u00e9.py", "w") as f:
+                f.write("x = 1\n")
+            g("add", "-A")
+            g("commit", "-q", "--no-gpg-sign", "-m", "change")
             env = {k: v for k, v in os.environ.items() if k != "GITHUB_OUTPUT"}
             r = subprocess.run(["python3", str(SCRIPT), "select", "--event", "pull_request"],
                                cwd=t, env=env, capture_output=True, text=True)
