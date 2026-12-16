@@ -4,6 +4,10 @@
 # .github/zizmor.yml or as an inline `# zizmor: ignore[rule]` comment.
 # pin-reachability refuses an action pinned to a commit that is on no tag and not in
 # its repository's default branch (ops/ci/check-action-pins-reachable.py).
+# actions-lock holds every workflow the lock file lists to its entries
+# (.github/workflows/actions.lock, ADR 1324 decision 4): each action it uses is
+# locked, and each locked commit is reachable from the ref the entry records in the
+# action's own repository, which is still the repository of the recorded id.
 name: workflow-lint
 
 on:
@@ -81,3 +85,38 @@ jobs:
           # Used only for a commit git cannot settle (the repository unreachable over git).
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 ops/ci/check-action-pins-reachable.py . --cache "$RUNNER_TEMP/action-pins.json"
+
+  actions-lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_ACTIONS_LOCK_VERSION: 0.5.1
+      GH_ACTIONS_LOCK_SHA256: 94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install gh-actions-lock
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gh-actions-lock" \
+            "https://github.com/github/gh-actions-lock/releases/download/v${GH_ACTIONS_LOCK_VERSION}/linux-amd64"
+          echo "${GH_ACTIONS_LOCK_SHA256}  $RUNNER_TEMP/gh-actions-lock" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/gh-actions-lock"
+      - name: every workflow the lock file lists matches its entries, and every entry verifies upstream
+        env:
+          # Reads public action repositories only.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The workflows onboarded so far are the lock file's own list; the others
+          # are onboarded a group at a time (docs/design/upstream-supply-chain-defense.md).
+          # Workflows keep their commit pins, so the lock records them by commit
+          # (--no-narrow) and sha-as-ref warnings are expected.
+          mapfile -t onboarded < <(sed -n "s/^    '\(\.github\/workflows\/[^']*\)':\$/\1/p" .github/workflows/actions.lock)
+          if [ "${#onboarded[@]}" -eq 0 ]; then
+            echo "::error::.github/workflows/actions.lock lists no workflow"; exit 1
+          fi
+          echo "${#onboarded[@]} workflows onboarded"
+          "$RUNNER_TEMP/gh-actions-lock" --verify --no-interactive "${onboarded[@]}" || {
+            echo "::error::actions.lock is out of date for a workflow it lists: run 'gh actions-lock --no-narrow <workflow>' and commit the lock file"
+            exit 1
+          }

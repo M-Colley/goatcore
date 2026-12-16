@@ -28,7 +28,7 @@ a step that pushes is given the token itself. This rule covers every workflow, o
 
 A new workflow that gains one of these, or an existing one that does, therefore fails until CODEOWNERS
 names it, and the CODEOWNERS change itself needs a code owner's review. It also fails on a CODEOWNERS
-line for a workflow file that does not exist, so the list does not drift.
+line for a file under .github/workflows/ that does not exist, so the list does not drift.
 
 Usage:
   check-sensitive-workflows-owned.py [--repo DIR]
@@ -200,7 +200,8 @@ def check(repo: Path) -> list[str]:
         for f in runs_unowned(repo, p.read_text(errors="replace"), pats, tracked):
             problems.append(f"{rel}: a job that holds a secret or a write scope runs /{f}, which CODEOWNERS "
                             "does not own; add it to CODEOWNERS")
-    present = {p.relative_to(repo).as_posix() for p in wf}
+    # Any file there counts, not only workflows: the lock file (actions.lock) is owned too.
+    present = {p.relative_to(repo).as_posix() for p in (repo / ".github/workflows").iterdir() if p.is_file()}
     for rel in sorted(owned - present):
         problems.append(f"CODEOWNERS names /{rel}, which does not exist; remove the line")
     return problems
@@ -239,14 +240,16 @@ def self_test() -> int:
             "jobs:\n  u:\n    permissions:\n      issues: write\n    steps:\n      - uses: actions/checkout@abc\n")
         (t / ".github/workflows/_c.yml").write_text(
             "on:\n  workflow_call:\njobs:\n  k:\n    steps:\n      - uses: actions/checkout@abc\n")
+        (t / ".github/workflows/actions.lock").write_text("version: 'v0.0.3'\n")
         (t / "CODEOWNERS").write_text("/.github/workflows/pub.yml @o\n/.github/workflows/gone.yml @o\n"
+                                      "/.github/workflows/actions.lock @o\n"
                                       "/.github/workflows/prt.yml @o\n/.github/workflows/act.yml @o\n"
                                       "/.github/workflows/_x.yml @o\n/.github/workflows/co.yml @o\n")
         got = check(t)
         want = ["sec.yml", "inh.yml", "gone.yml", "ops/build.sh", "ops/scan.sh", "/ops/x/act", "/ops/edge.sh", "job w ",
                 "un.yml: job u ", "_c.yml: job k "]
         if len(got) != 10 or not all(any(w in g for g in got) for w in want) or any(
-                "plain" in g or "tok.yml" in g or "lint.sh" in g or "job ok " in g for g in got):
+                "plain" in g or "tok.yml" in g or "lint.sh" in g or "job ok " in g or "actions.lock" in g for g in got):
             print("[self-test FAIL] expected refusals for sec.yml, inh.yml, gone.yml, ops/build.sh, ops/scan.sh, ops/x/act, ops/edge.sh, co.yml job w, unowned un.yml job u and unowned callee _c.yml job k only, got:", got)
             return 1
     print("[self-test ok] an unowned sensitive workflow, an unowned script a write-scoped job runs, persisted checkout credentials in any write-scoped job, owned or not, and a stale line are refused")

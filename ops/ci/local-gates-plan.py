@@ -538,6 +538,15 @@ def local_actionlint(files):
              "SHELLCHECK_OPTS=--severity=warning actionlint -color", ROOT)]
 
 
+def local_actions_lock(files):
+    # CI downloads a pinned gh-actions-lock and verifies each entry against the
+    # action repositories over the API; the install step is network, so a local run
+    # would have no binary to call.
+    return [("workflow-lint.yml/actions-lock",
+             "every workflow the lock file lists matches its entries, and every entry verifies upstream",
+             False, None, ROOT)]
+
+
 def local_identity(files):
     return [("identity-spillage", "no keys, equipment addresses or live values in the changed files", False,
              'bash ops/ci/check-no-identity-spillage.sh "$@"', ROOT)]
@@ -573,6 +582,7 @@ LOCAL = {
     "ci.yml/go": local_go,
     "ci.yml/no-identifiers": local_identity,
     "workflow-lint.yml/actionlint": local_actionlint,
+    "workflow-lint.yml/actions-lock": local_actions_lock,
 }
 
 # --- jobs --------------------------------------------------------------------

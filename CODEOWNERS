@@ -56,6 +56,9 @@
 /ops/ci/docker-build-mirror-fallback.sh                     @USAREUR-AF/goat-owners
 /ops/ci/ansible-galaxy-install.sh                           @USAREUR-AF/goat-owners
 
+# The workflow lock file: the commit each onboarded workflow's actions run at
+/.github/workflows/actions.lock                             @USAREUR-AF/goat-owners
+
 # Workflows that can reach a secret, publish or sign
 /.github/workflows/_image-build.yml                         @USAREUR-AF/goat-owners
 /.github/workflows/_release-binary.yml                      @USAREUR-AF/goat-owners

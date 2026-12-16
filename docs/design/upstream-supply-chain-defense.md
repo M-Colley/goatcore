@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built:** digest pins with a shrink-only check, actions pinned by commit, read-only workflow defaults, the 7-day Dependabot cooldown, NetBird management built from a pinned commit plus patches, base images by role, signed SBOMs and provenance for the images `_image-build.yml` and seven other image workflows publish from `main` or a tag (nothing checks them before use yet), reproducible `goat` and `goatbuilder` Linux builds, `_image-build.yml` publishing only from `main` and tags, `CODEOWNERS` with its check and the ruleset's code-owner review, the 7-day minimum age, the source-ref check and the advisory fast path in `upstream.py bump`, `--locked` cargo and read-only verified Go builds in CI, the runbook for an upstream reported compromised. **Designed, not built:** the rest of section 2, each row saying which part |
+| Status | **Built:** digest pins with a shrink-only check, actions pinned by commit, read-only workflow defaults, the 7-day Dependabot cooldown, NetBird management built from a pinned commit plus patches, base images by role, signed SBOMs and provenance for the images `_image-build.yml` and seven other image workflows publish from `main` or a tag (nothing checks them before use yet), reproducible `goat` and `goatbuilder` Linux builds, `_image-build.yml` publishing only from `main` and tags, `CODEOWNERS` with its check and the ruleset's code-owner review, the 7-day minimum age, the source-ref check and the advisory fast path in `upstream.py bump`, `--locked` cargo and read-only verified Go builds in CI, the runbook for an upstream reported compromised, the workflow lock file for the first group of workflows. **Designed, not built:** the rest of section 2, each row saying which part |
 | Decision | [ADR 1324](../adr/1324-supply-chain-compromise-is-met-in-layers-and-base-images-are-bought-with-an-exit.md) |
 | Related | [`upstream-upgrade-process.md`](upstream-upgrade-process.md) (ADR 1262) · [`base-images.md`](base-images.md) (ADR 1220) · [`sbom-and-provenance.md`](sbom-and-provenance.md) (ADR 1318) · [`ci-discipline.md`](ci-discipline.md) (ADR 1246) · [`openssf-scorecard.md`](openssf-scorecard.md) |
 
@@ -26,7 +26,7 @@ Numbers follow ADR 1324's decision list, which is the build order.
 | 1 | CI secrets and publish permissions behind environments restricted to `main` and tags; `_image-build.yml` pushes only from `main` and tags | GitHub settings; `.github/workflows/` | built: `_image-build.yml` pushes only from `main` and release tags (#3251). Designed, not built: the environments; the 7 workflows that build their own image still push from a branch dispatch |
 | 2 | One approving review on the paths of section 3 (CODEOWNERS, `check-sensitive-workflows-owned.py`, the ruleset); every required check pinned to the GitHub Actions app | `CODEOWNERS`; ruleset on `main` | built: `CODEOWNERS`, `check-sensitive-workflows-owned.py` and its workflow (#3253); the `main-protection` ruleset (26675757) requires review from code owners, and its six required checks, `sensitive-workflows-owned` among them, are pinned to the GitHub Actions app |
 | 3 | Least role per account, fine-grained expiring tokens, agent tokens without workflow or admin scope; organisation requires SHA pinning and a listed set of actions | GitHub organisation settings | designed, not built |
-| 4 | Workflow lock files, one workflow group at a time | `.github/workflows/actions.lock` | not built |
+| 4 | Workflow lock files, one workflow group at a time | `.github/workflows/actions.lock`; `workflow-lint.yml` | built for group 1 of section 2.1. Designed, not built: groups 2 and 3; the organisation's "Require lockfile" policy over the onboarded workflows |
 | 5 | Agents: no untrusted text in a session holding a write token or secret; sandbox with egress allowlist; a person's line for every new dependency name | agent configuration; PR template | designed, not built |
 | 6 | 7-day minimum age for an upstream candidate; `source_ref` must be reachable from an upstream tag | `ops/upstream/upstream.py` | built: `bump` refuses a release under 7 days old and a `source_ref` outside the release, and writes the `adoption` record that `check` enforces in CI (#3249) |
 | 7 | Fast path is a backport onto the soaked version; early adoption needs a recorded advisory override | `ops/upstream/deps/*.yaml`; ladder hotfix record | built: `bump --fast-path <advisory id>` records the advisory in the `adoption` record, and `check` refuses a release under 7 days old without one (#3249). The backport is the procedure of `upstream-upgrade-process.md` §3.1 |
@@ -42,6 +42,31 @@ Numbers follow ADR 1324's decision list, which is the build order.
 | 17 | Trivy blocks on a fixable critical in a deployed digest; Scorecard and maintainer-change notices | `.github/workflows/` | designed, not built (Trivy runs as advisory) |
 | 18 | Runbook for an upstream reported compromised, drilled once on the dev rung: freeze, scope, contain before rotating, rotate in order, pin back, hunt, decide and record (ADR 1324 decision 18) | `docs/operations/` | built: [`upstream-compromise-runbook.md`](../operations/upstream-compromise-runbook.md). Designed, not built: the drill on the dev rung |
 | 19 | Independently rebuilt artifacts | ADR 1316 | built for `goat` and `goatbuilder` on Linux |
+
+### 2.1 Workflow lock file groups
+
+`.github/workflows/actions.lock` is written by GitHub's `gh actions-lock` extension. For each onboarded
+workflow it records every action that workflow uses, direct or transitive, with the commit, the tag that
+commit came from, and the numeric ids of the action's repository and owner. GitHub's runner refuses a
+locked commit that is not reachable from that tag in that repository, which a commit pin alone does not
+refuse: a commit that exists only in a fork.
+
+Workflows keep their `uses:` lines pinned by commit, as zizmor and `ops/ci/check-action-pins-reachable.py`
+require, so the lock is written with `gh actions-lock --no-narrow <workflow>` and its entries are keyed by
+commit. The `actions-lock` job of `workflow-lint.yml` runs `gh actions-lock --verify` (version and SHA-256
+pinned in the job) on every workflow the lock lists, and fails when one uses an action the lock does not
+record or an entry no longer verifies upstream. A change to a listed workflow's actions therefore
+carries its lock entry; Dependabot regenerates the entry in its own pull request. The lock file is in
+`CODEOWNERS`.
+
+| Group | Workflows | Status |
+|---|---|---|
+| 1 | The workflows `CODEOWNERS` names that call no local action and no reusable workflow: `upstream-pins`, `_reproduce-binary`, `agent-references`, `ansible-collections`, `commit-identity`, `contributor-trust`, `dco`, `docs-translation-gate`, `leak-gate-push`, `leak-gate`, `rc-validate`, `scorecard`, `stable-guard`, `stable` | built |
+| 2 | The other workflows `CODEOWNERS` names, `_image-build.yml` and `_release-binary.yml` among them. `gh actions-lock` refuses a workflow with a local `./` action; those references move to the `$/` form (`--migrate-local-actions`) with this group | designed, not built |
+| 3 | Every other workflow | designed, not built |
+
+The organisation's "Require lockfile" policy, targeted at the onboarded workflows, blocks a run of one
+that is no longer in the lock. It is a setting of the organisation (control 3) and follows each group.
 
 ## 3. Paths a person reviews
 
