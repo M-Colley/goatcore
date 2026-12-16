@@ -549,32 +549,23 @@
   ansible.builtin.include_tasks: backend-mtls-svids.yml
   when: ory_backend_mtls | bool
 
-# kratos-migrate and hydra-migrate reach postgres-a over db-kratos and db-hydra
-# only. mgmt-host.yml puts postgres-a on both from docker-compose.yml. On a host
-# whose docker-compose.yml predates them, Compose creates the two networks from
-# this file's declarations (no container starts; the two it creates are removed
-# again) and the running postgres-a is connected to each: the membership
-# docker-compose.yml gives it. A postgres-a already on both is left alone.
-- name: Read postgres-a's networks
+# Kratos, Hydra, the sign-in pages and the migrations reach postgres-a and the
+# front door over networks of their own. On a host whose docker-compose.yml
+# predates them, postgres-a and traefik are on none of these yet, and the up
+# below would take Hydra and the sign-in pages off mgmt before the front door
+# could reach them. So, before the migrations and before anything is
+# recreated, Compose creates every network of the three services from this
+# file's declarations (--no-recreate leaves running containers as they are;
+# on a host with none it creates them stopped, for the up below to start), and
+# the running postgres-a and front door are connected to theirs: the
+# membership docker-compose.yml gives them. A member already connected is left
+# alone.
+- name: Create the Ory networks (running services are left as they are)
   ansible.builtin.command:
-    argv: [docker, inspect, postgres-a, --format, "{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}"]
-  register: _ory_postgres_networks
-  changed_when: false
-  check_mode: false   # a read: run it under --check too
-
-- name: Create db-kratos and db-hydra from this file's declarations
-  ansible.builtin.command:
-    cmd: docker compose {{ _ory_compose_args }} up --no-start --no-deps kratos-migrate hydra-migrate
+    cmd: docker compose {{ _ory_compose_args }} up --no-start --no-deps --no-recreate kratos hydra selfservice-ui
     chdir: "{{ ory_compose_dir }}"
-  when: not (['db-kratos', 'db-hydra'] is subset(_ory_postgres_networks.stdout | from_json))
-  changed_when: true
-
-- name: Remove the two migration containers that create left
-  ansible.builtin.command:
-    cmd: docker compose {{ _ory_compose_args }} rm --force kratos-migrate hydra-migrate
-    chdir: "{{ ory_compose_dir }}"
-  when: not (['db-kratos', 'db-hydra'] is subset(_ory_postgres_networks.stdout | from_json))
-  changed_when: true
+  register: _ory_networks_up
+  changed_when: "'Created' in (_ory_networks_up.stderr | default(''))"
 
 - name: postgres-a joins db-kratos and db-hydra
   ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
@@ -584,6 +575,14 @@
   loop: [db-kratos, db-hydra]
   loop_control:
     loop_var: _ory_db_network
+
+- name: The front door joins the Ory networks
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: "{{ _ory_fd_network }}"
+  loop: [fd-kratos, fd-hydra, fd-selfservice-ui]
+  loop_control:
+    loop_var: _ory_fd_network
 
 - name: Run Kratos migrations (one-shot)
   ansible.builtin.command:
@@ -629,18 +628,6 @@
     cmd: docker compose {{ _ory_compose_args }} up -d --no-deps kratos hydra selfservice-ui
     chdir: "{{ ory_compose_dir }}"
   changed_when: true
-
-# The front door reaches Kratos, Hydra and the sign-in pages over fd-kratos,
-# fd-hydra and fd-selfservice-ui; Hydra and the sign-in pages are on no other
-# network it joins. docker-compose.yml names the three under traefik; on a host
-# where traefik was created from an older docker-compose.yml, connect it here.
-- name: The front door joins the Ory networks
-  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
-  vars:
-    frontdoor_network: "{{ _ory_fd_network }}"
-  loop: [fd-kratos, fd-hydra, fd-selfservice-ui]
-  loop_control:
-    loop_var: _ory_fd_network
 
 - name: Wait for Kratos admin /health/ready
   ansible.builtin.uri:

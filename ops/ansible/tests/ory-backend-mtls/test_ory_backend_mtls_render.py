@@ -251,7 +251,7 @@ class Tasks(unittest.TestCase):
             with self.subTest(path=path.name):
                 text = path.read_text()
                 self.assertNotIn("-f docker-compose.yml -f docker-compose.ory.yml", text)
-        self.assertEqual(MAIN.read_text().count("{{ _ory_compose_args }}"), 6)
+        self.assertEqual(MAIN.read_text().count("{{ _ory_compose_args }}"), 5)
 
 
 class Declarations(unittest.TestCase):
