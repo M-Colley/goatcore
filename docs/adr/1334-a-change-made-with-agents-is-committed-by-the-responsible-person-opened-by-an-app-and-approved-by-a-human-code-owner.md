@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — built: the USAREUR-AF agent App, not yet used by agents; CodeRabbit on the organization's public repositories, set to comment only. Not built: the agent App for the repositories that hold unpublished security fixes, the CI check on commit authorship, and the required approval check of decision 4, which is written but not yet required |
+| Status | Accepted (2026-12-16, maintainer); amended (Amendment 1) — built: the USAREUR-AF agent App, not yet used by agents; CodeRabbit on the organization's public repositories, set to comment only. Not built: the agent App for the repositories that hold unpublished security fixes, the CI check on commit authorship, and the required approval check of decision 4, which is written but not yet required |
 | Date | 2026-12-12 |
 | Repo scope | Multi: every repository of the organization that takes changes written by agents |
 | Amends | [ADR 1015](1015-code-review-discipline.md) (the review tiers: a change made with agents has four roles), [ADR 1221](1221-outside-contributions-need-a-known-author-or-a-recorded-security-review.md) (its ruleset requires no approving review; a change made with agents requires one from a human code owner), [ADR 1324](1324-supply-chain-compromise-is-met-in-layers-and-base-images-are-bought-with-an-exit.md) (decision 2: a person reviews every change made with agents, not only the listed paths; on the listed paths the approver is an owner other than the person who directed the work) |
@@ -72,3 +72,10 @@ Every commit carries named personal accountability: its author, committer, DCO s
 - CodeRabbit changes how it handles or retains repository content.
 - An automated reviewer's approval becomes acceptable to the platform team as a merge approval.
 - The platform team has too few members to approve changes made with agents at the rate agents open them.
+
+## Amendment 1 (2026-12-16) — the approver team, and who authors the commit on `main`
+
+The maintainer accepted this ADR on 16 December 2026 with two settings. Each point below adds to the decision it names; the decisions above stand as written except where a point changes them.
+
+1. **The approver team is `goat-owners`** (decisions 3 and 4). Wherever this ADR names the platform team or `goat-platform`, the team is `goat-owners`, the repository's code owners. Any owner's approval therefore counts, the alternative this ADR first set aside. On the sensitive paths the approving owner is still one who is not an author or committer of any of the pull request's commits. The required check of decision 4 is to read the team from the repository variable `AGENT_APPROVER_TEAM`; the check and its reader are designed, not built, and the variable is set to `goat-owners` when the check is configured.
+2. **The author of a squash-merged commit on `main` is the person who opened the pull request, not the App** (decisions 1 and 2). GitHub makes the account that opened a pull request the author of its squash commit, and the `main-protection` ruleset allows only squash merges into `main` (the repository setting also allows rebase merges, which the ruleset refuses). A pull request the App opens would therefore put the App on `main` as an author, which decision 1 forbids. How the App's part in decision 2 meets this setting is designed in its own pull request; until then an agent's change reaches `main` only through a pull request the person who directed the work opened. GitHub refuses a pull request's approval from the account that opened it, so another member of `goat-owners` approves it (point 1), on every path.
