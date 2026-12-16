@@ -73,3 +73,39 @@ test("shared copy button confirms without an exclamation and resets", async ({ p
   await expect(button).toHaveText("Copy");
   await expect(button).toBeEnabled();
 });
+
+test("portal help uses configured endpoints and marks legacy API paths", async ({ page }) => {
+  await mockShell(page);
+  await page.route("**/api/fabric/config", (r) => r.fulfill({ json: {
+    fabric_name: "Example Fabric",
+    router: { endpoint: "tls/router.example.org:7448" },
+    registration: {
+      portal_url: "https://portal.example.org/",
+      cert_mint_endpoint: "POST /api/orgs",
+      topic_registration_endpoint: "POST /api/orgs/{prefix}/topics",
+      schema_upload_endpoint: "POST /api/orgs/{prefix}/topics/{id}/schemas",
+    },
+  } }));
+
+  await page.goto("/docs.html");
+  await expect(page.locator("[data-portal-url]")).toHaveText("'https://portal.example.org'");
+  await expect(page.locator("#api pre")).toContainText("$PORTAL/api/orgs/$ORG_PREFIX/topics/export");
+  await expect(page.locator("#api")).toContainText("deprecated /api/vendors");
+  await expect(page.locator("#acl")).toContainText("Open sealed data");
+
+  await page.goto("/peering/guide.html");
+  await expect(page.locator("[data-portal-url]")).toHaveText("'https://portal.example.org'");
+  await expect(page.locator("#flavor-a")).toContainText("$PORTAL/api/orgs/$ORG_PREFIX/topics/$TOPIC_ID/schemas");
+
+  await page.goto("/peering/our-config.html");
+  await expect(page.getByRole("heading", { name: "Example Fabric Configuration" })).toBeVisible();
+  await expect(page.getByText("tls/router.example.org:7448", { exact: true })).toBeVisible();
+  await expect(page.getByText("POST /api/orgs", { exact: true })).toBeVisible();
+});
+
+test("portal docs use the page origin when the fabric endpoint is unavailable", async ({ page, baseURL }) => {
+  await mockShell(page);
+  await page.route("**/api/fabric/config", (r) => r.fulfill({ status: 503 }));
+  await page.goto("/docs.html");
+  await expect(page.locator("[data-portal-url]")).toHaveText("'" + baseURL + "'");
+});

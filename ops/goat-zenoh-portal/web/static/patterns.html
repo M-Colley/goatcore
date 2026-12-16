@@ -156,7 +156,7 @@
             </div>
             <div class="card">
               <h4>Registry</h4>
-              <p>This portal. Per-__LEX_ORG__ identity, topic catalog, data-dictionary schema bodies, and optionally per-asset capabilities and live state.</p>
+              <p>This portal. Per-__LEX_ORG__ identity, topic catalog, and versioned data-dictionary schema bodies. Per-asset capabilities and live state are design proposals.</p>
             </div>
             <div class="card">
               <h4>Adapter (shim)</h4>
@@ -184,7 +184,7 @@
               </tr>
               <tr>
                 <td><code>GET /assets?capability=X</code></td>
-                <td>Query the portal: <code>GET /api/assets?capability=X</code>. Returns the list of key-expressions to subscribe to.</td>
+                <td><strong>Design only.</strong> Capability queries would resolve to topic key expressions. Use <a href="/vendor.html">Browse everything</a> for registered topics today.</td>
               </tr>
               <tr>
                 <td>API key / OAuth scope</td>
@@ -224,29 +224,16 @@
         </section>
 
         <section id="radar">
-          <h2>Worked example: a radar that wants to be taskable</h2>
-          <p>Suppose you ship a radar that today exposes a vendor-proprietary command interface (serial, SNMP, REST &mdash; pick one). You want it discoverable and taskable on the fabric without changing the radar's firmware. Here is how the same five steps you'd run in a typical API-driven integration map onto this fabric:</p>
-          <div class="seq">1. Radar powers on. Adapter (a small process on the same node as the radar) connects to
-   the Zenoh router using your offline-CA cert (URI-SAN names the radar's identity).
-2. Adapter registers in this portal: POST /api/vendors/&lt;you&gt;/assets with capabilities
-   (e.g. ["tracking", "survey"]) + initial state. Optionally publishes a heartbeat on
-   &lt;you&gt;/health/&lt;asset-id&gt; (your own namespace — the operator/control
-   namespace ops/** is operator-write-only) so the dashboard sees it as live.
-3. A gateway/consumer queries: GET /api/assets?capability=tracking. Receives the list of
-   matching assets and their topic key-expressions.
-4. Gateway publishes a SensorTask message on __LEX_ORG__/radar/&lt;id&gt;/task. The radar's
-   ACL allows this gateway's cert to publish there; the router routes the message.
-5. Your adapter subscribes to that task topic, translates each message into your
-   radar's native command, executes, then publishes the resulting detections on
-   __LEX_ORG__/radar/&lt;id&gt;/detection. Subscribers receive them.</div>
-          <p>Parity preserved with whatever you do today. From the radar's perspective the integration is unchanged &mdash; the adapter is the only new piece, and it lives in your repo under your control.</p>
+          <h2>Design example: an asset capability registry</h2>
+          <p><strong>Design only.</strong> A future asset registry could index a sensor's capabilities and return the keys for its state and commands.
+            Asset registration and capability search are design proposals. The current catalog lists topics, formats, and schema versions.</p>
         </section>
 
         <section id="beyond">
           <h2>What this adds beyond basic pub/sub</h2>
           <p>Basic pub/sub gives you a wire between a publisher and a subscriber. Three things this thesis adds on top:</p>
           <ol>
-            <li><strong>Discoverability without coupling.</strong> A new subscriber asks the registry by capability and gets a list. Adding a new asset doesn't require updating any subscriber's config &mdash; the integration cost is paid once, not <code>N&times;M</code>.</li>
+            <li><strong>Discoverability without coupling.</strong> A future capability index could return the topics for assets that match a capability. Adding a new asset doesn't require updating any subscriber's config &mdash; the integration cost is paid once, not <code>N&times;M</code>.</li>
             <li><strong>Bidirectional control without inventing a control plane.</strong> Commands are publishes; adapters do the translation. No new protocol, no separate firewall hole. The ACL grammar already handles "who can publish to which key."</li>
             <li><strong>Health, audit, and operator visibility for free.</strong> Once an asset publishes a heartbeat, dashboards see it. Once a command is published, the audit-subscriber records it durably. No per-__LEX_ORG__ monitoring or audit integration required beyond the adapter.</li>
           </ol>
@@ -263,9 +250,9 @@
 
         <section id="today">
           <h2>What you can actually do today</h2>
-          <p>The transport and the data-dictionary layer of this thesis are live. The capability/state/asset layer is design-only. Concretely on the trial fabric today:</p>
+          <p>The transport and the data dictionary are available. The capability, asset, and state registry is a design proposal.</p>
           <ul>
-            <li><strong>Available now</strong> &mdash; register __LEX_ORGS__, declare topics + format + schema body, upload <code>.proto</code> data dictionaries, subscribe to anything on the fabric, browse the rendered schema at <a href="/schema.html">/schema.html</a>, see your topics grouped on <a href="/vendor.html">/vendor.html</a>, watch live samples on <a href="/inspector.html">/inspector.html</a>.</li>
+            <li><strong>Available now</strong> &mdash; register __LEX_ORGS__, declare topics + format + schema body, upload <code>.proto</code> data dictionaries, consume data according to your fabric permissions, browse the rendered schema at <a href="/schema.html">/schema.html</a>, see your topics grouped on <a href="/vendor.html">/vendor.html</a>, watch live samples on <a href="/inspector.html">/inspector.html</a>.</li>
             <li><strong>Design only</strong> &mdash; capability declarations, asset entity type, per-asset live state with heartbeats, registry-driven task/command routing, AI-orchestrator consumption of the capability catalog.</li>
           </ul>
           <p>If you have a use case that depends on the design-only pieces, tell us and we'll prioritize. The substrate is small and additive &mdash; the gap between "design only" and "available" is mostly a portal feature, not a new wire protocol.</p>

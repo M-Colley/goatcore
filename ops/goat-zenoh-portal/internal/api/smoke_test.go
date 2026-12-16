@@ -69,6 +69,11 @@ func newTestServer(t *testing.T) *httptest.Server {
 // SchemaDir, for a test that removes the files there.
 func newTestServerSchemaDir(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
+	return newTestServerConfigured(t, nil)
+}
+
+func newTestServerConfigured(t *testing.T, configure func(*config.Config)) (*httptest.Server, string) {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
 		OperatorAPIKey:           "dev-operator-key",
@@ -81,6 +86,9 @@ func newTestServerSchemaDir(t *testing.T) (*httptest.Server, string) {
 		SchemaDir:                filepath.Join(dir, "schemas"),
 		CertSignURIPrefix:        "urn:goat:galaxy:org=",
 		OperatorApprovalRequired: false,
+	}
+	if configure != nil {
+		configure(cfg)
 	}
 	// Seed a fixture config.json5 with the four markers so renderACL
 	// has something to edit. Without this, vendor creation works but

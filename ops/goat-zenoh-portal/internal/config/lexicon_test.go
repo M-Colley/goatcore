@@ -9,8 +9,8 @@ func TestLexicon_DefaultsAreLegacyWording(t *testing.T) {
 	l.normalize()
 
 	want := map[string]string{
-		"__LEX_PRODUCT_NAME__":  "Zenoh Trial",
-		"__LEX_PRODUCT_TITLE__": "Zenoh Trial — Vendor Portal",
+		"__LEX_PRODUCT_NAME__":  "Zenoh Fabric",
+		"__LEX_PRODUCT_TITLE__": "Zenoh Fabric — Vendor Portal",
 		"__LEX_ORG__":           "vendor",
 		"__LEX_ORGS__":          "vendors",
 		"__LEX_ORG_TITLE__":     "Vendor",

@@ -7,7 +7,7 @@ import (
 
 // Lexicon is the display-only vocabulary of the portal web UI. It exists so
 // one image can serve every goatnet with goatnet-appropriate wording: the
-// legacy per-vendor goatnet renders "Zenoh Trial — Vendor Portal" (the
+// legacy per-vendor goatnet renders "Zenoh Fabric — Vendor Portal" (the
 // trial-fabric framing where participants really are synthetic vendors), while
 // a slot-pool goatnet renders "<Name> Fabric Portal" with its own top-level
 // entity noun (its participants are organizations — commands, units, and
@@ -34,12 +34,12 @@ import (
 // served as JSON at GET /api/branding for the frontend JS.
 type Lexicon struct {
 	// ProductName is the bare product name used as a title prefix
-	// ("<ProductName> — Topics"). Default "Zenoh Trial"; a goatnet sets its own,
+	// ("<ProductName> — Topics"). Default "Zenoh Fabric"; a goatnet sets its own,
 	// e.g. "Galaxy Fabric".
 	ProductName string
 	// ProductTitle is the full masthead <h1>. Kept distinct from ProductName
 	// because the two don't compose uniformly: the default is
-	// "Zenoh Trial — Vendor Portal" but a goatnet may want the shorter
+	// "Zenoh Fabric — Vendor Portal" but a goatnet may want the shorter
 	// "Galaxy Fabric Portal", not "Galaxy Fabric — Org Portal".
 	ProductTitle string
 	// Org / Orgs / OrgTitle / OrgsTitle are the top-level-entity noun in its
@@ -65,7 +65,7 @@ type Lexicon struct {
 // once after flag/env parsing. Idempotent.
 func (l *Lexicon) normalize() {
 	if l.ProductName == "" {
-		l.ProductName = "Zenoh Trial"
+		l.ProductName = "Zenoh Fabric"
 	}
 	if l.Org == "" {
 		l.Org = "vendor"
@@ -83,7 +83,7 @@ func (l *Lexicon) normalize() {
 		l.OrgUpper = strings.ToUpper(l.Org)
 	}
 	if l.ProductTitle == "" {
-		// Default: "Zenoh Trial — Vendor Portal". A goatnet that sets a product
+		// Default: "Zenoh Fabric — Vendor Portal". A goatnet that sets a product
 		// name sets the whole title too, so this composes only the default.
 		l.ProductTitle = l.ProductName + " — " + l.OrgTitle + " Portal"
 	}

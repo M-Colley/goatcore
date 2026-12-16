@@ -102,11 +102,7 @@
         polite contract that makes the inspector useful and the registry browseable.
       </p>
       <p class="hint">
-        Look at the synthetic <code>notional</code> rows below for working examples — that
-        single __LEX_ORG__ is the operator-managed demo publisher umbrella that covers every
-        sensor / data-service / observer / sink personality on the trial
-        fabric. The <em>synthetic</em> badge on the __LEX_ORG__ row marks it. Full namespace
-        governance + version-bump rules at <a href="/docs.html#namespace">Docs → Namespace</a>.
+        See <a href="/docs.html#namespace">Docs → Namespace</a> for topic keys and versioning.
       </p>
     </section>
 
@@ -292,9 +288,9 @@
         <label>
           <span class="field-label">
             Schema ref
-            <span class="tip" data-tip="Optional pointer string. The actual schema body is uploaded via the per-row 'upload schema' button after registration (POST /api/vendors/{v}/topics/{id}/schemas with a .fds file). This field is a free-form label/URL for human reference."><sup>ⓘ</sup></span>
+            <span class="tip" data-tip="Optional label or URL. After registering, use Upload schema on the topic row to attach a .proto, .fds, or .xsd."><sup>ⓘ</sup></span>
           </span>
-          <input type="text" id="t-schema-ref" placeholder="(optional — upload the .fds via the row button after registering)">
+          <input type="text" id="t-schema-ref" placeholder="(optional schema label or URL)">
         </label>
         <label>
           <span class="field-label">

@@ -96,9 +96,9 @@ func TestMint_FakeMode(t *testing.T) {
 			"insert_json5(\"transport/link/tls\"",
 		},
 		"NOTES.md": {
-			"tls/zenoh.goat.example:7447",        // router endpoint surfaced
-			"https://portal.goat.example",        // portal URL surfaced
-			"pip install eclipse-zenoh protobuf", // worked-install path
+			"tls/zenoh.goat.example:7447",                          // router endpoint surfaced
+			"https://portal.goat.example",                          // portal URL surfaced
+			`pip install "eclipse-zenoh==$ZENOH_VERSION" protobuf`, // worked-install path
 		},
 	}
 	bodies := map[string]string{}
@@ -315,8 +315,7 @@ func TestMint_PerGoatnetRootCert(t *testing.T) {
 // TestMint_OnboardingDoc_GoatnetNoLeakage renders the REAL onboarding template
 // (docs/operations/zenoh-trial-onboarding.md) through a full mint and asserts
 // the packet the org receives carries none of:
-//   - a doubled router port (`tls/host:7447:7447`, `http://host:7447:8000`) —
-//     <router-endpoint>/<router-host> are the substitutions that avoid it.
+//   - a doubled router port in the configured endpoint substitution.
 //   - hardcoded legacy hostnames + a legacy URI-SAN scheme in the body.
 //   - the legacy CA-root filename.
 //
@@ -361,13 +360,15 @@ func TestMint_OnboardingDoc_GoatnetNoLeakage(t *testing.T) {
 
 	// Must NOT contain any of this drift.
 	for _, bad := range []string{
-		":7447:7447",            // doubled TLS port
-		":7447:8000",            // doubled REST port
-		"nova.example",   // legacy zone
-		"urn:goat-nova",           // legacy URI-SAN scheme
-		"nova-ca-root.pem", // legacy CA filename
-		"chronyc add server",    // router advertised as an NTP server; no goatnet serves time (chrony `port 0`)
-		"Time-sync server",      // the connection-details row that made that promise
+		":7447:7447",         // doubled TLS port
+		":7447:8000",         // doubled REST port
+		"nova.example",       // legacy zone
+		"urn:goat-nova",      // legacy URI-SAN scheme
+		"nova-ca-root.pem",   // legacy CA filename
+		"chronyc add server", // router advertised as an NTP server; no goatnet serves time (chrony `port 0`)
+		"Wide-open reads",
+		"Trial sunset",
+		"Time-sync server", // the connection-details row that made that promise
 	} {
 		if strings.Contains(body, bad) {
 			t.Errorf("rendered GALAXY onboarding packet still contains %q", bad)
@@ -376,11 +377,12 @@ func TestMint_OnboardingDoc_GoatnetNoLeakage(t *testing.T) {
 
 	// Must contain — the correctly-substituted per-goatnet values.
 	for _, want := range []string{
-		"tls/zenoh.galaxy.goat.example:7447",    // <router-endpoint>
-		"http://zenoh.galaxy.goat.example:8000", // <router-host> (no doubled port)
-		"urn:goat:galaxy:org=",                  // <uri-san-prefix>
-		"https://portal.galaxy.goat.example",    // <portal-url>
-		"galaxy-ca-root.pem",                    // per-goatnet CA filename
+		"tls/zenoh.galaxy.goat.example:7447", // <router-endpoint>
+		"urn:goat:galaxy:org=",               // <uri-san-prefix>
+		"https://portal.galaxy.goat.example", // <portal-url>
+		"galaxy-ca-root.pem",                 // per-goatnet CA filename
+		"POST /api/orgs/{org}/topics",
+		"9876f7eb3db3e8cca39ca5d0fc1f92c5/sensors/temperature/v1",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered GALAXY onboarding packet is missing %q", want)

@@ -553,7 +553,7 @@ func LoadFromFlags(args []string) (*Config, error) {
 	fs.StringVar(&cfg.RouterEndpoint, "router-endpoint", envOr("PORTAL_ROUTER_ENDPOINT", ""), "Vendor-facing Zenoh router endpoint (e.g. tls/zenoh.goat.example:7447); baked into vendor tarball + first-publisher.py")
 	fs.StringVar(&cfg.PortalPublicURL, "portal-public-url", envOr("PORTAL_PUBLIC_URL", ""), "Vendor-facing portal URL (e.g. https://portal.goat.example); baked into vendor tarball NOTES.md")
 	fs.StringVar(&cfg.OnboardPublicURL, "onboard-public-url", envOr("PORTAL_ONBOARD_URL", ""), "OPTIONAL onboarding-engine URL (goat-id-console), e.g. https://onboard.goat.example; baked into minted goat-cli bundles as onboard_endpoint. Empty = CLI portal-falls-back.")
-	fs.StringVar(&cfg.FabricName, "fabric-name", envOr("PORTAL_FABRIC_NAME", "nova-trial"), "fabric_name reported by /api/fabric/config")
+	fs.StringVar(&cfg.FabricName, "fabric-name", envOr("PORTAL_FABRIC_NAME", ""), "fabric_name reported by /api/fabric/config (defaults to the portal product name)")
 	fs.StringVar(&cfg.FeedbackChannel, "feedback-channel", envOr("PORTAL_FEEDBACK_CHANNEL", ""), "Vendor-facing feedback channel description (e.g. 'Matrix #goat-trial-feedback')")
 	fs.StringVar(&cfg.IntakeBaseURL, "intake-base-url", envOr("PORTAL_INTAKE_BASE_URL", ""), "Public candidate-onboarding front-desk base URL (e.g. https://intake.goat.example); ADR 1062 one-time invite links are built against it. Empty → invite mint returns a relative intake_path only")
 	fs.StringVar(&cfg.NotifyConsoleURL, "notify-console-url", envOr("PORTAL_NOTIFY_CONSOLE_URL", ""), "id-console base URL for candidate stage-notification emails (e.g. http://goat-id-console:8080); empty disables the notify channel (onboarding-notifications.md increment 3)")
@@ -615,7 +615,7 @@ func LoadFromFlags(args []string) (*Config, error) {
 		"Deadline set on a peer probation entry when it opens; past it the entry is flagged escalated (0 = 168h)")
 	durationFlag(&cfg.PeerProbationReminderInterval, "peer-probation-reminder-interval", "PORTAL_PEER_PROBATION_REMINDER_INTERVAL",
 		"Least time between two notices to a peer's owner (0 = 48h)")
-	fs.StringVar(&cfg.Lexicon.ProductName, "lex-product-name", envOr("PORTAL_LEX_PRODUCT_NAME", ""), "Display lexicon: product name title-prefix (default 'Zenoh Trial')")
+	fs.StringVar(&cfg.Lexicon.ProductName, "lex-product-name", envOr("PORTAL_LEX_PRODUCT_NAME", ""), "Display lexicon: product name title-prefix (default 'Zenoh Fabric')")
 	fs.StringVar(&cfg.Lexicon.ProductTitle, "lex-product-title", envOr("PORTAL_LEX_PRODUCT_TITLE", ""), "Display lexicon: masthead <h1> (default '<ProductName> — <OrgTitle> Portal')")
 	fs.StringVar(&cfg.Lexicon.Org, "lex-org", envOr("PORTAL_LEX_ORG", ""), "Display lexicon: top-level-entity noun, singular lowercase (default 'vendor')")
 	fs.StringVar(&cfg.Lexicon.Orgs, "lex-orgs", envOr("PORTAL_LEX_ORGS", ""), "Display lexicon: entity noun plural (default '<Org>s')")
@@ -649,6 +649,9 @@ func LoadFromFlags(args []string) (*Config, error) {
 	}
 	cfg.OperatorKeys = store
 	cfg.Lexicon.normalize()
+	if cfg.FabricName == "" {
+		cfg.FabricName = cfg.Lexicon.ProductName
+	}
 	return cfg, nil
 }
 

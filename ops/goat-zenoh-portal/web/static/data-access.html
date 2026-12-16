@@ -90,18 +90,15 @@
     <section>
       <h2>What's on this page</h2>
       <p>
-        Every stream is <em>listed</em> for everyone — seeing that a producer exists is free.
-        Seeing its <em>contents</em> may need a grant. A stream's <strong>access label</strong>
-        says which: <code>community</code> (anyone here), <code>org</code> (its own organization),
-        or <code>controlled</code> (by grant only). Request access to a restricted producer below;
-        the producer's custodian approves, minting an enumerable, expiry-able grant row. Restricting
-        is deliberate (you say why); opening is effortless.
+        Authenticated viewers can discover registered streams. Access labels describe streams.
+        For sealed data, request access from the producer. An approved grant records the intended recipient
+        or organization and can expire. Recipients need the key issued for the sealed payload.
       </p>
     </section>
 
     <section id="catalog-section">
       <h2>Producer catalog</h2>
-      <p class="hint">Every registered producer and its effective access lane. Request access to a restricted one.</p>
+      <p class="hint">Browse producers and request access to sealed data.</p>
       <div id="catalog"></div>
     </section>
 

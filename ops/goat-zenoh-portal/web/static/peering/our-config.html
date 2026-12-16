@@ -134,16 +134,11 @@
 
   <main>
     <section>
-      <h2>Our Config</h2>
+      <h2 id="fabric-config-heading">__LEX_PRODUCT_NAME__ Configuration</h2>
       <div class="lede">
-        <p>
-          This is the self-description of <strong>this Zenoh fabric</strong>. If you're planning to peer with us &mdash; whether as a single publisher or by federating your own router &mdash; everything you need to configure your side lives here. The same data is available programmatically at
-          <code>GET <a href="/api/fabric/config">/api/fabric/config</a></code>.
-        </p>
-        <p style="margin-bottom:0;">
-          Trial-fabric maturity: <strong>short trial</strong>. Posture is deliberately narrower than the
-          <a href="/docs.html#partner-peering-portal">production partner-peering substrate</a> &mdash; no operator approval ladder, no <code>release/&lt;partner&gt;/...</code> namespace, no YubiKey-PIV mint ceremony. Same cert-mint flow as any __LEX_ORG__ registration; different bundle output.
-        </p>
+        <p>Use the configured endpoint, trust anchor, and Zenoh version to connect a publisher or router.
+          Follow the <a href="/peering/guide.html">Peering Guide</a> or read the same configuration at
+          <a href="/api/fabric/config"><code>GET /api/fabric/config</code></a>.</p>
       </div>
 
       <div id="config-error" class="warn hidden" style="margin-top:1rem;"></div>
@@ -154,7 +149,7 @@
       <div class="raw-json-row" id="raw-json-row" hidden>
         <details>
           <summary>Raw JSON (curl-friendly)</summary>
-          <p class="hint">Fetch this same payload directly: <code>curl -s <span id="curl-url"></span>/api/fabric/config</code></p>
+          <p class="hint">Fetch this same payload directly: <code>curl -s <span data-portal-url></span>/api/fabric/config</code></p>
           <pre id="raw-json"></pre>
         </details>
       </div>
@@ -163,6 +158,7 @@
 
   <script type="module">
 import { readResponse, request } from "/app.js";
+import { renderPortalURL } from "/help-config.js";
     // Load this page's theme picker (without authentication, since we don't gate Our Config).
     // We still want the Light/System/Dark toggle to work, so import the small theme module from app.js
     // by re-implementing the minimal logic locally. Keeps this page independent of the auth/SPA harness.
@@ -279,7 +275,7 @@ import { readResponse, request } from "/app.js";
         el("h3", null, ["Registration"]),
         el("dl", null, [].concat(
           r.portal_url ? [el("dt", null, ["Portal URL"]), el("dd", null, [el("a", { href: r.portal_url }, [r.portal_url])])] : [],
-          dlPair("Cert mint", r.cert_mint_endpoint),
+          dlPair("Operator registration", r.cert_mint_endpoint),
           dlPair("Topic register", r.topic_registration_endpoint),
           dlPair("Schema upload", r.schema_upload_endpoint)
         ))
@@ -313,6 +309,9 @@ import { readResponse, request } from "/app.js";
     }
 
     function render(cfg) {
+      if (cfg.fabric_name) {
+        document.getElementById("fabric-config-heading").textContent = cfg.fabric_name + " Configuration";
+      }
       var grid = document.getElementById("config-grid");
       grid.innerHTML = "";
       grid.appendChild(renderRouterCard(cfg.router || {}));
@@ -327,7 +326,7 @@ import { readResponse, request } from "/app.js";
       var raw = document.getElementById("raw-json");
       raw.textContent = JSON.stringify(cfg, null, 2);
       document.getElementById("raw-json-row").hidden = false;
-      document.getElementById("curl-url").textContent = window.location.origin;
+      renderPortalURL(cfg.registration?.portal_url);
 
       document.getElementById("config-loading").hidden = true;
     }

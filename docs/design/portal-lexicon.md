@@ -55,8 +55,8 @@ sets only `Org` plus the two product strings.
 
 | Token / JSON field | nova-a default | ZAGROS |
 |---|---|---|
-| `__LEX_PRODUCT_NAME__` / `product_name` | `Zenoh Trial` | `ZAGROS Fabric` |
-| `__LEX_PRODUCT_TITLE__` / `product_title` | `Zenoh Trial — Vendor Portal` | `ZAGROS Fabric Portal` |
+| `__LEX_PRODUCT_NAME__` / `product_name` | `Zenoh Fabric` | `ZAGROS Fabric` |
+| `__LEX_PRODUCT_TITLE__` / `product_title` | `Zenoh Fabric — Vendor Portal` | `ZAGROS Fabric Portal` |
 | `__LEX_ORG__` / `org` | `vendor` | `org` |
 | `__LEX_ORGS__` / `orgs` | `vendors` | `orgs` |
 | `__LEX_ORG_TITLE__` / `org_title` | `Vendor` | `Org` |
@@ -301,3 +301,12 @@ portal `list_vendors` / `/api/vendors` routes, the `vendor-decode-rca` tool +
 `vendor-schema-fixup.md` doc names, and equipment-manufacturer "vendor source"
 (the `.fds`/`.proto` provenance, the same carve-out as the portal's "vendor
 REST"). All three surfaces land on ZAGROS with their next image bump + role apply.
+
+## Portal help
+
+The built Docs and Peering Guide use the portal lexicon for display vocabulary
+and the configured public URL for command examples. Fabric configuration
+reports the explicitly configured fabric name, or the product name when the
+fabric name is unset. Its registration fields advertise the preferred
+`/api/orgs` routes and retain their JSON field names. The `maturity` string is
+`unspecified` because the portal has no configured maturity tier.

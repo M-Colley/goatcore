@@ -67,15 +67,16 @@ func TestLoadFromFlags_NetbirdAPITokenAlias(t *testing.T) {
 }
 
 // --fabric-name / PORTAL_FABRIC_NAME set the fabric_name /api/fabric/config
-// reports; unset keeps the value every goatnet reports today.
+// reports. Without an explicit name, use the configured portal product name.
 func TestLoadFromFlags_FabricName(t *testing.T) {
 	t.Setenv("PORTAL_FABRIC_NAME", "")
+	t.Setenv("PORTAL_LEX_PRODUCT_NAME", "Example Product")
 	cfg, err := LoadFromFlags(nil)
 	if err != nil {
 		t.Fatalf("LoadFromFlags: %v", err)
 	}
-	if cfg.FabricName != "nova-trial" {
-		t.Errorf("default FabricName = %q; want the unchanged built-in value", cfg.FabricName)
+	if cfg.FabricName != "Example Product" {
+		t.Errorf("default FabricName = %q; want the configured product name", cfg.FabricName)
 	}
 	cfg, err = LoadFromFlags([]string{"--fabric-name=galaxy-fabric"})
 	if err != nil {

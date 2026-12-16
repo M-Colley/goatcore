@@ -15,13 +15,8 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 )
 
-// Reserved top-level Zenoh key prefixes on the trial fabric.
-// Trial-fabric scope only; the production envelope ([ADR 0844](docs/adr/0844-zenoh-deployment-topology-and-acl-v1.md))
-// declares a 12-prefix list which is not yet load-bearing here. Anything
-// outside this set is allocatable to a vendor / partner prefix at mint
-// time. Kept in sync with registry.ValidVendorPrefix's reserved-list so
-// the surface advertised at GET /api/fabric/config matches what the
-// register-vendor path actually blocks.
+// These are the top-level prefixes reserved by the portal's registration
+// validator. Keep the list in sync with registry.ValidVendorPrefix.
 var reservedTopLevelPrefixes = []string{
 	"ops",    // canonical operator/control namespace (ADR 0844 / ADR 1035)
 	"attest", // schema declarations
@@ -33,16 +28,16 @@ var reservedTopLevelPrefixes = []string{
 // read this to understand how to connect and what's already taken. No
 // auth; this surface is meant to be discoverable.
 type fabricConfigResponse struct {
-	FabricName        string                `json:"fabric_name"`
-	Maturity          string                `json:"maturity"`
-	Router            routerInfo            `json:"router"`
-	TLS               tlsPosture            `json:"tls"`
-	Zenoh             zenohInfo             `json:"zenoh"`
-	Namespacing       namespacingInfo       `json:"namespacing"`
-	Registration      registrationInfo      `json:"registration"`
-	WireFormats       wireFormatsInfo       `json:"wire_formats"`
-	OnboardingFlavors []onboardingFlavor    `json:"onboarding_flavors"`
-	FeedbackChannel   string                `json:"feedback_channel,omitempty"`
+	FabricName        string             `json:"fabric_name"`
+	Maturity          string             `json:"maturity"`
+	Router            routerInfo         `json:"router"`
+	TLS               tlsPosture         `json:"tls"`
+	Zenoh             zenohInfo          `json:"zenoh"`
+	Namespacing       namespacingInfo    `json:"namespacing"`
+	Registration      registrationInfo   `json:"registration"`
+	WireFormats       wireFormatsInfo    `json:"wire_formats"`
+	OnboardingFlavors []onboardingFlavor `json:"onboarding_flavors"`
+	FeedbackChannel   string             `json:"feedback_channel,omitempty"`
 }
 
 type routerInfo struct {
@@ -50,10 +45,10 @@ type routerInfo struct {
 }
 
 type tlsPosture struct {
-	MTLSRequired         bool          `json:"mtls_required"`
-	VerifyNameOnConnect  bool          `json:"verify_name_on_connect"`
-	RootCA               rootCAInfo    `json:"root_ca"`
-	ClientCertOrigin     string        `json:"client_cert_origin"`
+	MTLSRequired        bool       `json:"mtls_required"`
+	VerifyNameOnConnect bool       `json:"verify_name_on_connect"`
+	RootCA              rootCAInfo `json:"root_ca"`
+	ClientCertOrigin    string     `json:"client_cert_origin"`
 }
 
 type rootCAInfo struct {
@@ -62,22 +57,22 @@ type rootCAInfo struct {
 }
 
 type zenohInfo struct {
-	Version                    string `json:"version"`
+	Version                      string `json:"version"`
 	RecommendedPartnerListenMode string `json:"recommended_partner_listen_mode"`
 }
 
 type namespacingInfo struct {
-	VendorGrammar             string   `json:"vendor_grammar"`
-	ReservedTopLevelPrefixes  []string `json:"reserved_top_level_prefixes"`
-	TakenVendorPrefixes       []string `json:"taken_vendor_prefixes"`
-	URISANPrefix              string   `json:"uri_san_prefix"`
+	VendorGrammar            string   `json:"vendor_grammar"`
+	ReservedTopLevelPrefixes []string `json:"reserved_top_level_prefixes"`
+	TakenVendorPrefixes      []string `json:"taken_vendor_prefixes"`
+	URISANPrefix             string   `json:"uri_san_prefix"`
 }
 
 type registrationInfo struct {
-	PortalURL                string `json:"portal_url,omitempty"`
-	CertMintEndpoint         string `json:"cert_mint_endpoint"`
+	PortalURL                 string `json:"portal_url,omitempty"`
+	CertMintEndpoint          string `json:"cert_mint_endpoint"`
 	TopicRegistrationEndpoint string `json:"topic_registration_endpoint"`
-	SchemaUploadEndpoint     string `json:"schema_upload_endpoint"`
+	SchemaUploadEndpoint      string `json:"schema_upload_endpoint"`
 }
 
 type wireFormatsInfo struct {
@@ -153,7 +148,7 @@ func (s *Server) handleFabricConfig(w http.ResponseWriter, r *http.Request) {
 
 	resp := fabricConfigResponse{
 		FabricName: s.cfg.FabricName,
-		Maturity:   "two-week-hackathon",
+		Maturity:   "unspecified",
 		Router: routerInfo{
 			Endpoint: s.cfg.RouterEndpoint,
 		},
@@ -164,11 +159,11 @@ func (s *Server) handleFabricConfig(w http.ResponseWriter, r *http.Request) {
 				BundleURL:         rootCABundleURLFromConfig(s.cfg.PortalPublicURL),
 				FingerprintSHA256: s.rootCAFingerprintHex(),
 			},
-			ClientCertOrigin: "minted by this portal at vendor registration; URI-SAN-pinned",
+			ClientCertOrigin: "issued through the fabric enrollment workflow",
 		},
 		Zenoh: zenohInfo{
 			Version:                      "1.10.2",
-			RecommendedPartnerListenMode: "client (your router dials ours; mTLS required)",
+			RecommendedPartnerListenMode: "client for a single process; router for a downstream stack (mTLS required upstream)",
 		},
 		Namespacing: namespacingInfo{
 			VendorGrammar:            "<prefix>/<system>/<arbitrary>/v<N>",
@@ -178,24 +173,24 @@ func (s *Server) handleFabricConfig(w http.ResponseWriter, r *http.Request) {
 		},
 		Registration: registrationInfo{
 			PortalURL:                 s.cfg.PortalPublicURL,
-			CertMintEndpoint:          "POST /api/vendors",
-			TopicRegistrationEndpoint: "POST /api/vendors/{prefix}/topics",
-			SchemaUploadEndpoint:      "POST /api/vendors/{prefix}/topics/{id}/schemas",
+			CertMintEndpoint:          "POST /api/orgs",
+			TopicRegistrationEndpoint: "POST /api/orgs/{prefix}/topics",
+			SchemaUploadEndpoint:      "POST /api/orgs/{prefix}/topics/{id}/schemas",
 		},
 		WireFormats: wireFormatsInfo{
 			Recommended: []string{"protobuf:<MsgName>"},
-			Supported:   []string{"protobuf:<MsgName>", "json", "cbor", "msgpack", "text", "raw"},
-			Note:        "Topic format field declares the wire shape. protobuf:<MsgName> + an uploaded .fds descriptor lights up the portal's schema viewer + per-language code examples + inspector decode.",
+			Supported:   []string{"protobuf:<MsgName>", "json", "cbor", "msgpack", "text", "raw", "xml", "xml:<RootElement>"},
+			Note:        "Register the topic format and upload a .proto or .fds for Protobuf, or an .xsd for schema-bound XML. Use Schema lookup to see the versioned artifact and examples.",
 		},
 		OnboardingFlavors: []onboardingFlavor{
 			{
 				Name:        "publisher",
-				Description: "Single publisher process connects directly to our router in client mode. Smallest footprint — install eclipse-zenoh, point at our endpoint, publish.",
-				Audience:    "Vendor with one (or a few) processes to publish, no infrastructure on their side.",
+				Description: "Connect a publisher directly in client mode with the endpoint and credentials provided by the fabric.",
+				Audience:    "A producer running one or a few publisher processes.",
 			},
 			{
 				Name:        "router-peer",
-				Description: "Your own zenohd connects to our router; your downstream stack connects to YOUR router. Same cert-mint flow, but the generated bundle contains a zenohd.json5 instead of a Python publisher snippet.",
+				Description: "Connect your own zenohd to the fabric. Use the Router Config Generator with the credentials from your enrollment bundle.",
 				Audience:    "Partner who already runs their own Zenoh deployment and wants federation rather than per-process tenancy.",
 			},
 		},
@@ -323,14 +318,14 @@ func (s *Server) handleFabricZenohdConfig(w http.ResponseWriter, r *http.Request
 		routerEndpoint = "tls/zenoh.goat.example:7447"
 	}
 	body := fmt.Sprintf(zenohdConfigTemplate,
-		routerEndpoint,                  // %[1]s
-		"/cert/root-cert.pem",           // %[2]s
-		"/cert/key.pem",                 // %[3]s
-		"/cert/cert.pem",                // %[4]s
-		"/cert/key.pem",                 // %[5]s
-		"/cert/cert.pem",                // %[6]s
+		routerEndpoint,                        // %[1]s
+		"/cert/root-cert.pem",                 // %[2]s
+		"/cert/key.pem",                       // %[3]s
+		"/cert/cert.pem",                      // %[4]s
+		"/cert/key.pem",                       // %[5]s
+		"/cert/cert.pem",                      // %[6]s
 		time.Now().UTC().Format(time.RFC3339), // %[7]s
-		prefix,                          // %[8]s
+		prefix,                                // %[8]s
 	)
 
 	w.Header().Set("Content-Type", "application/json5; charset=utf-8")

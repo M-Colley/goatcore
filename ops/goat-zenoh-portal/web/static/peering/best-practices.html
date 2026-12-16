@@ -247,8 +247,8 @@ session.declare_subscriber("acme/router/cot/v2/**", handler)
 session.get("acme/router/cot/v2/**", queue)</code></pre>
         <ul>
           <li><strong>Best for:</strong> archival / audit / replay workloads where every individual event must be queryable in retrospect.</li>
-          <li><strong>Storage behavior:</strong> every message is a new key; rocksdb stores all of them up to the configured time-to-live (7 days on the trial fabric). Storage size scales with <strong>event volume</strong>, which can be large.</li>
-          <li><strong>Subscriber gotcha:</strong> <strong>wildcard is mandatory.</strong> Subscribers using a literal key never match. This is the most common failure mode on the trial fabric.</li>
+          <li><strong>Storage behavior:</strong> every message is a new key; rocksdb stores all of them up to the configured time-to-live configured for that storage. Storage size scales with <strong>event volume</strong>, which can be large.</li>
+          <li><strong>Subscriber gotcha:</strong> <strong>wildcard is mandatory.</strong> A subscription to the base key alone misses publications on child keys.</li>
         </ul>
       </div>
 
@@ -336,11 +336,12 @@ session.declare_subscriber("acme/router/cot/v2/*", handle_track_update)</code></
       <h3>What Zenoh does by default</h3>
       <p>The transport layer fragments large samples across the underlying TCP/TLS link and the subscriber side reassembles. So a multi-megabyte <code>put</code> doesn't fail at the wire &mdash; your publisher returns "clean" and the bytes reach the router. The failure modes are downstream of that.</p>
 
-      <h3>What we've seen on the trial fabric</h3>
+      <h3>Historical trial observation</h3>
       <p>A 12.5 MB <code>put</code> from a properly-configured __LEX_ORG__ under their prefix's storage stanza returned cleanly from the publisher but the bytes never persisted to the per-__LEX_ORG__ rocksdb dir on the router. The storage backend silently dropped the reassembled sample &mdash; no error to the publisher, no entry in the audit log indicating a storage commit failure. Live subscribers (if any had been online) might have received the sample over the wire, but <code>session.get</code> afterward returned nothing.</p>
-      <p>That's the behavior to expect from any pub/sub system under default configuration: the wire path is more permissive than the storage path, so an artifact too big for storage just evaporates after delivery to live subscribers (and even those have receive-side buffer caps).</p>
+      <p>The wire and storage paths can have different limits. Test both with your configured router and storage backend.</p>
 
-      <h3>Sizing thresholds (rules of thumb on the trial fabric)</h3>
+      <h3>Illustrative trial sizing observations</h3>
+      <p>These observations describe the historical trial configuration. Use your configured limits when sizing a new stream.</p>
       <table>
         <thead><tr><th>Payload size</th><th>Expected behavior</th></tr></thead>
         <tbody>

@@ -1,6 +1,6 @@
 # goat-zenoh-portal
 
-Vendor self-service portal + message inspector for the Zenoh trial fabric.
+Self-service portal and message inspector for the Zenoh fabric.
 
 A single Go binary plus an embedded static HTML/JS frontend. Postgres registry of
 vendors, topics, formats, and schema references. Renders the zenohd
@@ -72,18 +72,22 @@ browser's localStorage at key `portalApiKey`).
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET`    | `/api/health`                                 | none     | Liveness probe |
-| `GET`    | `/api/vendors`                                | bearer   | List vendors |
-| `POST`   | `/api/vendors`                                | operator | Register a new vendor (mints cert tarball) |
-| `GET`    | `/api/vendors/{vendor}/topics`                | bearer   | List topics under a vendor |
-| `POST`   | `/api/vendors/{vendor}/topics`                | vendor or operator | Register a new topic |
-| `GET`    | `/api/vendors/{vendor}/topics/{id}`           | bearer   | Topic details |
-| `PATCH`  | `/api/vendors/{vendor}/topics/{id}`           | vendor or operator | Update format / schema ref / description |
-| `DELETE` | `/api/vendors/{vendor}/topics/{id}`           | vendor or operator | Retire a topic |
+| `GET`    | `/api/orgs`                                | bearer   | List vendors |
+| `POST`   | `/api/orgs`                                | operator | Register a new vendor (mints cert tarball) |
+| `GET`    | `/api/orgs/{vendor}/topics`                | bearer   | List topics under a vendor |
+| `POST`   | `/api/orgs/{vendor}/topics`                | vendor or operator | Register a new topic |
+| `GET`    | `/api/orgs/{vendor}/topics/{id}`           | bearer   | Topic details |
+| `PATCH`  | `/api/orgs/{vendor}/topics/{id}`           | vendor or operator | Update format / schema ref / description |
+| `DELETE` | `/api/orgs/{vendor}/topics/{id}`           | vendor or operator | Retire a topic |
 | `GET`    | `/api/topics/latest?key=<key-expr>`           | bearer   | Last value (proxies Zenoh REST plugin) |
 | `GET`    | `/api/topics/recent?key=<key-expr>&n=20`      | bearer   | Last N values |
 | `GET`    | `/api/topics/stream?key=<key-expr>`           | bearer   | SSE live-tail; at most `PORTAL_MAX_STREAMS_PER_PRINCIPAL` (default 8) open per org/slot key, operators exempt, else 409 `stream_limit` |
 | `GET`    | `/api/org-bundle/{vendor}/{token}.tar.gz`     | token    | Cert tarball download (returned at org mint; the link expires `PORTAL_BUNDLE_TTL`, 24 h, after mint) |
 | `GET`    | `/api/vendor-bundle/{vendor}/{token}.tar.gz`  | token    | Deprecated alias of `/api/org-bundle` (ADR 1052); counted toward the Phase-4 gate |
+
+The portal publishes its configured router and registration endpoints at
+`GET /api/fabric/config`. Use `/api/orgs` for current workflows. The deprecated
+`/api/vendors` aliases remain available for compatibility.
 
 ## Coordination with Track A
 

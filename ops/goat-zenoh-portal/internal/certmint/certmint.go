@@ -721,11 +721,11 @@ email. Paste that whole string into the Portal's "Sign in" box. Do NOT ask
 for a rotation to get a "fresh" one: rotating re-issues the certificate
 above and makes the key you were sent stop working.
 
-Fastest path to "publishing in under a minute":
+Set ZENOH_VERSION to the version reported under Peering → Our Config,
+then install the client in a virtual environment:
 
   python3 -m venv venv && . venv/bin/activate
-  pip install eclipse-zenoh protobuf
-  python3 first-publisher.py   # Windows: use "python" not "python3"
+  python -m pip install "eclipse-zenoh==$ZENOH_VERSION" protobuf
 
 The first-publisher.py example has the right mTLS connection block
 filled in (it points at the router endpoint above, presents your cert

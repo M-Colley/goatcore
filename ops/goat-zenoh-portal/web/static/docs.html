@@ -44,7 +44,7 @@
 </head>
 <body>
   <header>
-    <h1>Trial Docs</h1>
+    <h1>__LEX_PRODUCT_NAME__ Docs</h1>
     <nav class="nav-grouped">
       <a href="/" class="nav-link">Home</a>
       <a href="/progress.html" class="nav-link">Progress</a>
@@ -115,7 +115,7 @@
             <li><a href="#overview">Overview</a></li>
             <li><a href="#namespace">Namespace convention</a></li>
             <li><a href="#reserved">Reserved prefixes</a></li>
-            <li><a href="#acl">ACL contract</a></li>
+            <li><a href="#acl">Credentials and access</a></li>
             <li><a href="#schemas">Schemas + formats</a></li>
             <li><a href="#versioning">Versioning</a></li>
             <li><a href="#onboarding">Onboarding flow</a></li>
@@ -129,211 +129,119 @@
       <div class="docs-body">
         <section id="overview">
           <h2>Overview</h2>
-          <p>
-            The __LEX_PRODUCT_NAME__ is a shared <a href="https://zenoh.io" target="_blank" rel="noopener">Zenoh</a>
-            fabric where __LEX_ORGS__ publish small messages under their own namespace and any
-            consumer on the fabric can subscribe to them. The trial is deliberately
-            <strong>relaxed</strong> compared to production: anyone can read everything; __LEX_ORGS__
-            can only publish under their own prefix; schemas are declared as a polite
-            convention rather than enforced at the router.
-          </p>
-          <div class="callout">
-            <strong>Three pages, three jobs.</strong>
-            <ul style="margin: 0.3rem 0; padding-left: 1.2rem;">
-              <li><strong>Home</strong> — who is registered.</li>
-              <li><strong>Topics</strong> — what each __LEX_ORG__ <em>says</em> they publish (key pattern, format, schema reference).</li>
-              <li><strong>Inspector</strong> — what is <em>actually</em> flowing right now.</li>
-            </ul>
-          </div>
+          <p>Use the portal to discover streams, register topics and schemas, and inspect data carried by __LEX_PRODUCT_NAME__.</p>
+          <ul>
+            <li><a href="/vendor.html">Browse everything</a> to find registered topics, their publishers, formats, and schemas.</li>
+            <li><a href="/topics.html">Register a topic</a> to declare a key and format, upload a schema, or edit your topic metadata.</li>
+            <li><a href="/schema.html">Schema lookup</a> shows fields, schema versions, and examples for a topic key.</li>
+            <li><a href="/data-access.html">Data Access</a> is where consumers request access and producers manage grants.</li>
+            <li><a href="/inspector.html">Inspector</a> shows samples. Use the <a href="/peering/guide.html">Peering Guide</a> to connect a publisher or router.</li>
+          </ul>
         </section>
 
         <section id="namespace">
           <h2>Namespace convention</h2>
-          <p>Every Zenoh key on the trial fabric matches this shape:</p>
-          <pre class="shell"><code>&lt;__LEX_ORG__&gt;/&lt;system&gt;/&lt;producer-discretion-arbitrary-depth&gt;/v&lt;N&gt;</code></pre>
-          <p>Examples of the pattern:</p>
-          <ul>
-            <li><code>homemade-sensors/garage/temperature/v1</code></li>
-            <li><code>example-vendor/sensor/entity/track/v1</code></li>
-            <li><code>example-vendor/gateway/observation/aggregate/v2</code></li>
-          </ul>
-          <p>
-            <strong>The operator owns <code>&lt;__LEX_ORG__&gt;</code>.</strong> An operator-registered prefix
-            grants the holder the right to publish anywhere under <code>&lt;__LEX_ORG__&gt;/**</code>. Once
-            past the __LEX_ORG__ prefix, the structure is entirely the __LEX_ORG__'s choice — there is
-            no operator-imposed taxonomy for what <code>&lt;system&gt;</code> means or how deep the
-            key can go.
-          </p>
-          <div class="callout warn">
-            <strong>Why the version suffix matters.</strong>
-            <code>v1</code>, <code>v2</code>, etc. are part of the key, not metadata. A breaking change to a
-            message means publishing to a <em>new</em> key (<code>.../v2</code>) — not changing the wire
-            shape on the existing key. Subscribers consume the version they were built for.
-          </div>
+          <p>For a producer-owned topic, use your assigned prefix and a versioned key, for example <code>example-sensors/garage/temperature/v1</code>.
+            Register the exact key your publisher sends. Use a new versioned key for a breaking wire-format change.</p>
         </section>
 
         <section id="reserved">
           <h2>Reserved prefixes</h2>
-          <p>Two prefixes are operator-only, regardless of __LEX_ORG__ registration:</p>
-          <table>
-            <thead><tr><th>Prefix</th><th>Purpose</th></tr></thead>
-            <tbody>
-              <tr><td><code>ops/**</code></td><td>Operator/control namespace (notices, fleet announcements, sunset banners, fabric health, per-service control planes). __LEX_ORGS_TITLE__ cannot publish here.</td></tr>
-              <tr><td><code>attest/schema/**</code></td><td>Schema declarations per topic pattern (see <a href="#schemas">Schemas + formats</a>). __LEX_ORG_TITLE__-published; visible to all readers.</td></tr>
-            </tbody>
-          </table>
+          <p><code>ops</code> is the operator namespace, <code>attest</code> is reserved for attestations such as schema declarations,
+            and <code>system</code> is a deprecated operator namespace that remains reserved.
+            See <a href="/peering/our-config.html">Our Config</a> for the prefixes reported by this portal.</p>
         </section>
 
         <section id="acl">
-          <h2>ACL contract</h2>
-          <p>Two layers govern who can do what:</p>
+          <h2>Credentials and access</h2>
           <table>
-            <thead><tr><th>Operation</th><th>Surface</th><th>Who is allowed</th></tr></thead>
+            <thead><tr><th>Task</th><th>What you need</th></tr></thead>
             <tbody>
-              <tr><td>Read / subscribe any topic</td><td>Zenoh wire</td><td>Anyone with a leaf cert rooted in this goatnet&rsquo;s CA.</td></tr>
-              <tr><td>Publish under <code>&lt;__LEX_ORG__&gt;/**</code></td><td>Zenoh wire</td><td>Holder of the per-__LEX_ORG__ cert (<code>&lt;uri-prefix&gt;&lt;v&gt;</code> URI-SAN; the prefix is set per goatnet).</td></tr>
-              <tr><td>Register / edit __LEX_ORGS__</td><td>Portal API</td><td>Operator only.</td></tr>
-              <tr><td>Register / edit a topic under <code>&lt;__LEX_ORG__&gt;/...</code></td><td>Portal API</td><td>The __LEX_ORG__'s portal API key, or operator.</td></tr>
-              <tr><td>Inspect / view any topic</td><td>Portal UI</td><td>Anyone on the fabric.</td></tr>
+              <tr><td>Discover topics and schemas</td><td>Portal authentication. The catalog shows metadata to authenticated viewers, including slot key holders.</td></tr>
+              <tr><td>Register topics and upload schemas</td><td>A portal API key scoped to the owning __LEX_ORG__, or operator credentials.</td></tr>
+              <tr><td>Publish to the fabric</td><td>A fabric credential and write permission for the topic key. Use the assigned prefix in your onboarding bundle.</td></tr>
+              <tr><td>Consume live data</td><td>Use the Inspector with portal authentication or connect directly with an enrolled fabric credential and the router's read permissions.</td></tr>
+              <tr><td>Open sealed data</td><td>Request access in <a href="/data-access.html">Data Access</a>. The producer approves the intended audience, and the recipient needs the key for the sealed payload.</td></tr>
             </tbody>
           </table>
-          <p>
-            The <strong>portal API key</strong> authenticates to the portal only (__LEX_ORG__ self-service
-            +metadata editing). The <strong>per-__LEX_ORG__ X.509 leaf cert</strong> is the Zenoh-wire credential
-            — the router keys off the cert's URI-SAN to allow writes only under that __LEX_ORG__'s
-            namespace.
-          </p>
+          <p>Catalog entries and access labels describe streams. The fabric's read permissions and the keys issued to granted recipients govern payload access.</p>
         </section>
 
         <section id="schemas">
-          <h2>Schemas + formats</h2>
-          <p>Each topic declares a <strong>format</strong>; the inspector dispatches decode by that string.</p>
-          <table>
-            <thead><tr><th>Format</th><th>When to pick</th></tr></thead>
-            <tbody>
-              <tr><td><code>json</code></td><td>Default for human-readable, structured data. Easy to debug.</td></tr>
-              <tr><td><code>cbor</code></td><td>Compact binary; structured; common in IoT / sensor flows.</td></tr>
-              <tr><td><code>msgpack</code></td><td>Compact binary; structured; popular in some ecosystems.</td></tr>
-              <tr><td><code>protobuf:&lt;MsgName&gt;</code></td><td>High-performance binary. Producers should publish the <code>.proto</code> to <code>attest/schema/...</code>.</td></tr>
-              <tr><td><code>xml</code></td><td>Opaque XML bytes, carried on the wire as <code>application/xml</code>. No schema binding.</td></tr>
-              <tr><td><code>xml:&lt;RootElement&gt;</code></td><td>Schema-bound XML. Upload an <code>.xsd</code> declaring a top-level <code>&lt;xs:element name="&lt;RootElement&gt;"&gt;</code>; the portal validates the binding at upload time and renders the full data dictionary + per-language code tabs + inspector decode, same as <code>protobuf:&lt;Msg&gt;</code>.</td></tr>
-              <tr><td><code>text</code></td><td>Plaintext (logs, free-form events). UTF-8.</td></tr>
-              <tr><td><code>raw</code></td><td>Opaque bytes. Inspector renders hex only.</td></tr>
-            </tbody>
-          </table>
-          <p>
-            <strong>Schema reference convention.</strong> When the format requires an out-of-band
-            schema (Protobuf especially), the producer publishes the schema source to
-            <code>attest/schema/&lt;__LEX_ORG__&gt;/&lt;system&gt;/.../v&lt;N&gt;</code> — the same key path as the
-            data topic, prefixed with <code>attest/schema/</code>. The inspector fetches the schema
-            at decode time.
-          </p>
-          <p class="hint">
-            A dedicated <strong>Schemas</strong> page (artifact upload + browse) is the next slice
-            of work after this docs page lands. Until then, __LEX_ORGS__ publish schema content
-            directly to <code>attest/schema/...</code> via the Zenoh CLI or SDK.
-          </p>
+          <h2>Schemas and formats</h2>
+          <p>Declare the topic format when you register the key. Supported formats include <code>json</code>, <code>cbor</code>, <code>msgpack</code>,
+            <code>text</code>, <code>raw</code>, <code>protobuf:&lt;MsgName&gt;</code>, <code>xml</code>, and <code>xml:&lt;RootElement&gt;</code>.</p>
+          <p>Upload a single-file <code>.proto</code> or a precompiled <code>.fds</code> for a Protobuf topic. Upload an <code>.xsd</code> for schema-bound XML.
+            Use <a href="/schema.html">Schema lookup</a> to inspect the uploaded artifact. The optional <code>schema_ref</code> is a reference string.
+            The upload attaches the versioned schema content to the topic.</p>
         </section>
 
         <section id="versioning">
           <h2>Versioning</h2>
           <ul>
-            <li><strong>Additive changes</strong> (new optional fields, new metadata): keep the same version key, document the change in the topic description.</li>
-            <li><strong>Breaking changes</strong> (removed fields, changed semantics, type changes): publish to a new <code>v&lt;N+1&gt;</code> key. The portal surfaces sibling versions in the inspector so you can spot stale subscribers.</li>
-            <li><strong>Deprecation</strong>: retire the old topic in the portal (<code>DELETE /api/vendors/{v}/topics/{id}</code>). The row stays in the registry for audit; the inspector hides it by default.</li>
+            <li>Upload a new schema version to keep compatible changes on the same topic key and retain earlier schema versions.</li>
+            <li>Register a new key for a breaking change, then update subscribers to the new key.</li>
+            <li>Retire an old topic with <code>DELETE /api/orgs/{org}/topics/{id}</code>. The default operation keeps the registry row for audit.</li>
           </ul>
         </section>
 
         <section id="onboarding">
-          <h2>Onboarding flow</h2>
-          <ol>
-            <li><strong>Operator mints the __LEX_ORG__</strong> from the home page. The portal returns a one-time API key + a downloadable bundle (cert + key + root + onboarding packet).</li>
-            <li><strong>__LEX_ORG_TITLE__ receives</strong> the bundle out-of-band and the API key separately. They install the cert + key on whichever host publishes.</li>
-            <li><strong>__LEX_ORG_TITLE__ declares topics</strong> — either via the Topics page UI, or programmatically via the API (see <a href="/api-docs.html">API Reference</a>), or in bulk via <a href="#bulk">YAML/JSON upload</a>.</li>
-            <li><strong>__LEX_ORG_TITLE__ publishes</strong> via the Zenoh CLI / SDK using the per-__LEX_ORG__ cert. The router accepts writes under <code>&lt;__LEX_ORG__&gt;/**</code> only.</li>
-            <li><strong>Anyone</strong> on the fabric can subscribe + inspect.</li>
-          </ol>
+          <h2>Onboarding</h2>
+          <p>Use the enrollment process for your fabric to obtain a credential bundle and portal key. An operator can help with enrollment and key recovery.
+            See <a href="/peering/our-config.html">Our Config</a> for the router endpoint and trust anchor, then follow the <a href="/peering/guide.html">Peering Guide</a>.</p>
         </section>
 
         <section id="bulk">
           <h2>Bulk topic editing</h2>
-          <p>
-            Per-__LEX_ORG__ topic sets can be downloaded as a single YAML or JSON file
-            (<code>GET /api/vendors/{v}/topics/export</code>) and re-uploaded after editing
-            (<code>POST /api/vendors/{v}/topics/import</code>). The Topics page has download
-            and upload buttons that drive these endpoints.
-          </p>
-          <p>The wire format (YAML):</p>
-          <pre class="shell"><code>vendor: homemade-sensors
+          <p>Export from the Topics page or <code>GET /api/orgs/{org}/topics/export</code>. Preview edited YAML or JSON with
+            <code>POST /api/orgs/{org}/topics/import?dry_run=true</code>, then run the import without <code>dry_run</code> to apply the reviewed changes.</p>
+          <pre class="shell"><code>org: example-sensors
 topics:
-  - key_pattern: homemade-sensors/garage/temperature/v1
+  - key_pattern: example-sensors/garage/temperature/v1
     format: json
-    schema_ref: attest/schema/homemade-sensors/garage/temperature/v1
-    description: "Garage thermometer — DHT22 over ESP32, 30s cadence."
-    publish_to_storage: false
-  - key_pattern: homemade-sensors/garage/door-state/v1
-    format: json
-    schema_ref: attest/schema/homemade-sensors/garage/door-state/v1
-    description: "Reed-switch door open/closed events."
+    description: Garage temperature
     publish_to_storage: false</code></pre>
-          <p>
-            <strong>Import semantics.</strong> Upsert by <code>(vendor, key_pattern)</code>. Topics
-            already in the registry that aren't in the file are <strong>left alone</strong>
-            (additive mode, default). Pass <code>?mode=replace</code> to also retire (soft-delete)
-            topics absent from the file. Pass <code>?dry_run=true</code> to see the computed
-            diff without applying.
-          </p>
-          <div class="callout">
-            Recommended workflow for bigger edits: download the current file, edit
-            offline, run an import with <code>?dry_run=true</code> to preview the diff, then
-            re-run without dry-run to apply.
-          </div>
+          <p>The default mode adds or updates topics and keeps omitted rows. <code>mode=replace</code> also retires omitted topics.
+            <code>vendor</code> is a deprecated input alias for <code>org</code>.</p>
         </section>
 
         <section id="api">
           <h2>API</h2>
-          <p>
-            Full machine-readable OpenAPI 3.1 spec at <a href="/openapi.yaml"><code>/openapi.yaml</code></a>;
-            interactive UI at <a href="/api-docs.html">API Reference</a>. Every operation accepts
-            a <code>Authorization: Bearer &lt;key&gt;</code> header — operator key for the full
-            surface, per-__LEX_ORG__ key for __LEX_ORG__-scoped routes.
-          </p>
-          <p>Two quick-curl examples:</p>
-          <pre class="shell"><code># list __LEX_ORGS__
-curl -H "Authorization: Bearer $PORTAL_API_KEY" \
-     https://portal.goat.example/api/vendors | jq .
-
-# export topics for homemade-sensors as YAML
-curl -H "Authorization: Bearer $PORTAL_API_KEY" \
-     "https://portal.goat.example/api/vendors/homemade-sensors/topics/export?format=yaml"</code></pre>
+          <p>See the <a href="/api-docs.html">API Reference</a> or <a href="/openapi.yaml">OpenAPI document</a> for route-specific authentication and request bodies.
+            Use an <code>Authorization: Bearer</code> header for the authenticated operations below. The public fabric configuration endpoint is <code>GET /api/fabric/config</code>.</p>
+          <pre class="shell"><code>PORTAL=<span data-portal-url>"${PORTAL:?Set the portal base URL}"</span>
+# Set PORTAL_API_KEY and ORG_PREFIX to your portal key and assigned prefix.
+curl --fail -H "Authorization: Bearer $PORTAL_API_KEY" \
+  "$PORTAL/api/orgs"
+curl --fail -H "Authorization: Bearer $PORTAL_API_KEY" \
+  "$PORTAL/api/orgs/$ORG_PREFIX/topics/export?format=yaml"</code></pre>
+          <p>Use <code>/api/orgs</code> for new integrations. The server still accepts the deprecated <code>/api/vendors</code> aliases for compatibility.</p>
         </section>
 
         <section id="troubleshooting">
           <h2>Troubleshooting</h2>
-          <h3>I registered a topic but can't publish</h3>
-          <p>
-            Two layers to check: (1) topic is in the portal registry (visible on the Topics page);
-            (2) the router's ACL has been reloaded. The portal writes the ACL JSON5 file on every
-            __LEX_ORG__ mint, but in v1 the operator must run <code class="kbd">docker exec zenoh-router kill -HUP 1</code>
-            manually to reload. After that, the per-__LEX_ORG__ cert's URI-SAN gives you write access
-            under your prefix.
-          </p>
-          <h3>The inspector renders my bytes as hex</h3>
-          <p>
-            Your topic's format is <code>raw</code> (default) or the inspector can't decode the
-            declared format. Pick a richer format in the topic row's <strong>edit</strong> action.
-          </p>
+          <h3>I registered a topic but cannot publish</h3>
+          <p>Check the key in your publisher and confirm that your fabric credential has write permission for it. Topic registration records metadata.
+            For a newly issued credential, ask the operator to check the router's loaded configuration if the credential is still pending.</p>
+          <h3>The inspector cannot decode my data</h3>
+          <p>Check the topic's format and exact key, and confirm that the schema version in the portal matches the bytes you publish.</p>
           <h3>My API key stopped working</h3>
-          <p>
-            __LEX_ORG_TITLE__ keys are bcrypt-hashed at registration; if you lost yours, the operator must
-            mint a new __LEX_ORG__ entry. The cert keeps working independent of the portal key.
-          </p>
+          <p>Ask an operator to reissue the portal key. Portal API keys and fabric certificates are separate credentials.</p>
         </section>
       </div>
     </div>
   </main>
 
   <script src="/nav.js" defer></script>
+  <script type="module">
+    import { renderPortalURL } from "/help-config.js";
+
+    renderPortalURL();
+    fetch("/api/fabric/config")
+      .then((response) => response.ok ? response.json() : null)
+      .then((config) => renderPortalURL(config?.registration?.portal_url))
+      .catch(() => {}); // The page origin already supplies a usable URL.
+  </script>
   <script src="/app.js" type="module"></script>
 </body>
 </html>
