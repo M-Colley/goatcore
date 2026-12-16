@@ -175,8 +175,8 @@ Status: built. On a pull request, three jobs run only when the change touches
 what they read. Each job's set is a file of bash case patterns that the
 `changes` job reads: `ops/ci/federation-job-inputs.txt`,
 `ops/ci/peering-job-inputs.txt` and `ops/ci/firewall-job-inputs.txt`, plus
-`ops/ci/ansible-play-inputs.txt` for all three. In the merge
-queue they run for every entry that changes more than documents, as `go` does.
+`ops/ci/ansible-play-inputs.txt` for all three. A merge queue entry is decided
+the same way, from its own diff, and a push to `main` runs all three.
 
 | Job | Runs on a pull request that changes |
 |---|---|
@@ -198,9 +198,9 @@ reads. If the kernel drops events (an inotify queue overflow; `start` raises
 the queue to 1048576 events) the check fails rather than pass on a partial
 record. It also fails on a line that matches no tracked file: three lines of
 the federation set did (`ops/fabric/`, `ops/goatbuilder/goatbuilder.yaml`,
-`ops/ansible/federation-*.yml`) and are gone. In the merge queue every one of
-the three jobs runs, so a read a pull request adds without its line turns the
-queue's run red with the line to add.
+`ops/ansible/federation-*.yml`) and are gone. A push to `main` runs all three
+jobs, so a read a pull request adds without its line turns that push's run red
+with the line to add.
 Replayed over 40 pull requests merged from 3 to 6 December 2026, the change
 removes 64 runner-minutes per merged pull request on average from its
 pull-request runs: 38 from `federation-standup-python`, 19 from

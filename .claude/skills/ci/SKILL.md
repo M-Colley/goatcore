@@ -55,8 +55,8 @@ code and the design-document rows that must move with it (AGENTS.md rule 4).
 ## 4. The merge queue
 
 A queued pull request is built on top of `main` and every entry ahead of it, and `ci.yml`
-runs in full for an entry that changes code. A red queue build ejects that entry and
-rebuilds every entry behind it, so a red entry costs everyone queued after it. Before
+runs the jobs whose inputs the entry touches; a push to `main` runs it in full. A red
+queue build ejects that entry and rebuilds every entry behind it, so a red entry costs everyone queued after it. Before
 queuing a code change, `ops/ci/local-gates.sh --queue --list` shows what the queue will
 run; run the gates it adds. Queue only on a head whose checks are all green, and enqueue
 at that head (`enqueuePullRequest` with `expectedHeadOid` in GraphQL).

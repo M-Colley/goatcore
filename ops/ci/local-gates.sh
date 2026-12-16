@@ -20,7 +20,7 @@
 #   ops/ci/local-gates.sh --base <ref>    the change is since the merge base with
 #                                         <ref> (default origin/main)
 #   ops/ci/local-gates.sh --queue         the merge queue's selection instead of the
-#                                         pull request's (ci.yml runs in full for code)
+#                                         pull request's (ci.yml by the entry's inputs)
 #   ops/ci/local-gates.sh --keep          keep the plan and logs directory
 #
 # Exit: 0 every gate run passed · 1 a gate failed · 2 usage or planning error.

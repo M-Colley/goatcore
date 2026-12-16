@@ -279,8 +279,8 @@ CI_ONLY = [
     (re.compile(CMD + r"(?:curl|wget)\s", re.M), "reads from the network"),
     (re.compile(CMD + r"gh\s+(?:api|pr|run|release)\s", re.M), "reads the GitHub API"),
 ]
-# A deciding step may hold a `gh api` call in a branch for another event (ci.yml's
-# `changes` reads the Actions API only on a push); every other runner need applies.
+# A deciding step may hold a `gh api` call in a branch for another event (a push);
+# every other runner need applies.
 DECIDER_CI_ONLY = CI_ONLY[:-1]
 # A script the step runs: after `bash`/`sh`, or as the command of a line, of a
 # `;`, `&&`, `then` or `do` clause or of a `$( )`. A path in a `case` pattern is data.

@@ -93,7 +93,7 @@ class RustByInputs(unittest.TestCase):
             out = Path(t) / "out"
             env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
             env.update(EVENT=event, MERGE_GROUP_BASE=base if event == "merge_group" else "",
-                       PUSH_BEFORE="", SHA=git(repo, "rev-parse", "HEAD"), REPO="", GITHUB_OUTPUT=str(out))
+                       PUSH_BEFORE=base if event == "push" else "", SHA=git(repo, "rev-parse", "HEAD"), REPO="", GITHUB_OUTPUT=str(out))
             r = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", classify_script()], cwd=repo, env=env,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -131,9 +131,29 @@ class RustByInputs(unittest.TestCase):
         o = self.run_classify(self.rust_source, "merge_group")
         self.assertEqual((o["rust"], o["goatbuilder_pr"]), ("full", "false"))
 
-    def test_queue_code_outside_the_list_runs_everything(self):
+    def test_queue_a_rust_source_starts_rust(self):
+        o = self.run_classify(self.rust_source, "merge_group")
+        self.assertEqual((o["code"], o["rust"]), ("true", "full"), self.rust_source)
+
+    def test_queue_code_outside_the_list_skips_rust(self):
+        # The merge queue runs the input-filtered set, as a pull request does.
         o = self.run_classify(self.code_not_listed, "merge_group")
-        self.assertEqual(o["rust"], "full")
+        self.assertEqual((o["code"], o["rust"]), ("true", "none"), self.code_not_listed)
+
+    def test_push_to_main_runs_the_full_set(self):
+        for changed in (self.doc_not_listed, self.code_not_listed):
+            with self.subTest(changed):
+                o = self.run_classify(changed, "push")
+                self.assertEqual((o["rust"], o["python"], o["bats"], o["go"]), ("full", "true", "true", "true"))
+
+    def test_push_saves_the_rust_cache_only_when_its_key_changed(self):
+        self.assertEqual(self.run_classify(self.code_not_listed, "push")["rust_cache"], "false")
+        self.assertEqual(self.run_classify("Cargo.lock", "push")["rust_cache"], "true")
+
+    def test_a_pull_request_or_queue_entry_saves_no_rust_cache(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event):
+                self.assertEqual(self.run_classify("Cargo.lock", event)["rust_cache"], "false")
 
     def test_queue_a_document_the_rust_jobs_read_starts_rust(self):
         o = self.run_classify(self.doc_listed, "merge_group")
@@ -142,6 +162,75 @@ class RustByInputs(unittest.TestCase):
     def test_queue_another_document_skips_rust(self):
         o = self.run_classify(self.doc_not_listed, "merge_group")
         self.assertEqual((o["code"], o["rust"]), ("false", "none"), self.doc_not_listed)
+
+
+class PushReport(unittest.TestCase):
+    """A red push run on main is reported: the queue runs only what an entry's
+    inputs need, so the push run is the first full run of what it carries."""
+
+    def test_report_reads_ci_results_needs_on_a_push_to_main_only(self):
+        jobs = yaml.safe_load(CI.read_text())["jobs"]
+        job = jobs["report"]
+        # The needs' own results: ci-result turns a cancelled need into a failure.
+        self.assertEqual(job["needs"], jobs["ci-result"]["needs"])
+        self.assertIn("always()", job["if"])
+        self.assertIn("github.event_name == 'push'", job["if"])
+        self.assertIn("github.ref == 'refs/heads/main'", job["if"])
+        self.assertEqual(job["permissions"].get("issues"), "write")
+
+    def test_report_opens_comments_and_closes_one_issue(self):
+        run = "\n".join(s.get("run", "") for s in yaml.safe_load(CI.read_text())["jobs"]["report"]["steps"])
+        for want in ("gh issue create", "gh issue comment", "gh issue close", '[ "$RESULT" = success ]', "$OWNERS",
+                     '[ -n "$OWNERS" ] ||'):
+            self.assertIn(want, run)
+
+    def run_report(self, results, owners="@o/t", open_issue=""):
+        """The job's script, with a stub gh that records each call."""
+        job = yaml.safe_load(CI.read_text())["jobs"]["report"]
+        script = "\n".join(s["run"] for s in job["steps"] if "run" in s)
+        with tempfile.TemporaryDirectory() as t:
+            stub = Path(t) / "gh"
+            stub.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n'
+                            'case "$1 $2" in "issue list") printf "%s" "$OPEN_ISSUE" ;; esac\n')
+            stub.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+            env.update(PATH=f"{t}:{env['PATH']}", CALLS=str(Path(t) / "calls"), OPEN_ISSUE=open_issue,
+                       RESULTS=results, OWNERS=owners, TITLE=job["env"]["TITLE"], GH_REPO="o/r",
+                       RUN_ID="1", RUN_URL="https://example.org/run/1", SHA="0" * 40)
+            r = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+            calls = (Path(t) / "calls").read_text() if (Path(t) / "calls").exists() else ""
+            return r.returncode, calls
+
+    def test_a_failed_need_files_an_issue_that_names_the_owners(self):
+        rc, calls = self.run_report("success failure skipped")
+        self.assertEqual(rc, 0, calls)
+        self.assertIn("issue create", calls)
+        self.assertIn("Owners: @o/t", calls)
+
+    def test_a_failed_need_comments_on_the_open_issue(self):
+        rc, calls = self.run_report("failure", open_issue="7")
+        self.assertEqual(rc, 0, calls)
+        self.assertIn("issue comment 7", calls)
+        self.assertNotIn("issue create", calls)
+
+    def test_a_cancelled_run_files_no_issue(self):
+        rc, calls = self.run_report("success cancelled skipped")
+        self.assertEqual((rc, calls), (0, ""))
+
+    def test_a_green_run_closes_the_open_issue(self):
+        rc, calls = self.run_report("success skipped", open_issue="7")
+        self.assertEqual(rc, 0, calls)
+        self.assertIn("issue close 7", calls)
+
+    def test_an_empty_owner_list_fails_the_job(self):
+        rc, calls = self.run_report("failure", owners="")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(calls, "")
+
+    def test_report_names_an_owner(self):
+        # No CODEOWNERS line covers ci.yml, so the job names its team itself.
+        owners = yaml.safe_load(CI.read_text())["jobs"]["report"]["env"]["OWNERS"]
+        self.assertRegex(owners, r"^@[\w.-]+/[\w.-]+$")
 
 
 class ListIsCurrent(unittest.TestCase):

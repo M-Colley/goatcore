@@ -21,6 +21,8 @@ OUTSIDE = {
     "ci-result": "the result job itself",
     "rust": "runs only on a push to main, compiling without testing, to save the cache "
             "rust-build restores (docs/design/ci-discipline.md, \"The rust job in shards\")",
+    "report": "runs on a push to main and reports the result of ci-result's needs as an issue; "
+              "it decides nothing (docs/design/ci-discipline.md, \"Merge queue\")",
 }
 
 
@@ -38,7 +40,7 @@ def problems(ci: dict) -> list[str]:
 
 
 def self_test() -> int:
-    base = {"jobs": {"changes": {}, "rust": {},
+    base = {"jobs": {"changes": {}, "rust": {}, "report": {},
                      "python-tests-shards": {"strategy": {"matrix": {"shard": [1, 2, 3]}}},
                      "ci-result": {"if": "always()", "needs": ["changes", "python-tests-shards"]}}}
     cases = [

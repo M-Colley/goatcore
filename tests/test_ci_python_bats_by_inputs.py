@@ -90,10 +90,21 @@ class ByInputs(unittest.TestCase):
             with self.subTest(k):
                 self.check(k, self.doc_not_listed(k), "pull_request", "false", "false")
 
-    def test_queue_code_off_the_list_runs_everything(self):
+    def test_queue_code_on_the_list_starts_the_job(self):
         for k in JOBS:
             with self.subTest(k):
-                self.check(k, self.code_not_listed(k), "merge_group", "true", "true")
+                self.check(k, self.code_listed(k), "merge_group", "true", "true")
+
+    def test_queue_code_off_the_list_skips_the_job(self):
+        # The merge queue runs the input-filtered set, as a pull request does.
+        for k in JOBS:
+            with self.subTest(k):
+                self.check(k, self.code_not_listed(k), "merge_group", "true", "false")
+
+    def test_push_to_main_runs_the_job(self):
+        for k in JOBS:
+            with self.subTest(k):
+                self.check(k, self.code_not_listed(k), "push", "true", "true")
 
     def test_queue_a_document_the_job_reads_starts_it(self):
         for k in JOBS:

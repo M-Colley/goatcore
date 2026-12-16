@@ -62,7 +62,7 @@ A pull request that changes only documents as `ci.yml`'s `changes` job classes t
 
 ### How the merge queue works
 
-A pull request added to the merge queue is built on top of `main` and every entry ahead of it, and `ci.yml` runs in full for any entry that changes code. A red queue build ejects that entry and rebuilds every entry behind it without it, so one red entry costs each pull request behind it a full rebuild. Run `ops/ci/local-gates.sh --queue` before queuing a change that touches code the pull request's narrower selection did not build.
+A pull request added to the merge queue is built on top of `main` and every entry ahead of it, and `ci.yml` runs the jobs whose inputs that entry touches, as on the pull request; a push to `main` then runs `ci.yml` in full. A red queue build ejects that entry and rebuilds every entry behind it without it, so one red entry costs each pull request behind it a rebuild. Run `ops/ci/local-gates.sh --queue` before queuing a change that touches code the pull request's narrower selection did not build.
 
 ### A red pull request
 
