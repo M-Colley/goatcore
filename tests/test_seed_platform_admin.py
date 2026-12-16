@@ -109,7 +109,11 @@ class Kratos:
                     return self.reply(400, {"error": "bad credentials"})
                 if u.path == "/self-service/settings" and b.get("method") == "totp":
                     ident = k.sessions.get(self.headers.get("X-Session-Token"))
-                    if not ident or not k.accept_totp or b.get("totp_code") != totp(SECRET):
+                    # Kratos also takes the previous 30 s window's code, so a
+                    # code made just before a window edge still enrols.
+                    now = time.time()
+                    codes = {totp(SECRET, now), totp(SECRET, now - 30)}
+                    if not ident or not k.accept_totp or b.get("totp_code") not in codes:
                         return self.reply(400, {"ui": {"messages": [{"text": "code invalid"}]}})
                     k.identities[ident]["credentials"]["totp"] = {}
                     return self.reply(200, {"state": "success"})
