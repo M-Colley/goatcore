@@ -1,0 +1,43 @@
+name: mitigation-stanzas
+
+# ADR 1340 decision 1: every component in ops/pins/fleet-pins.yaml declares, in a
+# `mitigation:` stanza, how its exposure is removed without a build
+# (docs/design/rapid-vulnerability-response.md section 2). Until every component
+# has a stanza the check reports what is missing and does not refuse; the report
+# goes to the job summary. The check's tests run with the other tests/ suites.
+#
+# The checkout is shallow, so a drill's age is reported as unread, not judged.
+
+on:
+  pull_request:
+    paths:
+      - ops/pins/fleet-pins.yaml
+      - ops/ansible/**
+      - ops/release/drills/**
+      - ops/ci/check-mitigation-stanzas.py
+      - .github/workflows/mitigation-stanzas.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: every component declares its mitigation (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: deps
+        timeout-minutes: 5
+        run: python3 -m pip install -q pyyaml
+      - name: the report
+        shell: bash
+        run: python3 ops/ci/check-mitigation-stanzas.py | tee -a "$GITHUB_STEP_SUMMARY"
