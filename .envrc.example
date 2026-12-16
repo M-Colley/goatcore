@@ -3249,9 +3249,6 @@ export RELAY_HEALTH_LISTEN_PORT=""
 # ops/compose/mgmt-host/docker-compose.relay-health.yml, ops/compose/relay-health-standalone/docker-compose.public.yml …
 export RELAY_HEALTH_NGINX_IMAGE=""
 
-# ops/ci/frontdoor-networks.yaml, ops/compose/mgmt-host/docker-compose.relay-health.yml
-export RELAY_HEALTH_OAUTH2_PROXY_HOST_PORT=""
-
 # ops/compose/relay-health-standalone/docker-compose.public.yml
 export RELAY_HEALTH_OAUTH2_PROXY_IMAGE=""
 

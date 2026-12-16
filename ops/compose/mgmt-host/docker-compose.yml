@@ -647,6 +647,8 @@ services:
       - fd-dashboard
       - fd-dashboard-admin
       - fd-management-a
+      - fd-relay-health
+      - fd-relay-metrics-ingest
 
   # mgmt-host-bootstrap — Block 21A Go CLI for sovereign netbird account +
   # setup-key creation. Per ADR 0410. A DB-direct seed is not an alternative.
@@ -737,3 +739,15 @@ networks:
     ipam:
       config:
         - subnet: 192.168.227.48/28
+  fd-relay-health:
+    name: fd-relay-health
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.128/28
+  fd-relay-metrics-ingest:
+    name: fd-relay-metrics-ingest
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.144/28

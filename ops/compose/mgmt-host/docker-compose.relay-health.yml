@@ -18,14 +18,16 @@ services:
     # Thor is arm64 so it MUST be the manifest-LIST digest, not a per-arch one).
     image: ${RELAY_HEALTH_NGINX_IMAGE:-nginx:1.30.6-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311}
     # GHSA-6x9h: no CAP_NET_RAW (no raw sockets, so no ARP spoofing of a
-    # neighbour on the shared mgmt bridge). The rest of the default set
+    # neighbour on its network). The rest of the default set
     # stays: the nginx entrypoint runs as root and drops to its workers.
     cap_drop:
       - NET_RAW
     container_name: relay-health
     restart: unless-stopped
+    # fd-relay-health, declared in docker-compose.yml: the front door and this
+    # dashboard's sign-in sidecar only; internal; no published port.
     networks:
-      - mgmt
+      - fd-relay-health
     expose:
       - "80"
     volumes:
@@ -42,7 +44,7 @@ services:
   oauth2-proxy-relay-health:
     image: ${OAUTH2_PROXY_RELAY_HEALTH_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
-    # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+    # neighbour on its networks. Nothing here uses raw sockets.
     cap_drop:
       - NET_RAW
     container_name: oauth2-proxy-relay-health
@@ -52,10 +54,13 @@ services:
       - "${OAUTH2_PROXY_RELAY_HEALTH_OIDC_HOST_ENTRY:-localhost.invalid:127.0.0.1}"
     env_file:
       - oauth2-proxy-relay-health.env
-    ports:
-      - "127.0.0.1:${RELAY_HEALTH_OAUTH2_PROXY_HOST_PORT:-4183}:4180"
+    # fd-relay-health (declared in docker-compose.yml) carries the front
+    # door's requests in and this sidecar's to relay-health:80; it is
+    # internal. egress-oauth2-proxy-relay-health carries only its calls to
+    # the OIDC issuer by its public name. No published port.
     networks:
-      - mgmt
+      - fd-relay-health
+      - egress-oauth2-proxy-relay-health
     depends_on:
       - relay-health
     # distroless image — no shell/wget for an exec healthcheck.
@@ -77,7 +82,7 @@ services:
     image: ${RELAY_METRICS_INGEST_IMAGE:-python:3.12-alpine@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df}
     # GHSA-6x9h: no capabilities. Root, and reachable from the public relays
     # (rathole -> Traefik enrollment entrypoint), so above all no CAP_NET_RAW:
-    # no ARP spoofing of a neighbour on the shared mgmt bridge. It writes
+    # no ARP spoofing of a neighbour on its network. It writes
     # only into root-owned directories, which root can do without any.
     cap_drop:
       - ALL
@@ -100,8 +105,10 @@ services:
       CROSS_FLEET_ALLOWED_NAMES: "${CROSS_FLEET_ALLOWED_NAMES:-}"
       RELAY_METRICS_INGEST_DIR: "/ingest"
       RELAY_METRICS_LISTEN_PORT: "8090"
+    # fd-relay-metrics-ingest, declared in docker-compose.yml: the front door
+    # and this ingest only; internal; no published port.
     networks:
-      - mgmt
+      - fd-relay-metrics-ingest
     expose:
       - "8090"
     volumes:
@@ -116,7 +123,23 @@ services:
         max-size: "5m"
         max-file: "3"
 
+# fd-* is declared here as well as in docker-compose.yml, identically, so this
+# overlay comes up on a host whose docker-compose.yml is older than it.
 networks:
-  mgmt:
-    external: true
-    name: mgmt
+  fd-relay-health:
+    name: fd-relay-health
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.128/28
+  fd-relay-metrics-ingest:
+    name: fd-relay-metrics-ingest
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.144/28
+  egress-oauth2-proxy-relay-health:
+    name: egress-oauth2-proxy-relay-health
+    ipam:
+      config:
+        - subnet: 192.168.227.128/28

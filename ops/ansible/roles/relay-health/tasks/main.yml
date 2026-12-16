@@ -249,6 +249,16 @@
 # 1. Artifacts + www dir.  The prober/conf/html are committed at
 #    ops/relay/health (PR #1203); copy them onto the host.
 # ---------------------------------------------------------------------------
+# Before the first task that changes the host. A host the guard refuses keeps
+# its files and queues no restart handler, so the next run still renders,
+# notifies and restarts what a bind-mounted file change needs. It also
+# precedes every compose up below, the reload handler's included. A standalone
+# host comes up from ops/compose/relay-health-standalone/, which creates no
+# network of ops/ci/frontdoor-networks.yaml, so it is not checked.
+- name: relay-health | refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+  when: not (relay_health_standalone | bool)
+
 - name: relay-health | create dirs
   ansible.builtin.file:
     path: "{{ item }}"
@@ -985,7 +995,6 @@
   loop:
     - { k: "OAUTH2_PROXY_RELAY_HEALTH_OIDC_HOST_ENTRY", v: "{{ relay_health_oauth2_proxy_oidc_host_entry }}" }
     - { k: "OAUTH2_PROXY_RELAY_HEALTH_IMAGE", v: "{{ relay_health_oauth2_proxy_image }}" }
-    - { k: "RELAY_HEALTH_OAUTH2_PROXY_HOST_PORT", v: "{{ relay_health_oauth2_proxy_host_port }}" }
   when: not (relay_health_standalone | bool)
   notify: reload relay-health compose
 
@@ -1178,14 +1187,49 @@
     or 'Created' in (relay_health_up.stderr | default(''))
     or 'Recreated' in (relay_health_up.stderr | default(''))
 
-- name: relay-health | wait for oauth2-proxy on its loopback diag port
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ relay_health_oauth2_proxy_host_port }}/ping"
-    status_code: 200
+# On a site management host the dashboard and its sign-in sidecar share
+# fd-relay-health with the front door alone, and the ingest has
+# fd-relay-metrics-ingest (ops/ci/frontdoor-networks.yaml). Neither publishes a
+# port.
+- name: relay-health | the front door joins fd-relay-health
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: fd-relay-health
+  when: not (relay_health_standalone | bool)
+
+- name: relay-health | the front door joins fd-relay-metrics-ingest
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: fd-relay-metrics-ingest
+  when:
+    - not (relay_health_standalone | bool)
+    - relay_metrics_ingest_enabled | default(true) | bool
+
+# The sidecar publishes no port; the front door asks it for /ping over the
+# network they share.
+- name: relay-health | wait for the front door to reach oauth2-proxy-relay-health on :4180/ping
+  ansible.builtin.command:
+    argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://oauth2-proxy-relay-health:4180/ping"]
   retries: 10
   delay: 2
+  register: relay_health_proxy_ping
+  until: relay_health_proxy_ping.rc == 0
+  changed_when: false
   failed_when: false
   when: not (relay_health_standalone | bool)
+
+- name: relay-health | wait for the front door to reach relay-metrics-ingest on :8090/healthz
+  ansible.builtin.command:
+    argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://relay-metrics-ingest:8090/healthz"]
+  retries: 10
+  delay: 2
+  register: relay_metrics_ingest_ping
+  until: relay_metrics_ingest_ping.rc == 0
+  changed_when: false
+  failed_when: false
+  when:
+    - not (relay_health_standalone | bool)
+    - relay_metrics_ingest_enabled | default(true) | bool
 
 - name: relay-health | wait for the standalone dashboard on its host port
   ansible.builtin.uri:

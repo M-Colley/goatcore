@@ -63,11 +63,9 @@ networks:
     members: [traefik, oauth2-proxy-id-console, goat-id-console]
   fd-relay-health:
     subnet: 192.168.224.128/28
-    state: declared
     members: [traefik, oauth2-proxy-relay-health, relay-health]
   fd-relay-metrics-ingest:
     subnet: 192.168.224.144/28
-    state: declared
     members: [traefik, relay-metrics-ingest]
   fd-compliance:
     subnet: 192.168.224.160/28
@@ -237,7 +235,6 @@ networks:
     call: the OIDC issuer by its public name
   egress-oauth2-proxy-relay-health:
     subnet: 192.168.227.128/28
-    state: declared
     egress: true
     members: [oauth2-proxy-relay-health]
     call: the OIDC issuer by its public name
@@ -311,12 +308,9 @@ mgmt:
     - oauth2-proxy-compliance
     - oauth2-proxy-id-console
     - oauth2-proxy-isitup
-    - oauth2-proxy-relay-health
     - postgres-b
     - postgres-exporter
     - prometheus
-    - relay-health
-    - relay-metrics-ingest
     - selfservice-ui
     - signal-a
     - signal-b
@@ -367,9 +361,6 @@ published:
       why: loopback debugging
   oauth2-proxy-id-console:
     - port: "127.0.0.1:${ID_ADMIN_CONSOLE_OAUTH2_PROXY_HOST_PORT:-4182}:4180"
-      why: loopback debugging
-  oauth2-proxy-relay-health:
-    - port: "127.0.0.1:${RELAY_HEALTH_OAUTH2_PROXY_HOST_PORT:-4183}:4180"
       why: loopback debugging
   prometheus:
     - port: "127.0.0.1:9092:9090"
