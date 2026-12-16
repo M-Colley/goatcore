@@ -70,3 +70,32 @@ log_with() {
   [[ "$output" == *"PASS  stream: peer peer-a logged"* ]]
   [[ "$output" == *"PASS  stream: peer peer-b logged"* ]]
 }
+
+@test "management log check: a log that cannot be read fails the check" {
+  echo "Error: No such container: mgmt" > "$STUB_LOG"
+  export STUB_RC=1
+  run bash "$PROBE" --mgmt-log-check mgmt
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  management log could not be read: Error: No such container: mgmt"* ]]
+}
+
+@test "management log check: a panic in a log whose read then fails still fails the check" {
+  log_with "panic: runtime error: invalid memory address"
+  export STUB_RC=1
+  run bash "$PROBE" --mgmt-log-check mgmt
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  management log could not be read"* ]]
+}
+
+@test "management log check: a FIPS refusal fails the check" {
+  log_with "ERRO crypto/tls: use of X25519 is not allowed in FIPS 140-only mode"
+  run bash "$PROBE" --mgmt-log-check mgmt
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAIL  management log names a FIPS refusal or a panic: ERRO crypto/tls: use of X25519 is not allowed in FIPS"* ]]
+}
+
+@test "management log check: a clean log passes" {
+  run bash "$PROBE" --mgmt-log-check mgmt
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"PASS  management log has no FIPS refusal and no panic"* ]]
+}

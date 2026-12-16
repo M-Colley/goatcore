@@ -34,6 +34,9 @@
 #        bash ops/netbird/tests/traefik-mtls-probe.sh --peer-log-check CONTAINER...
 #          runs only the stream part's disconnect check on the named containers'
 #          logs (tests/netbird-mtls-probe-disconnect.bats drives it).
+#        bash ops/netbird/tests/traefik-mtls-probe.sh --mgmt-log-check CONTAINER
+#          runs only the management log check on the named container's log
+#          (tests/netbird-mtls-probe-disconnect.bats drives it).
 # Needs: docker with /dev/net/tun (the peers), openssl 3, curl. Bash 3.2.
 # Exit 0 when every part passes, 1 on a failed part, 2 on bad arguments.
 set -euo pipefail
@@ -57,10 +60,28 @@ check_peer_log() { # <label> <container>
     fi
 }
 
+# Management's log, read whole and its read checked, as the peers' are: a
+# failed docker logs fails the part instead of reading as a clean log.
+check_mgmt_log() { # <container>
+    if ! log="$(docker logs "$1" 2>&1)"; then
+        fail "management log could not be read: $(printf '%s\n' "$log" | head -1)"
+    elif hits="$(grep -E -i -m3 'panic|not allowed in FIPS' <<<"$log")"; then
+        fail "management log names a FIPS refusal or a panic: ${hits//$'\n'/ }"
+    else
+        pass "management log has no FIPS refusal and no panic"
+    fi
+}
+
 if [ "${1:-}" = --peer-log-check ]; then
     shift
     [ "$#" -gt 0 ] || { echo "usage: bash ops/netbird/tests/traefik-mtls-probe.sh --peer-log-check CONTAINER..." >&2; exit 2; }
     for c in "$@"; do check_peer_log "$c" "$c"; done
+    [ "$FAILS" -eq 0 ] || exit 1
+    exit 0
+fi
+if [ "${1:-}" = --mgmt-log-check ]; then
+    [ "$#" -eq 2 ] || { echo "usage: bash ops/netbird/tests/traefik-mtls-probe.sh --mgmt-log-check CONTAINER" >&2; exit 2; }
+    check_mgmt_log "$2"
     [ "$FAILS" -eq 0 ] || exit 1
     exit 0
 fi
@@ -472,10 +493,6 @@ code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$
 [ "$code" = 502 ] && pass "control: Traefik dialing management without a client certificate gets HTTP 502" \
     || fail "control: Traefik without a client certificate got HTTP $code, expected 502"
 
-if docker logs "$TAG-mgmt" 2>&1 | grep -E -i 'panic|not allowed in FIPS' >"$WORK/fipslog"; then
-    fail "management log names a FIPS refusal or a panic: $(head -3 "$WORK/fipslog" | tr '\n' ' ')"
-else
-    pass "management log has no FIPS refusal and no panic"
-fi
+check_mgmt_log "$TAG-mgmt"
 echo "    images: management $MGMT_IMAGE; traefik $TRAEFIK_IMAGE; peer $PEER_IMAGE; module $MODULE"
 [ "$FAILS" -eq 0 ] || exit 1
