@@ -421,6 +421,7 @@ To move another job: give it the canonical `runs-on`, keep S2 to S4, and check t
 | `baseline-2026-11-23-to-2026-12-06.md` | two weeks; the merge queue started on 2 December, so its first half has no `merge_group` runs | 486 | 606 |
 | `baseline-2026-12-03-to-2026-12-06.md` | merge queue on every merge | 620 | 858 |
 | `baseline-2026-12-11-to-2026-12-12.md` | `ci-result` takes `rust-build`, `rust-test` and `python-tests-shards` (#3135, #3139, #3288); the 93 pull requests merged from 11 December to 08:17Z on 12 December, when the list was read | 1,007 | 1,162 |
+| `after-2026-12-16.md` | the 19 pull requests merged after the last ci-economy change (#3766, 15:14Z on 16 December) up to 20:07Z, named with `--pr`, so no share of the scheduled runs ([ci-economy.md](ci-economy.md), "After the changes") | 638 | 1,738 |
 
 A change meant to save minutes is measured against the newest file with the same command over a later window.
 

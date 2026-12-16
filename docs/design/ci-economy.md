@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built** for changes 1 to 5. Measured on the 40 pull requests of `ops/ci/ci-minutes/baseline-2026-12-11-to-2026-12-12.md`, the newest baseline [ci-discipline.md](ci-discipline.md) names |
+| Status | **Built** for changes 1 to 5. Measured on the 40 pull requests of `ops/ci/ci-minutes/baseline-2026-12-11-to-2026-12-12.md`, the newest baseline [ci-discipline.md](ci-discipline.md) names; after the changes, on the 19 of `ops/ci/ci-minutes/after-2026-12-16.md` ("After the changes") |
 | Related | [ci-discipline.md](ci-discipline.md) (merge queue, required checks) · [ci-results-follow-inputs.md](ci-results-follow-inputs.md) · [ci-expected-workflows.md](ci-expected-workflows.md) |
 | Audience | whoever writes or changes a CI workflow, and whoever weighs CI cost against what a check catches |
 
@@ -74,6 +74,41 @@ On the sample, runner-minutes per merged pull request:
 | 4. Push jobs that only test, and `partition-harness.yml`'s push run | 53.5 | 1,005 |
 
 That is 157 fewer minutes per merged pull request, 14%, most of it change 1: the `rust` class's three jobs run on every pull request that changes code, and on 65 of their 101 pull-request minutes the change touched no Rust input. The rest of the minutes are `ci.yml`'s full set, which runs on `main` once per push (change 5), and the heavy suites on pull requests whose inputs they read, both kept on purpose.
+
+## After the changes
+
+The pull requests merged after the last change cost fewer runner-minutes at the median than the baseline: 638 against 919, and 360 for those opened after it. Three pull requests opened days before the changes carry most of the mean.
+
+`ops/ci/ci-minutes/after-2026-12-16.md` is `ci-minutes.py --pr` over the 19 pull requests merged after #3766 (CodeQL by its inputs, merged 15:14Z on 16 December) up to 20:07Z that day. Named with `--pr`, they carry no share of the scheduled runs, so the baseline is compared here without its 88 minutes.
+
+| Sample | Pull requests | Median | Mean |
+|---|---:|---:|---:|
+| `baseline-2026-12-11-to-2026-12-12.md`, without the scheduled share | 40 | 919 | 1,074 |
+| `after-2026-12-16.md` | 19 | 638 | 1,738 |
+| The same, less #3435, #3026 and #3665 | 16 | 557 | 678 |
+| The same, only those opened after #3766 merged | 10 | 360 | 386 |
+
+#3435 (opened 11 December), #3026 (9 December) and #3665 (15 December) count every head they had, most of them pushed before the changes: 11,212, 5,291 and 4,978 `pull_request` minutes. The ten opened after #3766 are the pull requests that opened and merged within five hours, so they are the low end.
+
+| Trigger, median / mean | Baseline | After, all 19 | After, the ten opened after #3766 |
+|---|---:|---:|---:|
+| `pull_request`, every head | 482 / 742 | 288 / 1,532 | 152 / 184 |
+| `merge_group` | 237 / 206 | 62 / 74 | 100 / 111 |
+| `push` to `main` | 48 / 126 | 155 / 132 | 94 / 91 |
+
+Six of the 19 (#3435, #3754, #3665, #3696, #3026, #3498) were merged by an administrator outside the queue and have no `merge_group` minutes; the 13 the queue merged had a median of 101 and a mean of 108. `push` rose because a push to `main` runs `ci.yml`'s full set (change 5).
+
+### sccache on `rust-build`: measured, not adopted
+
+`rust-build` ran five times with sccache on the GitHub Actions cache and five times without, on the same commits: runs 49869720503 (cold) and 49871688882, 49872971360, 49874242087 and 49875367952 (warm). Cold, both took about 305 s. Warm, sccache saved 59 s on average of about 297 s (9 to 106 s). It is not adopted.
+
+### Larger runner on `rust-build`: not tried
+
+A larger runner is a paid runner in the organization; whether to try one is the maintainer's decision.
+
+### The Actions cache is at its 10 GiB cap
+
+`gh cache list` at 19:15Z on 16 December: 9.6 of 10 GiB in use. Pull-request refs held 6.69 GiB (`buildkit-blob` 3.06 GiB in 84 entries, `codeql-dependencies` 1.51 GiB in 3, `target-goat-cli-pr-host` 1.08 GiB) and `main` 2.76 GiB. The least recently read entry had last been read at 18:33Z, so GitHub had already evicted every entry left unread for 42 minutes; `main`'s `bash-3.2.57` entry was evicted and rebuilt at 19:02Z. Designed, not built: the buildx layer cache and CodeQL's dependency cache are saved only on `main`, so pull requests restore `main`'s entries and stop writing their own.
 
 ## Order
 
