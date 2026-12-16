@@ -44,7 +44,7 @@ preserved per their respective licenses.
 | Prometheus postgres_exporter | https://github.com/prometheus-community/postgres_exporter |
 | OpenTelemetry Collector | https://github.com/open-telemetry/opentelemetry-collector |
 | Falco | https://github.com/falcosecurity/falco |
-| Falco rules (`falco_rules.yaml`, vendored in `ops/ansible/roles/goat-falco/files/upstream/`, pinned in its `rules-build/sources.yaml`) | https://github.com/falcosecurity/rules |
+| Falco rules (`falco_rules.yaml`, vendored in `ops/ansible/roles/goat-falco/files/upstream/`, pinned in its `rules-build/sources.yaml`; source material for goat's rule pack, not loaded on hosts) | https://github.com/falcosecurity/rules |
 | osquery (dual-licensed Apache-2.0 / GPL-2.0; we elect Apache-2.0) | https://github.com/osquery/osquery |
 | eclipse-zenoh (dual-licensed Apache-2.0 / EPL-2.0; we elect Apache-2.0) | https://github.com/eclipse-zenoh/zenoh |
 | Zenoh DDS bridge | https://github.com/eclipse-zenoh/zenoh-plugin-dds |
@@ -93,7 +93,7 @@ A permissive license for detection rules. Sharing the rules keeps each rule's au
 
 | Component | Upstream |
 |---|---|
-| SigmaHQ Linux rules (vendored in `ops/ansible/roles/goat-falco/rules-build/sigma/`, converted to Falco rules whose descriptions and alerts carry each author) | https://github.com/SigmaHQ/sigma |
+| SigmaHQ Linux rules (vendored in `ops/ansible/roles/goat-falco/rules-build/sigma/`, converted by `rules-build/build.py` into `rules-build/out/` with each author in the rule's description and alerts; source material for goat's rule pack, not loaded on hosts) | https://github.com/SigmaHQ/sigma |
 
 ### ISC / 0BSD / Unlicense — none currently in our direct stack
 

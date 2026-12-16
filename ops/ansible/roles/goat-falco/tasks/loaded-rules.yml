@@ -1,0 +1,19 @@
+---
+# goat-falco — the rules files Falco reported loading in _goat_falco_dry_run
+# (a run of falco --dry-run with goat_falco_args) are goat's pack, once.
+
+- name: goat-falco | Falco loads goat's pack only
+  ansible.builtin.assert:
+    that:
+      - "'Loading rules from:' in _goat_falco_dry_run_text"
+      - _goat_falco_loaded == [goat_falco_rules_path]
+    fail_msg: >-
+      goat-falco: Falco reports loading {{ _goat_falco_loaded }}, not goat's pack
+      ({{ goat_falco_rules_path }}) alone. Falco was not restarted.
+    quiet: true
+  vars:
+    _goat_falco_dry_run_text: "{{ _goat_falco_dry_run.stdout ~ '\n' ~ _goat_falco_dry_run.stderr }}"
+    # After "Loading rules from:", each file Falco loads is a line
+    # "<path> | schema validation: <result>" (the configuration files it reads
+    # are listed the same way before it).
+    _goat_falco_loaded: "{{ (_goat_falco_dry_run_text.split('Loading rules from:') | last) | regex_findall('(/[^ ]+) [|] schema validation') }}"

@@ -59,10 +59,10 @@
   loop:
     - {path: "{{ goat_falco_config_dir }}", mode: "0755"}
     - {path: "{{ goat_falco_rules_path | dirname }}", mode: "0755"}
-    - {path: "{{ goat_falco_vendor_rules_dir }}", mode: "0755"}
     # Events carry process arguments: root only.
     - {path: "{{ goat_falco_events_path | dirname }}", mode: "0750"}
     - {path: "{{ goat_edr_sensors_dir }}", mode: "0755"}
+    - {path: "{{ goat_falco_unit_dropin | dirname }}", mode: "0755"}
 
 - name: goat-falco | goat's configuration (modern eBPF, JSON lines to the events file, rules tagged goat only)
   ansible.builtin.template:
@@ -82,26 +82,12 @@
     mode: "0644"
   notify: goat-falco | restart falco
 
-# Falco's own rules, verbatim at the commit rules-build/sources.yaml pins.
-- name: goat-falco | Falco's own rules
-  ansible.builtin.copy:
-    src: upstream/falco_rules.yaml
-    dest: "{{ goat_falco_vendor_rules_dir }}/falco_rules.yaml"
-    owner: root
-    group: root
-    mode: "0644"
-  notify: goat-falco | restart falco
-
-- name: goat-falco | Falco's rules tagged goat and detect-only, and the Sigma rules that map
-  ansible.builtin.template:
-    src: "{{ item }}.j2"
-    dest: "{{ goat_falco_vendor_rules_dir }}/{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop:
-    - goat-upstream-overlay.yaml
-    - goat-sigma-rules.yaml
+# Upstream Falco and Sigma rules are source material, never loaded: the
+# directory an earlier version of the role installed them in goes.
+- name: goat-falco | no upstream rules on the host
+  ansible.builtin.file:
+    path: "{{ goat_falco_vendor_rules_dir }}"
+    state: absent
   notify: goat-falco | restart falco
 
 - name: goat-falco | rotation of the events file
@@ -112,10 +98,29 @@
     group: root
     mode: "0644"
 
+# The unit runs Falco with goat_falco_args, whose "-o rules_files=" makes goat's
+# pack the only rules file it reads.
+- name: goat-falco | the unit runs Falco with goat's pack only
+  ansible.builtin.template:
+    src: goat-falco-dropin.conf.j2
+    dest: "{{ goat_falco_unit_dropin }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _goat_falco_dropin
+  notify: goat-falco | restart falco
+
+# The unit's arguments, dry: the configuration and rules load, and the rules
+# files Falco reports loading are goat's pack, once.
 - name: goat-falco | Falco's configuration and rules load
   ansible.builtin.command:
-    argv: [falco, --dry-run]
+    argv: "{{ ['falco', '--dry-run'] + goat_falco_args }}"
+  register: _goat_falco_dry_run
   changed_when: false
+  when: not ansible_check_mode
+
+- name: goat-falco | Falco loads goat's pack only
+  ansible.builtin.include_tasks: loaded-rules.yml
   when: not ansible_check_mode
 
 - name: goat-falco | the modern eBPF unit runs
@@ -123,6 +128,7 @@
     name: "{{ goat_falco_service }}"
     enabled: true
     state: started
+    daemon_reload: "{{ _goat_falco_dropin is changed }}"
   # A check run before the first install has no unit yet.
   ignore_errors: "{{ ansible_check_mode }}"
 

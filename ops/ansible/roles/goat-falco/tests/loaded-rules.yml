@@ -1,0 +1,19 @@
+---
+# The role's check of the rules files Falco reports loading (tasks/loaded-rules.yml),
+# run on the output of a real dry run saved to a file:
+#   falco --dry-run -o engine.kind=modern_ebpf -o rules_files=/etc/falco/rules.d/goat.yaml > out 2>&1
+#   ansible-playbook -i 'localhost,' -c local loaded-rules.yml -e dry_run_output=$PWD/out
+# It passes when goat's pack is the only file loaded, and fails otherwise.
+- name: goat-falco loaded rules
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  tasks:
+    - name: the saved dry run
+      ansible.builtin.set_fact:
+        _goat_falco_dry_run: {stdout: "{{ lookup('file', dry_run_output) }}", stderr: ""}
+
+    - name: the role's check
+      ansible.builtin.include_tasks: ../tasks/loaded-rules.yml

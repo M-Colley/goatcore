@@ -1,0 +1,8 @@
+# Rendered by ops/ansible/roles/goat-falco — do not edit on the host.
+# Falco with goat's rule pack only: "-o rules_files=" replaces falco.yaml's
+# whole list, which a file in /etc/falco/config.d can only add to. The first
+# ExecStart= clears the package unit's command; the second is that command
+# with goat's options.
+[Service]
+ExecStart=
+ExecStart=/usr/bin/falco {{ goat_falco_args | join(' ') }}

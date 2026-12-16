@@ -73,10 +73,7 @@ TEMPLATE_VERIFIED = {
 }
 
 # Templates that run nothing and name curl or wget only as text, with the reason.
-NOT_A_SCRIPT = {
-    "roles/goat-falco/templates/goat-sigma-rules.yaml.j2":
-        "Falco rules generated from Sigma; a condition names curl or wget as a process to detect",
-}
+NOT_A_SCRIPT = {}
 
 
 PICK = re.compile(r"\{\{\s*(\w+)(?:\[[^\]]+\])?\s*\}\}")

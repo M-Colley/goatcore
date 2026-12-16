@@ -6,13 +6,16 @@ pinned ones.
 goat-edr's Falco adapter (crates/goat-edr/src/falco.rs) translates a Falco JSON
 line from its output_fields, and Falco puts a field there only when the rule's
 output names it. So every field the adapter's table lists (the first of each
-"else" chain) is in goat_falco_output_fields, which every rule's output names
+"else" chain), except a field that carries the command line, is in
+goat_falco_output_fields, which every rule's output names
 (roles/goat-falco/tests/render.yml checks the rendered rules). The role's
 apt key pin and package list are the ones ops/goatbuilder/apt-sources.yaml
-names for Falco. Falco's own rules file and the SigmaHQ rules are the files
-rules-build/sources.yaml pins, the rule templates are what rules-build/build.py
-writes from them, and every vendored Sigma rule is either converted or listed
-in sigma/unmapped.yaml with its reason."""
+names for Falco. Falco loads goat's rule pack only: the unit's drop-in sets
+rules_files on Falco's command line. Falco's own rules file and
+the SigmaHQ rules, vendored as source material and loaded by no host, are the
+files rules-build/sources.yaml pins, rules-build/out/ is what
+rules-build/build.py writes from them, and every vendored Sigma rule is either
+converted or listed in sigma/unmapped.yaml with its reason."""
 import hashlib
 import importlib.util
 import re
@@ -26,6 +29,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ROLE = ROOT / "ops/ansible/roles/goat-falco"
 BUILD = ROLE / "rules-build"
+# Fields that carry a process's command line: no goat rule's output names one,
+# so goat-edr's process.args stays empty for Falco events.
+COMMAND_LINE = {"proc.cmdline", "proc.args", "proc.pcmdline", "proc.exeline"}
 
 
 def load_build():
@@ -55,8 +61,12 @@ class GoatFalco(unittest.TestCase):
         fields = adapter_fields()
         self.assertIn("evt.type", fields)
         named = set(self.defaults["goat_falco_output_fields"])
-        missing = [f for f in fields if f not in named]
+        missing = [f for f in fields if f not in named and f not in COMMAND_LINE]
         self.assertEqual(missing, [], "add them to goat_falco_output_fields")
+
+    def test_no_output_field_carries_a_command_line(self):
+        named = set(self.defaults["goat_falco_output_fields"])
+        self.assertEqual(sorted(named & COMMAND_LINE), [])
 
     def test_the_bundle_mirrors_the_role_s_source_with_its_key_pin(self):
         src = yaml.safe_load((ROOT / "ops/goatbuilder/apt-sources.yaml").read_text())["sources"]["falco"]
@@ -72,6 +82,18 @@ class GoatFalco(unittest.TestCase):
         self.assertIn('goat_edr_sensor_unit_active{sensor="falco",unit="{{ goat_falco_service }}"} $up', sh)
         self.assertIn('mktemp "$out.XXXXXX"', sh)
         self.assertEqual(self.defaults["goat_falco_health_interval"], "60s")
+
+    def test_falco_loads_goat_s_rule_pack_only(self):
+        # The unit's arguments set rules_files to goat's pack, once; config.d,
+        # which can only add to falco.yaml's list, names no rules file.
+        args = self.defaults["goat_falco_args"]
+        self.assertEqual([a for a in args if a.startswith("rules_files=")], ["rules_files={{ goat_falco_rules_path }}"])
+        self.assertEqual(args[args.index("rules_files={{ goat_falco_rules_path }}") - 1], "-o")
+        self.assertNotRegex((ROLE / "templates/goat-config.yaml.j2").read_text(), r"(?m)^rules_files:")
+        dropin = (ROLE / "templates/goat-falco-dropin.conf.j2").read_text()
+        self.assertEqual([l for l in dropin.splitlines() if l.startswith("ExecStart=")],
+                         ["ExecStart=", "ExecStart=/usr/bin/falco {{ goat_falco_args | join(' ') }}"])
+        self.assertEqual(sorted(p.name for p in (ROLE / "templates").glob("*rules*")), ["goat-rules.yaml.j2"])
 
     def test_it_is_off_until_a_goatnet_turns_it_on_and_rules_are_detect_only(self):
         self.assertIs(self.defaults["goat_falco_enabled"], False)
@@ -106,7 +128,7 @@ class UpstreamRules(unittest.TestCase):
             self.assertFalse((root / rel).exists(), f"{rel} is listed as omitted but vendored")
         self.assertIn("Detection Rule License (DRL) 1.1", (ROLE / s["license_text"]).read_text())
 
-    def test_the_rule_templates_are_what_build_py_writes(self):
+    def test_the_build_outputs_are_what_build_py_writes(self):
         r = subprocess.run([sys.executable, str(BUILD / "build.py"), "--check"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 

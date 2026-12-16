@@ -47,14 +47,14 @@ goat_falco_rotate_count: 7
 goat_falco_rotate_maxsize: 100M
 
 # The output fields every goat rule names, so Falco puts them in output_fields:
-# the fields goat-edr's Falco adapter reads (crates/goat-edr/src/falco.rs).
+# the fields goat-edr's Falco adapter reads (crates/goat-edr/src/falco.rs),
+# except a process's command line: no command line in alert output.
 goat_falco_output_fields:
   - evt.type
   - evt.time
   - evt.arg.flags
   - proc.pid
   - proc.exepath
-  - proc.args
   - user.uid
   - proc.ppid
   - proc.pexepath
@@ -80,14 +80,22 @@ goat_falco_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib
 # false only in tests, which run without root.
 goat_falco_files_owned: true
 
-# Falco's own rules and the SigmaHQ rules that map to Falco, loaded before
-# goat's rules and, like them, tagged goat and detect-only. Each is pinned to an
-# upstream commit in rules-build/sources.yaml: Falco's rules file vendored
-# verbatim (Apache-2.0), the Sigma rules converted by rules-build/build.py
-# (Detection Rule License 1.1: each keeps its author in its alerts).
+# Falco loads goat's rule pack only. Falco's own rules (files/upstream/) and the
+# SigmaHQ Linux rules (rules-build/sigma/) are vendored, pinned in
+# rules-build/sources.yaml, as source material for goat's rules; no host loads
+# them. The role removes goat_falco_vendor_rules_dir, where an earlier version
+# of the role installed them.
 goat_falco_vendor_rules_dir: /etc/falco/goat
-goat_falco_rules_files:
-  - "{{ goat_falco_vendor_rules_dir }}/falco_rules.yaml"
-  - "{{ goat_falco_vendor_rules_dir }}/goat-upstream-overlay.yaml"
-  - "{{ goat_falco_vendor_rules_dir }}/goat-sigma-rules.yaml"
-  - "{{ goat_falco_rules_path }}"
+
+# A file in config.d adds to falco.yaml's rules_files list and cannot shorten
+# it, so the list is set on Falco's command line: a systemd drop-in for
+# goat_falco_service runs Falco with goat_falco_args, the package unit's own
+# option plus "-o rules_files=", which replaces the whole list with goat's
+# pack. The package's rules files stay on disk, unread. The role's dry run
+# uses the same arguments and checks the list Falco reports loading.
+goat_falco_unit_dropin: "/etc/systemd/system/{{ goat_falco_service }}.d/goat.conf"
+goat_falco_args:
+  - -o
+  - engine.kind=modern_ebpf
+  - -o
+  - "rules_files={{ goat_falco_rules_path }}"
