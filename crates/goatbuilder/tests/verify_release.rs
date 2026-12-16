@@ -1,7 +1,8 @@
 // `goatbuilder update verify-release <dir>`: verify a downloaded goatbuilder
 // release without installing it, with update's own checks: the keyless
 // signature over SHA256SUMS (update/signature.rs), and every other file of
-// the release against SHA256SUMS. A stand-in Sigstore signs the releases
+// the release against SHA256SUMS, and each binary's provenance and SBOM
+// attestations (from 0.18.10, ADR 1318 decision 6). A stand-in Sigstore signs the releases
 // (tests/support/sigstore.rs); its trusted root is given with --trusted-root.
 
 #[path = "support/sigstore.rs"]
@@ -27,7 +28,7 @@ fn sha256(b: &[u8]) -> String {
 fn release(dir: &Path, sums_override: Option<&[u8]>, bundle: impl FnOnce(&[u8]) -> Option<String>) {
     std::fs::create_dir_all(dir).unwrap();
     let mut sums = String::new();
-    for name in ["goatbuilder-linux-amd64", "goatbuilder-darwin-arm64"] {
+    for name in BINS {
         let bin = format!("the {name} build").into_bytes();
         std::fs::write(dir.join(name), &bin).unwrap();
         let d = sha256(&bin);
@@ -39,6 +40,32 @@ fn release(dir: &Path, sums_override: Option<&[u8]>, bundle: impl FnOnce(&[u8]) 
     if let Some(b) = bundle(&signed) {
         std::fs::write(dir.join("SHA256SUMS.cosign-bundle"), b).unwrap();
     }
+}
+
+const BINS: [&str; 2] = ["goatbuilder-linux-amd64", "goatbuilder-darwin-arm64"];
+
+/// The release's provenance and SBOM attestations of the binaries in `dir`,
+/// signed by its release workflow, as the release publishes them.
+fn attest(dir: &Path, s: &sigstore::Sigstore) {
+    let bins: Vec<(String, Vec<u8>)> = BINS
+        .iter()
+        .map(|n| (n.to_string(), std::fs::read(dir.join(n)).unwrap()))
+        .collect();
+    let files: Vec<(&str, &[u8])> = bins
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let w = sigstore::Workflow::release(REPO, VERSION);
+    std::fs::write(
+        dir.join("goatbuilder.intoto.jsonl"),
+        format!("{}\n", s.attestation_v03(&files, &w)),
+    )
+    .unwrap();
+    let sboms: String = files
+        .iter()
+        .map(|f| format!("{}\n", s.sbom_v03(&[*f], &w)))
+        .collect();
+    std::fs::write(dir.join("goatbuilder.spdx.intoto.jsonl"), sboms).unwrap();
 }
 
 /// Writes one stand-in release into the directory it is given.
@@ -74,9 +101,44 @@ fn a_release_signed_by_its_release_workflow_verifies() {
     release(&dir, None, |sums| {
         Some(s.bundle(sums, &sigstore::Workflow::release(REPO, VERSION)))
     });
+    attest(&dir, &s);
     let o = verify(&dir, &root);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("goatbuilder-release.yml"), "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("goatbuilder-release.yml"), "{t}");
+    for bin in BINS {
+        assert!(
+            t.contains(&format!("provenance {bin}")) && t.contains(&format!("sbom {bin}")),
+            "{bin}'s attestations are verified: {t}"
+        );
+    }
+}
+
+/// SHA256SUMS and its bundle alone, as goat-get's controller fetches them,
+/// hold no binary to attest: the signature is the check.
+#[test]
+fn sha256sums_and_its_bundle_alone_verify() {
+    let s = sigstore::Sigstore::new();
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("trusted_root.json");
+    std::fs::write(&root, s.trusted_root()).unwrap();
+    let dir = t.path().join("release");
+    release(&dir, None, |sums| {
+        Some(s.bundle(sums, &sigstore::Workflow::release(REPO, VERSION)))
+    });
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        if !p
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("SHA256SUMS")
+        {
+            std::fs::remove_file(p).unwrap();
+        }
+    }
+    let o = verify(&dir, &root);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
 }
 
 #[test]
@@ -138,6 +200,20 @@ fn a_release_that_does_not_verify_is_refused_naming_the_check() {
                 .unwrap();
             }),
             "GB-074",
+        ),
+        (
+            "a binary without its SBOM attestation",
+            Box::new(|d: &Path| {
+                release(d, None, good);
+                attest(d, &s);
+                std::fs::remove_file(d.join("goatbuilder.spdx.intoto.jsonl")).unwrap();
+            }),
+            "GB-649",
+        ),
+        (
+            "a binary without any attestation",
+            Box::new(|d: &Path| release(d, None, good)),
+            "GB-649",
         ),
         (
             "a file SHA256SUMS does not list",

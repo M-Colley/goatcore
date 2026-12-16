@@ -17,8 +17,12 @@ use super::{hex, refuse, Entry, LogKey, Refusal};
 
 /// The one media type read.
 pub const MEDIA_TYPE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
-/// The largest bundle read. A release's is about 10 KiB.
+/// The largest bundle read over a file's bytes. A release's is about 10 KiB.
 pub const MAX_BUNDLE: usize = 128 * 1024;
+/// The largest attestation bundle read: its DSSE envelope carries the whole
+/// statement, and a goatbuilder release's SBOM attestation of one binary is
+/// about 570 KB.
+pub const MAX_ATTESTATION_BUNDLE: usize = 8 * 1024 * 1024;
 /// More proof hashes than a tree of 2^63 entries has.
 const MAX_HASHES: usize = 64;
 
@@ -227,11 +231,16 @@ fn shape(v: &serde_json::Value) -> bool {
 
 /// A bundle that parses, its media type the one read. Nothing in it is trusted yet.
 fn parse(bundle: &str) -> Result<Bundle, Refusal> {
-    if bundle.len() > MAX_BUNDLE {
+    parse_up_to(bundle, MAX_BUNDLE)
+}
+
+/// [`parse`], read up to `max` bytes.
+fn parse_up_to(bundle: &str, max: usize) -> Result<Bundle, Refusal> {
+    if bundle.len() > max {
         return Err(refuse(
             "bundle",
             format!(
-                "the bundle is {} bytes, and the most read is {MAX_BUNDLE}",
+                "the bundle is {} bytes, and the most read is {max}",
                 bundle.len()
             ),
         ));
@@ -367,7 +376,7 @@ pub struct Dsse {
 /// Read an attestation bundle: a DSSE envelope with one signature and a dsse
 /// entry. Nothing in it is trusted yet.
 pub fn read_dsse(bundle: &str) -> Result<(Entry, Inclusion, Dsse), Refusal> {
-    let b = parse(bundle)?;
+    let b = parse_up_to(bundle, MAX_ATTESTATION_BUNDLE)?;
     if b.message_signature.is_some() {
         return Err(refuse(
             "bundle",
@@ -833,6 +842,35 @@ mod tests {
             .unwrap_err()
             .check,
             "bundle"
+        );
+    }
+
+    /// An attestation bundle is read up to MAX_ATTESTATION_BUNDLE, past the
+    /// cap on a signature over a file's bytes: a release's SBOM attestation of
+    /// one binary is about 570 KB. One larger is refused unread.
+    #[test]
+    fn an_attestation_bundle_is_read_past_the_signature_cap_up_to_its_own() {
+        use super::super::attestation::Kind;
+        let s = stand_in::Sigstore::new();
+        let files: &[(&str, &[u8])] = &[("tool.tar.gz", b"a build\n")];
+        let sha = hex(&Sha256::digest(b"a build\n"));
+        let root = TrustRoot::parse(&s.trusted_root(), "stand-in").unwrap();
+        let c = Component {
+            repo: REPO,
+            tag: TAG,
+            signer: SIGNER,
+        };
+        let sbom = s.sbom_v03(files, &workflow());
+        let run = |b: &str| {
+            super::super::verify_attestation(Kind::Sbom, "tool.tar.gz", &sha, b, &c, &root)
+        };
+        let past_signature_cap = format!("{sbom}{}", " ".repeat(MAX_BUNDLE));
+        run(&past_signature_cap).unwrap();
+        let past_own_cap = format!("{sbom}{}", " ".repeat(MAX_ATTESTATION_BUNDLE));
+        let e = run(&past_own_cap).unwrap_err();
+        assert!(
+            e.check == "bundle" && e.detail.contains("the most read"),
+            "{e}"
         );
     }
 

@@ -548,7 +548,8 @@ fn the_pins_trail_the_changelog_by_at_most_the_release_being_cut() {
         pinned.contains(&tag(previous)),
         "the changelog names {} and releases.sha256 does not pin it (newest pinned: {newest}); \
          pin its four binaries from its published SHA256SUMS, and its SHA256SUMS and \
-         SHA256SUMS.cosign-bundle in signatures.sha256 when it is the newest",
+         SHA256SUMS.cosign-bundle in signatures.sha256 when it is the newest (from 0.18.10 \
+         its goatbuilder.intoto.jsonl and goatbuilder.spdx.intoto.jsonl too)",
         tag(previous)
     );
     let newest_t = released

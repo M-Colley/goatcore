@@ -333,6 +333,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let want = goat_selfupdate::parse_checksum(&sha_txt)
         .ok_or_else(|| unread(format!("{sha_url} holds no sha256 digest")))?;
     let signature = signed(repo, &probe, &s.base, &asset, &want, &latest, fetch_total)?;
+    let attested = attestations(&s.base, &asset, &want, &latest, &signature, connect)?;
     if matches!(o.output, OutputFormat::Table) {
         crate::progress::human(&format!("downloading {bin_url} …"));
     }
@@ -349,7 +350,8 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         "checksum",
         format!("sha256 {want} matches {asset}.sha256 and SHA256SUMS"),
     ));
-    rows.push(ok("signature", signature));
+    rows.push(ok("signature", signature.row));
+    rows.extend(attested);
 
     let exe = std::env::current_exe().map_err(|e| {
         goat_errors::coded("GB-075", format!("cannot resolve this binary's path: {e}"))
@@ -370,7 +372,8 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
 /// SHA256SUMS, the release's one signed file, must list `asset` at the digest
 /// its `.sha256` gives, and its signature must verify for the release workflow
 /// at the served version's tag (update/signature.rs,
-/// docs/design/goatbuilder-distribution.md). Returns the signature row's text.
+/// docs/design/goatbuilder-distribution.md). Returns the signature row's
+/// text, the signer it verified for and the commit its certificate names.
 fn signed(
     repo: &Path,
     agent: &ureq::Agent,
@@ -379,7 +382,7 @@ fn signed(
     want: &str,
     version: &str,
     total: Duration,
-) -> Result<String> {
+) -> Result<SignedSums> {
     let sums_url = format!("{base}/SHA256SUMS");
     let sums = fetch_text(agent, &sums_url, total)
         .map_err(|e| unread(format!("cannot read the signed checksums: {e}")))?;
@@ -411,17 +414,31 @@ fn signed(
             signing_workflow: &s.signing_workflow,
             workflow_name: &s.workflow_name,
         };
-        signature::verify(sums.as_bytes(), &bundle, &expect, &root).map_err(|r| r.to_string())
+        signature::verify_tagged(
+            sums.as_bytes(),
+            &bundle,
+            signature::Format::Cosign,
+            &expect,
+            signature::TAG_PREFIX,
+            &root,
+        )
+        .map(|t| (s.clone(), t))
+        .map_err(|r| r.to_string())
     });
     match verified {
-        Ok(v) => Ok(format!(
-            "SHA256SUMS signed by {} (Rekor entry {}, {})",
-            v.identity,
-            v.log_index,
-            chrono::DateTime::from_timestamp(v.integrated_time, 0)
-                .map(|d| d.to_rfc3339())
-                .unwrap_or_default()
-        )),
+        Ok((signer, t)) => Ok(SignedSums {
+            row: format!(
+                "SHA256SUMS signed by {} (Rekor entry {}, {})",
+                t.verified.identity,
+                t.verified.log_index,
+                chrono::DateTime::from_timestamp(t.verified.integrated_time, 0)
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_default()
+            ),
+            signer,
+            commit: t.source_digest,
+            root,
+        }),
         Err(refused) => {
             let names = signers
                 .iter()
@@ -442,6 +459,87 @@ fn signed(
     }
 }
 
+/// A served SHA256SUMS whose signature verified.
+struct SignedSums {
+    /// The signature row's text.
+    row: String,
+    /// The signer it verified for.
+    signer: Signer,
+    /// The source commit its certificate names (1.3.6.1.4.1.57264.1.13).
+    commit: Option<String>,
+    root: signature::TrustRoot,
+}
+
+/// The largest attestation file read: signed statements and an SBOM per
+/// binary, never a binary.
+const ATTESTATION_MAX: u64 = 64 << 20;
+
+/// From goatbuilder's `attested_from` on, `asset`'s provenance and SBOM
+/// attestations, fetched from the surface and verified at `want`, the digest
+/// the signed SHA256SUMS lists, for the signer SHA256SUMS verified for, the
+/// provenance naming the commit its certificate names (ADR 1318 decision 6).
+/// Checked before the download. Earlier releases publish none.
+fn attestations(
+    base: &str,
+    asset: &str,
+    want: &str,
+    version: &str,
+    signed: &SignedSums,
+    connect: Duration,
+) -> Result<Vec<Check>> {
+    let release = &RELEASES[0];
+    if !release.attested(version) {
+        return Ok(Vec::new());
+    }
+    let untouched = "refusing to install, and the installed binary is untouched";
+    let commit = signed.commit.as_deref().ok_or_else(|| {
+        goat_errors::coded(
+            offline::COMMIT_REFUSED,
+            format!("refused: the signature over {base}/SHA256SUMS names no source commit, and the provenance of goatbuilder {version} must name it; {untouched}"),
+        )
+    })?;
+    let mut files = std::collections::BTreeMap::new();
+    for name in release.attestation_files() {
+        let url = format!("{base}/{name}");
+        let body = fetch_attestation(&url, connect).map_err(|e| {
+            goat_errors::coded(
+                offline::ATTESTATION_REFUSED,
+                format!("refused: goatbuilder {version} publishes {name}, and the surface does not serve it ({e}); {untouched}"),
+            )
+        })?;
+        files.insert(name, body);
+    }
+    offline::attestation_checks(
+        asset,
+        want,
+        &format!("the surface {base}/"),
+        |f| files.get(f).map(Vec::as_slice),
+        release,
+        &signed.signer,
+        &format!("{}{version}", release.tag_prefix),
+        commit,
+        &signed.root,
+    )
+}
+
+/// One attestation file, bounded by a stall like the binary, and by
+/// [`ATTESTATION_MAX`].
+fn fetch_attestation(url: &str, connect: Duration) -> std::result::Result<Vec<u8>, String> {
+    let resp = agent_c(connect, stall_timeout())
+        .get(url)
+        .call()
+        .map_err(|e| describe(url, e))?;
+    let mut body = Vec::new();
+    resp.into_reader()
+        .take(ATTESTATION_MAX + 1)
+        .read_to_end(&mut body)
+        .map_err(|e| format!("read {url}: {e} after {} bytes", body.len()))?;
+    if body.len() as u64 > ATTESTATION_MAX {
+        return Err(format!("{url} is over {} MiB", ATTESTATION_MAX >> 20));
+    }
+    Ok(body)
+}
+
 /// The digest SHA256SUMS lists for `name` (`<sha256>  <name>`, a leading `*`
 /// on the name ignored), lowercased; None when it does not list `name`.
 pub(crate) fn listed(sums: &str, name: &str) -> Option<String> {
@@ -453,12 +551,14 @@ pub(crate) fn listed(sums: &str, name: &str) -> Option<String> {
 }
 
 /// `update verify-release <dir>`: verify a downloaded goatbuilder release
-/// without installing it. The same two checks `update` makes before it
-/// installs: the keyless signature over `<dir>/SHA256SUMS`
-/// ([`signature::verify`], against the release workflow of `repo` at
-/// `goatbuilder/v<version>`), and every other file in `<dir>` against that
-/// SHA256SUMS: a file at the digest SHA256SUMS lists for it, and a
-/// `<asset>.sha256` naming the digest SHA256SUMS lists for `<asset>`.
+/// without installing it. The checks `update` makes before it installs: the
+/// keyless signature over `<dir>/SHA256SUMS` ([`signature::verify_tagged`],
+/// against the release workflow of `repo` at `goatbuilder/v<version>`); every
+/// other file in `<dir>` against that SHA256SUMS: a file at the digest
+/// SHA256SUMS lists for it, and a `<asset>.sha256` naming the digest
+/// SHA256SUMS lists for `<asset>`; and from goatbuilder's `attested_from` on,
+/// each such file's provenance and SBOM attestations from the release's two
+/// attestation files in `<dir>` ([`offline::attestation_checks`]).
 /// With `bundle`, the four checks of the offline verification bundle
 /// instead (update/offline.rs, ADR 1317).
 pub struct VerifyRelease<'a> {
@@ -530,13 +630,31 @@ pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
         signing_workflow: signature::SIGNING_WORKFLOW,
         workflow_name: signature::RELEASE_WORKFLOW_NAME,
     };
-    let v = signature::verify(&sums, &String::from_utf8_lossy(&bundle), &expect, &root).map_err(|r| {
+    let v = signature::verify_tagged(
+        &sums,
+        &String::from_utf8_lossy(&bundle),
+        signature::Format::Cosign,
+        &expect,
+        signature::TAG_PREFIX,
+        &root,
+    )
+    .map_err(|r| {
         goat_errors::coded(
             SIGNATURE_REFUSED,
             format!("refused: SHA256SUMS does not verify for the {} release workflow at {}{}: {r} (check: {})", repo, signature::TAG_PREFIX, o.version, r.check),
         )
     })?;
     let sums = String::from_utf8_lossy(&sums).to_string();
+    // From goatbuilder's attested_from on, the release's two attestation
+    // files may sit in <DIR>; SHA256SUMS does not list them, and each line in
+    // them is signed and checked below.
+    let release = &RELEASES[0];
+    let attested = release.attested(o.version);
+    let attestation_files = if attested {
+        release.attestation_files().to_vec()
+    } else {
+        Vec::new()
+    };
     let mut names: Vec<String> = std::fs::read_dir(o.dir)
         .map_err(|e| {
             goat_errors::coded(
@@ -550,15 +668,17 @@ pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n != "SHA256SUMS" && n != "SHA256SUMS.cosign-bundle")
+        .filter(|n| !attestation_files.contains(n))
         .collect();
     names.sort();
     let mut rows = vec![ok(
         "signature",
         format!(
             "SHA256SUMS signed by {} (Rekor entry {})",
-            v.identity, v.log_index
+            v.verified.identity, v.verified.log_index
         ),
     )];
+    let mut assets = Vec::new();
     for name in &names {
         let path = o.dir.join(name);
         if !std::fs::symlink_metadata(&path)
@@ -586,6 +706,7 @@ pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
                 if got != want {
                     return Err(goat_errors::coded("GB-074", format!("refused: {name} is sha256 {got}, and SHA256SUMS lists {want} (check: listed)")).into());
                 }
+                assets.push((name.clone(), want.clone()));
                 format!("sha256 {want}, as SHA256SUMS lists it")
             }
             (None, Some(want)) => {
@@ -604,6 +725,44 @@ pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
             }
         };
         rows.push(ok(name, detail));
+    }
+    // Each asset in <DIR> has its provenance and SBOM attestations, as the
+    // offline bundle's do (ADR 1318 decision 6). SHA256SUMS and its bundle
+    // alone, as goat-get's controller verifies them, hold no asset to attest.
+    if attested && !assets.is_empty() {
+        let commit = v.source_digest.as_deref().ok_or_else(|| {
+            goat_errors::coded(
+                offline::COMMIT_REFUSED,
+                format!("refused: the signature over SHA256SUMS names no source commit, and the provenance of goatbuilder {} must name it (check: commit)", o.version),
+            )
+        })?;
+        let mut files = std::collections::BTreeMap::new();
+        for name in &attestation_files {
+            if let Ok(body) = read(name) {
+                files.insert(name.clone(), body);
+            }
+        }
+        let signer = Signer {
+            repo: repo.into(),
+            workflow: signature::RELEASE_WORKFLOW.into(),
+            signing_workflow: signature::SIGNING_WORKFLOW.into(),
+            workflow_name: signature::RELEASE_WORKFLOW_NAME.into(),
+        };
+        let from = o.dir.display().to_string();
+        let tag = format!("{}{}", release.tag_prefix, o.version);
+        for (asset, want) in &assets {
+            rows.extend(offline::attestation_checks(
+                asset,
+                want,
+                &from,
+                |f| files.get(f).map(Vec::as_slice),
+                release,
+                &signer,
+                &tag,
+                commit,
+                &root,
+            )?);
+        }
     }
     Ok(Report::new("update-verify-release", rows, EXIT_REFUSED))
 }
@@ -665,6 +824,27 @@ pub(crate) struct Release {
     pub component: &'static str,
     pub release_workflow: &'static str,
     pub workflow_name: &'static str,
+    /// The first version that publishes `<component>.intoto.jsonl` and
+    /// `<component>.spdx.intoto.jsonl` (ADR 1318 decision 6); None while no
+    /// release does.
+    pub attested_from: Option<&'static str>,
+}
+
+impl Release {
+    /// `version` publishes provenance and SBOM attestations: at or above
+    /// `attested_from`, or not comparable to it.
+    pub(crate) fn attested(&self, version: &str) -> bool {
+        self.attested_from
+            .is_some_and(|from| !goat_selfupdate::is_outdated(version, from))
+    }
+
+    /// The two attestation files a release publishes beside SHA256SUMS.
+    pub(crate) fn attestation_files(&self) -> [String; 2] {
+        [
+            format!("{}.intoto.jsonl", self.component),
+            format!("{}.spdx.intoto.jsonl", self.component),
+        ]
+    }
 }
 
 pub(crate) const RELEASES: &[Release] = &[
@@ -673,12 +853,14 @@ pub(crate) const RELEASES: &[Release] = &[
         component: "goatbuilder",
         release_workflow: signature::RELEASE_WORKFLOW,
         workflow_name: signature::RELEASE_WORKFLOW_NAME,
+        attested_from: Some("0.18.10"),
     },
     Release {
         tag_prefix: "goat-cli-v",
         component: "goat",
         release_workflow: "goat-release.yml",
         workflow_name: "goat-release",
+        attested_from: None,
     },
 ];
 
@@ -991,6 +1173,26 @@ mod tests {
         assert_eq!(
             added.last().unwrap().workflow_name,
             signature::RELEASE_WORKFLOW_NAME
+        );
+    }
+
+    #[test]
+    fn goatbuilder_releases_are_attested_from_0_18_10_and_goat_releases_not_yet() {
+        let (goatbuilder, goat) = (&RELEASES[0], &RELEASES[1]);
+        for (v, want) in [
+            ("0.18.9", false),
+            ("0.7.0", false),
+            ("0.18.10", true),
+            ("0.19.0", true),
+            ("1.0.0", true),
+            ("not-a-version", true),
+        ] {
+            assert_eq!(goatbuilder.attested(v), want, "goatbuilder {v}");
+        }
+        assert!(!goat.attested("9.9.9"));
+        assert_eq!(
+            goatbuilder.attestation_files(),
+            ["goatbuilder.intoto.jsonl", "goatbuilder.spdx.intoto.jsonl"]
         );
     }
 

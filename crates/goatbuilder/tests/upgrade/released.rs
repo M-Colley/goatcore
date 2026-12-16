@@ -150,6 +150,38 @@ pub fn published_signature(version: &str) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((out.pop().unwrap(), bundle))
 }
 
+/// The release's published provenance and SBOM attestations
+/// (`goatbuilder.intoto.jsonl`, `goatbuilder.spdx.intoto.jsonl`, from 0.18.10),
+/// each that signatures.sha256 pins, read from `$GOATBUILDER_UPGRADE_DIR/<version>/`
+/// and checked against its pin: what an E3 surface serves beside the
+/// signature. Empty for a release that publishes none.
+#[allow(dead_code)] // each test file includes this module and uses part of it
+pub fn published_attestations(version: &str) -> Vec<(String, Vec<u8>)> {
+    let Some(dir) = std::env::var_os("GOATBUILDER_UPGRADE_DIR") else {
+        return Vec::new();
+    };
+    ["goatbuilder.intoto.jsonl", "goatbuilder.spdx.intoto.jsonl"]
+        .into_iter()
+        .filter_map(|file| {
+            let want = signature_pin(version, file)?;
+            let path = PathBuf::from(&dir).join(version).join(file);
+            let bytes = std::fs::read(&path)
+                .unwrap_or_else(|e| panic!("signatures.sha256 pins {version}/{file}, and {} cannot be read ({e}): run tests/upgrade/fetch.sh", path.display()));
+            let got: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect();
+            assert_eq!(
+                got,
+                want,
+                "{} is not the published {version} {file} (its SHA-256 differs from the pin)",
+                path.display()
+            );
+            Some((file.to_string(), bytes))
+        })
+        .collect()
+}
+
 /// The build under test, and its version as `--version` reports it.
 ///
 /// Without `GOATBUILDER_CANDIDATE`, cargo's build of this tree. With it set to

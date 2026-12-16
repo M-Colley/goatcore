@@ -73,7 +73,9 @@ done < "$here/releases.sha256"
 
 # The published SHA256SUMS and SHA256SUMS.cosign-bundle the E3 test serves for
 # the newest pinned release, so the way back verifies that release's own
-# signature. Checked against signatures.sha256, as the binaries are above.
+# signature, and from 0.18.10 its goatbuilder.intoto.jsonl and
+# goatbuilder.spdx.intoto.jsonl, which `update` verifies before it installs.
+# Checked against signatures.sha256, as the binaries are above.
 while read -r want path; do
   [ -n "$path" ] || continue
   version="${path%%/*}"

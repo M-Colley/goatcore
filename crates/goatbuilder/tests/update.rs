@@ -136,16 +136,41 @@ fn surface_with_sums(version: &str, bin: Body, sha: &str, sums: &str) -> String 
     surface_signed(version, bin, sha, sums, Signed::AsRelease)
 }
 
+/// How a surface serves the release's provenance and SBOM attestations,
+/// signed by the release workflow over the asset at its SHA256SUMS digest.
+#[derive(Clone)]
+enum Attest {
+    /// Both, as the release publishes them.
+    Both,
+    /// Both but this file.
+    Without(&'static str),
+    /// The provenance signed as this workflow identity instead.
+    ProvenanceAs(sigstore::Workflow),
+    /// A provenance that resolves to another commit than the certificates name.
+    ProvenanceOf(&'static str),
+}
+
 fn surface_signed(version: &str, bin: Body, sha: &str, sums: &str, signed: Signed) -> String {
+    surface_attested(version, bin, sha, sums, signed, Attest::Both)
+}
+
+fn surface_attested(
+    version: &str,
+    bin: Body,
+    sha: &str,
+    sums: &str,
+    signed: Signed,
+    attest: Attest,
+) -> String {
     let sums_text = format!(
         "{}  goatbuilder-docs.tar.gz\n{sums}  {}\n",
         "0".repeat(64),
         asset()
     );
     let release = sigstore::Workflow::release(SIGNER, version);
-    let bundle = match signed {
+    let bundle = match &signed {
         Signed::AsRelease => Some(sigstore().bundle(sums_text.as_bytes(), &release)),
-        Signed::As(w) => Some(sigstore().bundle(sums_text.as_bytes(), &w)),
+        Signed::As(w) => Some(sigstore().bundle(sums_text.as_bytes(), w)),
         Signed::OverOther => Some(sigstore().bundle(b"another SHA256SUMS", &release)),
         Signed::None => None,
     };
@@ -172,6 +197,34 @@ fn surface_signed(version: &str, bin: Body, sha: &str, sums: &str, signed: Signe
             "/goatbuilder/SHA256SUMS.cosign-bundle".into(),
             Body::Full(b.into_bytes()),
         ));
+    }
+    let subjects = [(asset(), sums.to_string())];
+    // Signed as SHA256SUMS is, as the release workflow signs both.
+    let signer = match &signed {
+        Signed::As(w) => w.clone(),
+        _ => release.clone(),
+    };
+    let (by, commit) = match &attest {
+        Attest::ProvenanceAs(w) => (w.clone(), sigstore::COMMIT),
+        Attest::ProvenanceOf(c) => (signer.clone(), *c),
+        _ => (signer.clone(), sigstore::COMMIT),
+    };
+    for (name, body) in [
+        (
+            "goatbuilder.intoto.jsonl",
+            sigstore().provenance_of(&subjects, &by, commit),
+        ),
+        (
+            "goatbuilder.spdx.intoto.jsonl",
+            sigstore().sbom_of(&subjects, &signer),
+        ),
+    ] {
+        if !matches!(attest, Attest::Without(w) if w == name) {
+            routes.push((
+                format!("/goatbuilder/{name}"),
+                Body::Full(format!("{body}\n").into_bytes()),
+            ));
+        }
     }
     serve(routes)
 }
@@ -240,6 +293,14 @@ fn text(o: &Output) -> String {
     )
 }
 
+/// `t` with each run of spaces one space: a table row, whatever its padding.
+fn squash(t: &str) -> String {
+    t.split(' ')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn bytes(p: &Path) -> Vec<u8> {
     std::fs::read(p).unwrap()
 }
@@ -256,8 +317,14 @@ fn an_update_replaces_the_binary_with_the_verified_release() {
         "{t}"
     );
     assert!(
-        t.contains("ok    signature  SHA256SUMS signed by https://github.com/example-org/releases/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v9.9.9"),
+        squash(&t).contains("ok signature SHA256SUMS signed by https://github.com/example-org/releases/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v9.9.9"),
         "the signature is verified with no cosign on PATH: {t}"
+    );
+    assert!(
+        t.contains(&format!("provenance {}", asset()))
+            && t.contains(&format!("sbom {}", asset()))
+            && t.contains("goatbuilder.spdx.intoto.jsonl: Rekor entry"),
+        "both attestations are verified: {t}"
     );
     assert_eq!(bytes(&c.exe), release());
     let v = Command::new(&c.exe).arg("--version").output().unwrap();
@@ -528,11 +595,79 @@ fn a_verified_signature_installs_and_a_refused_one_does_not() {
     let o = run(&c, &url, &["update"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(
-        text(&o).contains("ok    signature  SHA256SUMS signed by"),
+        squash(&text(&o)).contains("ok signature SHA256SUMS signed by"),
         "{}",
         text(&o)
     );
     assert_eq!(bytes(&c.exe), release());
+}
+
+/// From 0.18.10 a release publishes its provenance and SBOM attestations
+/// (ADR 1318 decision 6): either one missing, signed by another workflow, or
+/// a provenance of another commit than the signature over SHA256SUMS names,
+/// is refused before the download (the binary served here never arrives),
+/// and nothing is installed.
+#[test]
+fn an_attested_release_is_refused_before_the_download_without_its_attestations() {
+    let c = copy();
+    let before = bytes(&c.exe);
+    let other = sigstore::Workflow {
+        repo: "example-org/forks".into(),
+        workflow: "goatbuilder-release.yml".into(),
+        tag: "goatbuilder/v9.9.9".into(),
+    };
+    for (what, attest, code, says) in [
+        (
+            "no provenance",
+            Attest::Without("goatbuilder.intoto.jsonl"),
+            "GB-649",
+            "publishes goatbuilder.intoto.jsonl, and the surface does not serve it",
+        ),
+        (
+            "no SBOM",
+            Attest::Without("goatbuilder.spdx.intoto.jsonl"),
+            "GB-649",
+            "publishes goatbuilder.spdx.intoto.jsonl, and the surface does not serve it",
+        ),
+        (
+            "a provenance by another repository",
+            Attest::ProvenanceAs(other),
+            "GB-649",
+            "no attestation in goatbuilder.intoto.jsonl verifies",
+        ),
+        (
+            "a provenance of another commit",
+            Attest::ProvenanceOf("0123456789abcdef0123456789abcdef01234567"),
+            "GB-648",
+            "0123456789abcdef0123456789abcdef01234567",
+        ),
+    ] {
+        let url = surface_attested(
+            "9.9.9",
+            Body::Stall {
+                len: 100_000,
+                sent: vec![b'x'; 10],
+            },
+            &sha256(&release()),
+            &sha256(&release()),
+            Signed::AsRelease,
+            attest,
+        );
+        let o = run(
+            &c,
+            &url,
+            &["update"],
+            &[("GOATBUILDER_UPDATE_STALL_SECS", "1")],
+        );
+        assert_eq!(o.status.code(), Some(1), "{what}: {}", text(&o));
+        let t = text(&o);
+        assert!(t.contains(code) && t.contains(says), "{what}: {t}");
+        assert!(
+            !t.contains("stalled or broke"),
+            "{what}: refused before the download: {t}"
+        );
+        assert_eq!(bytes(&c.exe), before, "{what}: nothing is installed");
+    }
 }
 
 /// Without the trusted root that holds the signing CA, the refusal names the
@@ -582,7 +717,7 @@ fn a_release_by_a_declared_signer_installs_outside_any_checkout() {
         &[("GITHUB_REPOSITORY", "example-org/forks")],
     );
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains(&format!("ok    signature  SHA256SUMS signed by https://github.com/{DECLARED}/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v9.9.9")), "{}", text(&o));
+    assert!(squash(&text(&o)).contains(&format!("ok signature SHA256SUMS signed by https://github.com/{DECLARED}/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v9.9.9")), "{}", text(&o));
     assert_eq!(bytes(&c.exe), release());
 }
 

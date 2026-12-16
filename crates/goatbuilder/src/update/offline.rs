@@ -484,6 +484,40 @@ fn asset_checks(
     ));
 
     let sha = goat_selfupdate::sha256_hex(bytes);
+    rows.extend(attestation_checks(
+        asset,
+        &sha,
+        "the bundle",
+        |f| members.get(f).map(Vec::as_slice),
+        release,
+        signer,
+        tag,
+        commit,
+        root,
+    )?);
+    Ok(rows)
+}
+
+/// `asset`'s provenance and (not for the docs archive) SBOM rows, at the
+/// digest `sha`: each from the release's `<component>.intoto.jsonl` and
+/// `<component>.spdx.intoto.jsonl`, which `file` reads from `from` (the
+/// bundle, the surface, `<DIR>`), verified for `signer`'s release workflow at
+/// `tag`, the provenance naming `commit` alone (ADR 1317 decision 3, ADR 1318
+/// decision 6). The offline bundle, `update` and online `verify-release`
+/// share it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn attestation_checks<'a>(
+    asset: &str,
+    sha: &str,
+    from: &str,
+    file: impl Fn(&str) -> Option<&'a [u8]>,
+    release: &Release,
+    signer: &Signer,
+    tag: &str,
+    commit: &str,
+    root: &TrustRoot,
+) -> Result<Vec<Check>> {
+    let mut rows = Vec::new();
     let signer_url = format!(
         "https://github.com/{}/.github/workflows/{}",
         signer.repo, signer.signing_workflow
@@ -510,19 +544,20 @@ fn asset_checks(
             format!("{}.spdx.intoto.jsonl", release.component),
         ));
     }
-    for (check, kind, file) in wanted {
-        let lines = members.get(&file).ok_or_else(|| {
-            refused(
+    for (check, kind, name) in wanted {
+        let lines = file(&name).ok_or_else(|| {
+            coded(
+                ATTESTATION_REFUSED,
                 check,
-                format!("the bundle has no {file}, which holds {asset}'s {check} attestation"),
+                format!("{from} has no {name}, which holds {asset}'s {check} attestation"),
             )
         })?;
         let whose = format!("for {asset} (sha256 {sha}) by {} at {tag}", signer.repo);
-        let a = attestation(check, &file, lines, asset, &whose, commit, |line| {
+        let a = attestation(check, &name, lines, asset, &whose, commit, |line| {
             signature::verify_attestation_for_release(
                 kind,
                 asset,
-                &sha,
+                sha,
                 line,
                 &component,
                 release_workflow,
@@ -531,7 +566,7 @@ fn asset_checks(
         })?;
         rows.push(ok(
             &format!("{check} {asset}"),
-            format!("{file}: Rekor entry {}", a.verified.log_index),
+            format!("{name}: Rekor entry {}", a.verified.log_index),
         ));
     }
     Ok(rows)

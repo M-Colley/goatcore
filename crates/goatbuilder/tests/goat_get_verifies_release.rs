@@ -13,10 +13,9 @@
 // is measured with the 1.0 build its proof names.
 //
 // A release whose bundle verifies is served, with its provenance and SBOM
-// attestations (from goat_get_goatbuilder_attested_from on; `goatbuilder
-// update` is to verify them before it installs, designed, ADR 1318 decision
-// 6). Each of these is refused, and the
-// served directory is byte for byte as it was before: SHA256SUMS changed
+// attestations (from goat_get_goatbuilder_attested_from on, which `goatbuilder
+// update` verifies before it installs, ADR 1318 decision 6). Each of these is
+// refused, and the served directory is byte for byte as it was before: SHA256SUMS changed
 // after signing, a signature by another workflow identity, a
 // transparency-log entry naming another sha256, no bundle, a release without
 // its SBOM attestation, a binary SHA256SUMS does not list at its digest, and

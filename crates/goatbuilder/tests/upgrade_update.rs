@@ -90,12 +90,25 @@ fn surface_published(version: &str, bin: Vec<u8>, sums: Vec<u8>, bundle: Vec<u8>
         String::from_utf8_lossy(&sums).contains(&format!("{sum}  {}", released::asset())),
         "the published {version} SHA256SUMS does not list this binary"
     );
-    serve(version, bin, &sum, sums, bundle)
+    let attestations = released::published_attestations(&format!("v{version}"));
+    serve_with(version, bin, &sum, sums, bundle, attestations)
 }
 
 fn serve(version: &str, bin: Vec<u8>, sum: &str, sums: Vec<u8>, bundle: Vec<u8>) -> String {
+    serve_with(version, bin, sum, sums, bundle, Vec::new())
+}
+
+/// [`serve`], and `extra` (name, bytes) beside the release.
+fn serve_with(
+    version: &str,
+    bin: Vec<u8>,
+    sum: &str,
+    sums: Vec<u8>,
+    bundle: Vec<u8>,
+    extra: Vec<(String, Vec<u8>)>,
+) -> String {
     let asset = released::asset();
-    let routes: Vec<(String, Vec<u8>)> = vec![
+    let mut routes: Vec<(String, Vec<u8>)> = vec![
         (
             "/goatbuilder/version.json".into(),
             format!("{{\"version\":\"{version}\",\"tag\":\"goatbuilder/v{version}\"}}")
@@ -109,6 +122,11 @@ fn serve(version: &str, bin: Vec<u8>, sum: &str, sums: Vec<u8>, bundle: Vec<u8>)
         ("/goatbuilder/SHA256SUMS".into(), sums),
         ("/goatbuilder/SHA256SUMS.cosign-bundle".into(), bundle),
     ];
+    routes.extend(
+        extra
+            .into_iter()
+            .map(|(name, b)| (format!("/goatbuilder/{name}"), b)),
+    );
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -257,12 +275,26 @@ fn e3_update_moves_the_newest_pinned_0x_install_to_this_build_and_back() {
     });
 }
 
-/// The newest pinned 0.x release has its published signature pinned, so E3's
-/// second source cannot fall behind the releases E1 and E2 test.
+/// The newest pinned 0.x release has its published signature pinned, and
+/// from 0.18.10 its provenance and SBOM attestations, which `update` verifies
+/// on E3's way back, so E3's second source cannot fall behind the releases
+/// E1 and E2 test.
 #[test]
 fn the_newest_pinned_0x_has_its_published_signature_pinned() {
     let tag = released::newest_pinned_0x();
-    for file in ["SHA256SUMS", "SHA256SUMS.cosign-bundle"] {
+    let attested = goat_selfupdate::parse_semver(tag.trim_start_matches('v'))
+        .is_some_and(|v| v >= (0, 18, 10));
+    let files: &[&str] = if attested {
+        &[
+            "SHA256SUMS",
+            "SHA256SUMS.cosign-bundle",
+            "goatbuilder.intoto.jsonl",
+            "goatbuilder.spdx.intoto.jsonl",
+        ]
+    } else {
+        &["SHA256SUMS", "SHA256SUMS.cosign-bundle"]
+    };
+    for file in files.iter().copied() {
         let p = released::signature_pin(&tag, file)
             .unwrap_or_else(|| panic!("tests/upgrade/signatures.sha256 pins no {tag}/{file}"));
         assert!(

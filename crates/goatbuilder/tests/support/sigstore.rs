@@ -49,6 +49,39 @@ fn sign(key: &rcgen::KeyPair, msg: &[u8]) -> Vec<u8> {
     k.sign(&rng, msg).unwrap().as_ref().to_vec()
 }
 
+/// The source commit every stand-in certificate names
+/// (1.3.6.1.4.1.57264.1.13) and every stand-in provenance resolves to.
+pub const COMMIT: &str = "5e1f2c3d4b5a69788796a5b4c3d2e1f0a9b8c7d6";
+
+/// Each file's name and sha256 hex.
+fn digests(files: &[(&str, &[u8])]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(n, b)| (n.to_string(), format!("{:x}", Sha256::digest(b))))
+        .collect()
+}
+
+fn subject_list(subjects: &[(String, String)]) -> Vec<serde_json::Value> {
+    subjects
+        .iter()
+        .map(|(n, d)| serde_json::json!({"name": n, "digest": {"sha256": d}}))
+        .collect()
+}
+
+/// An SLSA provenance v1 statement of `subjects`, built by `w` from `commit`.
+fn provenance(subjects: &[(String, String)], w: &Workflow, commit: &str) -> String {
+    serde_json::json!({
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": subject_list(subjects),
+        "predicateType": "https://slsa.dev/provenance/v1",
+        "predicate": {"buildDefinition": {"buildType": "https://actions.github.io/buildtypes/workflow/v1",
+            "externalParameters": {"workflow": {"ref": format!("refs/tags/{}", w.tag), "repository": format!("https://github.com/{}", w.repo), "path": format!(".github/workflows/{}", w.workflow)}},
+            "resolvedDependencies": [{"uri": format!("git+https://github.com/{}@refs/tags/{}", w.repo, w.tag), "digest": {"gitCommit": commit}}]},
+            "runDetails": {"builder": {"id": "stand-in"}}}
+    })
+    .to_string()
+}
+
 /// Who a stand-in release is signed as.
 #[derive(Clone)]
 pub struct Workflow {
@@ -286,6 +319,7 @@ impl Sigstore {
                     .to_string(),
             ),
             (12, format!("https://github.com/{}", w.repo)),
+            (13, COMMIT.to_string()),
             (14, format!("refs/tags/{}", w.tag)),
             (
                 18,
@@ -333,15 +367,8 @@ impl Sigstore {
         w: &Workflow,
         body: DsseBody,
     ) -> String {
-        let statement = serde_json::json!({
-            "_type": "https://in-toto.io/Statement/v1",
-            "subject": files.iter().map(|(n, b)| serde_json::json!({"name": n, "digest": {"sha256": format!("{:x}", Sha256::digest(b))}})).collect::<Vec<_>>(),
-            "predicateType": "https://slsa.dev/provenance/v1",
-            "predicate": {"buildDefinition": {"buildType": "https://actions.github.io/buildtypes/workflow/v1",
-                "externalParameters": {"workflow": {"ref": format!("refs/tags/{}", w.tag), "repository": format!("https://github.com/{}", w.repo), "path": format!(".github/workflows/{}", w.workflow)}}},
-                "runDetails": {"builder": {"id": "stand-in"}}}
-        })
-        .to_string();
+        let subjects = digests(files);
+        let statement = provenance(&subjects, w, COMMIT);
         self.v03(
             b"",
             w,
@@ -355,9 +382,33 @@ impl Sigstore {
     /// A GitHub SBOM attestation, in its shape: an SPDX 2.3 document of
     /// `files` (name, bytes), signed as `w`, in a DSSE envelope.
     pub fn sbom_v03(&self, files: &[(&str, &[u8])], w: &Workflow) -> String {
+        self.sbom_of(&digests(files), w)
+    }
+
+    /// [`Self::attestation_v03`] of `subjects` (name, sha256 hex) whose
+    /// provenance resolves to `commit`.
+    pub fn provenance_of(
+        &self,
+        subjects: &[(String, String)],
+        w: &Workflow,
+        commit: &str,
+    ) -> String {
+        let statement = provenance(subjects, w, commit);
+        self.v03(
+            b"",
+            w,
+            Leaf::default(),
+            Checkpoint::Good,
+            Some(statement.as_bytes()),
+            DsseBody::Good,
+        )
+    }
+
+    /// [`Self::sbom_v03`] of `subjects` (name, sha256 hex).
+    pub fn sbom_of(&self, subjects: &[(String, String)], w: &Workflow) -> String {
         let statement = serde_json::json!({
             "_type": "https://in-toto.io/Statement/v1",
-            "subject": files.iter().map(|(n, b)| serde_json::json!({"name": n, "digest": {"sha256": format!("{:x}", Sha256::digest(b))}})).collect::<Vec<_>>(),
+            "subject": subject_list(subjects),
             "predicateType": "https://spdx.dev/Document/v2.3",
             "predicate": {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": "stand-in",
                 "packages": [{"name": "stand-in", "SPDXID": "SPDXRef-Package-stand-in", "versionInfo": "1.0.0"}]}

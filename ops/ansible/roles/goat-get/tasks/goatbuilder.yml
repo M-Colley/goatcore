@@ -222,8 +222,8 @@
     # Every other staged file against the verified SHA256SUMS, as verify-release
     # checks a release's files: a binary hashes to the digest SHA256SUMS lists
     # for it, and a .sha256 names that digest and that file. The attestations
-    # are not listed there: each is signed, and `goatbuilder update` is to
-    # verify it before it installs (designed, ADR 1318 decision 6).
+    # are not listed there: each is signed, and `goatbuilder update` verifies
+    # it before it installs (ADR 1318 decision 6).
     - name: goat-get | goatbuilder | every staged file agrees with the verified SHA256SUMS
       ansible.builtin.shell:
         cmd: |

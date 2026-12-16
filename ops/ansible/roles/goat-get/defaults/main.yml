@@ -467,9 +467,9 @@ goat_get_goatbuilder_assets:
   - SHA256SUMS.cosign-bundle
 # The release's provenance and SBOM attestations (ADR 1318), served beside the
 # release from goatbuilder_attested_from, the first release that publishes
-# them. `goatbuilder update` is to verify both before it installs a release at
-# or past that version (designed, ADR 1318 decision 6), so a surface that
-# serves the release serves them too. SHA256SUMS does not list them.
+# them. `goatbuilder update` verifies both before it installs a release at or
+# past that version (ADR 1318 decision 6), so a surface that serves the
+# release serves them too. SHA256SUMS does not list them.
 goat_get_goatbuilder_attested_from: "0.18.10"
 goat_get_goatbuilder_attestations:
   - goatbuilder.intoto.jsonl
