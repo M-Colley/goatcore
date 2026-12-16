@@ -175,7 +175,6 @@ networks:
     members: [postgres-a, goat-id-console]
   db-admit-audit:
     subnet: 192.168.226.64/28
-    state: declared
     members: [postgres-a, admit-audit]
   db-postgres-exporter:
     subnet: 192.168.226.80/28
@@ -267,7 +266,6 @@ networks:
     call: carries the loopback admin and public ports host-side tools use (Docker publishes no port on an internal network)
   egress-admit-audit:
     subnet: 192.168.228.80/28
-    state: declared
     egress: true
     members: [admit-audit]
     call: carries the loopback metrics port host-side checks read

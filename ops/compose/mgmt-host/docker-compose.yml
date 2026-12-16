@@ -156,6 +156,7 @@ services:
       - db-kratos
       - db-hydra
       - db-goat-id-console
+      - db-admit-audit
 
   # postgres-a's server certificate from this site's SPIRE (design row 5).
   # Fetches and renews postgres-a's X509-SVID from the SPIRE agent's Workload
@@ -807,3 +808,9 @@ networks:
     ipam:
       config:
         - subnet: 192.168.226.48/28
+  db-admit-audit:
+    name: db-admit-audit
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.64/28

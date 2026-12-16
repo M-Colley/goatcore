@@ -155,6 +155,11 @@
 # ALTER ROLE resets the password on every run (so rotation is just re-run).
 # Role gets SELECT on public.peers ONLY — no setup_keys, no users, no spock.
 
+# Refuse a host that routes 192.168.224.0/20 before the role changes anything:
+# admit-audit and postgres-a share db-admit-audit in that range.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+
 - name: Create the admit_audit PG role, set its password and grant (primary only)
   ansible.builtin.import_tasks: pg-role.yml
 
@@ -386,6 +391,15 @@
       up -d admit-audit
     chdir: "{{ compose_dir }}"
   changed_when: true
+
+# postgres-a's place on db-admit-audit. docker-compose.yml names it under
+# postgres-a; on a host where postgres-a was created from an older
+# docker-compose.yml, connect it here.
+- name: postgres-a joins db-admit-audit
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: db-admit-audit
+    frontdoor_member: postgres-a
 
 # ---------------------------------------------------------------------------
 # 6. Reload Prometheus if the rules or scrape config changed.

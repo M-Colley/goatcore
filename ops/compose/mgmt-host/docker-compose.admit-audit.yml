@@ -4,7 +4,7 @@
 # (docker-compose.yml) and the observability overlay
 # (docker-compose.obs.yml). The sidecar:
 #
-#   - Connects to postgres-a via the compose-internal `mgmt` network
+#   - Connects to postgres-a (over mgmt until it leaves mgmt; then db-admit-audit)
 #     as the least-privilege `admit_audit` role (created by
 #     ops/ansible/roles/admit-audit/ before this stack is brought
 #     up). Role has SELECT on `public.peers` only.
@@ -80,11 +80,19 @@ services:
       - --poll=30s
       - --window=5m
     ports:
-      # Host-local 9124 — Prometheus scrapes via the compose network
-      # (admit-audit:9124). The host binding is debug-only.
+      # Host-local 9124, which the admit-audit role's metrics check reads;
+      # Prometheus scrapes admit-audit:9124 over mgmt.
       - "127.0.0.1:9124:9124"
+    # db-admit-audit is the network admit-audit shares with postgres-a alone.
+    # While both are also on mgmt, Docker resolves postgres-a to its mgmt
+    # address, so the database connection moves onto db-admit-audit when
+    # admit-audit leaves mgmt; mgmt stays until Prometheus reaches admit-audit
+    # over a network of their own. Its own bridge, egress-admit-audit, carries
+    # the loopback port.
     networks:
       - mgmt
+      - db-admit-audit
+      - egress-admit-audit
     # admit-audit's SVID, written by admit-audit-spiffe-helper below; read
     # only when ADMIT_AUDIT_DB_SSL names the files.
     volumes:
@@ -127,3 +135,18 @@ services:
 
 volumes:
   admit-audit-run:
+
+# Declared identically in docker-compose.yml (db-admit-audit), so the overlay
+# comes up whichever file is older on the host.
+networks:
+  db-admit-audit:
+    name: db-admit-audit
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.64/28
+  egress-admit-audit:
+    name: egress-admit-audit
+    ipam:
+      config:
+        - subnet: 192.168.228.80/28
