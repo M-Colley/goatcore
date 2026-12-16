@@ -102,3 +102,28 @@ Status: designed, not built.
 Added trigger for revisit:
 
 - An exercise is wanted on a timer or a schedule. That reverses rule 1 and needs a new ADR.
+
+## Amendment 2 (2026-12-16) — stage 1's goat rules are Falco rules in goat-falco's pack
+
+Decision 4 says: "Falco's rule language carries no goat detection logic; the Falco adapter renders the Falco configuration that makes Falco emit the events the rule pack needs." The goat rule format, the rule engine and the adapter's rendering are designed, not built, and hosts need detection before they are. This amendment suspends that sentence for stage 1: until the goat rule format is built, goat's rules are written in Falco's own rule language, in the pack the `goat-falco` role installs. The six rules in that pack are written that way today.
+
+**11. Stage 1's goat rules** follow these rules:
+
+1. **Falco loads goat's pack only.** This reverses #3713, which loaded Falco's own rules (25) and the SigmaHQ Linux rules that map to Falco (122) on every Falco host beside goat's pack. Both sets stay in the repository, pinned and licensed, as source material, and are loaded on no host. A rule from them enters goat's pack only rewritten to the rules below, with its source and licence named.
+2. **One catalogue, grown on purpose.** The pack grows from six rules to a catalogue in five areas: inside a container, changes to the host, access, evidence tampering, and network and execution. Each rule's tags name the NIST SP 800-53 controls it gives evidence for.
+3. **Detect-only.** Every rule is tagged `detect-only`: Falco records the event, and nothing pages or acts on it until a reviewed change moves the rule.
+4. **No command line in alert output.** No rule's output names `proc.cmdline`, `proc.args`, `proc.pcmdline` or `proc.exeline`. The role's render test and its unit test refuse a rule or an output field that does. `goat-edr`'s Falco adapter reads `proc.args` into `process.args` when an event carries it, so `process.args` is empty for Falco events; nothing replaces it.
+5. **Every rule that matches writes.** Falco runs with `rule_matching: all`, so an event that matches several rules writes each of them. Rule order is not load-bearing: a specific rule is not hidden by a general one before it.
+6. **Deployment specifics come from role variables** (decision 9). A path, program or listener that differs between goatnets is a role variable, set by the goatnet's configuration, not a literal in a rule. The pack reaches hosts through the `goat-falco` role until rule packs are delivered as signed, pulled intent.
+7. **Each rule is ported.** When the goat rule format (contract 2) and the rule engine are built, each stage-1 rule is rewritten in that format with a recorded-event test that it matches, and the Falco rule is removed. Falco then returns to an event source configured by its adapter, and the suspended sentence of decision 4 applies again.
+
+**12. Detect-only ends on a date.** Each host exports its Falco rules mode and a review-by date as metrics. The date is set 90 days after the catalogue reaches a goatnet's production hosts. An alert fires on any host still detect-only past its date, until a reviewed change moves its rules out of detect-only or sets a new date with its reason.
+
+**13. A finding names its container's workload.** A root timer on each host records one JSON line per running container: its ID, name, image and image digest. `goat-edr` reads that record as an input and joins each event that carries a container ID to it, so a finding names the workload and the image. It is a stage-1 bridge to decision 5's SPIFFE tagging, which names the workload by identity.
+
+[endpoint-detection.md](../design/endpoint-detection.md) holds the status of each part. Status: Proposed. Built: the six rules in Falco's language, each `detect-only` (rule 11.3); `rule_matching: all` (rule 11.5); Falco loading goat's pack only (rule 11.1) and no command line in alert output with its tests (rule 11.4), both by #3744. Designed, not built: NIST tags on the six rules (rule 11.2); role variables for the six rules' literal paths and program lists (rule 11.6); the catalogue's remaining rules; the review-by metrics and alert (12); the container record and `goat-edr`'s join (13).
+
+Added triggers for revisit:
+
+- The goat rule format and rule engine are built: the stage-1 Falco rules are ported (rule 11.7) and this amendment's rule 11 lapses.
+- A rule needs `rule_matching: first` to behave as written. That reverses rule 11.5 and needs a reviewed change to this amendment.
