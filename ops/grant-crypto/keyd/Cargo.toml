@@ -55,7 +55,7 @@ aws-lc-fips-sys = { version = "=0.13.11", optional = true }
 # that builds against aws-lc-rs 1.17.1, taken from the patched copy at
 # vendor/rustls (the [patch.crates-io] entry below).
 rustls = { version = "=0.23.43", default-features = false, features = ["std", "fips"], optional = true }
-zenoh = { version = "=1.10.2", optional = true }
+zenoh = { version = "=1.10.2", features = ["unstable"], optional = true }
 # Sync HTTP client for the portal resolver (GET /api/access/data-roles). Sync by
 # design — matches the daemon's poll-and-publish loop; no async runtime. The
 # `json` feature provides Response::into_json (serde-backed body decode).

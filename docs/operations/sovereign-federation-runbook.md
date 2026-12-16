@@ -788,7 +788,11 @@ every set under one `keys/**` storage:
 | `keys/weather/**` | the bundle |
 
 A goatnet serving a federated partner needs a key storage per released release-set
-(F-499).
+(F-499). Each per-set core key storage declares `complete: true`, as the `keys/**` storage
+does: grant-keyd counts storage as answering for a release-set only when a complete storage
+covering that set is routed to it. Edge key storages do not declare `complete`. Declare it
+on the core before deploying a grant-keyd image with this check: without it every rotation fails
+and nothing is published.
 
 **Worked when:** the partner queries `keys/<set>/**` and gets a bundle whose `members` include their
 SPIFFE id. With no audience named the same query returns `[]`.

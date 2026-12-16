@@ -449,6 +449,12 @@
         // over-retaining past the ciphertext is harmless, under-retaining is not.
         keys: {
           key_expr: "keys/**",
+          // Complete: this store holds every bundle on keys/**, so it answers
+          // as a complete queryable. grant-keyd counts storage as answering
+          // only when a complete queryable covering the asked release-set is
+          // routed to it, and asks only complete queryables; without this flag
+          // it would publish nothing.
+          complete: true,
           volume: {
             id: "rocksdb",
             dir: "{{ goat_zenoh_storage_path }}/keys",
@@ -1353,6 +1359,26 @@
         flows: ["egress"],
         permission: "allow",
         key_exprs: ["keys/**"],
+      },
+      // infra-keyd-q-storage-status / infra-keyd-r-storage-status: before it
+      // publishes a generation, grant-keyd reads the storage status of the
+      // router it is connected to, to confirm the router's storage covering the
+      // release-set is running. Its query comes in and the router's reply goes
+      // out, nothing else; only the storage manager's per-storage status, not
+      // `@/*/router/**`.
+      {
+        id: "infra-keyd-q-storage-status",
+        messages: ["query"],
+        flows: ["ingress"],
+        permission: "allow",
+        key_exprs: ["@/*/router/status/plugins/storage_manager/storages/*"],
+      },
+      {
+        id: "infra-keyd-r-storage-status",
+        messages: ["reply"],
+        flows: ["egress"],
+        permission: "allow",
+        key_exprs: ["@/*/router/status/plugins/storage_manager/storages/*"],
       },
 
       // ntp-health-pub republisher (ADR 1036/1037, F-184) writes ONLY the
@@ -2266,7 +2292,7 @@
 {% if grant_keyd_standby | default(false) | bool %}
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all"], subjects: ["infra-keyd"] },
 {% else %}
-      { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-keys", "infra-w-keys-interest"], subjects: ["infra-keyd"] },
+      { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-keys", "infra-w-keys-interest", "infra-keyd-q-storage-status", "infra-keyd-r-storage-status"], subjects: ["infra-keyd"] },
 {% endif %}
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-time-attest", "infra-w-time-attest-interest"], subjects: ["infra-ntp-health-pub"] },
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-time-health", "infra-w-time-health-interest"], subjects: ["infra-time-health"] },

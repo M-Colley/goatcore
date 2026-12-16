@@ -17,7 +17,17 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use p256::elliptic_curve::sec1::ToSec1Point;
 
-use grant_crypto::service::{recipients, AudienceResolver, BundlePublisher, KeyService, Member};
+use grant_crypto::service::{
+    bundle_topic, recipients, AudienceResolver, BundlePublisher, KeyService, Member, ServiceError,
+};
+
+/// Whether the fabric's `keys/**` storage already holds a bundle on a topic.
+/// The sweep asks before each rotation, so a new generation is never put onto
+/// a `keys/<rs>/<gen>` that storage holds: a replaced bundle would take the keys
+/// of everything sealed under it out of storage.
+pub trait GenerationStore {
+    fn holds(&self, topic: &str) -> Result<bool, ServiceError>;
+}
 
 /// Which step of a release-set's sweep failed. Carried as a type rather than
 /// parsed back out of the error text, so the metrics surface can count failures
@@ -26,8 +36,13 @@ use grant_crypto::service::{recipients, AudienceResolver, BundlePublisher, KeySe
 pub enum FailureStage {
     /// The audience could not be built — fail-closed, nothing was published.
     Resolve,
-    /// Mint/wrap/sign/publish failed after the audience resolved.
+    /// Mint/wrap/sign/publish failed after the audience resolved, or storage
+    /// could not be asked whether the next generation is free.
     Rotate,
+    /// Storage already holds the next generation's topic: nothing was minted or
+    /// published. The caller reads storage again, so the service continues above
+    /// the generations it holds.
+    Stored,
 }
 
 /// The result of sweeping one release-set.
@@ -78,7 +93,7 @@ fn fingerprint(members: &[Member]) -> u64 {
 
 /// Holds the key service and its integration seams, plus the last-published
 /// audience fingerprint per release-set.
-pub struct Daemon<R: AudienceResolver, P: BundlePublisher> {
+pub struct Daemon<R: AudienceResolver, P: BundlePublisher + GenerationStore> {
     svc: KeyService,
     resolver: R,
     publisher: P,
@@ -112,7 +127,7 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
+impl<R: AudienceResolver, P: BundlePublisher + GenerationStore> Daemon<R, P> {
     pub fn new(svc: KeyService, resolver: R, publisher: P) -> Self {
         Self {
             svc,
@@ -196,6 +211,33 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
             // drift interval growing from when the change was first seen, not
             // reset to zero on every retry.
             unpublished_since.entry(rs.clone()).or_insert_with(now_secs);
+            // A new generation never replaces one storage holds. The service
+            // numbers from what it published or adopted, so a restart whose
+            // read of storage came back empty or partial would otherwise put a
+            // different bundle on a generation already in use.
+            let next = bundle_topic(rs, svc.current_generation(rs) + 1);
+            match publisher.holds(&next) {
+                Ok(false) => {}
+                Ok(true) => {
+                    outcomes.push(SweepOutcome::Failed {
+                        release_set: rs.clone(),
+                        stage: FailureStage::Stored,
+                        error: format!(
+                            "{next} is already in storage; a new generation never replaces a \
+                             stored one, so nothing was published"
+                        ),
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    outcomes.push(SweepOutcome::Failed {
+                        release_set: rs.clone(),
+                        stage: FailureStage::Rotate,
+                        error: format!("checking {next} in storage: {e:?}"),
+                    });
+                    continue;
+                }
+            }
             let started = Instant::now();
             match svc.rotate_to(rs, &audience, publisher) {
                 Ok(r) => {
@@ -294,6 +336,11 @@ mod tests {
             Ok(())
         }
     }
+    impl GenerationStore for CountingPublisher {
+        fn holds(&self, _topic: &str) -> Result<bool, ServiceError> {
+            Ok(false)
+        }
+    }
 
     #[test]
     fn rotates_only_when_the_audience_changes() {
@@ -379,6 +426,11 @@ mod tests {
                 }
             }
         }
+        impl GenerationStore for FlakyPublisher {
+            fn holds(&self, _topic: &str) -> Result<bool, ServiceError> {
+                Ok(false)
+            }
+        }
 
         let resolver = MutResolver(RefCell::new(vec![member("a"), member("b")]));
         let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
@@ -443,6 +495,11 @@ mod tests {
                 Err(ServiceError::Publish("down".into()))
             }
         }
+        impl GenerationStore for DeadPublisher {
+            fn holds(&self, _topic: &str) -> Result<bool, ServiceError> {
+                Ok(false)
+            }
+        }
         let resolver = MutResolver(RefCell::new(vec![member("a")]));
         let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, DeadPublisher);
@@ -484,6 +541,11 @@ mod tests {
             fn publish(&self, _topic: &str, payload: &[u8]) -> Result<(), ServiceError> {
                 self.0.borrow_mut().push(payload.to_vec());
                 Ok(())
+            }
+        }
+        impl GenerationStore for CapturePublisher {
+            fn holds(&self, _topic: &str) -> Result<bool, ServiceError> {
+                Ok(false)
             }
         }
 
@@ -540,5 +602,114 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// Storage shared by a daemon and its restart: puts land in it, each put's
+    /// topic is logged, and `holds` answers from it.
+    #[derive(Clone, Default)]
+    struct SharedStorage {
+        held: std::rc::Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+        puts: std::rc::Rc<RefCell<Vec<String>>>,
+    }
+    impl BundlePublisher for SharedStorage {
+        fn publish(&self, topic: &str, payload: &[u8]) -> Result<(), ServiceError> {
+            self.held
+                .borrow_mut()
+                .insert(topic.to_string(), payload.to_vec());
+            self.puts.borrow_mut().push(topic.to_string());
+            Ok(())
+        }
+    }
+    impl GenerationStore for SharedStorage {
+        fn holds(&self, topic: &str) -> Result<bool, ServiceError> {
+            Ok(self.held.borrow().contains_key(topic))
+        }
+    }
+
+    #[test]
+    fn a_new_generation_never_replaces_a_stored_one() {
+        let storage = SharedStorage::default();
+        let sets = vec!["rs".to_string()];
+        let key = SigningKey::generate();
+        let service = || KeyService::new(key.clone(), "ks").with_write_suite(WriteSuite::V1);
+
+        let mut first = Daemon::new(
+            service(),
+            MutResolver(RefCell::new(vec![member("a")])),
+            storage.clone(),
+        );
+        assert!(matches!(
+            first.sweep(&sets)[0],
+            SweepOutcome::Rotated { generation: 1, .. }
+        ));
+        let stored = storage.held.borrow()["keys/rs/1"].clone();
+
+        // A restart that adopted nothing would number its next generation 1,
+        // which storage holds: nothing is published and the bundle stays.
+        let mut restarted = Daemon::new(
+            service(),
+            MutResolver(RefCell::new(vec![member("b")])),
+            storage.clone(),
+        );
+        let out = restarted.sweep(&sets);
+        assert!(
+            matches!(
+                &out[0],
+                SweepOutcome::Failed { stage: FailureStage::Stored, error, .. }
+                    if error.contains("keys/rs/1")
+            ),
+            "{out:?}"
+        );
+        assert_eq!(storage.held.borrow().len(), 1);
+        assert_eq!(storage.held.borrow()["keys/rs/1"], stored);
+        assert!(
+            restarted.unpublished_since().contains_key("rs"),
+            "the refused rotation shows as drift"
+        );
+
+        // With the stored generation adopted, the rotation lands above it.
+        restarted.adopt(serde_json::from_slice(&stored).unwrap());
+        assert!(matches!(
+            restarted.sweep(&sets)[0],
+            SweepOutcome::Rotated { generation: 2, .. }
+        ));
+        assert_eq!(storage.held.borrow()["keys/rs/1"], stored);
+        assert!(restarted.unpublished_since().is_empty());
+
+        // Re-signing a retained bundle still puts it back on its own topic.
+        storage.puts.borrow_mut().clear();
+        assert_eq!(restarted.republish().unwrap(), 2);
+        assert_eq!(*storage.puts.borrow(), ["keys/rs/1", "keys/rs/2"]);
+    }
+
+    #[test]
+    fn storage_that_cannot_be_asked_publishes_nothing() {
+        struct Unreachable(RefCell<usize>);
+        impl BundlePublisher for Unreachable {
+            fn publish(&self, _topic: &str, _payload: &[u8]) -> Result<(), ServiceError> {
+                *self.0.borrow_mut() += 1;
+                Ok(())
+            }
+        }
+        impl GenerationStore for Unreachable {
+            fn holds(&self, _topic: &str) -> Result<bool, ServiceError> {
+                Err(ServiceError::Publish("no route".into()))
+            }
+        }
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
+        let mut d = Daemon::new(
+            svc,
+            MutResolver(RefCell::new(vec![member("a")])),
+            Unreachable(RefCell::new(0)),
+        );
+        let out = d.sweep(&["rs".to_string()]);
+        assert!(matches!(
+            out[0],
+            SweepOutcome::Failed {
+                stage: FailureStage::Rotate,
+                ..
+            }
+        ));
+        assert_eq!(*d.publisher().0.borrow(), 0);
     }
 }

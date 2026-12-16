@@ -132,6 +132,7 @@ pub struct Metrics {
     rotate_errors: AtomicU64,
     enumerate_errors: AtomicU64,
     sets_swept: AtomicU64,
+    storage_answers_ignored: AtomicU64,
     sets: Mutex<BTreeMap<String, SetState>>,
     /// Config `standby`: this daemon publishes nothing while another site's
     /// key service is the goatnet's writer.
@@ -173,6 +174,7 @@ impl Metrics {
             rotate_errors: AtomicU64::new(0),
             enumerate_errors: AtomicU64::new(0),
             sets_swept: AtomicU64::new(0),
+            storage_answers_ignored: AtomicU64::new(0),
             sets: Mutex::new(BTreeMap::new()),
             standby: AtomicBool::new(false),
             write_suite: std::sync::OnceLock::new(),
@@ -219,13 +221,19 @@ impl Metrics {
                 } => {
                     match stage {
                         FailureStage::Resolve => &self.resolve_errors,
-                        FailureStage::Rotate => &self.rotate_errors,
+                        FailureStage::Rotate | FailureStage::Stored => &self.rotate_errors,
                     }
                     .fetch_add(1, Ordering::Relaxed);
                     sets.entry(release_set.clone()).or_default().failures += 1;
                 }
             }
         }
+    }
+
+    /// Report how many answers to this daemon's storage reads came from a
+    /// replier other than the connected router and were ignored, since start.
+    pub fn set_storage_answers_ignored(&self, n: u64) {
+        self.storage_answers_ignored.store(n, Ordering::Relaxed);
     }
 
     /// The sweep list could not be enumerated from the portal (the daemon fell
@@ -392,6 +400,17 @@ impl Metrics {
                 self.rotate_errors.load(Ordering::Relaxed),
                 self.enumerate_errors.load(Ordering::Relaxed),
             ));
+
+        push(
+            &mut out,
+            "grant_keyd_storage_answers_ignored_total",
+            "counter",
+            "Answers to this daemon's storage reads (whether storage holds a generation, and the stored bundles it adopts after a restart) that came from a replier other than the router it is connected to. They are ignored: only the core storage's answer counts.",
+            format_args!(
+                "grant_keyd_storage_answers_ignored_total {}\n",
+                self.storage_answers_ignored.load(Ordering::Relaxed)
+            ),
+        );
 
         push(&mut out, "grant_keyd_release_sets_swept", "gauge",
             "Release-sets in the last sweep list. A drop in grant-row mode means the portal enumeration failed and only pinned keys were swept.",
@@ -752,6 +771,18 @@ mod tests {
     }
 
     #[test]
+    fn ignored_storage_answers_are_reported() {
+        let m = metrics();
+        assert!(m
+            .render()
+            .contains("grant_keyd_storage_answers_ignored_total 0"));
+        m.set_storage_answers_ignored(3);
+        assert!(m
+            .render()
+            .contains("grant_keyd_storage_answers_ignored_total 3"));
+    }
+
+    #[test]
     fn drift_renders_as_an_age_and_clears_when_the_set_lands() {
         let m = Metrics::new(
             "ks",
@@ -981,6 +1012,7 @@ mod tests {
                 rotate_errors: AtomicU64::new(0),
                 enumerate_errors: AtomicU64::new(0),
                 sets_swept: AtomicU64::new(0),
+                storage_answers_ignored: AtomicU64::new(0),
                 sets: Mutex::new(BTreeMap::new()),
                 standby: AtomicBool::new(self.standby.load(Ordering::Relaxed)),
                 write_suite: self.write_suite.clone(),

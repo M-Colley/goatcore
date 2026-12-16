@@ -47,6 +47,32 @@ Design: `grant-keyed-encryption.md`
   resolved audience **changed** (order-independent fingerprint of member ids +
   keys) — the honest poll realization of "rotate on access-rule change". Each
   release-set's outcome (`Rotated`/`Unchanged`/`Failed`) is reported independently.
+  A new generation never replaces a stored one: before each rotation the daemon asks
+  storage for `keys/<release-set>/<next generation>`, and when storage answers, it
+  publishes nothing, reads the release-set's stored bundles again on the next sweep
+  and continues above them. The daemon reads no answer as "free" only when a
+  complete storage queryable covering the release-set (`keys/<release-set>/**`,
+  or all of `keys/**`) is routed to its session, the query finished within 10 s,
+  and the core storage is routed both when the query is sent and when it ends:
+  each time, the connected router's own storage status lists a storage covering
+  the release-set. The query goes to every queryable on the topic, so the core
+  storage is asked whether or not it is declared complete. A storage for another
+  release-set, or one not declared complete, does not count as routed; with no
+  complete storage routed, no finished answer, or no core storage covering the
+  release-set when the query is sent or when it ends, it publishes nothing. `holds()` decides only on the core
+  storage's answer, from the router it is connected to, verified as a bundle this
+  daemon signed for the asked topic; answers from any other queryable are ignored
+  (counted in `grant_keyd_storage_answers_ignored_total`). Reading a release-set's
+  stored bundles back to continue from them takes only the core storage's answers
+  in the same way. Without a SPIRE trust
+  bundle no stored answer verifies, so storage answering is an error and nothing
+  is published. The router's `keys` storage
+  declares itself complete (`complete: true` in the goat-zenoh role's
+  `config.json5.j2`), and so does each per-set core key storage (step 3 of
+  `docs/operations/sovereign-federation-runbook.md`); edge key storages do not.
+  The goat-zenoh role also lets grant-keyd read the router's storage status.
+  Deploy the router change before an image with this check, or every rotation
+  fails and nothing is published.
 - **`main` (the `grant-keyd` binary)** — loads config, loads the P-256 signing key,
   opens one Zenoh session, sweeps. `--once` = a single sweep (manual kick / change-
   driven); otherwise polls.
@@ -197,7 +223,8 @@ a host directly. Under `--once` no listener starts (the container exits).
 | `grant_keyd_last_rotation_timestamp_seconds` | gauge | Last generation published, any set (0 = none since start). |
 | `grant_keyd_sweeps_total` | counter | Completed sweeps. |
 | `grant_keyd_rotations_total` | counter | Generations published. |
-| `grant_keyd_errors_total{stage="resolve"\|"rotate"\|"enumerate"}` | counter | `resolve` = audience unbuildable (fail-closed, nothing published); `rotate` = mint/wrap/sign/publish failed; `enumerate` = the portal sweep list was unreachable and only pinned keys were swept. |
+| `grant_keyd_errors_total{stage="resolve"\|"rotate"\|"enumerate"}` | counter | `resolve` = audience unbuildable (fail-closed, nothing published); `rotate` = mint/wrap/sign/publish failed, storage already holds the next generation, or storage could not be asked whether it does (each: nothing published); `enumerate` = the portal sweep list was unreachable and only pinned keys were swept. |
+| `grant_keyd_storage_answers_ignored_total` | counter | Answers to the daemon's storage reads (whether storage holds a generation; the stored bundles it adopts after a restart) that came from a queryable other than the core storage on the connected router; ignored, only the core storage's answer counts. |
 | `grant_keyd_release_sets_swept` | gauge | Size of the last sweep list — a drop in grant-row mode means the enumeration fell back to pinned. |
 | `grant_keyd_release_set_generation{release_set}` | gauge | Latest generation **this process** published (a restart resets to 0; the fabric keeps the bundles). |
 | `grant_keyd_release_set_members{release_set}` | gauge | Audience size at that generation. |

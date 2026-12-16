@@ -282,6 +282,13 @@ check(f'id: "slot-w-{prod}"' in rw and f'key_exprs: ["{prod}/**", "volatile/{pro
 check(brace_balanced(rw), "brace/bracket balanced with release-writer grants")
 
 print()
+print("== keys/** storage is complete (grant-keyd asks only complete storage) ==")
+for name, cfg in (("per-vendor", pv), ("per-uuid-slot-pool", sp)):
+    keys_store = cfg.split("        keys: {", 1)[1].split("volume:", 1)[0]
+    check('key_expr: "keys/**"' in keys_store and "complete: true," in keys_store,
+          f"{name}: the keys/** storage declares itself complete")
+
+print()
 print("== edge-queryable lockdown + its re-grants ==")
 # Default OFF must be byte-identical to today: the universal rule keeps
 # declare_queryable and no lockdown artefact appears anywhere.
@@ -466,6 +473,16 @@ for identity in ["per-vendor", "per-uuid-slot-pool"]:
               f"{identity}/{count}: creates only the declared peer stores")
         check(brace_balanced(cfg), f"{identity}/{count}: balanced config")
 
+print("== grant-keyd reads only the storage manager's per-storage status ==")
+cfg = render()
+STATUS_KEYS = 'key_exprs: ["@/*/router/status/plugins/storage_manager/storages/*"]'
+for rule, message, flow in (("infra-keyd-q-storage-status", "query", "ingress"),
+                            ("infra-keyd-r-storage-status", "reply", "egress")):
+    body = cfg.split(f'id: "{rule}"')[1].split("},")[0]
+    check(STATUS_KEYS in body and f'messages: ["{message}"],' in body
+          and f'flows: ["{flow}"],' in body and 'permission: "allow",' in body,
+          f"{rule}: {message} on {flow} only, storage status only")
+
 print("== keys/** write only at the key service's writer site (grant-keyd standby) ==")
 for identity in ("per-vendor", "per-uuid-slot-pool"):
     extra = {"zenoh_slot_pool_salt": "s"} if identity == "per-uuid-slot-pool" else {}
@@ -478,6 +495,11 @@ for identity in ("per-vendor", "per-uuid-slot-pool"):
         check(grant is not None, f"{identity}/standby={standby}: infra-keyd keeps its read grant")
         has_w = grant is not None and '"infra-w-keys"' in grant.group(1)
         check(has_w == writes, f"{identity}/standby={standby}: infra-keyd may write keys/** = {writes}")
+        has_status = grant is not None and all(
+            f'"{r}"' in grant.group(1)
+            for r in ("infra-keyd-q-storage-status", "infra-keyd-r-storage-status"))
+        check(has_status == writes,
+              f"{identity}/standby={standby}: infra-keyd may read the storage status = {writes}")
         check(brace_balanced(cfg), f"{identity}/standby={standby}: balanced config")
 
 print()
