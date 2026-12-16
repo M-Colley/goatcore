@@ -63,6 +63,7 @@
           - identity_recovery_addresses
           - identity_verifiable_addresses
           - goat_revocations
+          - goat_identity_seen
       - db: hydra
         tables:
           - hydra_client

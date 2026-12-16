@@ -15,6 +15,13 @@ SELECT to_regclass('spock.local_node') IS NOT NULL AS se_spock \gset
 \if :se_spock
 SELECT EXISTS (SELECT 1 FROM spock.local_node) AS se_spock \gset
 \endif
+-- last_active (docs/design/phoenix-provenance.md §4): the latest seen_on over
+-- every site's row in goat_identity_seen, null when no site has one. A site
+-- without the table (a goatnet of one site runs no ory-narrow-repset) leaves
+-- the key out.
+SELECT CASE WHEN to_regclass('public.goat_identity_seen') IS NULL THEN '''{}''::jsonb'
+            ELSE 'jsonb_build_object(''last_active'', (SELECT to_char(max(s.seen_on), ''YYYY-MM-DD'') FROM public.goat_identity_seen s WHERE s.identity_id = p.id))'
+       END AS last_active \gset
 WITH people AS (
   SELECT id,
          traits->'email' AS email,
@@ -52,6 +59,6 @@ SELECT coalesce(jsonb_agg(jsonb_build_object(
                                  FROM webauthn w,
                                       jsonb_array_elements(CASE WHEN jsonb_typeof(w.creds) = 'array' THEN w.creds ELSE '[]'::jsonb END) e
                                 WHERE w.identity_id = p.id), '[]'::jsonb)
-       ) ORDER BY p.id::text), '[]'::jsonb)
+       ) || :last_active ORDER BY p.id::text), '[]'::jsonb)
   FROM people p;
 COMMIT;

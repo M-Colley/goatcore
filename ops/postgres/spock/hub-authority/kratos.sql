@@ -1362,3 +1362,83 @@ BEGIN
       FOR EACH ROW EXECUTE FUNCTION goat_owner_recovery_token();
   END IF;
 END $$;
+
+-- A person's last activity at each site (docs/design/phoenix-provenance.md §4):
+-- the record trigger on public.sessions and goat_identity_seen_start(). The
+-- table, goat_identity_seen, is in ops/postgres/spock/identity-seen/kratos.sql;
+-- both functions name it only when they run, so this file installs without it.
+DO $$
+BEGIN
+  IF to_regclass('public.sessions') IS NULL
+     OR (SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass('public.sessions') AND NOT attisdropped
+           AND attname IN ('identity_id', 'issued_at')) < 2 THEN
+    RETURN;
+  END IF;
+
+  -- Runs as the installer: the role Kratos logs in as needs no right on the
+  -- table. A goatnet of one site has no Spock node and writes nothing; there a
+  -- NULL site would fail the insert and with it the login. A later login on
+  -- the same day writes nothing, so nothing replicates. Kratos stores
+  -- issued_at as UTC without zone, so its date is the UTC date at any
+  -- session TimeZone.
+  CREATE OR REPLACE FUNCTION goat_identity_seen_record() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $f$
+  DECLARE
+    me text := goat_this_site();
+  BEGIN
+    IF me IS NULL OR NEW.identity_id IS NULL OR NEW.issued_at IS NULL THEN
+      RETURN NULL;
+    END IF;
+    INSERT INTO public.goat_identity_seen AS s (identity_id, site, seen_on)
+    VALUES (NEW.identity_id, me, NEW.issued_at::date)
+    ON CONFLICT (identity_id, site) DO UPDATE SET seen_on = EXCLUDED.seen_on
+      WHERE s.seen_on < EXCLUDED.seen_on;
+    RETURN NULL;
+  END $f$;
+  REVOKE ALL ON FUNCTION goat_identity_seen_record() FROM PUBLIC;
+
+  -- Created disabled, once: a row written here replicates, and a site applying
+  -- a row for a table it lacks stops its subscription. ory-narrow-repset's
+  -- identity-seen.yml calls goat_identity_seen_start() once every peer's kratos
+  -- database has the table. A re-run of this file keeps the trigger as it is.
+  -- Not ENABLE ALWAYS: it fires only at the site where the person logged in.
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                  WHERE tgname = 'goat_identity_seen_record'
+                    AND tgrelid = 'public.sessions'::regclass) THEN
+    CREATE TRIGGER goat_identity_seen_record AFTER INSERT ON public.sessions
+      FOR EACH ROW EXECUTE FUNCTION goat_identity_seen_record();
+    ALTER TABLE public.sessions DISABLE TRIGGER goat_identity_seen_record;
+  END IF;
+
+  -- Seeds this site's rows from the sessions it still holds (the latest
+  -- issued_at per person) and turns the trigger on, in one transaction. The
+  -- lock on public.sessions first waits for the logins in flight and holds new
+  -- ones until the transaction ends, so no login falls between the seed's read
+  -- and the trigger turning on. Returns 'started', 'on' when the trigger was
+  -- already on, or 'no-node' on a goatnet of one site (the trigger is turned
+  -- on there too; it writes nothing while the site has no Spock node).
+  CREATE OR REPLACE FUNCTION goat_identity_seen_start() RETURNS text
+  LANGUAGE plpgsql SET search_path = pg_catalog, public AS $f$
+  DECLARE
+    me text := goat_this_site();
+  BEGIN
+    LOCK TABLE public.sessions IN SHARE ROW EXCLUSIVE MODE;
+    IF (SELECT tgenabled FROM pg_trigger
+         WHERE tgname = 'goat_identity_seen_record'
+           AND tgrelid = 'public.sessions'::regclass) <> 'D' THEN
+      RETURN 'on';
+    END IF;
+    IF me IS NOT NULL THEN
+      INSERT INTO public.goat_identity_seen AS s (identity_id, site, seen_on)
+      SELECT identity_id, me, max(issued_at)::date
+        FROM public.sessions
+       WHERE identity_id IS NOT NULL AND issued_at IS NOT NULL
+       GROUP BY identity_id
+      ON CONFLICT (identity_id, site) DO UPDATE SET seen_on = EXCLUDED.seen_on
+        WHERE s.seen_on < EXCLUDED.seen_on;
+    END IF;
+    ALTER TABLE public.sessions ENABLE TRIGGER goat_identity_seen_record;
+    RETURN CASE WHEN me IS NULL THEN 'no-node' ELSE 'started' END;
+  END $f$;
+  REVOKE ALL ON FUNCTION goat_identity_seen_start() FROM PUBLIC;
+END $$;

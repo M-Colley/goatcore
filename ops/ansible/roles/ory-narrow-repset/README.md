@@ -23,7 +23,10 @@ For each Ory database (`kratos`, `hydra`) on the local site's
    `identity_credential_identifiers` + `identity_credential_types` +
    `identity_recovery_addresses` + `identity_verifiable_addresses` +
    `networks`; Hydra `hydra_client` + `hydra_jwk` + `networks`),
-   skipping any that are already members.
+   plus the `goat_revocations` ledger (ADR 1193) in each database and
+   `goat_identity_seen` in Kratos (a person's last activity at each
+   site, `docs/design/phoenix-provenance.md` §4), skipping any that are
+   already members.
 5. **Asserts no exclusion-list table is a member** of the repset
    (RAISE EXCEPTION if violated — manual recovery required, see
    schema audit).

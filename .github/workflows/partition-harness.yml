@@ -118,6 +118,11 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
         run: bash ops/postgres/spock/tests/network-serial/peer-provenance.sh
+      - name: A person's last activity at each site, unit cases (phoenix-provenance §4)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: bash ops/postgres/spock/tests/hub-authority/identity-seen.sh
       - name: Join authorization unit cases (ADR 1205 D9, ADR 1309)
         if: matrix.shard == 0
         env:

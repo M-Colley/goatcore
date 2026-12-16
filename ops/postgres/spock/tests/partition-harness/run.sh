@@ -267,11 +267,12 @@ goat_table() { [[ "$1" == goat_* ]]; }
 # out, so a later scenario's free pool skips the slots earlier scenarios
 # minted leaves for: a scenario asserts the slot it claimed, never a fixed idx
 # after another scenario has minted.
-# The X15 per-site counters and the per-site logins (network-serial/netbird.sql)
-# are goat tables updated in place: they go back to baseline with accounts,
-# setup_keys and users.
+# The X15 per-site counters and the per-site logins (network-serial/netbird.sql),
+# and each site's Kratos login dates (identity-seen/kratos.sql), are goat tables
+# updated in place: they go back to baseline with accounts, setup_keys, users
+# and identities.
 insert_only_table() {
-  case "$1" in goat_network_serial_served|goat_setup_key_used|goat_user_login_seen) return 1 ;; esac
+  case "$1" in goat_network_serial_served|goat_setup_key_used|goat_user_login_seen|goat_identity_seen) return 1 ;; esac
   goat_table "$1" || [[ "$1" == operator_key_requesters || "$1" == slot_leaves || "$1" == onboard_action_outcomes || "$1" == admin_invite_uses || "$1" == recovery_code_mints || "$1" == recovery_mint_requests || "$1" == recovery_mint_approvals || "$1" == recovery_mint_request_uses ]]
 }
 while read -r t; do goat_table "$t" || NB_TABLES+=("$t"); done < <("${PY[@]}" tables netbird)
@@ -413,6 +414,7 @@ wire netbird netbird_mgmt "$REPO/ops/postgres/spock/revocation-guard/netbird.sql
                           "$REPO/ops/postgres/spock/network-serial/netbird.sql" \
                           "$NOTIFY_SQL"
 wire kratos  ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/kratos.sql" \
+                          "$REPO/ops/postgres/spock/identity-seen/kratos.sql" \
                           "$REPO/ops/postgres/spock/hub-authority/kratos.sql"
 wire hydra   ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/hydra.sql"
 # Staged revocation kinds go live at a site while every peer's guard accepts
@@ -436,6 +438,13 @@ done
 for s in a b; do
   q "$s" netbird "ALTER TABLE public.peers ENABLE TRIGGER goat_peer_provenance_record;" >/dev/null
   q "$s" netbird "ALTER TABLE public.users ENABLE TRIGGER goat_user_login_seen_record;" >/dev/null
+done
+# Both sites hold goat_identity_seen: each seeds its rows and turns on the
+# record trigger hub-authority/kratos.sql creates disabled, as
+# ory-narrow-repset's identity-seen.yml does once every peer has the table.
+for s in a b; do
+  [[ "$(q "$s" kratos "SELECT goat_identity_seen_start();")" == started ]] \
+    || { echo "::error::site $s: goat_identity_seen_start() did not start"; exit 1; }
 done
 admin_stores_wire
 ts_wait_replicating "${DBS[@]}"

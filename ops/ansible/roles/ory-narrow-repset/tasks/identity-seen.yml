@@ -1,0 +1,94 @@
+---
+# A person's last activity at each site (docs/design/phoenix-provenance.md §4).
+# hub-authority/kratos.sql creates the record trigger on public.sessions
+# disabled: its goat_identity_seen rows replicate, and a site applying a row for
+# a table it lacks stops its subscription. Once every peer's kratos database
+# has the table and subscribes to this site (its ory_sub_<this>_to_<peer>
+# subscription, enabled and replicating: Spock's apply worker makes the slot
+# after sub_create returns, and a write before then is not copied),
+# goat_identity_seen_start() seeds this site's rows from
+# the sessions it holds and turns the trigger on, in one transaction. A
+# subscription copies only the writes after it starts (synchronize_data false),
+# so a seed made before a peer subscribes would never reach that peer. Until
+# then neither writes, and the next run of this role does it: in a join, the
+# joiner's first pass waits, and its third pass, after the founder has
+# subscribed to it, starts. Re-checked on every run; a trigger already on is
+# left as it is. A site with no peer starts at once. The role fails when a peer
+# cannot be read.
+#
+# The peers checked are this run's, and a run can be narrowed to fewer than
+# the sites that subscribe here (join-node's founder pass names only the
+# joiner; spock-peers-owed.yml drops a peer that does not answer). Each site
+# subscribed to this one holds a Spock slot in this site's kratos database, so
+# the start also waits while this site has more such slots than peers checked:
+# a subscriber this run did not check may lack the table, and the first row
+# would stop its apply. Each peer site is checked once, however often a peer
+# list names it, so the count compares with distinct peers.
+
+- name: "ory-narrow-repset[kratos] | identity seen: find each peer site's primary host"
+  ansible.builtin.set_fact:
+    ory_spock_seen_peer_hosts: >-
+      {%- set hosts = [] -%}
+      {%- for peer_site in ory_spock_peer_sites | default([]) | unique -%}
+        {%- set candidates = groups['mgmt_hosts'] | map('extract', hostvars)
+              | selectattr('site_id', 'defined') | selectattr('site_id', 'eq', peer_site)
+              | selectattr('participates_in_spock', 'defined') | selectattr('participates_in_spock', 'eq', true)
+              | list -%}
+        {%- set primary = candidates | selectattr('router_role', 'defined') | selectattr('router_role', 'in', ['A'])
+              | map(attribute='inventory_hostname') | list -%}
+        {%- set _ = hosts.append((primary + (candidates | map(attribute='inventory_hostname') | list))[0]) -%}
+      {%- endfor -%}
+      {{ hosts }}
+    # This site's kratos node, named as per_db.yml names it.
+    ory_spock_seen_local_node: >-
+      {{ spock_node_name | default((site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}_kratos
+
+- name: "ory-narrow-repset[kratos] | identity seen: every peer has goat_identity_seen and subscribes to this site"
+  # psql-search-path: only kratos — Kratos's database; postgres owns it (checked in tasks/main.yml)
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres,
+           "{{ hostvars[item].ory_spock_postgres_container | default(ory_spock_postgres_container) }}",
+           psql, -X, -U, postgres, -d, kratos, -v, ON_ERROR_STOP=1, -tAXq,
+           -c, "SELECT CASE WHEN pg_catalog.to_regclass('public.goat_identity_seen') IS NOT NULL AND EXISTS (SELECT 1 FROM spock.subscription WHERE sub_name = '{{ ory_spock_seen_sub }}' AND sub_enabled) THEN coalesce((SELECT s.status = 'replicating' FROM spock.sub_show_status('{{ ory_spock_seen_sub }}') s), false) ELSE false END;"]
+  vars:
+    ory_spock_seen_peer_node: >-
+      {{ hostvars[item].spock_node_name | default((hostvars[item].site_id | replace('-', '_')) ~ ('_a' if (hostvars[item].intra_site_pair | default(false) | bool) else ''), true) }}_kratos
+    ory_spock_seen_sub: "ory_sub_{{ ory_spock_seen_local_node | trim }}_to_{{ ory_spock_seen_peer_node | trim }}"
+  register: ory_spock_seen_at_peers
+  changed_when: false
+  delegate_to: "{{ item }}"
+  loop: "{{ ory_spock_seen_peer_hosts }}"
+  loop_control:
+    label: "[kratos] {{ item }}"
+
+- name: "ory-narrow-repset[kratos] | identity seen: the sites that subscribe here, by their Spock slots"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, "{{ ory_spock_postgres_container }}",
+           psql, -X, -U, postgres, -d, postgres, -v, ON_ERROR_STOP=1, -tAXq,
+           -c, "SELECT count(*) FROM pg_catalog.pg_replication_slots WHERE database = 'kratos' AND plugin LIKE 'spock%';"]
+  register: ory_spock_seen_slots
+  changed_when: false
+
+- name: "ory-narrow-repset[kratos] | identity seen: seed this site's rows and turn the record trigger on"
+  # psql-search-path: only kratos — Kratos's database; postgres owns it (checked in tasks/main.yml)
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, "{{ ory_spock_postgres_container }}",
+           psql, -X, -U, postgres, -d, kratos, -v, ON_ERROR_STOP=1, -tAXq,
+           -c, "SELECT goat_identity_seen_start();"]
+  register: ory_spock_seen_start
+  changed_when: (ory_spock_seen_start.stdout | trim) != 'on'
+  when:
+    - ory_spock_seen_at_peers.results | default([]) | rejectattr('stdout', 'equalto', 't') | list | length == 0
+    - (ory_spock_seen_slots.stdout | trim | int) <= (ory_spock_seen_peer_hosts | length)
+
+- name: "ory-narrow-repset[kratos] | identity seen: the record trigger waits, and why"
+  ansible.builtin.debug:
+    msg: >-
+      {%- set waiting = ory_spock_seen_at_peers.results | default([]) | rejectattr('stdout', 'equalto', 't') | map(attribute='item') | list -%}
+      {% if waiting %}{{ waiting | join(', ') }} does not yet have goat_identity_seen or does
+      not yet subscribe to this site{% else %}this site's kratos database holds
+      {{ ory_spock_seen_slots.stdout | trim }} Spock slots and this run checked
+      {{ ory_spock_seen_peer_hosts | length }} peers, so a site that subscribes here was not
+      checked{% endif %}: the record trigger stays off and this site's rows are seeded at
+      the next run of ory-narrow-repset here that checks every site subscribed to it.
+  when: ory_spock_seen_start is skipped

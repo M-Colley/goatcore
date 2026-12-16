@@ -8,7 +8,7 @@
 # intra-site Spock for kratos+hydra is validated" — Pattern C IS
 # that validation), creates the `ory_narrow` repset, adds the
 # canonical inclusion list of 10 tables (plus the goat_revocations
-# ledger, ADR 1193, in each database), asserts no exclusion-list
+# ledger, ADR 1193, in each database, and goat_identity_seen in kratos), asserts no exclusion-list
 # table is a member, and wires per-DB subscriptions to peer sites'
 # `ory_narrow` repsets.
 #
@@ -73,8 +73,8 @@ ory_spock_synchronize_data: false
 ory_spock_forward_origins: []
 
 # Inclusion list — the 10 canonical tables that ride on Spock, plus the
-# goat_revocations ledger (ADR 1193) that the revocation guard adds,
-# replication under D8. Per-table rationale in
+# goat_revocations ledger (ADR 1193) that the revocation guard adds, and in
+# kratos goat_identity_seen (phoenix-provenance.md §4), replication under D8. Per-table rationale in
 # docs/project/ory-spock-narrow-repset-schema-audit.md.
 ory_spock_inclusion_tables:
   kratos:
@@ -87,6 +87,9 @@ ory_spock_inclusion_tables:
     - public.networks
     # Not a Kratos table: the revocation ledger (ADR 1193).
     - public.goat_revocations
+    # Not a Kratos table: a person's last activity at each site
+    # (hub-authority/kratos.sql; phoenix-provenance.md §4).
+    - public.goat_identity_seen
   hydra:
     - public.hydra_client
     - public.hydra_jwk
@@ -156,6 +159,10 @@ ory_spock_revocation_guard: true
 ory_spock_revocation_guard_sql:
   kratos: "{{ role_path }}/../../../postgres/spock/revocation-guard/kratos.sql"
   hydra: "{{ role_path }}/../../../postgres/spock/revocation-guard/hydra.sql"
+
+# A person's last activity at each site (phoenix-provenance.md §4): the
+# goat_identity_seen table, in the Kratos database.
+ory_spock_identity_seen_sql: "{{ role_path }}/../../../postgres/spock/identity-seen/kratos.sql"
 
 # Platform-admin ceiling (ADR 1205 D10): only the goatnet's hub makes a
 # platform admin. A PLATFORM-ADMIN grant in identities.metadata_public that a

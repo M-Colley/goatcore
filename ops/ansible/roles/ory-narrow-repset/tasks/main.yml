@@ -216,6 +216,16 @@
     - ory_spock_wire_subscriptions | bool
     - ory_spock_reconcile_history | bool
 
+# After every peer's subscriptions are wired: a person's last activity at this
+# site starts recording once every peer has its table and subscribes to this
+# site (identity-seen.yml). Its functions come with the ceiling's file
+# (hub_authority.yml), so it runs where that file is installed.
+- name: "ory-narrow-repset | a person's last activity at this site"
+  ansible.builtin.include_tasks: identity-seen.yml
+  when:
+    - "'kratos' in ory_spock_databases"
+    - ory_spock_platform_admin_ceiling | bool
+
 # After every peer's guard is installed and wired: a staged kind goes live
 # here only once each peer accepts it (revocation-kinds.yml).
 - name: "ory-narrow-repset | reconcile staged revocation kinds per database"

@@ -326,7 +326,7 @@ and `goat admin platform-admin revoke` call the console machine API (C43, C44).
 Replicated, per `ops/ansible/roles/ory-narrow-repset/defaults/main.yml:65-77`: Kratos
 `identities`, `identity_credentials`, `identity_credential_identifiers`, `identity_credential_types`,
 `identity_recovery_addresses`, `identity_verifiable_addresses`, `networks`; Hydra `hydra_client`,
-`hydra_jwk`, `networks`. Excluded (`:86-113`): every self-service flow table, `sessions`,
+`hydra_jwk`, `networks`; and goat's own `goat_revocations` (each database) and `goat_identity_seen` (Kratos). Excluded (`:86-113`): every self-service flow table, `sessions`,
 `session_devices`, `courier_messages`, and every `hydra_oauth2_*` table. Recovery and verification
 tokens and codes are on neither list and are not replicated.
 
@@ -583,6 +583,7 @@ issued to two subjects.
 | `kratos-c5-tools-off-hub-refused` | K7, K8, K13 | The real `ory-group-mirror.sh`, the four `ops/identity` backfills and the ory role's `bootstrap-admin.yml`, each run at the site that is not the hub, exit with GB-562 and leave its identity tables unchanged; run at the hub, each writes, and both sites hold the result |
 | `kratos-x6-group-remove-at-a-edit-at-b` | C43, K6 | Group stays removed |
 | `kratos-x11-session-revoke-reaches-b` | C47 | No session at B |
+| `kratos-c2-identity-seen-both-sides` | ADR 1237 | A person who logs in at A and at B while cut apart has, at both sites after heal, one `goat_identity_seen` row naming each site, dated that day ([phoenix-provenance.md](phoenix-provenance.md) §4) |
 | `kratos-x13-recovery-link-other-site` | C42, K3, K10 | A recovery link and a recovery code minted at A are refused by B's Kratos while cut off and after heal (no such flow at B), and redeemed at A. Not checked: the link naming A's host, and the mail queue (rule X13's other half, not built) |
 | `hydra-c5-client-declared-state` | K15 | `hydra_client` equal at both sites |
 | `hydra-c5-clients-off-hub-refused` | K15 | A real Hydra client play (`isitup-oidc-client`) run at the site that is not the hub exits with GB-562 before it calls Hydra, and `hydra_client` is unchanged at both sites; run at the hub, it writes the client, which reaches the other site |

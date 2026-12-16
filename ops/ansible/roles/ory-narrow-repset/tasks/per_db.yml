@@ -111,6 +111,31 @@
     - ory_spock_revocation_guard | bool
     - ory_spock_db in ory_spock_revocation_guard_sql
 
+# goat_identity_seen (phoenix-provenance.md §4): the table only, before the
+# repset step, which adds it. hub-authority/kratos.sql holds its trigger, and
+# tasks/identity-seen.yml turns that on once every peer has the table.
+- name: "ory-narrow-repset[{{ ory_spock_db }}] | install goat_identity_seen"
+  # psql-search-path: only kratos — Kratos's database; postgres owns it (checked in tasks/database_ownership.yml)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -u
+      - postgres
+      - "{{ ory_spock_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ ory_spock_db }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -q
+    stdin: "{{ lookup('ansible.builtin.file', ory_spock_identity_seen_sql) }}"
+  changed_when: true
+  when: ory_spock_db == 'kratos'
+
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | the hub-authority guard"
   ansible.builtin.include_tasks: hub_authority.yml
   when: ory_spock_db == 'kratos'

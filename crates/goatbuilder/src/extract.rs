@@ -507,6 +507,17 @@ fn arr(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
+/// A person's last login date over every site, from goat_identity_seen
+/// (phoenix-provenance.md §4); the read leaves the key out where the site has
+/// no such table.
+fn last_active(p: &Value) -> Value {
+    match p.get("last_active") {
+        Some(Value::String(d)) => Value::String(d.clone()),
+        Some(_) => unrecorded("no site has recorded a login of this identity in goat_identity_seen"),
+        None => unrecorded("this site has no goat_identity_seen: a goatnet of one site, or ory-narrow-repset has not run here since it was added"),
+    }
+}
+
 fn s(v: &Value, k: &str) -> Value {
     v.get(k).cloned().unwrap_or(Value::Null)
 }
@@ -657,7 +668,7 @@ pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
                     "sponsor": sponsor,
                     "created_at": s(p, "created_at"),
                     "created_site": site_field(h, p.get("created_site").and_then(Value::as_str), NO_PERSON_CREATED_SITE),
-                    "last_active": unrecorded("Kratos sessions do not replicate to the hub (design §2.1, §5)"),
+                    "last_active": last_active(p),
                     "last_credential_change": s(p, "credential_changed_at"),
                     "passkeys": s(p, "passkeys"),
                 }
@@ -1439,7 +1450,7 @@ pub(crate) mod tests {
     pub(crate) fn rows() -> Rows {
         Rows {
             kratos: json!([
-                {"id": "b2", "email": "Bo@example.org", "name": {"last": "B", "first": "Bo"}, "groups": ["users"], "public_groups": null, "aff": "x", "org": "o", "owner_site": "zagros_b", "created_site": "zagros_c", "created_at": "2026-01-01T00:00:00Z", "credential_changed_at": "2026-02-01T00:00:00Z", "passkeys": [{"id": "k1", "public_key": "pk1", "is_passwordless": true}]},
+                {"id": "b2", "email": "Bo@example.org", "name": {"last": "B", "first": "Bo"}, "groups": ["users"], "public_groups": null, "aff": "x", "org": "o", "owner_site": "zagros_b", "created_site": "zagros_c", "created_at": "2026-01-01T00:00:00Z", "credential_changed_at": "2026-02-01T00:00:00Z", "last_active": "2026-12-07", "passkeys": [{"id": "k1", "public_key": "pk1", "is_passwordless": true}]},
                 {"id": "a1", "email": "al@example.org", "name": "Al", "groups": ["admins"], "public_groups": ["admins"], "aff": null, "org": null, "owner_site": "zagros_b", "created_at": "2026-01-02T00:00:00Z", "credential_changed_at": null, "passkeys": []}
             ]),
             console: json!([{"email": "bo@example.org", "sponsor": "ana"}]),
@@ -1474,6 +1485,12 @@ pub(crate) mod tests {
         assert!(
             al["created_site"]["unrecorded"].is_string()
                 && al["last_active"]["unrecorded"].is_string()
+        );
+        assert_eq!(bo["last_active"], "2026-12-07");
+        assert_ne!(
+            last_active(&json!({"last_active": null}))["unrecorded"],
+            last_active(&json!({}))["unrecorded"],
+            "no row and no table give different reasons"
         );
         assert_eq!(bo["passkeys"][0]["public_key"], "pk1");
         assert_eq!(bo["passkeys"][0]["is_passwordless"], true);

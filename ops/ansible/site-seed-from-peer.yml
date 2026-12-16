@@ -108,6 +108,7 @@
           - identity_recovery_addresses
           - identity_verifiable_addresses
           - goat_revocations      # revocation ledger (ADR 1193)
+          - goat_identity_seen    # last activity at each site (phoenix-provenance §4)
       - db: hydra
         tables:
           - hydra_client
@@ -180,6 +181,57 @@
           The seed is data-only and needs the migrated (empty) schema to load
           into.
 
+    # The seed's SQL (the guard, the restore) resolves names through each
+    # database's own path, so it runs only in databases postgres owns.
+    - name: "seed | each seed database is owned by postgres, at the peer and here"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, "{{ postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+               "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item.1 }}'"]
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ [peer_host, inventory_hostname] | product(seed_databases | map(attribute='db')) | list }}"
+      loop_control:
+        label: "{{ item.0 }} {{ item.1 }}"
+      register: _seed_db_owner
+      changed_when: false
+      failed_when: _seed_db_owner.rc != 0 or (_seed_db_owner.stdout | trim) != 'postgres'
+
+    # Postgres owning the database is not enough on its own: nothing in it (a table,
+    # index, sequence, view or schema) may be owned by a role that is not a superuser
+    # (pg_database_owner, which owns public, stands for postgres here), unless no
+    # login can act as it: a role that cannot log in and has no members, such as
+    # cj_owner, which owns the change journal (ADR 1290).
+    # The failure names each object and its owner.
+    - name: "seed | nothing in each seed database is owned by a login, at the peer and here"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ item.1 }}", -tAc,
+               "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ [peer_host, inventory_hostname] | product(seed_databases | map(attribute='db')) | list }}"
+      loop_control:
+        label: "{{ item.0 }} {{ item.1 }}"
+      register: _seed_db_objects
+      changed_when: false
+      failed_when: _seed_db_objects.rc != 0 or (_seed_db_objects.stdout | trim | length > 0)
+
+    # A node seeded before goat_identity_seen was in the seed set lacks it, and so
+    # may the founder; the comparison below reads it on both ends. Installed
+    # first where the comparison runs, after the ownership checks above.
+    - name: "seed | a populated node: goat_identity_seen on the peer and here before comparing"
+      # psql-search-path: only kratos — the play's seed_databases; postgres owns it (checked first)
+      ansible.builtin.command:
+        argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
+               psql, -U, postgres, -d, kratos, -v, ON_ERROR_STOP=1, -tAq]
+        stdin: "SELECT pg_catalog.to_regclass('public.goat_identity_seen') IS NULL;\n{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/identity-seen/kratos.sql') }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ [peer_host, inventory_hostname] }}"
+      register: _seed_seen_before_compare
+      changed_when: (_seed_seen_before_compare.stdout_lines | first | default('')) == 't'
+      when:
+        - (local_accounts.stdout | trim | int) > 0
+        - not (force_reseed | bool)
+        - peer_host | length > 0
+        - peer_host != inventory_hostname
+
     # A resumed join-node (--from 13) runs the seed again on a node it already
     # seeded. When every seed table still equals the founder's, the seed is
     # done: nothing is loaded, and the run goes on. A table that differs is
@@ -228,38 +280,6 @@
           founder's ({{ seed_check_differs | default([]) | join('; ') }}).
           Refusing to re-seed. To overwrite on purpose, re-run with
           -e force_reseed=true (it empties the seed tables, then loads the dumps).
-
-    # The seed's SQL (the guard, the restore) resolves names through each
-    # database's own path, so it runs only in databases postgres owns.
-    - name: "seed | each seed database is owned by postgres, at the peer and here"
-      ansible.builtin.command:
-        argv: [docker, exec, -u, postgres, "{{ postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
-               "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item.1 }}'"]
-      delegate_to: "{{ item.0 }}"
-      loop: "{{ [peer_host, inventory_hostname] | product(seed_databases | map(attribute='db')) | list }}"
-      loop_control:
-        label: "{{ item.0 }} {{ item.1 }}"
-      register: _seed_db_owner
-      changed_when: false
-      failed_when: _seed_db_owner.rc != 0 or (_seed_db_owner.stdout | trim) != 'postgres'
-
-    # Postgres owning the database is not enough on its own: nothing in it (a table,
-    # index, sequence, view or schema) may be owned by a role that is not a superuser
-    # (pg_database_owner, which owns public, stands for postgres here), unless no
-    # login can act as it: a role that cannot log in and has no members, such as
-    # cj_owner, which owns the change journal (ADR 1290).
-    # The failure names each object and its owner.
-    - name: "seed | nothing in each seed database is owned by a login, at the peer and here"
-      ansible.builtin.command:
-        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ item.1 }}", -tAc,
-               "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
-      delegate_to: "{{ item.0 }}"
-      loop: "{{ [peer_host, inventory_hostname] | product(seed_databases | map(attribute='db')) | list }}"
-      loop_control:
-        label: "{{ item.0 }} {{ item.1 }}"
-      register: _seed_db_objects
-      changed_when: false
-      failed_when: _seed_db_objects.rc != 0 or (_seed_db_objects.stdout | trim | length > 0)
 
     - name: "seed | probe whether this node is already a Spock node"
       # psql-search-path: only netbird, kratos, hydra — the play's seed_databases; postgres owns each (checked first)
@@ -319,6 +339,19 @@
         argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
                psql, -U, postgres, -d, netbird, -v, ON_ERROR_STOP=1, -q]
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/hub-authority/netbird.sql') }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ [peer_host, inventory_hostname] }}"
+      changed_when: true
+
+    # goat_identity_seen (phoenix-provenance.md §4) on BOTH ends: it is in the
+    # kratos seed set, and a joiner's freshly migrated schema does not have it.
+    # The table only; its record trigger comes with ory-narrow-repset.
+    - name: "seed | install goat_identity_seen on the peer and locally"
+      # psql-search-path: only kratos — the play's seed_databases; postgres owns it (checked first)
+      ansible.builtin.command:
+        argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
+               psql, -U, postgres, -d, kratos, -v, ON_ERROR_STOP=1, -q]
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/identity-seen/kratos.sql') }}"
       delegate_to: "{{ item }}"
       loop: "{{ [peer_host, inventory_hostname] }}"
       changed_when: true
