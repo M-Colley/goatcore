@@ -34,6 +34,7 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 - [`goatbuilder release`](#goatbuilder-release) — Take a release candidate from a tag on main through the dev goatnet's live validation to the preprod rung (ADR 1173); after the soak, with `--from prod`, graduate it, fold it into fleet:, deploy prod and re-verify every rung. Replaces ops/scripts/rc.sh step for step
 - [`goatbuilder rollback`](#goatbuilder-rollback) — Roll a deployed component back to its N-th most recent ref, by artifact type, reading the on-host ledger as the source of truth (ADR 1060). Replaces ops/scripts/rollback.sh: exit 3 refused unsafe (data, cert, forward-only, reversible:false), 4 guided (config, acl)
 - [`goatbuilder fastlane`](#goatbuilder-fastlane) — One command from a merged commit to every goatnet (ADR 1127): the deliberate exception to the ladder. Replaces ops/scripts/fastlane.sh step for step; refuses an unpinned digest or an open graduation set, and runs the deploys through this binary
+- [`goatbuilder mitigate`](#goatbuilder-mitigate) — The switch that takes one component off the network while its fix is built (ADR 1340 decision 2). `--list`: every component's mitigation stanza from fleet-pins.yaml, its exposure, its switch and what the switch breaks. Reads only. Throwing and lifting a switch are designed, not built
 - [`goatbuilder standup`](#goatbuilder-standup) — A site from nothing to verified: the standup's phases in the doctrine's order with a fail-closed gate at each end, the observability host as a parallel leg, the rescue classes and the cross-goatnet surfaces last (ADR 1183). Replaces ops/scripts/goat-standup.sh step for step. On a fixture (`--mock`) every component of every class is converged by the scripted converger and the declared → verified time is the one-hour goatnet's measure
 - [`goatbuilder teardown`](#goatbuilder-teardown) — A site from verified to nothing — standup's mirror, records kept (a burn-down appends teardown rows, never erases). On a fixture (`--mock`) it rehearses the burn-down in reverse phase order; on real hosts it prints the order and refuses to execute until each phase declares its teardown play (docs/design/goatbuilder-speed.md)
 - [`goatbuilder join-node`](#goatbuilder-join-node) — One more machine of a class at a live site, declared → converged → verified: the node-addition sequence of docs/tutorials/02-first-federated-node.md as numbered phases with its gates (reach, key, repo work first, baseline, kernel WireGuard before and after enrolment, the kernel ACL plane as the enrolment gate, the class's converge, acceptance)
@@ -231,6 +232,16 @@ One command from a merged commit to every goatnet (ADR 1127): the deliberate exc
 | `--ack <ACK>` | Who ships it (required: a fastlane reaches production) | `` |
 | `--dry-run` | Resolve and report; stop before any mutation |  |
 | `--no-deploy` | Land the pin only; deploy per goatnet afterwards |  |
+
+## `goatbuilder mitigate`
+
+The switch that takes one component off the network while its fix is built (ADR 1340 decision 2). `--list`: every component's mitigation stanza from fleet-pins.yaml, its exposure, its switch and what the switch breaks. Reads only. Throwing and lifting a switch are designed, not built
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--list` | Every component's exposure, switch and degrades sentence |  |
 
 ## `goatbuilder standup`
 

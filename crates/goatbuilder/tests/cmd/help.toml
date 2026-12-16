@@ -42,6 +42,10 @@ Commands:
                      exception to the ladder. Replaces ops/scripts/fastlane.sh step for step;
                      refuses an unpinned digest or an open graduation set, and runs the deploys
                      through this binary
+  mitigate           The switch that takes one component off the network while its fix is built (ADR
+                     1340 decision 2). `--list`: every component's mitigation stanza from
+                     fleet-pins.yaml, its exposure, its switch and what the switch breaks. Reads
+                     only. Throwing and lifting a switch are designed, not built
   standup            A site from nothing to verified: the standup's phases in the doctrine's order
                      with a fail-closed gate at each end, the observability host as a parallel leg,
                      the rescue classes and the cross-goatnet surfaces last (ADR 1183). Replaces

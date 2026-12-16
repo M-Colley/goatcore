@@ -54,6 +54,7 @@ mod joinnode;
 mod labels;
 mod ladder;
 mod lock;
+mod mitigate;
 mod obs_targets;
 mod output;
 mod pins;
@@ -469,6 +470,15 @@ pub enum Cmd {
         /// Land the pin only; deploy per goatnet afterwards.
         #[arg(long)]
         no_deploy: bool,
+    },
+    /// The switch that takes one component off the network while its fix is
+    /// built (ADR 1340 decision 2). `--list`: every component's mitigation
+    /// stanza from fleet-pins.yaml, its exposure, its switch and what the switch
+    /// breaks. Reads only. Throwing and lifting a switch are designed, not built
+    Mitigate {
+        /// Every component's exposure, switch and degrades sentence.
+        #[arg(long, required = true)]
+        list: bool,
     },
     /// A site from nothing to verified: the standup's phases in the doctrine's
     /// order with a fail-closed gate at each end, the observability host as a
@@ -1980,6 +1990,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Update { .. } => "update",
         Cmd::Release { .. } => "release",
         Cmd::Fastlane { .. } => "fastlane",
+        Cmd::Mitigate { .. } => "mitigate",
         Cmd::Pins { .. } => "pins",
         Cmd::ObsTargets { .. } => "obs-targets",
         Cmd::Promote { .. } => "promote",
@@ -2031,6 +2042,8 @@ fn writes_no_record(cmd: &Cmd) -> bool {
             | Cmd::Rollback { status: true, .. }
             // `restore-check` reads the restore it is given.
             | Cmd::RestoreCheck { .. }
+            // `mitigate --list` reads fleet-pins.yaml.
+            | Cmd::Mitigate { list: true }
             // `assay` probes and grades; with --plan it probes nothing. Its rows
             // go to stdout or to --rows-out.
             | Cmd::Assay { .. }
@@ -2641,6 +2654,7 @@ fn main() {
                 admin_stores::run(&repo, &admin_stores::Options { env, drill: *drill, dry_run: *dry_run, ack })
             }
         }
+        Cmd::Mitigate { .. } => mitigate::list(&repo),
         Cmd::Pins { check } => pins::run(&repo, *check),
         Cmd::ObsTargets { site, check, dry_run } => obs_targets::run(&repo, site, *check, *dry_run),
         Cmd::EndpointEvidence { what: EndpointEvidenceCmd::Verify(a) } => {
