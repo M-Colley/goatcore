@@ -51,9 +51,9 @@ pub struct Verdict {
 }
 
 /// A key's value in a group's files, read in group_value's precedence,
-/// highest first. A file that cannot be read or parsed is an error: skipping
-/// it, as group_value does, could fall through to an older value in a lower
-/// file.
+/// highest first. A file that cannot be read or parsed, or a group directory
+/// that cannot be listed, is an error: skipping it, as group_value does, could
+/// fall through to an older value in a lower file.
 fn group_value_strict(
     repo: &Path,
     group: &str,
@@ -64,13 +64,24 @@ fn group_value_strict(
         gv.join(format!("{group}.yml")),
         gv.join(format!("{group}.yaml")),
     ];
-    if let Ok(rd) = std::fs::read_dir(gv.join(group)) {
-        let mut more: Vec<_> = rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml"))
-            .collect();
-        more.sort();
-        files.extend(more);
+    // The group's directory is optional; one that is there and cannot be
+    // listed, or an entry that cannot be read, refuses: a file it hides
+    // could hold the value that overrides a lower one.
+    let dir = gv.join(group);
+    match std::fs::read_dir(&dir) {
+        Ok(rd) => {
+            let mut more = Vec::new();
+            for e in rd {
+                let p = e.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+                if p.extension().is_some_and(|x| x == "yml" || x == "yaml") {
+                    more.push(p);
+                }
+            }
+            more.sort();
+            files.extend(more);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
     }
     for f in files.iter().rev() {
         let t = match std::fs::read_to_string(f) {
@@ -212,6 +223,88 @@ fn sha256_hex(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
 }
 
+/// Refuses (GB-676) an extract that is not authentic or not this eviction's,
+/// before it decides which machines are eligible: it must be a site extract
+/// read at the hub, signed beside it (`<extract>.sig`) by an approver of its
+/// site in the extract's namespace over these exact bytes, as the import
+/// verifies it, and signed for this eviction (mode, scope and
+/// compromised_since), with its site in that scope.
+fn authenticate(
+    o: &Options,
+    doc: &Value,
+    site: &str,
+    approvers: &[(String, String)],
+    since: DateTime<Utc>,
+) -> Result<()> {
+    let refuse = |why: String| -> anyhow::Error {
+        goat_errors::coded(REFUSED, format!("--extract {}: {why}", o.extract.display())).into()
+    };
+    let s = |k: &str| doc[k].as_str().unwrap_or("").trim().to_string();
+    if s("schema") != extract::SCHEMA {
+        return Err(refuse(format!(
+            "its schema is {:?}, not {}",
+            s("schema"),
+            extract::SCHEMA
+        )));
+    }
+    if s("source") != "hub" {
+        return Err(refuse(format!(
+            "it was read at {:?} (source {:?}): a site's own extract is evidence only (ADR 1237 D2); give the hub's",
+            s("read_at"),
+            s("source")
+        )));
+    }
+    let signer = s("signer");
+    if signer.is_empty() {
+        return Err(refuse("it names no signer".into()));
+    }
+    let sig = PathBuf::from(format!("{}.sig", o.extract.display()));
+    let allowed = extract::allowed_signers(approvers, extract::NAMESPACE);
+    extract::verify_in(o.extract, &sig, &signer, &allowed, extract::NAMESPACE).map_err(|e| {
+        refuse(format!(
+            "it does not verify as signed by {signer} on goatnet_rebuild_approvers ({}): {e:#}",
+            sig.display()
+        ))
+    })?;
+    if s("mode") != "eviction" {
+        return Err(refuse(format!(
+            "it was signed for mode {:?}, not an eviction: endpoint evidence is for an eviction rebuild",
+            s("mode")
+        )));
+    }
+    let mut scope: Vec<String> = doc["scope"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(|x| x.trim().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    scope.sort();
+    scope.dedup();
+    if scope != o.scope {
+        return Err(refuse(format!(
+            "it was signed for scope {scope:?}, not this eviction's {:?}",
+            o.scope
+        )));
+    }
+    if !scope.iter().any(|x| x == site) {
+        return Err(refuse(format!(
+            "its site {site} is not in the scope it was signed for ({scope:?})"
+        )));
+    }
+    let signed_since =
+        DateTime::parse_from_rfc3339(&s("compromised_since")).map(|t| t.with_timezone(&Utc));
+    if signed_since != Ok(since) {
+        return Err(refuse(format!(
+            "it was signed for compromised_since {:?}, not this eviction's {since}",
+            s("compromised_since")
+        )));
+    }
+    Ok(())
+}
+
 /// Every verdict, in the order the files were given.
 pub fn verdicts(repo: &Path, o: &Options, since: DateTime<Utc>) -> Result<Vec<Verdict>> {
     let bytes = std::fs::read(o.extract).map_err(|e| {
@@ -270,6 +363,9 @@ pub fn verdicts(repo: &Path, o: &Options, since: DateTime<Utc>) -> Result<Vec<Ve
         .into());
     }
     let approvers = site_approvers(repo, &format!("{}_hosts", site.replace('-', "_")))?;
+    // The extract decides which machines are eligible, so it is
+    // authenticated, as the import verifies it, before it is used.
+    authenticate(o, &doc, site, &approvers, since)?;
     let bound = Bound {
         env: o.env,
         scope: o.scope,
@@ -420,9 +516,9 @@ mod tests {
     }
 
     /// A checkout with ana as the approver and one known-good image, and the
-    /// extract `goatbuilder extract` writes for the zagros-b fixture rows:
-    /// slot f00 and mesh peer pb1.
-    fn tree(ana_pub: &str, media: &str) -> (tempfile::TempDir, PathBuf, String) {
+    /// extract `goatbuilder extract` writes for the zagros-b fixture rows
+    /// (slot f00 and mesh peer pb1) in this eviction, signed by ana beside it.
+    fn tree(ana: &Path, ana_pub: &str, media: &str) -> (tempfile::TempDir, PathBuf, String) {
         let t = tempfile::tempdir().unwrap();
         let w = |p: &str, s: &str| {
             let f = t.path().join(p);
@@ -435,12 +531,38 @@ mod tests {
                 "goatnet_rebuild_approvers:\n- handle: ana\n  ssh_key: \"{ana_pub}\"\n{media}"
             ),
         );
-        let doc = extract::document(&extract::tests::head(), &extract::tests::rows()).unwrap();
-        let extract = extract::canonical(&doc).unwrap().into_bytes();
         let x = t.path().join("zagros-b.extract.json");
-        std::fs::write(&x, &extract).unwrap();
-        let sha = sha256_hex(&extract);
+        let sha = write_extract(&x, &eviction_extract(), ana);
         (t, x, sha)
+    }
+
+    /// The fixture extract, as an eviction of zagros-b since SINCE.
+    fn eviction_extract() -> Value {
+        let mode = Box::leak(Box::new(extract::Mode::Eviction {
+            scope: vec!["zagros-b".to_string()],
+            compromised_since: SINCE.to_string(),
+        }));
+        let head = extract::Head {
+            mode,
+            ..extract::tests::head()
+        };
+        extract::document(&head, &extract::tests::rows()).unwrap()
+    }
+
+    /// Write `doc` canonically to `x`, sign it beside it as `<x>.sig` with
+    /// `key` in the extract's namespace, and return its SHA-256.
+    fn write_extract(x: &Path, doc: &Value, key: &Path) -> String {
+        let bytes = extract::canonical(doc).unwrap().into_bytes();
+        std::fs::write(x, &bytes).unwrap();
+        let _ = std::fs::remove_file(format!("{}.sig", x.display()));
+        let st = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-Y", "sign", "-n", extract::NAMESPACE, "-f"])
+            .arg(key)
+            .arg(x)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        sha256_hex(&bytes)
     }
 
     fn media_list() -> String {
@@ -450,7 +572,7 @@ mod tests {
     }
 
     fn record(extract_sha: &str, id: &str, evidence: &str, media: &str) -> Value {
-        json!({"schema": "goat-endpoint-evidence/v1", "env": "zagros", "scope": ["zagros"],
+        json!({"schema": "goat-endpoint-evidence/v1", "env": "zagros", "scope": ["zagros-b"],
                "compromised_since": SINCE, "recorder": "ana", "time": "2026-02-01T00:00:00Z",
                "extract_sha256": extract_sha, "element": {"kind": "slot", "id": id},
                "evidence": evidence, "media_sha256": media,
@@ -462,7 +584,7 @@ mod tests {
             env: "zagros",
             files,
             extract,
-            scope: Box::leak(vec!["zagros".to_string()].into_boxed_slice()),
+            scope: Box::leak(vec!["zagros-b".to_string()].into_boxed_slice()),
             compromised_since: SINCE,
             json: false,
             table: None,
@@ -482,7 +604,7 @@ mod tests {
     fn a_fresh_install_from_known_good_media_is_accepted_and_the_rest_held() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, sha) = tree(&ana_pub, &media_list());
+        let (t, x, sha) = tree(&ana, &ana_pub, &media_list());
         let other = "1".repeat(64);
         let files = vec![
             signed(
@@ -561,7 +683,7 @@ mod tests {
     fn a_record_for_another_eviction_or_unsigned_is_held() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, sha) = tree(&ana_pub, &media_list());
+        let (t, x, sha) = tree(&ana, &ana_pub, &media_list());
         let mut body = record(&sha, "f00", "fresh_install", MEDIA);
         body["scope"] = json!(["zagros", "other"]);
         let scoped = signed(d.path(), "scope.json", &body, &ana);
@@ -584,7 +706,7 @@ mod tests {
     fn a_mesh_peer_counts_and_the_sites_approvers_are_read() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, sha) = tree(&ana_pub, &media_list());
+        let (t, x, sha) = tree(&ana, &ana_pub, &media_list());
         let (bo, bo_pub) = keygen(d.path(), "bo");
         std::fs::create_dir_all(t.path().join("ops/ansible/group_vars/zagros_b_hosts")).unwrap();
         std::fs::write(
@@ -593,6 +715,8 @@ mod tests {
             format!("goatnet_rebuild_approvers:\n- handle: ana\n  ssh_key: \"{bo_pub}\"\n"),
         )
         .unwrap();
+        // The site group lists bo, so bo signs its extract.
+        write_extract(&x, &eviction_extract(), &bo);
         let mut peer = record(&sha, "pb1", "fresh_install", MEDIA);
         peer["element"]["kind"] = json!("mesh_peer");
         let files = [
@@ -618,7 +742,7 @@ mod tests {
     fn an_extract_whose_site_is_not_a_plain_name_is_refused() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, _) = tree(&ana_pub, &media_list());
+        let (t, x, _) = tree(&ana, &ana_pub, &media_list());
         for (i, site) in ["../all", "/tmp/x", "zagros/b", ".hidden", "-x"]
             .into_iter()
             .enumerate()
@@ -647,7 +771,7 @@ mod tests {
     fn a_malformed_media_file_refuses_rather_than_falling_through() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, sha) = tree(&ana_pub, &media_list());
+        let (t, x, sha) = tree(&ana, &ana_pub, &media_list());
         std::fs::write(
             t.path().join("ops/ansible/group_vars/all/zz-media.yml"),
             "goatnet_known_good_media: [\n",
@@ -674,7 +798,7 @@ mod tests {
     fn a_malformed_site_approver_file_refuses_rather_than_falling_through() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, sha) = tree(&ana_pub, &media_list());
+        let (t, x, sha) = tree(&ana, &ana_pub, &media_list());
         let (bo, bo_pub) = keygen(d.path(), "bo");
         let site = t.path().join("ops/ansible/group_vars/zagros_b_hosts");
         std::fs::create_dir_all(&site).unwrap();
@@ -706,6 +830,7 @@ mod tests {
             format!("goatnet_rebuild_approvers:\n- handle: ana\n  ssh_key: \"{bo_pub}\"\n"),
         )
         .unwrap();
+        write_extract(&x, &eviction_extract(), &bo);
         let new = signed(
             d.path(),
             "new.json",
@@ -722,7 +847,7 @@ mod tests {
     fn an_extract_of_another_goatnet_is_refused() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, _) = tree(&ana_pub, &media_list());
+        let (t, x, _) = tree(&ana, &ana_pub, &media_list());
         let mut doc: Value = serde_json::from_slice(&std::fs::read(&x).unwrap()).unwrap();
         doc["goatnet"] = json!("other");
         let bytes = extract::canonical(&doc).unwrap().into_bytes();
@@ -753,7 +878,7 @@ mod tests {
     fn the_media_list_is_required_and_checked() {
         let d = tempfile::tempdir().unwrap();
         let (ana, ana_pub) = keygen(d.path(), "ana");
-        let (t, x, sha) = tree(&ana_pub, "");
+        let (t, x, sha) = tree(&ana, &ana_pub, "");
         let files = [signed(
             d.path(),
             "ok.json",
@@ -766,6 +891,7 @@ mod tests {
             "{vs:?}"
         );
         let (t, x, _) = tree(
+            &ana,
             &ana_pub,
             "goatnet_known_good_media:\n- name: x\n  sha256: ABC\n",
         );
@@ -774,5 +900,157 @@ mod tests {
             e.downcast_ref::<goat_errors::Coded>().unwrap().code,
             "GB-676"
         );
+    }
+
+    /// The extract is authenticated before it decides anything: it must be
+    /// signed beside it by an approver of its site, in the extract's
+    /// namespace, over these exact bytes. A record that matches a replacement
+    /// extract is not accepted on that extract's word.
+    #[test]
+    fn an_extract_not_signed_by_an_approver_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let (ana, ana_pub) = keygen(d.path(), "ana");
+        let (mallory, _) = keygen(d.path(), "mallory");
+        let (t, x, _) = tree(&ana, &ana_pub, &media_list());
+        let sig = PathBuf::from(format!("{}.sig", x.display()));
+        // A machine the authentic extract does not hold.
+        let mut doc = eviction_extract();
+        doc["machines"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind": "slot", "id": "f99", "fields": {"kind": "slot"}}));
+        type Make<'a> = Box<dyn Fn() -> String + 'a>;
+        let cases: [(&str, Make); 3] = [
+            (
+                "unsigned",
+                Box::new(|| {
+                    let sha = write_extract(&x, &doc, &ana);
+                    std::fs::remove_file(&sig).unwrap();
+                    sha
+                }),
+            ),
+            (
+                "signed by someone not on the list",
+                Box::new(|| write_extract(&x, &doc, &mallory)),
+            ),
+            (
+                "changed after it was signed",
+                Box::new(|| {
+                    write_extract(&x, &eviction_extract(), &ana);
+                    let bytes = extract::canonical(&doc).unwrap().into_bytes();
+                    std::fs::write(&x, &bytes).unwrap();
+                    sha256_hex(&bytes)
+                }),
+            ),
+        ];
+        for (what, make) in cases {
+            let sha = make();
+            let files = [signed(
+                d.path(),
+                &format!("{}.json", what.replace(' ', "-")),
+                &record(&sha, "f99", "fresh_install", MEDIA),
+                &ana,
+            )];
+            let e = verdicts(t.path(), &opts(&files, &x), since())
+                .expect_err(&format!("an extract {what} decided a verdict"));
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>().unwrap().code,
+                "GB-676",
+                "{what}: {e:#}"
+            );
+            assert!(
+                format!("{e:#}").contains("does not verify"),
+                "{what}: {e:#}"
+            );
+        }
+    }
+
+    /// A signed extract counts only for the eviction it was signed for: a
+    /// hygiene extract, a site's own extract, or one signed for another
+    /// scope or start time is refused.
+    #[test]
+    fn a_signed_extract_of_another_mode_source_or_eviction_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let (ana, ana_pub) = keygen(d.path(), "ana");
+        let (t, x, _) = tree(&ana, &ana_pub, &media_list());
+        // What is changed, how, and what the refusal names.
+        type Edit = (&'static str, fn(&mut Value), &'static str);
+        let edits: [Edit; 5] = [
+            (
+                "hygiene",
+                |v| {
+                    v["mode"] = json!("hygiene");
+                    let o = v.as_object_mut().unwrap();
+                    o.remove("scope");
+                    o.remove("compromised_since");
+                },
+                "not an eviction",
+            ),
+            ("site source", |v| v["source"] = json!("site"), "read at"),
+            (
+                "other scope",
+                |v| v["scope"] = json!(["zagros-b", "zagros-c"]),
+                "scope",
+            ),
+            (
+                "other start",
+                |v| v["compromised_since"] = json!("2025-06-01T00:00:00Z"),
+                "compromised_since",
+            ),
+            (
+                "other schema",
+                |v| v["schema"] = json!("goat-site-extract/v0"),
+                "schema",
+            ),
+        ];
+        for (what, edit, says) in edits {
+            let mut doc = eviction_extract();
+            edit(&mut doc);
+            let sha = write_extract(&x, &doc, &ana);
+            let files = [signed(
+                d.path(),
+                &format!("{}.json", what.replace(' ', "-")),
+                &record(&sha, "f00", "fresh_install", MEDIA),
+                &ana,
+            )];
+            let e = verdicts(t.path(), &opts(&files, &x), since())
+                .expect_err(&format!("a {what} extract decided a verdict"));
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>().unwrap().code,
+                "GB-676",
+                "{what}: {e:#}"
+            );
+            assert!(format!("{e:#}").contains(says), "{what}: {e:#}");
+        }
+    }
+
+    /// A group directory that is there but cannot be listed refuses the
+    /// check; it never falls through to the group's .yml file.
+    #[test]
+    fn a_group_directory_that_cannot_be_listed_refuses() {
+        let d = tempfile::tempdir().unwrap();
+        let (ana, ana_pub) = keygen(d.path(), "ana");
+        let (t, x, sha) = tree(&ana, &ana_pub, &media_list());
+        let gv = t.path().join("ops/ansible/group_vars");
+        // zagros_b_hosts is a file, so listing it as a directory fails.
+        std::fs::write(gv.join("zagros_b_hosts"), "").unwrap();
+        std::fs::write(
+            gv.join("zagros_b_hosts.yml"),
+            format!("goatnet_rebuild_approvers:\n- handle: ana\n  ssh_key: \"{ana_pub}\"\n"),
+        )
+        .unwrap();
+        let files = [signed(
+            d.path(),
+            "ok.json",
+            &record(&sha, "f00", "fresh_install", MEDIA),
+            &ana,
+        )];
+        let e = verdicts(t.path(), &opts(&files, &x), since()).unwrap_err();
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>().unwrap().code,
+            "GB-676",
+            "{e:#}"
+        );
+        assert!(format!("{e:#}").contains("zagros_b_hosts"), "{e:#}");
     }
 }
