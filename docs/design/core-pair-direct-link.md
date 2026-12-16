@@ -66,9 +66,10 @@ A repoint keeps Core B's copy, and moves the declared addresses with it:
    resumes streaming from where it stopped.
 
 Resuming holds only while Core A still has the WAL Core B needs. The pair uses
-no replication slot, so that is `wal_keep_size` (the role's default is 2 GB).
-A Core B that is further behind than that needs a rebuild, and the rebuild
-replaces its copy.
+no replication slot and Core B has no `restore_command`, so that is certain
+only within `wal_keep_size` (the role's default is 2 GB), and further back only
+if another slot on Core A happens to keep that WAL. A Core B that Core A no
+longer holds the WAL for needs a rebuild, and the rebuild replaces its copy.
 
 Running the replication role on Core B is not a repoint: with the cable down
 Core B is not streaming, so the role takes its rebuild path, which empties the
