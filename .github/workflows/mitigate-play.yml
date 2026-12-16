@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   netns:
-    name: firewall-close closes, keeps loopback and Docker's bridges, and lifts
+    name: firewall-close closes, keeps loopback, and lifts
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

@@ -11,9 +11,12 @@
 # Without a tag the play reads and checks the stanza and changes nothing. firewall-close and
 # stop are built; route-off, feature-off and credential-revoke are designed, not built.
 
+# A refusal here ends the whole run: without any_errors_fatal only localhost would stop,
+# and the next play would still act on goat_mitigate_hosts.
 - name: Read and check the component's mitigation stanza
   hosts: localhost
   gather_facts: false
+  any_errors_fatal: true
   tasks:
     - name: The stanza
       ansible.builtin.include_role:

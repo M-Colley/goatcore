@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -76,8 +77,11 @@ func TestEveryComponentBuiltHereIsWatched(t *testing.T) {
 			continue
 		}
 		body, err := os.ReadFile(filepath.Join(workflowsDir, strings.TrimPrefix(wf, ".github/workflows/")))
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue // built in another repository
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", wf, err)
 		}
 		if claimed[name] {
 			continue

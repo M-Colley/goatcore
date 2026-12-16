@@ -96,7 +96,8 @@ func (f *fakes) server(t *testing.T) *httptest.Server {
 			http.Error(w, "query", 400)
 			return
 		}
-		_ = json.NewEncoder(w).Encode([]map[string]any{{"title": issueTitle("GHSA-old", "")}})
+		// GHSA-old was seen before; GHSA-ren was seen by its CVE id, before its GHSA was published.
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"title": issueTitle("GHSA-old", "")}, {"title": issueTitle("CVE-2026-0004", "")}})
 	})
 	mux.HandleFunc("POST /gh/repos/zagros/goatcore/issues", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -133,7 +134,7 @@ func (f *fakes) server(t *testing.T) *httptest.Server {
 			case "zenoh@1.10.2":
 				ids = append(ids, map[string]string{"id": "RUSTSEC-1"}, map[string]string{"id": "RUSTSEC-2"})
 			case "pyyaml@6.0.4":
-				ids = append(ids, map[string]string{"id": "GHSA-mod"}, map[string]string{"id": "GHSA-old"})
+				ids = append(ids, map[string]string{"id": "GHSA-mod"}, map[string]string{"id": "GHSA-old"}, map[string]string{"id": "GHSA-ren"})
 			case "github.com/netbirdio/netbird@v0.85.0":
 				ids = append(ids, map[string]string{"id": "GHSA-kev"})
 			case "github.com/ory/hydra/v2@v2.3.0":
@@ -149,6 +150,7 @@ func (f *fakes) server(t *testing.T) *httptest.Server {
 		"RUSTSEC-1": `{"id":"RUSTSEC-1","summary":"router crash","severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}`,
 		"GHSA-mod":  `{"id":"GHSA-mod","summary":"yaml thing","database_specific":{"severity":"MODERATE"}}`,
 		"GHSA-old":  `{"id":"GHSA-old","summary":"old","database_specific":{"severity":"LOW"}}`,
+		"GHSA-ren":  `{"id":"GHSA-ren","aliases":["CVE-2026-0004"],"summary":"renamed","database_specific":{"severity":"LOW"}}`,
 		"GHSA-hyd":  `{"id":"GHSA-hyd","summary":"issuer bug","database_specific":{"severity":"HIGH"}}`,
 		// The Go database's twin of GHSA-hyd: no severity of its own.
 		"GO-hyd": `{"id":"GO-hyd","aliases":["GHSA-hyd","CVE-2026-0003"],"summary":"issuer bug"}`,
@@ -277,7 +279,7 @@ func TestARunPagesOpensIssuesAndReportsTriage(t *testing.T) {
 	}
 
 	if len(f.created) != 2 {
-		t.Fatalf("issues created %v, want two (GHSA-crit, GHSA-mod; GHSA-old exists)", f.created)
+		t.Fatalf("issues created %v, want two (GHSA-crit, GHSA-mod; GHSA-old exists, GHSA-ren exists by its CVE id)", f.created)
 	}
 	if t0, t1 := f.created[0]["title"], f.created[1]["title"]; t0 != issueTitle("GHSA-crit", "") || t1 != issueTitle("GHSA-mod", "") {
 		t.Errorf("issue titles %v, %v", t0, t1)

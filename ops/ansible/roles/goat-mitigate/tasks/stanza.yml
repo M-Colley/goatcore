@@ -47,3 +47,20 @@
       feature-off and credential-revoke are designed, not built
       (docs/design/rapid-vulnerability-response.md section 2).
     quiet: true
+
+# `$` also matches before a final newline, so a port is also refused when it holds any
+# character outside [0-9a-z/] (the pattern needs no backslash, which templating can alter).
+- name: The ports not written as <number>/tcp or <number>/udp
+  ansible.builtin.set_fact:
+    _goat_mitigate_bad_ports: >-
+      {{ ((goat_mitigate_stanza.ports | default([]) | map('string') | reject('match', '^[0-9]{1,5}/(tcp|udp)$') | list)
+          + (goat_mitigate_stanza.ports | default([]) | map('string') | select('search', '[^0-9a-z/]') | list)) | unique | list }}
+
+- name: Every port is written as <number>/tcp or <number>/udp
+  ansible.builtin.assert:
+    that:
+      - _goat_mitigate_bad_ports | length == 0
+    fail_msg: >-
+      {{ goat_mitigate_component }} declares ports {{ _goat_mitigate_bad_ports | join(', ') }}:
+      write each as <number>/tcp or <number>/udp, as goat-mitigate-nft takes them.
+    quiet: true

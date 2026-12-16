@@ -289,8 +289,14 @@ func Run(ctx context.Context, cfg Config, hc *http.Client, now time.Time) (Repor
 			rep.Alerts = append(rep.Alerts, advisoryAlert(f.group, k.comp, sev, exploited, f.where, pins, now, cfg.AlertTTL))
 			continue
 		}
+		// The flaw was seen if an issue names it by any of its ids: a flaw first published
+		// as a CVE and later given a GHSA id keeps the one issue it has.
 		title := issueTitle(k.id, k.comp)
-		if existing[title] {
+		seen := existing[title]
+		for _, id := range f.group.IDs {
+			seen = seen || existing[issueTitle(id, k.comp)]
+		}
+		if seen {
 			continue
 		}
 		existing[title] = true
@@ -326,7 +332,8 @@ func Run(ctx context.Context, cfg Config, hc *http.Client, now time.Time) (Repor
 }
 
 // issueTitle is the title of the issue for one advisory, and the key that stops a second
-// issue for it: an issue with this title, open or closed, means the advisory was seen.
+// issue for it: an issue with this title, for any id of the flaw, open or closed, means
+// the advisory was seen.
 func issueTitle(id, component string) string {
 	if component == "" {
 		return "advisory-watch: " + id
