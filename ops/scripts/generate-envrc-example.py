@@ -250,8 +250,9 @@ def render(found):
         a("# " + "=" * 74)
         a("# PER-GOATNET — the checklist for standing up a new environment.")
         a("#")
-        a("# These come in families: one variable per goatnet, same suffix. Set")
-        a("# every line below with your new environment's prefix substituted for")
+        a("# These come in families: one variable per goatnet, same suffix. Each")
+        a("# line below is a template, commented out because <ENV> is not shell:")
+        a("# set it, uncommented, with your environment's prefix in place of")
         a("# <ENV>. Prefixes currently in use:")
         a("#")
         # One prefix per line, so a new prefix adds a line instead of
@@ -264,7 +265,9 @@ def render(found):
             pfxs = families[sfx]
             mark = "  # SECRET" if SECRETISH.search(sfx) else ""
             a(f"# in use by: {', '.join(pfxs)}")
-            a(f"export <ENV>_{sfx}=\"\"{mark}")
+            # A comment, not an export: sourced, `export <ENV>_X=""` reads a
+            # file named ENV and creates one named `_X=`.
+            a(f"# export <ENV>_{sfx}=\"\"{mark}")
             a("")
 
     # Secrets first. An undifferentiated list of 800+ names buries the twenty
@@ -333,13 +336,14 @@ def main():
                   "      Run: ops/scripts/generate-envrc-example.py",
                   file=sys.stderr)
             return 1
-        n = body.count("\nexport ")
+        n = body.count("\nexport ") + body.count("\n# export <ENV>_")
         print(f"ok: .envrc.example matches the {n} variables the repo reads")
         return 0
 
     with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(body)
-    print(f"wrote {OUT} ({body.count(chr(10) + 'export ')} variables)")
+    n = body.count("\nexport ") + body.count("\n# export <ENV>_")
+    print(f"wrote {OUT} ({n} variables)")
     return 0
 
 
