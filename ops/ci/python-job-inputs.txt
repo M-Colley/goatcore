@@ -422,6 +422,7 @@ tests/mint-site-certs-out-dir.bats
 tests/moon-pod-conformance/run.sh
 tests/netbird-*
 tests/newsite-secrets.bats
+tests/no-ai-commit-credit.bats
 tests/offboard.bats
 tests/one-role-route.bats
 tests/ops-script-self-tests.bats

@@ -567,7 +567,9 @@ def local_agent_references(files):
     return [("agent-references.yml/agent-references", "no agent-tooling reference in the changed files, committed or not", False,
              snap + f'AGENT_REF_RANGE_BASE={b} AGENT_REF_RANGE_HEAD="$snap" bash ops/ci/check-no-agent-references.sh -- "$@"', ROOT),
             ("agent-references.yml/agent-references", "no agent-tooling reference in the change's commit messages", False,
-             f"bash ops/ci/check-no-agent-references-in-commits.sh {b} HEAD", ROOT)]
+             f"bash ops/ci/check-no-agent-references-in-commits.sh {b} HEAD", ROOT),
+            ("agent-references.yml/agent-references", "every commit of the change names a person and credits no AI or bot", False,
+             f"bash ops/ci/check-no-ai-commit-credit.sh {b} HEAD", ROOT)]
 
 
 PLAN_BASE = "HEAD"

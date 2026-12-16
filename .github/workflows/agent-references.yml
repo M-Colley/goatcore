@@ -206,3 +206,11 @@ jobs:
             fi
           fi
           exit "$rc"
+
+      - name: Check that every commit names a person and credits no AI or bot
+        run: |
+          set -euo pipefail
+          # ADR 1334: a commit's author and committer are the person
+          # responsible for it. The base's copy of the script reads the
+          # range's commit metadata; it executes nothing from the branch.
+          ops/ci/check-no-ai-commit-credit.sh "$RANGE_BASE" "$RANGE_HEAD"
