@@ -222,6 +222,12 @@ updates:
       default-days: 7
     ignore:
       - dependency-name: "@eclipse-zenoh/zenoh-ts"
+      # Playwright 1.62 and later need Node 20. The goatlite tutorial
+      # (docs/tutorials/00-goatlite.md) installs Ubuntu 24.04's apt nodejs (18) and
+      # launches chromium from ops/goat-id-console/web/e2e, checked by
+      # ops/tutorials/check-workstation.sh. Lift this when the tutorial installs Node 20.
+      - dependency-name: "@playwright/test"
+        versions: [">=1.62.0"]
 
   - package-ecosystem: pip
     directories:
