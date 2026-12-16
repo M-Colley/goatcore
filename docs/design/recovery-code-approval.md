@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part**: the classification (§5 step 1a) and the store's tables and decision check (step 2a). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
+| Status | **Built in part**: the classification and the facts it reads (§5 steps 1a, 1b), the store's tables and decision check (2a) and the approver list's configuration (3a). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
 | Decides | how goat-id-console applies ADR 1319 decision 11's second approval |
 | Companions | [`phoenix-import.md`](phoenix-import.md) (§4 tiers, §7 approvals), [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (§4.3a) |
 
@@ -43,9 +43,9 @@ than 24 hours is a re-bind.
 | §4 row | The console reads |
 |---|---|
 | groups hold `PLATFORM-ADMIN` or `IAM-ADMIN` | `metadata_public.groups` from Kratos |
-| a NetBird user whose role is `admin` or `owner` | the person's NetBird user through the NetBird management API the console already holds for enrolment watching (`NotifyMgmtURL`, `NotifyToken`) |
-| a handle on `goatnet_rebuild_approvers` | `GOATNET_REBUILD_APPROVERS` (§3), compared with the person's handle in the onboarding store |
-| holding an operator key | the person's operator keys in the onboarding store (`operator_keys`) |
+| a NetBird user whose role is anything but `user` or `auditor` (`admin`, `owner`, `network_admin`, `billing_admin`, or a role the console does not know) | the person's NetBird user, matched by its id (the Kratos identity id, as `netbird-admin-reconcile` links them) or else by address, the highest role of every match counting, through the NetBird management API the console already holds for enrolment watching (`NOTIFY_MGMT_URL`, `ENROLL_WATCH_NB_TOKEN`); a service user never matches |
+| a handle on `goatnet_rebuild_approvers` | `GOATNET_REBUILD_APPROVERS` (§3), whose entries carry each approver's sign-in address, compared with the person's |
+| holding an operator key | an active operator key whose address is the person's, in the onboarding store (`operator_keys`); an active key recorded with no address leaves this row unread |
 | authorized to sponsor at `iam-admin` or above | the portal registry's `vendors.sponsor_max_tier`, which the console does not read: see below |
 | able to write the hub's overrides (a shell on the hub's management host) | not a property of an identity: see below |
 
@@ -85,8 +85,9 @@ approves the request. Then the administrator who asked mints the code and hands 
    (`selfcheck.Same`); an approver who cannot be told apart from either is refused. For a routine subject
    the approver holds `IAM-ADMIN` or `PLATFORM-ADMIN`; for a privileged subject the approver's handle is on
    `goatnet_rebuild_approvers`, which the console reads from the goatnet's configuration
-   (`GOATNET_REBUILD_APPROVERS`, set by its role from the goatnet's `goatnet_rebuild_approvers`). With that
-   unset, every privileged approval is refused, with a message naming the variable.
+   (`GOATNET_REBUILD_APPROVERS`, comma-separated `handle=email` pairs, set by its role from the goatnet's
+   `goatnet_rebuild_approvers`). With that unset, every subject is privileged and every privileged
+   approval is refused, with a message naming the variable.
 3. **Release.** `POST /recovery-requests/{id}/mint`, by the requester only, on a request that is approved
    and not expired, mints the code through `mintRecoveryRecorded` with the approver in the record, writes a
    row of `recovery_mint_request_uses` (request id, site) and shows the code once. A request is used once:
@@ -110,9 +111,10 @@ release follow §3. A privileged person's check and approval are by two differen
 | Step | What | Status |
 |---|---|---|
 | 1a | The classification of §2 from what was read (`classifyRecoverySubject`, `internal/handlers/recovery_subject.go`; `Identity.HoldsCredential`) | built |
-| 1b | Reading the facts: the NetBird user's role, the person's handle against `goatnet_rebuild_approvers`, their operator keys, their earlier mints | designed, not built |
+| 1b | Reading the facts (`readRecoverySubjectFacts`, `internal/handlers/recovery_facts.go`): the NetBird user's role, the address against `goatnet_rebuild_approvers`, active operator keys, earlier mints | built |
 | 2a | `recovery_mint_requests`, `recovery_mint_approvals`, `recovery_mint_request_uses` and the decision check, in the store (`internal/onboardstore/recovery_requests.go`, inventory C49 to C51) | built |
 | 2b | The three routes of §3 | designed, not built |
-| 3 | `GOATNET_REBUILD_APPROVERS` in the console's role and configuration | designed, not built |
+| 3a | `GOATNET_REBUILD_APPROVERS` in the console's configuration (`config.ParseRebuildApprovers`) | built |
+| 3b | The console's role renders it from `goatnet_rebuild_approvers` | designed, not built |
 | 4 | The queue page | designed, not built |
 | 5 | The import's request for a released person (§4) | designed, not built |

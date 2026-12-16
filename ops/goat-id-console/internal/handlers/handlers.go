@@ -71,6 +71,9 @@ type Server struct {
 	Permissions *permissions.Matrix
 	Templates   *template.Template
 	Onboard     *onboardstore.Store // the local onboarding store (proposals + invites); owns the workflow natively
+	// NetBirdHTTP is the client for the NetBird management API reads of a
+	// recovery subject (recovery_facts.go); nil uses a default client.
+	NetBirdHTTP *http.Client
 	// Orgs is the first-class org registry (ADR 1112). Set by main.go after
 	// NewServer (and by tests that exercise the org-registry routes); nil →
 	// the org-registry endpoints answer 503 fail-closed.

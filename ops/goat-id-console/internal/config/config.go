@@ -233,6 +233,16 @@ type Config struct {
 	// minimal (event + identity + setup key only).
 	NotifyToken   string
 	NotifyMgmtURL string // mesh enrollment URL, e.g. https://netbird.example.net
+
+	// RebuildApprovers is the goatnet's goatnet_rebuild_approvers, each a
+	// handle and the address the person signs in with
+	// (GOATNET_REBUILD_APPROVERS: "handle=email,handle=email"). A recovery
+	// code for a privileged subject is approved only by one of them
+	// (docs/design/recovery-code-approval.md). RebuildApproversSet is false
+	// when the variable is unset, which makes every recovery subject
+	// privileged and refuses every privileged approval.
+	RebuildApprovers    []RebuildApprover
+	RebuildApproversSet bool
 	// Enrollment watcher (internal/enrollwatch): flips an onboarded proposal to
 	// `enrolled` once the person actually consumes their mesh setup key. Reuses
 	// NotifyMgmtURL as the NetBird API base; the TOKEN is what arms it. Empty
@@ -269,8 +279,8 @@ type Config struct {
 	// (ONBOARD_CLAIM_SWEEP_EVERY). A minute unless set: the requeue window is
 	// minutes, not seconds. A blank or unusable value keeps the minute.
 	ClaimSweepEvery time.Duration
-	NotifyGetURL      string // mesh download surface, e.g. https://get.site.netbird.example.net
-	NotifyPortalURL   string // mesh portal, e.g. https://portal.site.netbird.example.net
+	NotifyGetURL    string // mesh download surface, e.g. https://get.site.netbird.example.net
+	NotifyPortalURL string // mesh portal, e.g. https://portal.site.netbird.example.net
 	// GuideRepoBaseURL is the org base the onboarding guide composes worked-example
 	// links from, e.g. "https://github.com/usareur-af". Repositories get renamed and
 	// move between organizations, so the guide stores SLUGS and composes links here;
@@ -551,6 +561,13 @@ func Load() (*Config, error) {
 	c.SSHKeyTTLDays = envIntOr("SSH_KEY_TTL_DAYS", 90)
 	c.OperatorKeyDir = os.Getenv("OPERATOR_KEY_DIR")
 	c.EnrollWatchToken = envOr("ENROLL_WATCH_NB_TOKEN", "")
+	if v, ok := os.LookupEnv("GOATNET_REBUILD_APPROVERS"); ok {
+		approvers, err := ParseRebuildApprovers(v)
+		if err != nil {
+			return nil, err
+		}
+		c.RebuildApprovers, c.RebuildApproversSet = approvers, true
+	}
 	c.EnrollWatchInterval = envDurationOr("ENROLL_WATCH_INTERVAL", 5*time.Minute)
 	// Default ON at seven days. This only moves a DEAD link between two lists
 	// in the console's own UI — it revokes nothing, sends nothing and changes
@@ -716,4 +733,36 @@ func envIntOr(k string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+// bareAddress reports whether m is one complete address with no display name.
+func bareAddress(m string) bool {
+	a, err := mail.ParseAddress(m)
+	return err == nil && a.Name == "" && a.Address == m
+}
+
+// RebuildApprover is one entry of goatnet_rebuild_approvers.
+type RebuildApprover struct {
+	Handle string
+	Email  string
+}
+
+// ParseRebuildApprovers reads GOATNET_REBUILD_APPROVERS: comma-separated
+// handle=email pairs. An entry without both halves is refused, so a typo
+// never shrinks the list silently.
+func ParseRebuildApprovers(v string) ([]RebuildApprover, error) {
+	var out []RebuildApprover
+	for _, e := range strings.Split(v, ",") {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		h, m, ok := strings.Cut(e, "=")
+		h, m = strings.TrimSpace(h), strings.TrimSpace(m)
+		if !ok || h == "" || !bareAddress(m) {
+			return nil, fmt.Errorf("GOATNET_REBUILD_APPROVERS: %q is not handle=email", e)
+		}
+		out = append(out, RebuildApprover{Handle: h, Email: m})
+	}
+	return out, nil
 }

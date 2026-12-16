@@ -47,10 +47,22 @@ var privilegedGroups = []string{"PLATFORM-ADMIN", "IAM-ADMIN"}
 func classifyRecoverySubject(f recoverySubjectFacts, now time.Time, lifespan time.Duration) recoverySubjectClass {
 	id := f.Identity
 	// Privileged: any §4 person row the console reads, or any of them unread.
+	// A NetBird role other than user or auditor is privileged, so a role the
+	// console does not know never lowers the rule.
 	privileged := id == nil || !f.NetBirdRead || !f.HandleRead ||
-		f.NetBirdRole == "admin" || f.NetBirdRole == "owner" ||
+		(f.NetBirdRole != "" && f.NetBirdRole != "user" && f.NetBirdRole != "auditor") ||
 		f.RebuildApprover || f.OperatorKey
 	if id != nil {
+		// Groups absent from the answer, or not an array, are unread; an
+		// explicit empty array is read and grants no group.
+		if _, ok := id.MetadataPublic["groups"].([]interface{}); !ok {
+			privileged = true
+		}
+		// Credentials absent from the answer are unread: Kratos lists every
+		// identity's credential types, the code identifier at least.
+		if id.Credentials == nil {
+			privileged = true
+		}
 		for _, g := range id.Groups() {
 			if slices.Contains(privilegedGroups, g) {
 				privileged = true

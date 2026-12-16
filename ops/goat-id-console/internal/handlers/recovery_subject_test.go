@@ -11,14 +11,11 @@ func TestClassifyRecoverySubject(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
 	fresh := func(groups ...string) *kratos.Identity {
-		mp := map[string]interface{}{}
-		if len(groups) > 0 {
-			gs := make([]interface{}, len(groups))
-			for i, g := range groups {
-				gs[i] = g
-			}
-			mp["groups"] = gs
+		gs := make([]interface{}, len(groups))
+		for i, g := range groups {
+			gs[i] = g
 		}
+		mp := map[string]interface{}{"groups": gs}
 		return &kratos.Identity{ID: "id-1", CreatedAt: now.Add(-time.Hour), MetadataPublic: mp,
 			Credentials: map[string]kratos.Credential{"webauthn": {}}}
 	}
@@ -58,6 +55,15 @@ func TestClassifyRecoverySubject(t *testing.T) {
 		{"a new administrator", read(fresh("PLATFORM-ADMIN")), true, true, true},
 		{"IAM-ADMIN re-bind", read(func() *kratos.Identity { i := fresh("IAM-ADMIN"); i.Credentials = withPassword.Credentials; return i }()), false, true, true},
 		{"NetBird owner", func() recoverySubjectFacts { f := read(fresh()); f.NetBirdRole = "owner"; return f }(), true, true, true},
+		{"NetBird network_admin", func() recoverySubjectFacts { f := read(fresh()); f.NetBirdRole = "network_admin"; return f }(), true, true, true},
+		{"NetBird auditor", func() recoverySubjectFacts { f := read(fresh()); f.NetBirdRole = "auditor"; return f }(), true, false, false},
+		{"groups missing from metadata_public", func() recoverySubjectFacts { f := read(fresh()); delete(f.Identity.MetadataPublic, "groups"); return f }(), true, true, true},
+		{"credentials missing from the answer", func() recoverySubjectFacts { f := read(fresh()); f.Identity.Credentials = nil; return f }(), true, true, true},
+		{"groups not an array", func() recoverySubjectFacts {
+			f := read(fresh())
+			f.Identity.MetadataPublic["groups"] = "PLATFORM-ADMIN"
+			return f
+		}(), true, true, true},
 		{"NetBird unread", func() recoverySubjectFacts { f := read(fresh()); f.NetBirdRead = false; return f }(), true, true, true},
 		{"a rebuild approver", func() recoverySubjectFacts { f := read(fresh()); f.RebuildApprover = true; return f }(), true, true, true},
 		{"an operator key", func() recoverySubjectFacts { f := read(fresh()); f.OperatorKey = true; return f }(), true, true, true},
