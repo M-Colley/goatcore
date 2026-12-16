@@ -6,7 +6,9 @@ switches decide each backend's hop: traefik_backend_mtls (Traefik takes its
 SVID from the SPIRE Workload API) and the backend's own listener switch
 (id_admin_console_frontdoor_tls_enabled for goat-id-console,
 relay_metrics_ingest_frontdoor_tls_enabled for relay-metrics-ingest,
-ory_backend_mtls for Kratos's and Hydra's public listeners). With both
+ory_backend_mtls for Kratos's and Hydra's public listeners,
+relay_health_oauth2_proxy_listener_mtls for the relay-health oauth2-proxy
+gate). With both
 on, the backend's service dials it over a SPIFFE serversTransport; with either
 off it stays plain.
 
@@ -34,6 +36,12 @@ RELAY_DEFAULTS = ANSIBLE / "roles/relay-health/defaults/main.yml"
 RELAY_TASKS = ANSIBLE / "roles/relay-health/tasks/main.yml"
 RELAY_HELPER_CONF = ANSIBLE / "roles/relay-health/files/relay-metrics-ingest-spiffe-helper.conf"
 RELAY_MTLS_OVERLAY = ANSIBLE / "roles/relay-health/templates/docker-compose.relay-health-mtls.yml.j2"
+GATE_ENV = ANSIBLE / "roles/relay-health/templates/oauth2-proxy-relay-health.env.j2"
+GATE_OVERLAY = ANSIBLE / "roles/relay-health/templates/docker-compose.relay-health-o2p-mtls.yml.j2"
+GATE_HELPER_CONF = ANSIBLE / "roles/relay-health/files/oauth2-proxy-relay-health-spiffe-helper.conf"
+RELAY_META = ANSIBLE / "roles/relay-health/meta/main.yml"
+REPO = ANSIBLE.parents[1]
+FLEET_PINS = REPO / "ops/pins/fleet-pins.yaml"
 INGEST_OPENSSL_CNF = ANSIBLE.parent / "relay/health/relay-metrics-ingest-openssl.cnf"
 LAN_DYNAMIC = ANSIBLE / "templates/lan-traefik/lan-mgmt-dynamic.yml.j2"
 LAN_COMPOSE = ANSIBLE / "templates/lan-traefik/docker-compose.lan-tls.yml.j2"
@@ -469,6 +477,15 @@ class IngestOverlay(unittest.TestCase):
         self.assertNotIn("CHACHA", cnf)
 
 
+def spire_entries(tasks, spiffe_id):
+    return [t for t in tasks if "spire/tasks/entry.yml" in str(t.get("ansible.builtin.include_tasks", ""))
+            and t["vars"]["spire_entry_spiffe_id"] == spiffe_id]
+
+
+def ingest_entries(tasks):
+    return spire_entries(tasks, "relay-metrics-ingest")
+
+
 class IngestDeclarations(unittest.TestCase):
     def test_switch_defaults_off(self):
         defaults = yaml.safe_load(RELAY_DEFAULTS.read_text())
@@ -477,7 +494,7 @@ class IngestDeclarations(unittest.TestCase):
 
     def test_spire_entry_selects_the_overlay_helper(self):
         tasks = yaml.safe_load(RELAY_TASKS.read_text())
-        entry = [t for t in tasks if "spire/tasks/entry.yml" in str(t.get("ansible.builtin.include_tasks", ""))]
+        entry = ingest_entries(tasks)
         self.assertEqual(len(entry), 1)
         self.assertEqual(entry[0]["vars"]["spire_entry_spiffe_id"], "relay-metrics-ingest")
         self.assertEqual(entry[0]["vars"]["spire_entry_selector"],
@@ -487,7 +504,7 @@ class IngestDeclarations(unittest.TestCase):
     def test_switch_off_removes_the_entry_where_spire_answers(self):
         from jinja2 import Environment
         tasks = yaml.safe_load(RELAY_TASKS.read_text())
-        entry = [t for t in tasks if "spire/tasks/entry.yml" in str(t.get("ansible.builtin.include_tasks", ""))][0]
+        entry = ingest_entries(tasks)[0]
         env = Environment()
         env.filters["bool"] = bool
         state = env.from_string(entry["vars"]["spire_entry_state"])
@@ -499,6 +516,185 @@ class IngestDeclarations(unittest.TestCase):
                 self.assertEqual(bool(when(**ctx)), runs)
                 if runs:
                     self.assertEqual(state.render(**ctx), want)
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
+class GateRoute(unittest.TestCase):
+    def dynamic(self, traefik, gate):
+        return yaml.safe_load(render(DYNAMIC, {
+            "traefik_backend_mtls": traefik, "relay_health_enabled": True,
+            "relay_health_oauth2_proxy_listener_mtls": gate}))["http"]
+
+    def test_both_switches_on_dial_the_gate_over_spiffe_mtls(self):
+        http = self.dynamic(True, True)
+        lb = http["services"]["relay-health"]["loadBalancer"]
+        self.assertEqual(lb["servers"], [{"url": "https://oauth2-proxy-relay-health:4443"}])
+        self.assertEqual(lb["serversTransport"], "spiffe-oauth2-proxy-relay-health")
+        self.assertEqual(http["serversTransports"],
+                         {"spiffe-oauth2-proxy-relay-health": {"spiffe": {"ids": [TD + "/oauth2-proxy-relay-health"]}}})
+        self.assertEqual(http["routers"]["relay-health"]["service"], "relay-health")
+
+    def test_either_switch_off_keeps_the_plain_route(self):
+        for traefik, gate in ((False, False), (True, False), (False, True)):
+            with self.subTest(traefik=traefik, gate=gate):
+                http = self.dynamic(traefik, gate)
+                lb = http["services"]["relay-health"]["loadBalancer"]
+                self.assertEqual(lb["servers"], [{"url": "http://oauth2-proxy-relay-health:4180"}])
+                self.assertNotIn("serversTransport", lb)
+                self.assertNotIn("serversTransports", http)
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
+class GateRole(unittest.TestCase):
+    def expr(self, expr, gate, ingest=False):
+        return render_expr(expr, {"relay_health_oauth2_proxy_listener_mtls": gate,
+                                  "relay_metrics_ingest_frontdoor_tls_enabled": ingest}, [RELAY_DEFAULTS])
+
+    def test_on_adds_the_gate_overlay_last(self):
+        for ingest in (False, True):
+            with self.subTest(ingest=ingest):
+                self.assertTrue(self.expr("relay_health_compose_args", True, ingest).endswith(
+                    " -f /opt/mgmt-host/docker-compose.relay-health-o2p-mtls.yml"))
+
+    def test_off_leaves_the_gate_overlay_out(self):
+        self.assertNotIn("o2p-mtls", self.expr("relay_health_compose_args", False, True))
+
+    def test_the_running_image_follows_the_switch(self):
+        defaults = yaml.safe_load(RELAY_DEFAULTS.read_text())
+        self.assertEqual(self.expr("_relay_health_oauth2_proxy_running_image", True),
+                         defaults["relay_health_oauth2_proxy_mtls_image"])
+        self.assertEqual(self.expr("_relay_health_oauth2_proxy_running_image", False),
+                         self.expr("relay_health_oauth2_proxy_image", False))
+
+    def test_each_pin_has_its_own_ledger(self):
+        # The run writes the ledger of the pin whose image it runs, so the plain
+        # relay-health ledger never names the fips build.
+        pins = yaml.safe_load(FLEET_PINS.read_text())["components"]
+        self.assertEqual(self.expr("_relay_health_ledger_component", True),
+                         pins["relay-health-oauth2-proxy-listener-mtls"]["ledger_component"])
+        self.assertEqual(self.expr("_relay_health_ledger_component", False),
+                         pins["relay-health"]["ledger_component"])
+        meta = yaml.safe_load(RELAY_META.read_text())
+        dep = [d["vars"] for d in meta["dependencies"] if d.get("role") == "rollback-ledger"][0]
+        self.assertEqual(dep["rollback_component"], "{{ _relay_health_ledger_component }}")
+        self.assertIn('rollback_component: "{{ _relay_health_ledger_component }}"', RELAY_TASKS.read_text())
+        self.assertNotIn('rollback_component: "relay-health"', RELAY_TASKS.read_text())
+
+    def test_the_listener_pin_rolls_back_through_the_deploy_play(self):
+        # roles/<pin name> does not exist, so a role-path rollback has nothing to
+        # run; the play rollback sets this var to the row's prior_ref.
+        pin = yaml.safe_load(FLEET_PINS.read_text())["components"]["relay-health-oauth2-proxy-listener-mtls"]
+        self.assertEqual(pin["rollback_via"], "play")
+        self.assertEqual(pin["var"], "relay_health_oauth2_proxy_mtls_image")
+        self.assertTrue((ANSIBLE / pin["deploy_playbook"]).is_file())
+        self.assertFalse((ANSIBLE / "roles/relay-health-oauth2-proxy-listener-mtls").exists())
+
+    def test_env_file_ledger_and_rollback_name_the_running_image(self):
+        meta = yaml.safe_load(RELAY_META.read_text())
+        refs = [d["vars"]["rollback_ref"] for d in meta["dependencies"] if d.get("role") == "rollback-ledger"]
+        self.assertIn("{{ _relay_health_oauth2_proxy_running_image }}", refs)
+        tasks = RELAY_TASKS.read_text()
+        self.assertNotIn('rollback_ref: "{{ relay_health_oauth2_proxy_image }}"', tasks)
+        self.assertIn('{ k: "OAUTH2_PROXY_RELAY_HEALTH_IMAGE", v: "{{ _relay_health_oauth2_proxy_running_image }}" }',
+                      tasks)
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
+class GateEnv(unittest.TestCase):
+    SECRETS = {"relay_health_oauth2_proxy_client_secret": "test-client-secret",
+               "relay_health_oauth2_proxy_cookie_secret": "0123456789abcdef0123456789abcdef",
+               "relay_health_oauth2_proxy_oidc_issuer_url": "https://oauth2.zagros-b.mgmt.zagros.example.org/",
+               "relay_health_oauth2_proxy_oidc_client_id": "relay-health"}
+
+    def env(self, gate, plain=True):
+        text = render(GATE_ENV, dict(self.SECRETS, relay_health_oauth2_proxy_listener_mtls=gate,
+                                     relay_health_oauth2_proxy_listener_plain=plain),
+                      vars_files=[RELAY_DEFAULTS])
+        return dict(line.split("=", 1) for line in text.splitlines()
+                    if line and not line.startswith("#") and "=" in line)
+
+    def test_on_serves_4443_and_admits_only_traefik(self):
+        env = self.env(True)
+        self.assertEqual(env["OAUTH2_PROXY_HTTPS_ADDRESS"], "0.0.0.0:4443")
+        self.assertEqual(env["OAUTH2_PROXY_TLS_CERT_FILE"], "/svid/svid.pem")
+        self.assertEqual(env["OAUTH2_PROXY_TLS_KEY_FILE"], "/svid/svid-key.pem")
+        self.assertEqual(env["OAUTH2_PROXY_TLS_CLIENT_CA_FILE"], "/svid/bundle.pem")
+        self.assertEqual(env["OAUTH2_PROXY_TLS_CLIENT_SPIFFE_IDS"], TD + "/traefik")
+        self.assertEqual(env["OAUTH2_PROXY_HTTP_ADDRESS"], "0.0.0.0:4180")
+
+    def test_plain_off_closes_4180(self):
+        self.assertEqual(self.env(True, plain=False)["OAUTH2_PROXY_HTTP_ADDRESS"], "-")
+
+    def test_off_carries_no_listener_settings(self):
+        env = self.env(False)
+        self.assertEqual(env["OAUTH2_PROXY_HTTP_ADDRESS"], "0.0.0.0:4180")
+        for key in ("OAUTH2_PROXY_HTTPS_ADDRESS", "OAUTH2_PROXY_TLS_CLIENT_CA_FILE",
+                    "OAUTH2_PROXY_TLS_CLIENT_SPIFFE_IDS", "OAUTH2_PROXY_TLS_CERT_FILE"):
+            self.assertNotIn(key, env)
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
+class GateOverlay(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.overlay = yaml.safe_load(render(GATE_OVERLAY, {"relay_health_oauth2_proxy_listener_mtls": True},
+                                            [RELAY_DEFAULTS]))["services"]
+
+    def test_the_gate_exposes_4443_and_waits_for_its_helper(self):
+        gate = self.overlay["oauth2-proxy-relay-health"]
+        self.assertEqual(gate["expose"], ["4443"])
+        self.assertEqual(gate["depends_on"], ["oauth2-proxy-relay-health-spiffe-helper"])
+
+    def test_the_helper_runs_as_the_gate_uid_with_no_network(self):
+        helper = self.overlay["oauth2-proxy-relay-health-spiffe-helper"]
+        self.assertEqual(helper["user"], "65532:65532")
+        self.assertEqual(helper["network_mode"], "none")
+        self.assertEqual(helper["cap_drop"], ["ALL"])
+        self.assertEqual(helper["deploy"]["resources"]["limits"]["memory"], "512M")
+        self.assertIn("@sha256:", helper["image"])
+
+    def test_the_gate_reads_what_the_helper_writes(self):
+        helper, gate = self.overlay["oauth2-proxy-relay-health-spiffe-helper"], self.overlay["oauth2-proxy-relay-health"]
+        self.assertIn("/opt/relay-health/oauth2-proxy-svid:/svid", helper["volumes"])
+        self.assertIn("/opt/relay-health/oauth2-proxy-svid:/svid:ro", gate["volumes"])
+        conf = GATE_HELPER_CONF.read_text()
+        for line in ('cert_dir              = "/svid"', 'svid_file_name        = "svid.pem"',
+                     'svid_key_file_name    = "svid-key.pem"', 'svid_bundle_file_name = "bundle.pem"'):
+            self.assertIn(line, conf)
+
+
+class GateDeclarations(unittest.TestCase):
+    def test_switches_default_off_and_plain_on(self):
+        defaults = yaml.safe_load(RELAY_DEFAULTS.read_text())
+        self.assertIs(defaults["relay_health_oauth2_proxy_listener_mtls"], False)
+        self.assertIs(defaults["relay_health_oauth2_proxy_listener_plain"], True)
+        self.assertEqual(defaults["relay_health_oauth2_proxy_listener_client_spiffe_ids"], ["traefik"])
+        self.assertRegex(defaults["relay_health_oauth2_proxy_mtls_image"], r"@sha256:[0-9a-f]{64}$")
+
+    def test_spire_entry_selects_the_overlay_helper(self):
+        entry = spire_entries(yaml.safe_load(RELAY_TASKS.read_text()), "oauth2-proxy-relay-health")
+        self.assertEqual(len(entry), 1)
+        self.assertEqual(entry[0]["vars"]["spire_entry_selector"],
+                         "docker:label:com.docker.compose.service:oauth2-proxy-relay-health-spiffe-helper")
+        self.assertIn("oauth2-proxy-relay-health-spiffe-helper:", GATE_OVERLAY.read_text())
+
+    def test_switch_off_removes_the_entry_where_spire_answers(self):
+        from jinja2 import Environment
+        entry = spire_entries(yaml.safe_load(RELAY_TASKS.read_text()), "oauth2-proxy-relay-health")[0]
+        env = Environment()
+        env.filters["bool"] = bool
+        state = env.from_string(entry["vars"]["spire_entry_state"])
+        when = env.compile_expression(entry["when"].strip())
+        for on, rc, runs, want in ((True, None, True, "present"), (False, 0, True, "absent"), (False, 1, False, None)):
+            with self.subTest(on=on, rc=rc):
+                ctx = {"relay_health_oauth2_proxy_listener_mtls": on,
+                       "relay_health_oauth2_proxy_spire_server": {} if rc is None else {"rc": rc}}
+                self.assertEqual(bool(when(**ctx)), runs)
+                if runs:
+                    self.assertEqual(state.render(**ctx), want)
+
+    def test_the_sunset_path_removes_the_helper(self):
+        self.assertIn("- oauth2-proxy-relay-health-spiffe-helper  #", RELAY_TASKS.read_text())
 
 
 if __name__ == "__main__":

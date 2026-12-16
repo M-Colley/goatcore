@@ -14,7 +14,11 @@ galaxy_info:
 dependencies:
   - role: rollback-ledger
     vars:
-      rollback_component: relay-health
+      # relay-health, or relay-health-oauth2-proxy-listener-mtls with the
+      # gate's mutual-TLS listener on (defaults _relay_health_ledger_component).
+      rollback_component: "{{ _relay_health_ledger_component }}"
       rollback_artifact_type: image
       rollback_promote_mode: explicit  # mid-role flush_handlers; promote after smoke
-      rollback_ref: "{{ relay_health_oauth2_proxy_image }}"
+      # The gate image the container runs: relay_health_oauth2_proxy_mtls_image
+      # with the mutual-TLS listener on, relay_health_oauth2_proxy_image otherwise.
+      rollback_ref: "{{ _relay_health_oauth2_proxy_running_image }}"

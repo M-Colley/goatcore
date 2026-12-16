@@ -75,6 +75,7 @@
         - oauth2-proxy-relay-health       # Thor overlay: the admin gate
         - relay-metrics-ingest            # Thor overlay: the private ingest
         - relay-metrics-ingest-spiffe-helper  # Thor mutual-TLS overlay: the ingest's SVID
+        - oauth2-proxy-relay-health-spiffe-helper  # Thor mutual-TLS overlay: the gate's SVID
         - relay-health-traefik            # standalone public gate (if ever here)
         - relay-health-oauth2-proxy       # standalone public gate (if ever here)
 
@@ -994,7 +995,7 @@
     create: true
   loop:
     - { k: "OAUTH2_PROXY_RELAY_HEALTH_OIDC_HOST_ENTRY", v: "{{ relay_health_oauth2_proxy_oidc_host_entry }}" }
-    - { k: "OAUTH2_PROXY_RELAY_HEALTH_IMAGE", v: "{{ relay_health_oauth2_proxy_image }}" }
+    - { k: "OAUTH2_PROXY_RELAY_HEALTH_IMAGE", v: "{{ _relay_health_oauth2_proxy_running_image }}" }
   when: not (relay_health_standalone | bool)
   notify: reload relay-health compose
 
@@ -1167,6 +1168,104 @@
     - not (relay_health_standalone | bool)
   notify: reload relay-health compose
 
+# Front door over mutual TLS to the oauth2-proxy gate (ADR 1302 decision 2): its
+# 4443 listener, admitting only the site Traefik's SVID (defaults
+# relay_health_oauth2_proxy_listener_*). Its own compose overlay, so the gate is
+# unchanged with the switch off.
+- name: relay-health | the gate's mutual-TLS listener needs the Thor overlay, its clients and the build that serves it
+  ansible.builtin.assert:
+    that:
+      - not (relay_health_standalone | bool)
+      - relay_health_oauth2_proxy_listener_client_spiffe_ids | length > 0
+      - relay_health_oauth2_proxy_listener_client_spiffe_ids | reject('regex', '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$') | list | length == 0
+      - relay_health_oauth2_proxy_mtls_image is regex('@sha256:[0-9a-f]{64}$')
+      - relay_health_oauth2_proxy_mtls_image != relay_health_oauth2_proxy_image
+    fail_msg: >-
+      relay_health_oauth2_proxy_listener_mtls needs the Thor overlay
+      (relay_health_standalone false: the standalone host has no SPIRE agent),
+      relay_health_oauth2_proxy_listener_client_spiffe_ids as the admitted
+      clients' paths under the trust domain (e.g. traefik), and
+      relay_health_oauth2_proxy_mtls_image as the goat-oauth2-proxy-fips build by
+      digest; the upstream image has no client-certificate listener.
+    quiet: true
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+
+- name: relay-health | the gate's plain listener goes only when the mutual-TLS one serves
+  ansible.builtin.assert:
+    that:
+      - relay_health_oauth2_proxy_listener_mtls | bool
+    fail_msg: >-
+      relay_health_oauth2_proxy_listener_plain false leaves the gate with no
+      listener unless relay_health_oauth2_proxy_listener_mtls is on.
+    quiet: true
+  when: not (relay_health_oauth2_proxy_listener_plain | bool)
+
+- name: relay-health | the gate's SVID directory (written by its spiffe-helper as the gate's uid)
+  ansible.builtin.file:
+    path: "{{ relay_health_oauth2_proxy_svid_dir }}"
+    state: directory
+    owner: "65532"
+    group: "65532"
+    mode: "0700"
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+
+- name: relay-health | the gate's spiffe-helper config
+  ansible.builtin.copy:
+    src: oauth2-proxy-relay-health-spiffe-helper.conf
+    dest: "{{ relay_health_dir }}/oauth2-proxy-relay-health-spiffe-helper.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+  notify: reload relay-health compose
+
+# Without the switch the role only removes the entry an earlier run made, where
+# this host's SPIRE server answers (a goatnet without SPIRE has no entry).
+- name: relay-health | SPIRE server answers (the gate's entry)
+  ansible.builtin.command:
+    argv: [docker, exec, spire-server, "{{ spire_bin_dir | default('/opt/spire/bin') }}/spire-server", healthcheck]
+  register: relay_health_oauth2_proxy_spire_server
+  changed_when: false
+  failed_when: false  # read by the entry task: rc 0 means there is an entry to remove
+  become: true
+  when: not (relay_health_oauth2_proxy_listener_mtls | bool)
+
+# The gate's identity: the server ID Traefik's serversTransport accepts on 4443.
+- name: relay-health | SPIRE entry for the gate's spiffe-helper
+  ansible.builtin.include_tasks: "{{ role_path }}/../spire/tasks/entry.yml"
+  vars:
+    spire_entry_spiffe_id: oauth2-proxy-relay-health
+    spire_entry_selector: "docker:label:com.docker.compose.service:oauth2-proxy-relay-health-spiffe-helper"
+    spire_entry_dns_name: oauth2-proxy-relay-health
+    spire_entry_state: "{{ 'present' if (relay_health_oauth2_proxy_listener_mtls | bool) else 'absent' }}"
+  when: >-
+    (relay_health_oauth2_proxy_listener_mtls | bool)
+    or (relay_health_oauth2_proxy_spire_server.rc | default(1)) == 0
+
+- name: relay-health | render the gate's mutual-TLS compose overlay
+  ansible.builtin.template:
+    src: docker-compose.relay-health-o2p-mtls.yml.j2
+    dest: "{{ relay_health_oauth2_proxy_mtls_compose_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+  notify: reload relay-health compose
+
+# Switch off: compose drops the overlay and .env names the upstream image again,
+# so the gate comes back plain on the next up; the helper is outside the
+# remaining files and is removed here.
+- name: relay-health | the gate's listener off — remove its spiffe-helper
+  ansible.builtin.command:
+    argv: [docker, rm, -f, oauth2-proxy-relay-health-spiffe-helper]
+  register: relay_health_oauth2_proxy_helper_rm
+  changed_when: "'oauth2-proxy-relay-health-spiffe-helper' in relay_health_oauth2_proxy_helper_rm.stdout"
+  failed_when: false  # no such container (never on, or already removed) is the end state
+  when:
+    - not (relay_health_oauth2_proxy_listener_mtls | bool)
+    - not (relay_health_standalone | bool)
+  notify: reload relay-health compose
+
 # ADR 1055 — peer-name resolver. Shared task file: the sunset path renders it too,
 # so a Thor with no dashboard keeps its feeder pointed at the current box.
 - name: relay-health | peer-names resolver (ADR 1055)
@@ -1206,7 +1305,8 @@
     - relay_metrics_ingest_enabled | default(true) | bool
 
 # The sidecar publishes no port; the front door asks it for /ping over the
-# network they share.
+# network they share. Reported, not fatal: the summary says whether the gate
+# answered on 4180.
 - name: relay-health | wait for the front door to reach oauth2-proxy-relay-health on :4180/ping
   ansible.builtin.command:
     argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://oauth2-proxy-relay-health:4180/ping"]
@@ -1215,8 +1315,12 @@
   register: relay_health_proxy_ping
   until: relay_health_proxy_ping.rc == 0
   changed_when: false
-  failed_when: false
-  when: not (relay_health_standalone | bool)
+  # A used-up until loop fails the task whatever failed_when says; the summary
+  # reports the gate on 4180, so the run goes on.
+  ignore_errors: true
+  when:
+    - not (relay_health_standalone | bool)
+    - relay_health_oauth2_proxy_listener_plain | bool
 
 - name: relay-health | wait for the front door to reach relay-metrics-ingest on :8090/healthz
   ansible.builtin.command:
@@ -1230,6 +1334,62 @@
   when:
     - not (relay_health_standalone | bool)
     - relay_metrics_ingest_enabled | default(true) | bool
+
+# The 4443 listener cannot start without its SVID, so a missing one fails the
+# run here, before the ledger row is promoted. The svid directory outlives a
+# switch-off, so a file that is there is not enough: the certificate must be
+# in date. The gate reloads a rotated SVID, so once the helper has written a
+# current one it is the one served; an expired file left from before fails
+# the run when the helper cannot replace it.
+- name: relay-health | the gate's SVID is written and in date (its mutual-TLS listener needs it)
+  ansible.builtin.command:
+    argv: [openssl, x509, -noout, -checkend, "0", -in, "{{ relay_health_oauth2_proxy_svid_dir }}/svid.pem"]
+  register: relay_health_oauth2_proxy_svid_current
+  changed_when: false
+  retries: 20
+  delay: 3
+  until: relay_health_oauth2_proxy_svid_current.rc == 0
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+
+# A gate in restart backoff reports Running=true between restarts (a key it
+# cannot load stops it before 4443 binds), so the status word must be
+# "running" and the restart count must hold still across a settle window, as
+# in oauth2-proxy-surface.
+- name: relay-health | the gate is running with its mutual-TLS listener
+  ansible.builtin.command:
+    argv: [docker, inspect, -f, "{{ '{{' }}.State.Status{{ '}}' }} {{ '{{' }}.RestartCount{{ '}}' }}", oauth2-proxy-relay-health]
+  register: relay_health_oauth2_proxy_mtls_running
+  changed_when: false
+  retries: 10
+  delay: 3
+  until: (relay_health_oauth2_proxy_mtls_running.stdout | default('')).split(' ') | first == 'running'
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+
+- name: relay-health | let the gate settle before believing it
+  ansible.builtin.pause:
+    seconds: 15
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+
+- name: relay-health | the gate's status and restart count after the settle window
+  ansible.builtin.command:
+    argv: [docker, inspect, -f, "{{ '{{' }}.State.Status{{ '}}' }} {{ '{{' }}.RestartCount{{ '}}' }}", oauth2-proxy-relay-health]
+  register: relay_health_oauth2_proxy_mtls_settled
+  changed_when: false
+  when: relay_health_oauth2_proxy_listener_mtls | bool
+
+- name: relay-health | the gate must not be restarting
+  ansible.builtin.assert:
+    that:
+      - relay_health_oauth2_proxy_mtls_settled.stdout | trim == relay_health_oauth2_proxy_mtls_running.stdout | trim
+    fail_msg: >-
+      oauth2-proxy-relay-health went from
+      "{{ relay_health_oauth2_proxy_mtls_running.stdout | trim }}" to
+      "{{ relay_health_oauth2_proxy_mtls_settled.stdout | trim }}" (status,
+      restart count) during a 15 s settle window, so its mutual-TLS listener is
+      not serving; the ledger row is not promoted. Read `docker logs
+      oauth2-proxy-relay-health`; a key that does not match svid.pem stops it
+      before 4443 binds.
+  when: relay_health_oauth2_proxy_listener_mtls | bool
 
 - name: relay-health | wait for the standalone dashboard on its host port
   ansible.builtin.uri:
@@ -1351,6 +1511,8 @@
         Door:          {{ relay_health_oauth2_proxy_allowed_groups | default('', true) | ternary(relay_health_oauth2_proxy_allowed_groups, 'any authenticated identity') }}
         Full detail:   {{ relay_health_full_view_groups }} (everyone else gets the reduced document)
         Probe timer:   relay-health-probe.timer every {{ relay_health_probe_interval }} (fast, no creds)
+        Gate 4180:     {{ 'off' if not (relay_health_oauth2_proxy_listener_plain | bool) else ('answered /ping' if (relay_health_proxy_ping.rc | default(1)) == 0 else 'did NOT answer /ping (docker logs oauth2-proxy-relay-health)') }}
+        Gate 4443:     {{ ('mutual TLS, ' ~ _relay_health_oauth2_proxy_running_image) if (relay_health_oauth2_proxy_listener_mtls | bool) else 'off' }}
       Next: apply traefik-acme.yml with relay_health_enabled: true so the
       router + mesh-only cert SAN land, then verify 302→login (unauth) / 200 (admin).
   when: not (relay_health_standalone | bool)
@@ -1395,8 +1557,8 @@
     name: rollback-ledger
     tasks_from: promote
   vars:
-    rollback_component: "relay-health"
-    rollback_ref: "{{ relay_health_oauth2_proxy_image }}"
+    rollback_component: "{{ _relay_health_ledger_component }}"
+    rollback_ref: "{{ _relay_health_oauth2_proxy_running_image }}"
 
 # CVE-2026-98432 (IPv4 TCP request-socket use-after-free, CVSS 9.8). The
 # published exploit needs an MPTCP listener, and Go 1.24+ listeners request

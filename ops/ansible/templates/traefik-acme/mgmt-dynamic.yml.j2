@@ -160,6 +160,10 @@
       'on': (relay_health_enabled | default(false) | bool)
             and (relay_metrics_ingest_frontdoor_tls_enabled | default(false) | bool),
       'port': relay_metrics_ingest_frontdoor_tls_port | default(8443)},
+     {'service': 'oauth2-proxy-relay-health',
+      'on': (relay_health_enabled | default(false) | bool)
+            and (relay_health_oauth2_proxy_listener_mtls | default(false) | bool),
+      'port': 4443},
    ] + _admit_door_rows.rows) | selectattr('on') | list if (traefik_backend_mtls | default(false) | bool) else [] %}
 {% set _backend_mtls = _backend_mtls_rows | items2dict(key_name='service', value_name='port') %}
 tls:
@@ -1327,7 +1331,16 @@ http:
           # forwarding to relay-health:80 (static dashboard). Deployed via
           # relay-health-deploy.yml; the sidecar's OAUTH2_PROXY_UPSTREAMS
           # points at http://relay-health:80.
+{% if 'oauth2-proxy-relay-health' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): the gate's 4443 listener
+          # presents its SVID and admits only Traefik's.
+          - url: "https://oauth2-proxy-relay-health:{{ _backend_mtls['oauth2-proxy-relay-health'] }}"
+{% else %}
           - url: "http://oauth2-proxy-relay-health:4180"
+{% endif %}
+{% if 'oauth2-proxy-relay-health' in _backend_mtls %}
+        serversTransport: spiffe-oauth2-proxy-relay-health
+{% endif %}
 
     # ADR 1058 — relay-metrics ingest backend (token-gated in-service, no oauth2).
     relay-metrics-ingest:

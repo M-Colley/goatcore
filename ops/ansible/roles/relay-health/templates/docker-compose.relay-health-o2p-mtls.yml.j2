@@ -1,0 +1,54 @@
+# Rendered by ops/ansible/roles/relay-health/ — DO NOT EDIT ON HOST.
+# relay-health mutual-TLS overlay: the oauth2-proxy gate's listener for the
+# site Traefik (ADR 1302 decision 2; design validated-encryption-every-hop.md
+# §1 row 7). Layered on top of docker-compose.relay-health.yml when
+# relay_health_oauth2_proxy_listener_mtls is on (relay_health_compose_args).
+#
+# The gate runs the goat-oauth2-proxy-fips build (OAUTH2_PROXY_RELAY_HEALTH_IMAGE
+# in .env), serves 4443 with its SVID
+# (spiffe://<trust domain>/oauth2-proxy-relay-health) and admits only the
+# client IDs in OAUTH2_PROXY_TLS_CLIENT_SPIFFE_IDS (Traefik's); 4180 stays while
+# relay_health_oauth2_proxy_listener_plain is on.
+
+services:
+  oauth2-proxy-relay-health:
+    expose:
+      - "4443"
+    volumes:
+      - "{{ relay_health_oauth2_proxy_svid_dir }}:/svid:ro"
+    depends_on:
+      - oauth2-proxy-relay-health-spiffe-helper
+
+  # Fetches the gate's X.509-SVID from this host's SPIRE agent and keeps it
+  # current in the svid directory the gate reads. The SPIRE entry selects this
+  # service by its compose label. Runs as 65532, the gate's uid, so the 0600 key
+  # it writes is readable by the gate.
+  oauth2-proxy-relay-health-spiffe-helper:
+    image: "{{ relay_metrics_ingest_spiffe_helper_image }}"
+    container_name: oauth2-proxy-relay-health-spiffe-helper
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: "{{ relay_health_oauth2_proxy_spiffe_helper_memory_limit }}"
+    restart: unless-stopped
+    user: "65532:65532"
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    volumes:
+      - "{{ relay_metrics_ingest_spire_socket_dir }}:/run/spire/sockets:ro"
+      - "{{ relay_health_dir }}/oauth2-proxy-relay-health-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro"
+      - "{{ relay_health_oauth2_proxy_svid_dir }}:/svid"
+    # Distroless: nothing in it can run a probe. A stale certificate shows at
+    # Traefik, whose handshake with the gate fails.
+    healthcheck:
+      test: ["NONE"]
+    network_mode: none
+    labels:
+      - "traefik.enable=false"
+      - "adr=1302"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

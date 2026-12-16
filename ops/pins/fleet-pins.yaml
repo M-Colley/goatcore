@@ -574,6 +574,34 @@ components:
     fleet: ghcr.io/{{ ghcr_org }}/goat-oauth2-proxy-fips:sha-e8e44be@sha256:07e92b7195a02a1f72ac299aef3020d4a55ee2ffc12030e68629adb390b08370
     # the commit its sha-e8e44be image was built from
     source_commit: e8e44be8fd933b10e06a7b471feffe7f9ad45da1
+  # The relay-health admin gate, oauth2-proxy-relay-health (roles/relay-health,
+  # relay-health-deploy.yml), with relay_health_oauth2_proxy_listener_mtls on:
+  # the goat-oauth2-proxy-fips build, whose listener on 4443 admits only the
+  # front door's SPIFFE certificate (design row 7). With the switch off the gate
+  # runs relay_health_oauth2_proxy_image and this pin is not read.
+  # Its own ledger (the role's _relay_health_ledger_component): a run with the
+  # switch on writes /var/lib/goat/relay-health-oauth2-proxy-listener-mtls/,
+  # never relay-health's, so each ledger names only its own pin's image.
+  # On the groups where the switch is on, the goatnet declares relay-health
+  # `absent`, with a reason, as with relay-health-cloud: such a host does not run
+  # relay_health_oauth2_proxy_image and writes no relay-health row, so verify and
+  # diff would otherwise report that pin as no-ledger or DRIFT.
+  # A rollback runs relay-health-deploy.yml with this var at the row's prior_ref
+  # and rollback_row_action=rollback; the switch is group_vars, not this pin, so
+  # it stays on and the gate goes back to the earlier fips build.
+  relay-health-oauth2-proxy-listener-mtls:
+    owns_state: false
+    rollback: pin-revert
+    rollback_via: play
+    opt_in: true
+    var: relay_health_oauth2_proxy_mtls_image
+    image_name: oauth2-proxy-fips
+    image_workflow: .github/workflows/oauth2-proxy-fips-image.yml
+    ledger_component: relay-health-oauth2-proxy-listener-mtls
+    deploy_playbook: relay-health-deploy.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-oauth2-proxy-fips:sha-e8e44be@sha256:07e92b7195a02a1f72ac299aef3020d4a55ee2ffc12030e68629adb390b08370
+    # the commit its sha-e8e44be image was built from
+    source_commit: e8e44be8fd933b10e06a7b471feffe7f9ad45da1
   # The data-flow patterns surface (gate row J28), a site service of the goatnet
   # (ADR 0860). Its play and role are goatstuff's (ops/ansible/dataflows-deploy.yml),
   # deployed in a tree that layers goatstuff. The image is the multi-arch index

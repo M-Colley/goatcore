@@ -99,7 +99,7 @@ relay_health_public_authenticated_emails_file: /opt/relay-health/authenticated-e
 # Compose invocation differs by mode; computed here so the handler + bring-up +
 # smoke share one source of truth (Thor default renders the identical command).
 # Precedence: public (implies standalone) → standalone → Thor.
-relay_health_compose_args: "{% if relay_health_standalone | bool and relay_health_public_enabled | bool %}-f {{ relay_health_public_compose_file }}{% elif relay_health_standalone | bool %}-f {{ relay_health_standalone_compose_file }}{% else %}-f /opt/mgmt-host/docker-compose.yml -f {{ relay_health_compose_file }}{% if relay_metrics_ingest_frontdoor_tls_enabled | bool %} -f {{ relay_metrics_ingest_mtls_compose_file }}{% endif %}{% endif %}"
+relay_health_compose_args: "{% if relay_health_standalone | bool and relay_health_public_enabled | bool %}-f {{ relay_health_public_compose_file }}{% elif relay_health_standalone | bool %}-f {{ relay_health_standalone_compose_file }}{% else %}-f /opt/mgmt-host/docker-compose.yml -f {{ relay_health_compose_file }}{% if relay_metrics_ingest_frontdoor_tls_enabled | bool %} -f {{ relay_metrics_ingest_mtls_compose_file }}{% endif %}{% if relay_health_oauth2_proxy_listener_mtls | bool %} -f {{ relay_health_oauth2_proxy_mtls_compose_file }}{% endif %}{% endif %}"
 relay_health_compose_chdir: "{% if relay_health_standalone | bool %}{{ relay_health_dir }}{% else %}/opt/mgmt-host{% endif %}"
 relay_health_up_services: "{% if relay_health_standalone | bool and relay_health_public_enabled | bool %}traefik oauth2-proxy relay-health{% if ntfy_enabled | default(false) | bool %} ntfy{% endif %}{% elif relay_health_standalone | bool %}relay-health{% else %}relay-health oauth2-proxy-relay-health{% endif %}"
 
@@ -211,6 +211,45 @@ relay_health_oauth2_proxy_cookie_domain: "{{ relay_health_fqdn }}"
 # Empty = any authenticated identity may reach the page. Authorization is
 # the DOCUMENT (relay_health_full_view_groups), not the door.
 relay_health_oauth2_proxy_allowed_groups: ""
+
+# Mutual TLS from the front door to the gate (ADR 1302 decision 2;
+# validated-encryption-every-hop.md §1 row 7). Off by default. On:
+# oauth2-proxy-relay-health adds a listener on 0.0.0.0:4443 that serves TLS 1.3
+# with its SPIFFE certificate (spiffe://<trust domain>/oauth2-proxy-relay-health,
+# from a spiffe-helper sidecar in its own compose overlay) and admits only a
+# client whose certificate chains to the SPIRE bundle and carries one of the
+# listed IDs; groups SecP256r1MLKEM768, P-256 and P-384 (the image's own list).
+# The gate then runs relay_health_oauth2_proxy_mtls_image. The site Traefik dials
+# 4443 only when traefik_backend_mtls and this switch are both on in its play
+# (re-render traefik-acme.yml after this role); with traefik_backend_mtls off it
+# still routes to 4180, so relay_health_oauth2_proxy_listener_plain stays true.
+# Thor mode only: needs this host's SPIRE agent and server.
+relay_health_oauth2_proxy_listener_mtls: false
+# Paths under the trust domain of the clients admitted on 4443.
+relay_health_oauth2_proxy_listener_client_spiffe_ids:
+  - traefik
+# The plain listener on 4180, which the front door reaches over fd-relay-health. It stays on beside
+# 4443 until the route goes to 4443; false (OAUTH2_PROXY_HTTP_ADDRESS=-) needs
+# the listener on.
+relay_health_oauth2_proxy_listener_plain: true
+# The build with the client-certificate listener (OAUTH2_PROXY_TLS_CLIENT_CA_FILE,
+# OAUTH2_PROXY_TLS_CLIENT_SPIFFE_IDS) on the Go Cryptographic Module:
+# goat-oauth2-proxy-fips, by digest. The upstream image has no such settings.
+# Read only with the listener on. Its pin is fleet-pins.yaml's
+# relay-health-oauth2-proxy-listener-mtls.
+relay_health_oauth2_proxy_mtls_image: "ghcr.io/usareur-af/goat-oauth2-proxy-fips:sha-e8e44be@sha256:07e92b7195a02a1f72ac299aef3020d4a55ee2ffc12030e68629adb390b08370"
+# The image the gate runs, and the deploy ledger's rollback ref.
+_relay_health_oauth2_proxy_running_image: "{{ relay_health_oauth2_proxy_mtls_image if (relay_health_oauth2_proxy_listener_mtls | bool) else relay_health_oauth2_proxy_image }}"
+# The deploy ledger the run writes (/var/lib/goat/<name>/): one ledger per pin,
+# so each holds only its own pin's image. With the listener on, the row goes to
+# relay-health-oauth2-proxy-listener-mtls (that pin's ledger_component) and
+# names the fips build; otherwise to relay-health, which only ever names
+# relay_health_oauth2_proxy_image.
+_relay_health_ledger_component: "{{ 'relay-health-oauth2-proxy-listener-mtls' if (relay_health_oauth2_proxy_listener_mtls | bool) else 'relay-health' }}"
+relay_health_oauth2_proxy_mtls_compose_file: /opt/mgmt-host/docker-compose.relay-health-o2p-mtls.yml
+# Written by the spiffe-helper as 65532, the image's uid, so the gate reads the 0600 key.
+relay_health_oauth2_proxy_svid_dir: "{{ relay_health_dir }}/oauth2-proxy-svid"
+relay_health_oauth2_proxy_spiffe_helper_memory_limit: 512M  # its spiffe-helper container
 
 # On-host DNS override for OIDC discovery.
 relay_health_oauth2_proxy_oidc_host_entry: "oauth2.{{ site_id }}.{{ public_mgmt_fqdn | default(site_dns_zone) }}:{{ mesh_ip_a }}"
