@@ -119,13 +119,13 @@
           "goatbuilder/src/federate/handoff.rs"
         ],
         "shards": 6,
-        "measured_at": "57b1d097c002c904f54218fe77136e9d28730858",
+        "measured_at": "ceb703041e0d11bb1e578207859cf372581843bc",
         "total": 631,
-        "caught": 84,
-        "missed": 489,
+        "caught": 570,
+        "missed": 3,
         "timeout": 0,
         "unviable": 58,
-        "score": 0.1466,
+        "score": 0.9948,
         "test_filter": [
           "federate::handoff::"
         ]

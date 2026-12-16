@@ -4483,8 +4483,10 @@ mod tests {
     const PEM_A: &str = "-----BEGIN CERTIFICATE-----\nQUFB\n-----END CERTIFICATE-----\n";
     const REQ: &str =
         "-----BEGIN CERTIFICATE REQUEST-----\nQUFB\n-----END CERTIFICATE REQUEST-----\n";
-    /// A stand-in for edge_trace_filter.py: a line holding "bad" answers no id fired.
-    const FILTER: &str = "import sys\nif 'bad' in sys.stdin.read():\n    sys.stderr.write('edge trace filter: a line for an id not fired\\n')\n    sys.exit(1)\n";
+    /// A stand-in for edge_trace_filter.py: called as `--verify - --against
+    /// <ids>` with ids holding exactly "a", else exit 2; a line holding "bad"
+    /// answers no id fired.
+    const FILTER: &str = "import json, sys\nif sys.argv[1:4] != ['--verify', '-', '--against'] or json.load(open(sys.argv[4])) != {'ids': ['a']}:\n    sys.stderr.write('edge trace filter: called as %r\\n' % sys.argv[1:])\n    sys.exit(2)\nif 'bad' in sys.stdin.read():\n    sys.stderr.write('edge trace filter: a line for an id not fired\\n')\n    sys.exit(1)\n";
 
     fn put(root: &Path, rel: &str, body: impl AsRef<[u8]>) -> PathBuf {
         let p = root.join(rel);
@@ -4493,11 +4495,23 @@ mod tests {
         p
     }
 
+    /// git in a fixture alone: no repository, configuration or hook of the
+    /// caller's reaches it.
     fn git(dir: &Path, args: &[&str]) -> String {
-        let o = std::process::Command::new("git")
+        let mut c = std::process::Command::new("git");
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().starts_with("GIT_") {
+                c.env_remove(k);
+            }
+        }
+        let o = c
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .arg("-C")
             .arg(dir)
             .args([
+                "-c",
+                "core.hooksPath=/dev/null",
                 "-c",
                 "user.name=t",
                 "-c",
@@ -5500,11 +5514,7 @@ mod tests {
             half(Half13::Values(Path::new("/w/v.json"))).as_deref(),
             Some("cd '/r' && x -i i -e peering_spire_half=values -e peering_spire_values_result='/w/v.json' -e ansible_connection=local peering-spire.yml")
         );
-        assert!(phase_13_half(
-            "(x peering-spire.yml) && (y peering-spire.yml)",
-            Half13::Core(None)
-        )
-        .is_none());
+        assert!(phase_13_half("(x) && (y peering-spire.yml", Half13::Core(None)).is_none());
         assert!(phase_13_half("x peering-other.yml", Half13::Core(None)).is_none());
     }
 
@@ -5531,15 +5541,15 @@ mod tests {
             assert_eq!(values_key(f), k, "{f}");
         }
         assert_eq!(
-            in_listen_keys("10.0.0.1:8443", "10.0.0.2:8443"),
+            in_listen_keys("192.0.2.1:8443", "192.0.2.2:8443"),
             "peering_spire_local_link_ip"
         );
         assert_eq!(
-            in_listen_keys("10.0.0.1:8443", "10.0.0.1:9443"),
+            in_listen_keys("192.0.2.1:8443", "192.0.2.1:9443"),
             "peering_spire_bundle_port"
         );
         assert_eq!(
-            in_listen_keys("10.0.0.1:8443", "10.0.0.2:9443"),
+            in_listen_keys("192.0.2.1:8443", "192.0.2.2:9443"),
             "peering_spire_local_link_ip and peering_spire_bundle_port"
         );
         assert_eq!(target_keys("h", "p", "a:1", "b:1"), "h");
@@ -5548,8 +5558,8 @@ mod tests {
         for (f, a, b, k) in [
             (
                 "in_listen",
-                "10.0.0.1:1",
-                "10.0.0.2:1",
+                "192.0.2.1:1",
+                "192.0.2.2:1",
                 "peering_spire_local_link_ip",
             ),
             (
@@ -5594,8 +5604,8 @@ mod tests {
             ),
             (
                 "forwards.in.listen",
-                s("1.1.1.1:1"),
-                s("1.1.1.2:1"),
+                s("198.51.100.1:1"),
+                s("198.51.100.2:1"),
                 "peering_spire_local_link_ip",
             ),
             (
@@ -5642,7 +5652,7 @@ mod tests {
     fn values_ok() -> serde_json::Value {
         json!({"enabled": true, "partner": "spiffe://xab.example.org", "in_listen": "169.254.10.0:8443",
             "outbound_listen": "169.254.10.0", "outbound_port": "8444",
-            "in_target": "10.0.0.5:8443", "out_target": "169.254.10.1:8443"})
+            "in_target": "192.0.2.5:8443", "out_target": "169.254.10.1:8443"})
     }
 
     #[test]
@@ -5696,12 +5706,12 @@ mod tests {
         );
         bad(
             "in_target",
-            json!("10.0.0.5"),
+            json!("192.0.2.5"),
             "peering_spire_server_bundle_port",
         );
         bad(
             "in_target",
-            json!("10.0.0.5:x"),
+            json!("192.0.2.5:x"),
             "peering_spire_server_bundle_port",
         );
         bad(
@@ -5724,7 +5734,7 @@ mod tests {
     fn entry13() -> serde_json::Value {
         json!({"enabled": true, "partner": "spiffe://xab.example.org", "outbound_listen": "169.254.10.0",
             "forwards": {
-                "in": {"unit": "u-in", "listen": "169.254.10.0:8443", "target": "10.0.0.5:8443", "active": true},
+                "in": {"unit": "u-in", "listen": "169.254.10.0:8443", "target": "192.0.2.5:8443", "active": true},
                 "out": {"unit": "u-out", "listen": "169.254.10.0:8444", "target": "169.254.10.1:8443", "active": true}}})
     }
 
@@ -5894,7 +5904,7 @@ mod tests {
             "peering_spire_partner_id is empty",
         );
         let mut differ = values13(&["e1", "e2"], |_| {});
-        differ["hosts"]["e2"]["in_target"] = json!("10.0.0.6:8443");
+        differ["hosts"]["e2"]["in_target"] = json!("192.0.2.6:8443");
         refused(
             differ,
             &doc,
@@ -5952,7 +5962,7 @@ mod tests {
             "peering_spire_bundle_port: the edge's inbound forward",
         );
         refused(
-            values13(&["e1", "e2"], |v| v["in_target"] = json!("10.0.0.6:8443")),
+            values13(&["e1", "e2"], |v| v["in_target"] = json!("192.0.2.6:8443")),
             &doc,
             "peering_spire_server_addr: the edge's in forward",
         );
@@ -6222,7 +6232,7 @@ mod tests {
         );
         for bad in [
             "x peering-zenoh-edge.yml && x peering-republisher.yml && x peering-zenoh-edge.yml && x peering-republisher.yml",
-            "(x peering-zenoh-edge.yml && x peering-republisher.yml) && (y peering-republisher.yml)",
+            "(x peering-zenoh-edge.yml && y) && (z peering-republisher.yml",
             "x peering-zenoh-edge.yml && x peering-other.yml",
             "x peering-republisher.yml",
         ] {
@@ -6439,10 +6449,7 @@ mod tests {
             "{ipsec}"
         );
         assert_eq!(phase_11_half(wg, "xab", None).as_deref(), Some(wg));
-        assert_eq!(
-            phase_11_half("(x peering-wg.yml) && (y peering-wg.yml)", "xab", None),
-            None
-        );
+        assert_eq!(phase_11_half("(x) && (y peering-wg.yml", "xab", None), None);
         assert_eq!(phase_11_half("x peering-other.yml", "xab", None), None);
     }
 
@@ -6612,10 +6619,16 @@ mod tests {
         assert_eq!(
             phase_8_requests(w, &st, &record).unwrap(),
             format!(
-                " --request 'peering-outward={}' --request 'peering-inward={}' --key-record '{}'",
-                w.join("handoff/2/peering-outward.csr").display(),
-                w.join("handoff/2/peering-inward.csr").display(),
-                record.display()
+                " --request {} --request {} --key-record {}",
+                shell_quote(&format!(
+                    "peering-outward={}",
+                    w.join("handoff/2/peering-outward.csr").display()
+                )),
+                shell_quote(&format!(
+                    "peering-inward={}",
+                    w.join("handoff/2/peering-inward.csr").display()
+                )),
+                shell_quote(&record.display().to_string())
             )
         );
         assert_eq!(
@@ -6722,7 +6735,6 @@ mod tests {
         let repo = d.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let commit = git_checkout(&repo);
-        assert_eq!(commit.len(), 40);
         assert_eq!(clean_commit(&repo).unwrap(), commit);
         put(&repo, "new.txt", "x");
         let e = clean_commit(&repo).unwrap_err().detail;
@@ -6987,8 +6999,8 @@ mod tests {
         std::fs::create_dir_all(answer.parent().unwrap()).unwrap();
         // A stand-in for the play: it writes the answer, or not.
         let writes = format!(
-            "printf '{{\"a\":1}}' > '{}'; true peering-spire.yml",
-            answer.display()
+            "printf '{{\"a\":1}}' > {}; true peering-spire.yml",
+            shell_quote(&answer.display().to_string())
         );
         let values = |cmd: &str, commit: &str| phase_13_values(&f.repo, &f.work, cmd, commit);
         assert_eq!(
@@ -7020,8 +7032,8 @@ mod tests {
             .contains("cannot be removed"));
         std::fs::remove_dir(&answer).unwrap();
         let dirties = format!(
-            "printf x > '{}'; printf y > dirty.txt; true peering-spire.yml",
-            answer.display()
+            "printf x > {}; printf y > dirty.txt; true peering-spire.yml",
+            shell_quote(&answer.display().to_string())
         );
         assert!(values(&dirties, &f.commit)
             .unwrap_err()
@@ -7083,7 +7095,7 @@ mod tests {
             (
                 vec![
                     attempt(14, "stopped"),
-                    attempt(9, "started"),
+                    attempt(9, "start"),
                     attempt(14, "passed"),
                     attempt(15, "passed"),
                 ],
@@ -7473,9 +7485,17 @@ mod tests {
             why.contains("it was measured on xac-edge, and this checkout's inventory names xaa-edge as the edge of xab_edge"),
             "{why}"
         );
-        // Measured on the host the inventory names, it goes on past that check.
-        if let Err(why) = import("xaa-edge") {
-            assert!(!why.contains("this checkout's inventory names"), "{why}");
-        }
+        // Measured on the host the inventory names, it is imported.
+        let mut st = State::new("xab");
+        st.phases.insert(3, waiting(&f.commit, "", ""));
+        st.save(w).unwrap();
+        let rep = import("xaa-edge").unwrap();
+        assert!(
+            rep.checks.iter().any(|c| c.detail.contains(
+                "measured on xaa-edge, the edge of xab_edge in this checkout's inventory"
+            )),
+            "{:?}",
+            rep.checks
+        );
     }
 }
