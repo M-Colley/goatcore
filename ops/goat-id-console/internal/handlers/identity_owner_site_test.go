@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
@@ -25,6 +26,13 @@ func ownedBy(rt *tcKratos, id, site string) {
 func TestIdentityOwner_recoveryLinkOnlyAtOwner(t *testing.T) {
 	s, rt := tcServer(t)
 	s.Cfg.Site = siteid.Identity{Site: "site_b", Hub: "site_a"}
+	// A mint writes its record (class 1, C48): open it, so each refusal
+	// below is the owner rule's, not the write-class gate's.
+	wc, err := siteid.ParseWriteClasses("1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Cfg.WriteClasses = wc
 
 	ownedBy(rt, tcU, "site_a")
 	rec := tcPost(t, s, tcAsIAM, "/users/"+tcU+"/recovery-link?idp=tenant", url.Values{})
@@ -74,7 +82,9 @@ func TestIdentityOwner_singleSiteAndHub(t *testing.T) {
 	}
 	s.Cfg.Site = siteid.Identity{Site: "site_a", Hub: "site_a"}
 	ownedBy(rt, tcU, "")
-	if rec := tcPost(t, s, tcAsIAM, "/users/"+tcU+"/recovery-link?idp=tenant", url.Values{}); rec.Code != http.StatusOK {
-		t.Fatalf("hub, identity with no owner_site: %d, want 200", rec.Code)
+	// The owner rule passes; the code already minted above makes this a
+	// re-bind, so it is a request (recovery-code-approval.md §2).
+	if rec := tcPost(t, s, tcAsIAM, "/users/"+tcU+"/recovery-link?idp=tenant", url.Values{}); rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/recovery-requests/") {
+		t.Fatalf("hub, identity with no owner_site: %d %q, want 303 to its request", rec.Code, rec.Header().Get("Location"))
 	}
 }

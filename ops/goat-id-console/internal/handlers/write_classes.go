@@ -80,7 +80,7 @@ var (
 var routeWriteClasses = map[string]routeClass{
 	// --- public and candidate
 	"POST /__goat/probation/request": cls("C21", cNew),
-	"POST /invites/{token}/accept":   cls("C39, C41", cUnique),
+	"POST /invites/{token}/accept":   cls("C39, C41, C48", cUnique, cNew),
 	"POST /public/onboard/submit":    cls("C2", cUnique),
 	"POST /api/notify":               noWrite("sends mail"),
 	// Registered without a method, so it takes every method.
@@ -152,21 +152,23 @@ var routeWriteClasses = map[string]routeClass{
 	// --- identities (Kratos admin writes). A group change (C43, shape X6)
 	// can grant, which edits an owned identity, and remove, which revokes: it
 	// needs both classes.
-	"POST /api/users/groups":              cls("C43 (X6)", cOwned, cRevoke),
-	"POST /api/users/state":               cls("C44", cRevoke),
-	"POST /api/users/reinstatement-check": noWrite("reads"),
-	"POST /users/new":                     cls("C41", cUnique),
-	"POST /users/{id}/groups":             cls("C43 (X6)", cOwned, cRevoke),
-	"POST /users/{id}/revoke-sessions":    cls("C47 (X11)", cRevoke),
-	"POST /users/{id}/reset-2fa":          cls("C46", cOwned),
-	"POST /users/{id}/rotate-credential":  noWrite("rotates at the portal, which decides"),
-	"POST /users/{id}/delete":             cls("C45", cRevoke),
-	"POST /users/{id}/recovery-link":      noWrite("C42 (X13): writes only this site's Kratos recovery tables, which do not replicate"),
-	"POST /users/{id}/email-reference":    noWrite("sends mail"),
-	"POST /users/{id}/state":              cls("C44", cRevoke),
-	"POST /invites":                       cls("C38", cNew),
-	"POST /invites/{token}/revoke":        cls("C40", cRevoke),
-	"POST /step-up/lock":                  noWrite("ends this session's step-up"),
+	"POST /api/users/groups":               cls("C43 (X6)", cOwned, cRevoke),
+	"POST /api/users/state":                cls("C44", cRevoke),
+	"POST /api/users/reinstatement-check":  noWrite("reads"),
+	"POST /users/new":                      cls("C41, C48", cUnique, cNew),
+	"POST /users/{id}/groups":              cls("C43 (X6)", cOwned, cRevoke),
+	"POST /users/{id}/revoke-sessions":     cls("C47 (X11)", cRevoke),
+	"POST /users/{id}/reset-2fa":           cls("C46", cOwned),
+	"POST /users/{id}/rotate-credential":   noWrite("rotates at the portal, which decides"),
+	"POST /users/{id}/delete":              cls("C45", cRevoke),
+	"POST /users/{id}/recovery-link":       cls("C48, C49 (the Kratos recovery tables are C42, X13: they do not replicate)", cNew),
+	"POST /users/{id}/email-reference":     noWrite("sends mail"),
+	"POST /users/{id}/state":               cls("C44", cRevoke),
+	"POST /invites":                        cls("C38", cNew),
+	"POST /recovery-requests/{id}/approve": cls("C50", cNew),
+	"POST /recovery-requests/{id}/mint":    cls("C48, C51", cNew),
+	"POST /invites/{token}/revoke":         cls("C40", cRevoke),
+	"POST /step-up/lock":                   noWrite("ends this session's step-up"),
 
 	// --- org registry. A parent edge (C33, shape X3) and a new org are
 	// values two sites can both write: class 4. Merge and unmerge (C35, shape
@@ -197,7 +199,7 @@ var routeWriteClasses = map[string]routeClass{
 	"POST /onboarding/{id}/{action}":         {byAction: proposalActions, row: "C4, C9, C10"},
 	"POST /onboarding/{id}/security-advance": cls("C6", cOwned),
 	"POST /onboarding/{id}/restore":          cls("C9", cOwned),
-	"POST /onboarding/{id}/welcome/resend":   cls("C8", cOwned),
+	"POST /onboarding/{id}/welcome/resend":   cls("C8, C48", cOwned, cNew),
 	// A reissue queues an action under a one-pending-per-proposal rule each
 	// site checks alone (C16, shape X3): class 4.
 	"POST /onboarding/{id}/handset-key/reissue": cls("C16 (X3)", cUnique),

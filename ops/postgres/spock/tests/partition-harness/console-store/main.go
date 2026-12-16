@@ -57,6 +57,10 @@ func open(dsn, site, hub string) *onboardstore.Store {
 	return st
 }
 
+// harnessID is the identity id the harness gives the person at an address:
+// one id per address, as Kratos gives one per identity.
+func harnessID(address string) string { return "harness-id:" + strings.ToLower(address) }
+
 func main() {
 	if len(os.Args) < 5 {
 		fail("usage: harness-console <command> <dsn> <site> <hub> [arg ...]")
@@ -69,7 +73,7 @@ func main() {
 	switch {
 	case cmd == "request" && len(args) == 3:
 		id, err := st.CreateRecoveryRequest(ctx, onboardstore.RecoveryRequest{
-			Subject: args[0], SubjectEmail: args[1], IdP: "tenant", Requester: args[2],
+			Subject: args[0], SubjectEmail: args[1], IdP: "tenant", Requester: args[2], RequesterID: harnessID(args[2]),
 			Reason: "partition harness", RequestedAt: now, ExpiresAt: now + 3600,
 		})
 		if err != nil {
@@ -77,14 +81,14 @@ func main() {
 		}
 		fmt.Println(id)
 	case cmd == "approve" && len(args) == 3:
-		a := onboardstore.RecoveryApprover{IDs: []string{args[1]}, Groups: strings.Split(args[2], ",")}
+		a := onboardstore.RecoveryApprover{IDs: []string{args[1]}, IdentityID: harnessID(args[1]), Groups: strings.Split(args[2], ",")}
 		if err := st.ApproveRecoveryRequest(ctx, args[0], args[1], a, now); err != nil {
 			refused(err)
 			return
 		}
 		fmt.Println("approved")
 	case cmd == "use" && len(args) == 2:
-		if _, err := st.UseRecoveryRequest(ctx, args[0], []string{args[1]}, now); err != nil {
+		if _, err := st.UseRecoveryRequest(ctx, args[0], onboardstore.RecoveryRequester{IdentityID: harnessID(args[1]), Email: args[1]}, now); err != nil {
 			refused(err)
 			return
 		}

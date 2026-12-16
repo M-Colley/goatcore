@@ -1,0 +1,23 @@
+{{define "content"}}
+<h1 class="page-title">Recovery code request</h1>
+{{with .RecoveryRequest}}
+<p>For: <strong>{{.SubjectEmail}}</strong> ({{.Subject}}){{if .Privileged}}, a privileged person{{end}}</p>
+<p>Asked by <strong>{{.Requester}}</strong>. Reason: {{.Reason}}.</p>
+<p>A code for this person is released only after a second person approves: {{$.RecoveryApproveBy}}. Never the person who asked, nor the person it is for.</p>
+{{if .Approver}}<p>Approved by <strong>{{.Approver}}</strong>.</p>{{else}}<p>Not approved yet.</p>{{end}}
+{{if .UsedHere}}<p>This request was used here: the code was shown once, or its mint failed after the request was taken. Either way, ask again for another.</p>{{end}}
+{{end}}
+<p class="muted">The request expires at <code>{{.ExpiresAt}}</code>.</p>
+{{if .CanApprove}}
+<form method="post" action="/recovery-requests/{{.RecoveryRequest.ID}}/approve?idp={{.IdP.Key}}">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+  <button type="submit" class="btn">Approve this code</button>
+</form>
+{{end}}
+{{if .CanRelease}}
+<form method="post" action="/recovery-requests/{{.RecoveryRequest.ID}}/mint?idp={{.IdP.Key}}">
+  <input type="hidden" name="csrf" value="{{.CSRFToken}}">
+  <button type="submit" class="btn">Release the code</button>
+</form>
+{{end}}
+{{end}}

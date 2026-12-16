@@ -27,6 +27,12 @@ var errNoMintRecord = errors.New("no onboarding store to record the recovery cod
 // is never shown or sent: it expires unused. minter is the person or the
 // named process that asked for it.
 func (s *Server) mintRecoveryRecorded(ctx context.Context, cli *kratos.Client, identityID, minter, reason string) (*kratos.RecoveryLink, error) {
+	return s.mintRecoveryApproved(ctx, cli, identityID, minter, reason, "")
+}
+
+// mintRecoveryApproved is mintRecoveryRecorded for a code a second person
+// approved: approver goes into the record.
+func (s *Server) mintRecoveryApproved(ctx context.Context, cli *kratos.Client, identityID, minter, reason, approver string) (*kratos.RecoveryLink, error) {
 	if s.Onboard == nil {
 		return nil, errNoMintRecord
 	}
@@ -45,6 +51,7 @@ func (s *Server) mintRecoveryRecorded(ctx context.Context, cli *kratos.Client, i
 		MintedAt:  now.Unix(),
 		ExpiresAt: expires.Unix(),
 		Reason:    reason,
+		Approver:  approver,
 	}); err != nil {
 		return nil, fmt.Errorf("the recovery code for %s was minted but its record was not written, so it is not shown: %w", identityID, err)
 	}

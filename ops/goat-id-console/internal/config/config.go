@@ -241,6 +241,10 @@ type Config struct {
 	// (docs/design/recovery-code-approval.md). RebuildApproversSet is false
 	// when the variable is unset, which makes every recovery subject
 	// privileged and refuses every privileged approval.
+	// RecoveryLifespan is ory_recovery_lifespan (RECOVERY_LIFESPAN): how long a
+	// recovery code signs in, and how long a request for one waits for its
+	// approval and release. ADR 1319 decision 11 sets 24 hours.
+	RecoveryLifespan    time.Duration
 	RebuildApprovers    []RebuildApprover
 	RebuildApproversSet bool
 	// Enrollment watcher (internal/enrollwatch): flips an onboarded proposal to
@@ -554,6 +558,7 @@ func Load() (*Config, error) {
 	c.SSHKeyTTLDays = envIntOr("SSH_KEY_TTL_DAYS", 90)
 	c.OperatorKeyDir = os.Getenv("OPERATOR_KEY_DIR")
 	c.EnrollWatchToken = envOr("ENROLL_WATCH_NB_TOKEN", "")
+	c.RecoveryLifespan = envDurationOr("RECOVERY_LIFESPAN", 24*time.Hour)
 	if v, ok := os.LookupEnv("GOATNET_REBUILD_APPROVERS"); ok {
 		approvers, err := ParseRebuildApprovers(v)
 		if err != nil {

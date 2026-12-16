@@ -117,6 +117,8 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
   # is longer than a run, so it reads once, at start, before any proposal.
   mkdir -p "$WORK/netbird-api/api" "$WORK/hold-records"
   echo '[]' > "$WORK/netbird-api/api/peers"
+  # The console checks /api/users for recovery subjects without a NetBird account.
+  echo '[]' > "$WORK/netbird-api/api/users"
   echo "[{\"id\": \"g-all\", \"name\": \"All\"}, {\"id\": \"g-hold\", \"name\": \"$NB_HOLD_GROUP\"}, {\"id\": \"g-prior\", \"name\": \"$NB_PRIOR_GROUP\"}]" \
     > "$WORK/netbird-api/api/groups"
   : > "$WORK/hold-records/hold-records.jsonl"
@@ -140,6 +142,7 @@ admin_stores_schema() { # each site: the portal's schema, then its console on it
       -e STEP_UP_ENFORCED=false -e ONBOARD_CLAIM_SWEEP_EVERY="${CONSOLE_CLAIM_SWEEP_SECONDS}s" \
       -e NOTIFY_GOATNET="$CONSOLE_ENV" -e NOTIFY_MGMT_URL="http://$PFX-netbird-api:8080" \
       -e ENROLL_WATCH_NB_TOKEN=partition-harness-netbird-token-not-secret -e ENROLL_WATCH_INTERVAL=24h \
+      -e GOATNET_REBUILD_APPROVERS= \
       -e MEMBERSHIP_AUTHORITY=ungoverned \
       -e HOLD_RECORDS_PATH=/hold-records/hold-records.jsonl -v "$WORK/hold-records:/hold-records:ro" \
       -e TRUSTED_PROXY_HOSTS="$PFX-operator-proxy" \

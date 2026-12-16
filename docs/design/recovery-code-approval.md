@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part**: the classification and the facts it reads (§5 steps 1a, 1b), the store's tables and decision check (2a) and the approver list's configuration (3a). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
+| Status | **Built in part**: the classification and the facts it reads (§5 steps 1a, 1b), the store and its decision check (2a), the administrator's request, approval and release routes (2b) and the approver list's configuration (3a). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
 | Decides | how goat-id-console applies ADR 1319 decision 11's second approval |
 | Companions | [`phoenix-import.md`](phoenix-import.md) (§4 tiers, §7 approvals), [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (§4.3a) |
 
@@ -36,7 +36,12 @@ administrator turn a used account into a first enrolment and mint with no second
 conditions are ones no administrator can reset: `recovery_code_mints` is insert-only and replicated, so
 any earlier code for the identity, at any site, shows; and Kratos's `created_at` is set once. Removing
 credentials therefore never lowers the rule. An identity created before the record existed and older
-than 24 hours is a re-bind.
+than 24 hours is a re-bind. Two mints at once cannot both be a first: an administrator's mint holds a
+lock on the subject at the owning site (`LockRecoverySubject`, a Postgres transaction's advisory lock)
+from reading the earlier mints until its own mint is recorded, so a second mint waits, then sees the
+first one's record and becomes a request. Only the owning site mints (ADR 1205 D6), so a lock at that
+site is enough. At most four mints hold a lock at once, so lock holders never take the console's
+whole connection pool (8) while each waits for the second connection its reads and record need.
 
 **Privileged** follows `phoenix-import.md` §4's person rows, each read by the console from where it lives:
 
@@ -74,24 +79,37 @@ approves the request. Then the administrator who asked mints the code and hands 
 **Detail.**
 
 1. **Request.** `POST /users/{id}/recovery-link` on a subject that needs an approval writes a row of
-   `recovery_mint_requests` (random id, subject, requester, reason, whether the subject is privileged,
+   `recovery_mint_requests` (random id, subject, requester's address and identity id (`requester_id`, added
+   by every console's Open to a table made before it, empty on earlier rows), reason, whether the subject is privileged,
    requested time, an expiry 24 hours later, site) and mints nothing. The request is shown on a queue
-   page beside the operator-key requests.
+   page beside the operator-key requests. A session with no identity id is refused the request (403,
+   `ErrRecoveryRequesterUnknown`): an address can change and change back, so the two-person rule is held
+   on identity ids.
 2. **Approval.** `POST /recovery-requests/{id}/approve`, behind step-up, writes a row of
    `recovery_mint_approvals` (request id, approver, time, site). The store answers whether this person may
    approve, in one function that the page and the route both call, as
    `OperatorKeyDecisionCheck` does for operator keys (`internal/onboardstore/operatorkeys.go`): the approver
    is neither the requester nor the subject, compared after case, plus-address and lookalike folding
-   (`selfcheck.Same`); an approver who cannot be told apart from either is refused. For a routine subject
+   (`selfcheck.Same`), and by identity id, so a requester whose address changed is still the requester; an approver who cannot be told apart from either is refused,
+   and so is an approval when the session or the request has no identity id (a row made before
+   `requester_id` existed is never approved: ask again). For a routine subject
    the approver holds `IAM-ADMIN` or `PLATFORM-ADMIN`; for a privileged subject the approver's handle is on
    `goatnet_rebuild_approvers`, which the console reads from the goatnet's configuration
    (`GOATNET_REBUILD_APPROVERS`, comma-separated `handle=email` pairs, set by its role from the goatnet's
    `goatnet_rebuild_approvers`). With that unset, every subject is privileged and every privileged
    approval is refused, with a message naming the variable.
-3. **Release.** `POST /recovery-requests/{id}/mint`, by the requester only, on a request that is approved
-   and not expired, mints the code through `mintRecoveryRecorded` with the approver in the record, writes a
+3. **Release.** `POST /recovery-requests/{id}/mint`, by the requester only (compared exactly, never folded,
+   since this check admits a person: by identity id alone, so a request that records none is released to
+   no one; `IsRecoveryRequester`, which the page also calls), behind step-up every time (as a
+   direct mint), in the identity provider the request recorded, on a request that is approved and not
+   expired, mints the code through `mintRecoveryRecorded` with the approver in the record, writes a
    row of `recovery_mint_request_uses` (request id, site) and shows the code once. A request is used once:
-   a second mint at the same site is refused.
+   a second mint at the same site is refused. The release checks the subject as it is now, since it can
+   be promoted while the request is open: the requester's tier ceiling, as for a direct mint (both the
+   direct mint's `targetOutranksActor` and the admin-bearing rank), and the
+   §2 class again, so a request approved as routine is refused once its subject is privileged and a new
+   request goes to a rebuild approver. The use is written before the mint; if the mint then fails,
+   the request stays used, no code was shown, and the administrator asks again.
 
 All three tables are insert-only, made by every `Open` of the onboarding store and replicated with its
 other tables. Two sites cut off from each other can each approve or use the same request; the
@@ -113,7 +131,8 @@ release follow §3. A privileged person's check and approval are by two differen
 | 1a | The classification of §2 from what was read (`classifyRecoverySubject`, `internal/handlers/recovery_subject.go`; `Identity.HoldsCredential`) | built |
 | 1b | Reading the facts (`readRecoverySubjectFacts`, `internal/handlers/recovery_facts.go`): the NetBird user's role, the address against `goatnet_rebuild_approvers`, active operator keys, earlier mints | built |
 | 2a | `recovery_mint_requests`, `recovery_mint_approvals`, `recovery_mint_request_uses` and the decision check, in the store (`internal/onboardstore/recovery_requests.go`, inventory C49 to C51) | built |
-| 2b | The three routes of §3 | designed, not built |
+| 2b | The three routes of §3, for an administrator's recovery link (`POST /users/{id}/recovery-link`, `GET /recovery-requests/{id}`, `POST /recovery-requests/{id}/approve`, `POST /recovery-requests/{id}/mint`; `internal/handlers/recovery_routes.go`), and their write classes | built |
+| 2c | The create-then-mint paths (an administrator's create, an invite's accept, the welcome package) asking instead of minting for a new privileged identity | designed, not built |
 | 3a | `GOATNET_REBUILD_APPROVERS` in the console's configuration (`config.ParseRebuildApprovers`) | built |
 | 3b | The console's role renders it from `goatnet_rebuild_approvers` | designed, not built |
 | 4 | The queue page | designed, not built |

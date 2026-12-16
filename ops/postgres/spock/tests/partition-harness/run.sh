@@ -321,6 +321,11 @@ cat > "$WORK/ory/identity-schema.json" <<'JSON'
    "name":{"type":"string"}},
   "required":["email","name"],"additionalProperties":false}}}
 JSON
+# Kratos creates a credential entry for each schema identifier. Use only
+# the WebAuthn placeholder for first enrolment; keep passwords on the default schema.
+jq '."$id" = "https://harness.test/first-enrolment.schema.json" |
+    .properties.traits.properties.email."ory.sh/kratos".credentials = {webauthn:{identifier:true}}' \
+  "$WORK/ory/identity-schema.json" > "$WORK/ory/first-enrolment-schema.json"
 cat > "$WORK/ory/kratos.yaml" <<'YAML'
 version: v1.3.1
 serve:
@@ -330,6 +335,7 @@ identity:
   default_schema_id: default
   schemas:
     - { id: default, url: "file:///etc/config/identity-schema.json" }
+    - { id: first-enrolment, url: "file:///etc/config/first-enrolment-schema.json" }
 selfservice:
   default_browser_return_url: "http://127.0.0.1:4433/"
   # haveibeenpwned off, as the fleet's kratos.yaml.j2: the check hashes with SHA-1, which the
@@ -581,11 +587,15 @@ kapi() { # kapi <site> <METHOD> <path> [json]
 hapi() { # hapi <METHOD> <path> [json]   (Hydra runs at the hub only)
   curl -fsS -X "$1" "http://127.0.0.1:$HYDRA_ADMIN$2" -H 'Content-Type: application/json' ${3:+-d "$3"}
 }
-kratos_create() { # kratos_create <site> <email> <name> [metadata_public json]  -> prints the identity id; the creating site owns it (ADR 1205 D5)
+kratos_create() { # kratos_create <site> <email> <name> [metadata_public json] [schema] -> prints the identity id
   local id own
   id=$(kapi "$1" POST /admin/identities "$(jq -cn --arg e "$2" --arg n "$3" --argjson m "${4:-null}" \
-    '{schema_id:"default", traits:{email:$e, name:$n},
-      credentials:{password:{config:{password:"harness-Passw0rd-not-secret"}}}} + (if $m then {metadata_public:$m} else {} end)')" | jq -r .id)
+    --arg schema "${5:-default}" \
+    '{schema_id:$schema, traits:{email:$e, name:$n}} +
+     (if $m then {metadata_public:$m} else {} end) +
+     (if $schema == "first-enrolment" then {} else
+        {credentials:{password:{config:{password:"harness-Passw0rd-not-secret"}}}}
+      end)')" | jq -r .id)
   # The store stamps the creating site (goat_owner_stamp); a create without it is a broken harness.
   own=$(kr "$1" "SELECT metadata_admin->>'owner_site' FROM identities WHERE id = '$id';")
   [[ "$own" == "site_$1" ]] || { echo "kratos_create: identity $id at site_$1 has owner_site '$own'" >&2; return 1; }

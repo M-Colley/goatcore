@@ -542,6 +542,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /users/{id}/rotate-credential", admin(s.handleUserRotateCredential))
 	mux.HandleFunc("POST /users/{id}/delete", admin(s.adminTargetGate("delete_identity", false, s.handleUserDelete)))
 	mux.HandleFunc("POST /users/{id}/recovery-link", admin(s.adminTargetGate("mint_recovery_link", true, s.handleUserMintRecovery)))
+	mux.HandleFunc("GET /recovery-requests/{id}", admin(s.handleRecoveryRequest))
+	mux.HandleFunc("POST /recovery-requests/{id}/approve", admin(s.handleRecoveryRequestApprove))
+	mux.HandleFunc("POST /recovery-requests/{id}/mint", admin(s.handleRecoveryRequestMint))
 	mux.HandleFunc("POST /users/{id}/email-reference", admin(s.handleUserEmailReference))
 	mux.HandleFunc("POST /users/{id}/state", admin(s.adminTargetGate("patch_state", false, s.handleUserPatchState)))
 
@@ -1072,6 +1075,11 @@ type pageVars struct {
 	IdentityID   string
 	RecoveryLink string
 	RecoveryCode string
+	// recovery request page (recovery_routes.go)
+	RecoveryRequest   *onboardstore.RecoveryRequest
+	RecoveryApproveBy string
+	CanApprove        bool
+	CanRelease        bool
 	// new-user form
 	SuggestedGroups string
 	// GroupOptions is the valid login-group vocabulary (group-permissions.yml)
@@ -2257,6 +2265,13 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// recoveryMintSlots bounds the administrator mints that hold a subject's
+// lock at once (handleUserMintRecovery): each holds a pooled connection for
+// the lock and needs a second, and other requests release theirs without
+// waiting on a lock, so with fewer slots than the pool's 8 connections a lock
+// holder always gets its second one.
+var recoveryMintSlots = make(chan struct{}, 4)
+
 func (s *Server) handleUserMintRecovery(w http.ResponseWriter, r *http.Request) {
 	if err := s.validateCSRF(r); err != nil {
 		s.renderError(w, r, 400, err.Error())
@@ -2284,6 +2299,32 @@ func (s *Server) handleUserMintRecovery(w http.ResponseWriter, r *http.Request) 
 			s.emitAudit(r, actor, "mint_recovery_link", target, idp.Key, nil, nil, false, "refused", stepUpChallengeAudit)
 			return
 		}
+	}
+	// Whether this is the subject's first mint, and the record of the mint,
+	// are decided under one lock on the subject, so two mints at once cannot
+	// both take the first-enrolment exception.
+	if s.Onboard != nil {
+		// The lock holds one pooled connection while the mint's own reads and
+		// its record need another, so at most recoveryMintSlots mints hold a
+		// lock at once: lock holders alone never take the whole pool (8,
+		// pgstore), so none waits forever for its second connection.
+		select {
+		case recoveryMintSlots <- struct{}{}:
+			defer func() { <-recoveryMintSlots }()
+		case <-r.Context().Done():
+			s.renderError(w, r, 503, r.Context().Err().Error())
+			return
+		}
+		release, err := s.Onboard.LockRecoverySubject(r.Context(), target.ID)
+		if err != nil {
+			s.emitAudit(r, actor, "mint_recovery_link", target, idp.Key, nil, nil, false, "error", err.Error())
+			s.renderError(w, r, 503, err.Error())
+			return
+		}
+		defer release()
+	}
+	if s.requestRecoveryIfNeeded(w, r, cli, target, actor, idp.Key, mintReasonAdmin) {
+		return
 	}
 	rl, err := s.mintRecoveryRecorded(r.Context(), cli, id, actor.Email, mintReasonAdmin)
 	if err != nil {

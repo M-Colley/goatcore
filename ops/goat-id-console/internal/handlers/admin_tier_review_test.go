@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/config"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/kratos"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/permissions"
@@ -43,6 +44,12 @@ func r7Ident(id, email string, groups ...string) map[string]interface{} {
 		"id": id, "state": "active",
 		"traits":          map[string]interface{}{"email": email, "name": email},
 		"metadata_public": map[string]interface{}{"groups": gi},
+		// Kratos lists the code identifier of every identity; an answer
+		// with no credentials reads as unread, so privileged.
+		"credentials": map[string]interface{}{"code": map[string]interface{}{"type": "code"}},
+		// A new identity: no credential and created now, so a recovery link
+		// for a non-admin is a first enrolment (recovery-code-approval.md §2).
+		"created_at": time.Now().UTC().Format(time.RFC3339),
 	}
 }
 
@@ -171,6 +178,7 @@ func r7Server(t *testing.T) (*Server, *r7Kratos) {
 	s.Permissions.Groups = append(s.Permissions.Groups, permissions.Group{Name: "VIEWER"}, permissions.Group{Name: "DEVELOPER"})
 	s.Permissions.StepUpRequired = append(s.Permissions.StepUpRequired,
 		"grant_PLATFORM-ADMIN", "revoke_PLATFORM-ADMIN", "delete_identity", "revoke_sessions_of_admin")
+	withRecoveryFacts(t, s, config.RebuildApprover{Handle: "pa2", Email: "pa2@example.org"})
 	return s, rt
 }
 
@@ -221,8 +229,45 @@ func TestRV7788_MintRecoveryForPlatformAdmin_NoStepUp(t *testing.T) {
 		t.Fatalf("recovery links minted: %v", rt.mints)
 	}
 	rt.stale = false
-	if rec := r7Post(t, s, r7AsPA, "/users/"+r7IAM2+"/recovery-link?idp=tenant", url.Values{}); rec.Code != http.StatusOK || len(rt.mints) != 1 {
-		t.Fatalf("stepped-up platform admin minting an IAM-ADMIN's link: %d mints=%v", rec.Code, rt.mints)
+	// An IAM-ADMIN is privileged: the link becomes a request (ADR 1319
+	// decision 11), approved only by a rebuild approver, released once by
+	// the platform admin who asked.
+	rec := r7Post(t, s, r7AsPA, "/users/"+r7IAM2+"/recovery-link?idp=tenant", url.Values{})
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/recovery-requests/") || len(rt.mints) != 0 {
+		t.Fatalf("stepped-up platform admin asking for an IAM-ADMIN's link: %d %q mints=%v", rec.Code, loc, rt.mints)
+	}
+	path := strings.SplitN(loc, "?", 2)[0]
+	if rec := r7Post(t, s, r7AsIAM, path+"/approve?idp=tenant", url.Values{}); rec.Code != http.StatusForbidden {
+		t.Fatalf("an IAM-ADMIN not on the rebuild approver list approving: %d, want 403", rec.Code)
+	}
+	if rec := r7Post(t, s, r7AsPA, path+"/mint?idp=tenant", url.Values{}); rec.Code != http.StatusForbidden || len(rt.mints) != 0 {
+		t.Fatalf("release before an approval: %d mints=%v", rec.Code, rt.mints)
+	}
+	asPA2 := r7Actor{"pa2@example.org", r7PA2, "PLATFORM-ADMIN"}
+	if rec := r7Post(t, s, asPA2, path+"/approve?idp=tenant", url.Values{}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("a rebuild approver approving: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := r7Post(t, s, asPA2, path+"/mint?idp=tenant", url.Values{}); rec.Code != http.StatusForbidden {
+		t.Fatalf("the approver releasing: %d, want 403", rec.Code)
+	}
+	// The release takes step-up every time, as a direct mint does.
+	rt.stale = true
+	wantStepUpRedirect7788(t, "the requester releasing without a fresh second factor",
+		r7Post(t, s, r7AsPA, path+"/mint?idp=tenant", url.Values{}))
+	if len(rt.mints) != 0 {
+		t.Fatalf("released without step-up: %v", rt.mints)
+	}
+	rt.stale = false
+	if rec := r7Post(t, s, r7AsPA, path+"/mint?idp=tenant", url.Values{}); rec.Code != http.StatusOK || len(rt.mints) != 1 {
+		t.Fatalf("the requester releasing: %d mints=%v", rec.Code, rt.mints)
+	}
+	if rec := r7Post(t, s, r7AsPA, path+"/mint?idp=tenant", url.Values{}); rec.Code != http.StatusForbidden || len(rt.mints) != 1 {
+		t.Fatalf("a second release: %d mints=%v", rec.Code, rt.mints)
+	}
+	got, err := s.Onboard.RecoveryMintsFor(context.Background(), r7IAM2)
+	if err != nil || len(got) != 1 || got[0].Approver != "pa2@example.org" || got[0].Minter != "pa@example.org" {
+		t.Fatalf("mint record: %+v %v", got, err)
 	}
 }
 
@@ -541,4 +586,49 @@ func TestRV7788r4_BrowserApprovalRanksManifestGroups(t *testing.T) {
 	if rec := r7Post(t, s, r7AsPA, "/onboarding/"+p.ID+"/approve?idp=tenant", url.Values{"relationship": {"assigned"}}); rec.Code == http.StatusForbidden {
 		t.Fatalf("platform admin approving a PLATFORM-ADMIN manifest: 403 %s", rec.Body.String())
 	}
+}
+
+// A routine request's subject can be promoted before the code is released:
+// the release checks the tier ceiling and classifies the subject again, so a
+// code approved for a routine re-bind is not released for an admin's login.
+func TestRV7788_ReleaseAfterPromotionIsRefused(t *testing.T) {
+	asIAM2 := r7Actor{"iam2@example.org", r7IAM2, "IAM-ADMIN"}
+	ask := func(t *testing.T, s *Server, rt *r7Kratos) string {
+		t.Helper()
+		// Not a first enrolment: created well before the recovery lifespan.
+		rt.ids[r7U]["created_at"] = time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
+		rec := r7Post(t, s, r7AsIAM, "/users/"+r7U+"/recovery-link?idp=tenant", url.Values{})
+		loc := rec.Header().Get("Location")
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/recovery-requests/") || len(rt.mints) != 0 {
+			t.Fatalf("an IAM-ADMIN asking for a routine re-bind code: %d %q mints=%v", rec.Code, loc, rt.mints)
+		}
+		path := strings.SplitN(loc, "?", 2)[0]
+		if rec := r7Post(t, s, asIAM2, path+"/approve?idp=tenant", url.Values{}); rec.Code != http.StatusSeeOther {
+			t.Fatalf("a second IAM-ADMIN approving a routine request: %d %s", rec.Code, rec.Body.String())
+		}
+		return path
+	}
+	for _, tc := range []struct {
+		name, group, refusal string
+	}{
+		{"promoted above the requester", "PLATFORM-ADMIN", adminTierRefusal},
+		{"promoted to the requester's tier", "IAM-ADMIN", recoveryPromotedRefusal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rt := r7Server(t)
+			path := ask(t, s, rt)
+			rt.ids[r7U]["metadata_public"] = map[string]interface{}{"groups": []interface{}{tc.group}}
+			rec := r7Post(t, s, r7AsIAM, path+"/mint?idp=tenant", url.Values{})
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), tc.refusal) || len(rt.mints) != 0 {
+				t.Fatalf("release after the subject became %s: %d mints=%v, want 403 %q", tc.group, rec.Code, rt.mints, tc.refusal)
+			}
+		})
+	}
+	t.Run("not promoted", func(t *testing.T) {
+		s, rt := r7Server(t)
+		path := ask(t, s, rt)
+		if rec := r7Post(t, s, r7AsIAM, path+"/mint?idp=tenant", url.Values{}); rec.Code != http.StatusOK || len(rt.mints) != 1 {
+			t.Fatalf("release of an unchanged routine request: %d mints=%v %s", rec.Code, rt.mints, rec.Body.String())
+		}
+	})
 }

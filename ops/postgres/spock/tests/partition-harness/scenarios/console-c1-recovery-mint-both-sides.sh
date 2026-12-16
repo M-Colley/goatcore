@@ -14,11 +14,11 @@
 
 EXPECT=""
 
-# Each identity holds an empty group list: one with no groups key ranks at the
-# platform tier, above the operator (tier_ceiling.go), and the mint is refused.
+# Use fresh identities with no enrolled credentials so the direct mint path
+# applies. Explicit empty groups keep them below the operator's tier ceiling.
 seed() {
-  kratos_create a "c48-a-$RUN@example.org" "C48 person A" '{"groups": []}' > "$SCRATCH/id-a"
-  kratos_create b "c48-b-$RUN@example.org" "C48 person B" '{"groups": []}' > "$SCRATCH/id-b"
+  kratos_create a "c48-a-$RUN@example.org" "C48 person A" '{"groups": []}' first-enrolment > "$SCRATCH/id-a"
+  kratos_create b "c48-b-$RUN@example.org" "C48 person B" '{"groups": []}' first-enrolment > "$SCRATCH/id-b"
 }
 mint() { # mint <site>   the mint at that site, for the identity it owns: its page and HTTP status into $SCRATCH
   local out
