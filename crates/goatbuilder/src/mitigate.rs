@@ -26,20 +26,34 @@ pub struct Stanza {
     pub degrades: Option<String>,
 }
 
+/// A stanza value as text. The schema check accepts any non-empty value, so a
+/// number (a port written `7447`) or a bool prints as written; a list or map
+/// where text belongs prints as its JSON, so the page shows what the stanza
+/// holds instead of leaving it out.
+fn text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(_) | Value::Bool(_) => v.to_string(),
+        Value::Null => "(empty)".to_string(),
+        other => format!("{other} (not text)"),
+    }
+}
+
 /// The stanza of one fleet-pins component, or None when it declares none.
 pub fn stanza(component: &Value) -> Option<Stanza> {
     let m = component.get("mitigation")?.as_object()?;
-    let s = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
-    let target = if let Some(ports) = m.get("ports").and_then(Value::as_array) {
-        let ports: Vec<&str> = ports.iter().filter_map(Value::as_str).collect();
-        (!ports.is_empty()).then(|| ports.join(" "))
-    } else {
-        ["service", "route", "setting", "credential"]
+    let s = |k: &str| m.get(k).map(text);
+    let target = match m.get("ports") {
+        Some(Value::Array(ports)) => {
+            (!ports.is_empty()).then(|| ports.iter().map(text).collect::<Vec<_>>().join(" "))
+        }
+        Some(other) => Some(text(other)),
+        None => ["service", "route", "setting", "credential"]
             .iter()
-            .find_map(|k| s(k))
+            .find_map(|k| s(k)),
     };
     Some(Stanza {
-        exposure: s("exposure").unwrap_or_default(),
+        exposure: s("exposure").unwrap_or_else(|| "(missing)".to_string()),
         switch: s("switch"),
         target,
         degrades: s("degrades"),
@@ -96,8 +110,10 @@ pub fn list(repo: &Path) -> Result<Report> {
     checks.push(Check {
         name: "summary".into(),
         ok: true,
+        // Short enough for an 80-column page: the help text says throw and
+        // lift are designed, not built.
         detail: format!(
-            "{declared} of {} components declare a mitigation; throwing and lifting a switch is designed, not built",
+            "{declared} of {} components declare a mitigation",
             comps.len()
         ),
         fix: None,
@@ -130,6 +146,23 @@ mod tests {
             stanza(&c).unwrap().target.as_deref(),
             Some("example.service")
         );
+    }
+
+    #[test]
+    fn a_value_that_is_not_text_is_shown_not_dropped() {
+        let c = json!({"mitigation": {"exposure": "partner", "switch": "firewall-close",
+            "ports": [7447, "7448/tcp", {"port": 1}], "degrades": "Peers stop receiving data."}});
+        assert_eq!(
+            stanza(&c).unwrap().target.as_deref(),
+            Some(r#"7447 7448/tcp {"port":1} (not text)"#)
+        );
+        let odd = json!({"mitigation": {"exposure": ["mesh"], "switch": "firewall-close",
+            "ports": 7447}});
+        let st = stanza(&odd).unwrap();
+        assert_eq!(st.exposure, r#"["mesh"] (not text)"#);
+        assert_eq!(st.target.as_deref(), Some("7447"));
+        let bare = stanza(&json!({"mitigation": {"switch": "stop"}})).unwrap();
+        assert_eq!(bare.exposure, "(missing)");
     }
 
     #[test]

@@ -76,6 +76,9 @@ pub fn render(report: &Report, format: OutputFormat, color: ColorChoice) -> Stri
                 "pins" if terminal => pins_page(report, on).or_else(|| pins_wrote_page(report, on)),
                 "fastlane" if terminal => fastlane_page(report, on),
                 "diff" if terminal => crate::verbs::diff_page(report, on),
+                // A mitigate row carries a sentence (what the switch breaks), so its page
+                // wraps to the width on a terminal and in a pipe alike.
+                "mitigate" => Some(mitigate_page(report, on)),
                 _ => None,
             };
             page.unwrap_or_else(|| table(report, on, terminal))
@@ -2376,6 +2379,48 @@ fn table(report: &Report, color: bool, titles: bool) -> String {
     out
 }
 
+/// `mitigate --list`: one component a line when its stanza fits the width;
+/// otherwise the stanza wraps under the name. The summary row closes the page.
+fn mitigate_page(report: &Report, color: bool) -> String {
+    const WIDTH: usize = 80;
+    let rows: Vec<&Check> = report
+        .checks
+        .iter()
+        .filter(|c| c.name != "summary")
+        .collect();
+    let col = rows
+        .iter()
+        .map(|c| c.name.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(24);
+    let mut out = String::new();
+    for c in rows {
+        let detail = plain(&c.detail);
+        let line = format!("{:<col$}  {detail}", c.name);
+        if line.chars().count() <= WIDTH {
+            out.push_str(line.trim_end());
+            out.push('\n');
+        } else {
+            out.push_str(&c.name);
+            out.push('\n');
+            out.push_str(crate::tutor::fill(&detail, "    ", "    ").trim_end());
+            out.push('\n');
+        }
+    }
+    if let Some(s) = report.checks.iter().find(|c| c.name == "summary") {
+        out.push('\n');
+        out.push_str(&plain(&s.detail));
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "{}: {}",
+        report.verb,
+        verdict_words(report, color)
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -3606,5 +3651,33 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn the_mitigate_page_wraps_a_stanza_under_its_name() {
+        let row = |name: &str, detail: &str| Check {
+            name: name.into(),
+            ok: true,
+            detail: detail.into(),
+            fix: None,
+        };
+        let r = Report::new(
+            "mitigate",
+            vec![
+                row("example-web", "exposure none: no listener to close"),
+                row(
+                    "example-a-component-with-a-long-name",
+                    "exposure partner · switch firewall-close (7447/tcp 7448/tcp) · degrades: \
+                     Peers stop receiving data from this site until the switch is lifted.",
+                ),
+                row("summary", "1 of 2 components declare a mitigation"),
+            ],
+            EXIT_REFUSED,
+        );
+        let page = mitigate_page(&r, false);
+        assert!(page.lines().all(|l| l.chars().count() <= 80), "{page}");
+        assert!(page.starts_with("example-web"), "{page}");
+        assert!(page.contains("\nexample-a-component-with-a-long-name\n    exposure partner"));
+        assert!(page.ends_with("1 of 2 components declare a mitigation\nmitigate: ok"));
     }
 }

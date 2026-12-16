@@ -442,6 +442,11 @@ fn corpus(dir: &Path) -> Vec<Case> {
             args: v(&["explain", "--list"]),
             dry_run: false,
         },
+        Case {
+            verb: "mitigate",
+            args: v(&["-C", &r, "mitigate", "--list"]),
+            dry_run: false,
+        },
     ]
 }
 
