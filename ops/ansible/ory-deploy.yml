@@ -144,8 +144,10 @@
 
   # mgmt-host.yml leaves management-a created and not started while the Hydra
   # it names as its issuer does not answer (standup phase 5, join-node pass 1).
-  # The ory role's last check waits for that discovery document, so it answers
-  # now: start management-a, and wait until it stays running.
+  # The ory role's last check waits for that discovery document (with
+  # ory_backend_mtls on, which the role refuses until management reads Hydra
+  # with a certificate, it waits only for Hydra's port), so it answers now:
+  # start management-a, and wait until it stays running.
   post_tasks:
     - name: Read management-a's state
       ansible.builtin.command:

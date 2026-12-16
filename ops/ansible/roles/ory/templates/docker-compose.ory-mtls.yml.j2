@@ -1,0 +1,86 @@
+# Rendered by ops/ansible/roles/ory/ when ory_backend_mtls is on; removed when
+# it is off. DO NOT EDIT ON HOST.
+#
+# Mutual TLS on Kratos's and Hydra's public listeners, row 7 of
+# docs/design/validated-encryption-every-hop.md (§1.2). Layered after
+# docker-compose.ory.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.ory.yml -f docker-compose.ory-mtls.yml
+#
+# Each of kratos, hydra and selfservice-ui reads its X.509-SVID, key and the
+# SPIRE bundle from /etc/goat-svid, written by its own spiffe-helper. The SPIRE
+# entry for each helper selects it by its compose service name.
+{% set td = 'spiffe://' ~ _ory_trust_domain %}
+{% set root = ory_backend_mtls_svid_root %}
+services:
+  kratos:
+    depends_on:
+      kratos-spiffe-helper:
+        condition: service_started
+    environment:
+      # Public listener: TLS with the SVID (serve.public.tls in kratos.yaml);
+      # client certificate required. The admin listener has no certificate and
+      # stays plain (ops/ory-fips/client_auth.go).
+      GOAT_TLS_CLIENT_CA_FILE: /etc/goat-svid/bundle.pem
+      GOAT_TLS_CLIENT_SPIFFE_IDS: "{{ td }}/selfservice-ui,{{ td }}/traefik"
+    volumes:
+      - "{{ root }}/kratos:/etc/goat-svid:ro"
+
+  hydra:
+    depends_on:
+      hydra-spiffe-helper:
+        condition: service_started
+    environment:
+      # Public listener: TLS with the SVID (serve.public.tls in hydra.yaml);
+      # client certificate required. Admin stays plain.
+      GOAT_TLS_CLIENT_CA_FILE: /etc/goat-svid/bundle.pem
+      GOAT_TLS_CLIENT_SPIFFE_IDS: "{{ td }}/management-a,{{ td }}/traefik"
+    volumes:
+      - "{{ root }}/hydra:/etc/goat-svid:ro"
+
+  selfservice-ui:
+    # The helper writes the 0600 key as this user (ory_backend_mtls_ui_user).
+    user: "{{ ory_backend_mtls_ui_user }}"
+    depends_on:
+      selfservice-ui-spiffe-helper:
+        condition: service_started
+    environment:
+      KRATOS_PUBLIC_URL: "https://kratos:4433"
+      # ops/ory-fips/selfservice-ui/goat-upstream-mtls.js: presents the UI's
+      # SVID to kratos:4433 and accepts only Kratos's SPIFFE ID. The admin URLs
+      # stay as the base file sets them.
+      NODE_OPTIONS: "--require /goat/goat-upstream-mtls.js"
+      GOAT_TLS_UPSTREAM_CERT_FILE: /etc/goat-svid/svid.pem
+      GOAT_TLS_UPSTREAM_KEY_FILE: /etc/goat-svid/svid-key.pem
+      GOAT_TLS_UPSTREAM_CA_FILE: /etc/goat-svid/bundle.pem
+      GOAT_TLS_UPSTREAM_SPIFFE_IDS: "kratos:4433={{ td }}/kratos"
+    volumes:
+      - "{{ root }}/selfservice-ui:/etc/goat-svid:ro"
+      - "./{{ ory_config_subdir }}/goat-upstream-mtls.js:/goat/goat-upstream-mtls.js:ro"
+{% for svc, user in [('kratos', ory_backend_mtls_ory_user), ('hydra', ory_backend_mtls_ory_user), ('selfservice-ui', ory_backend_mtls_ui_user)] %}
+
+  # Fetches {{ svc }}'s SVID (spiffe://<trust domain>/{{ svc }}) from the SPIRE
+  # agent's Workload API and keeps it current, as {{ svc }}'s user.
+  {{ svc }}-spiffe-helper:
+    image: "{{ ory_backend_mtls_spiffe_helper_image }}"
+    cap_drop:
+      - ALL
+    container_name: "{{ svc }}-spiffe-helper"
+    user: "{{ user }}"
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    volumes:
+      - "{{ ory_backend_mtls_spire_socket_dir }}:/run/spire/sockets:ro"
+      - "./{{ ory_config_subdir }}/spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro"
+      - "{{ root }}/{{ svc }}:/svid"
+    deploy:
+      resources:
+        limits:
+          memory: "{{ ory_backend_mtls_spiffe_helper_memory_limit }}"
+    # spiffe-helper 0.10.1 is distroless: nothing in it can run a probe. A
+    # stale certificate shows as a refused handshake at the caller.
+    healthcheck:
+      test: ["NONE"]
+    network_mode: none
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=false"
+{% endfor %}

@@ -37,6 +37,9 @@ on:
     paths:
       - 'ops/ansible/**'
       - 'ops/ci/check-ansible-inventory-groups.sh'
+      # The ory role layers docker-compose.ory-mtls.yml over this file and copies the preload.
+      - 'ops/compose/mgmt-host/docker-compose.ory.yml'
+      - 'ops/ory-fips/selfservice-ui/**'
       # The order test (tests/encrypt-before-baseline) reads these two.
       - 'ops/scripts/goat-standup.sh'
       - 'ops/goatbuilder/targets/obs.yaml'
@@ -592,3 +595,7 @@ jobs:
       - name: The front door reaches its mutual-TLS backends over SPIFFE certificates (render, localhost only)
         run: |
           python3 ops/ansible/tests/backend-mtls/test_backend_mtls_render.py
+
+      - name: Kratos's and Hydra's public listeners take SPIFFE certificates when ory_backend_mtls is on (render, localhost only)
+        run: |
+          python3 ops/ansible/tests/ory-backend-mtls/test_ory_backend_mtls_render.py

@@ -1,0 +1,12 @@
+# Rendered by ops/ansible/roles/ory/ — DO NOT EDIT ON HOST.
+# spiffe-helper for kratos, hydra and selfservice-ui (docker-compose.ory-mtls.yml):
+# each helper writes its workload's X.509-SVID, key and the SPIRE bundle to
+# /svid, its own directory under {{ ory_backend_mtls_svid_root }}.
+agent_address         = "/run/spire/sockets/agent.sock"
+cmd                   = ""
+cmd_args              = ""
+cert_dir              = "/svid"
+svid_file_name        = "svid.pem"
+svid_key_file_name    = "svid-key.pem"
+svid_bundle_file_name = "bundle.pem"
+renew_signal          = ""

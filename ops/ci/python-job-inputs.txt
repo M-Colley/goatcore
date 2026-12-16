@@ -255,6 +255,7 @@ ops/operators/**
 ops/ory-consent/**
 ops/ory-fips/client_auth_hook.go
 ops/ory-fips/dsn_password.go
+ops/ory-fips/selfservice-ui/goat-upstream-mtls.js
 ops/ory-fips/tests/compose-healthcheck.sh
 ops/ory-fips/tests/probe-deployed.sh
 ops/ory-fips/tests/probe.sh

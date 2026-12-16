@@ -44,6 +44,16 @@ serve:
       exposed_headers:
         - Content-Type
         - Set-Cookie
+{% if ory_backend_mtls | default(false) | bool %}
+    # ory_backend_mtls: TLS with Kratos's SVID, written by kratos-spiffe-helper
+    # (docker-compose.ory-mtls.yml); GOAT_TLS_CLIENT_* there require a client
+    # certificate. The admin listener has no certificate and stays plain.
+    tls:
+      cert:
+        path: /etc/goat-svid/svid.pem
+      key:
+        path: /etc/goat-svid/svid-key.pem
+{% endif %}
   admin:
     base_url: http://kratos:4434/
 

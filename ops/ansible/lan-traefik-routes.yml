@@ -54,6 +54,22 @@
         quiet: true
       when: ory_backend_mtls | default(false) | bool
 
+    # The ory role refuses ory_backend_mtls until the host's other readers of
+    # Hydra's public listener present a certificate (roles/ory/tasks/backend-mtls.yml,
+    # validated-encryption-every-hop.md section 1.2, designed). Switching this
+    # front door's Kratos and Hydra routes to https before then would send sign-in
+    # to listeners that still serve plain HTTP, so the routes stay as they are.
+    - name: lan-routes | ory_backend_mtls is refused until the ory role accepts it
+      ansible.builtin.fail:
+        msg: >-
+          REFUSING ory_backend_mtls: the ory role refuses it until NetBird management
+          and the host's other readers of Hydra present a SPIFFE certificate
+          (docs/design/validated-encryption-every-hop.md section 1.2, designed).
+          Switching this front door's Kratos and Hydra routes to mutual TLS now
+          would send sign-in to listeners that still serve plain HTTP. Turn
+          ory_backend_mtls off. Nothing on the host was changed.
+      when: ory_backend_mtls | default(false) | bool
+
     # The LAN serves enrollment only, and the dashboard, the rest of sign-in and
     # the admin APIs only the mesh (docs/design/lan-front-door.md). Enrolled
     # machines reach those at the host's mesh address, so without

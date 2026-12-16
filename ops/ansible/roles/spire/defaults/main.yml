@@ -320,6 +320,24 @@ spire_registration_entries:
     selector: "docker:label:com.docker.compose.service:traefik"
     x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
 
+  # Kratos's and Hydra's public listeners and the login UI that calls Kratos's
+  # (ory_backend_mtls, roles/ory; validated-encryption-every-hop.md §1.2). Each
+  # selector is the workload's spiffe-helper in docker-compose.ory-mtls.yml.
+  # The DNS name is the compose service name its callers dial. Inert until
+  # ory_backend_mtls starts the helpers.
+  - spiffe_id: "kratos"
+    cn_dns_name: "kratos"
+    selector: "docker:label:com.docker.compose.service:kratos-spiffe-helper"
+    x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+  - spiffe_id: "hydra"
+    cn_dns_name: "hydra"
+    selector: "docker:label:com.docker.compose.service:hydra-spiffe-helper"
+    x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+  - spiffe_id: "selfservice-ui"
+    cn_dns_name: "selfservice-ui"
+    selector: "docker:label:com.docker.compose.service:selfservice-ui-spiffe-helper"
+    x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+
 # Is THIS host the goatnet's SPIRE server? Default FALSE — the role refuses to
 # run unless a host_vars file says otherwise. A server mints a CA, so exactly one
 # member of a goatnet may hold this. See the entry guard in tasks/main.yml.

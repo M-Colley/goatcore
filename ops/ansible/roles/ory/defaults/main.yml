@@ -308,3 +308,46 @@ ory_admin_mfa_required: true
 # Any change to this knob must be validated by
 # ops/ci/check-kratos-config-renders.sh, which renders the template per goatnet
 # and boots Kratos against the result.
+
+# Mutual TLS on Kratos's and Hydra's public listeners (row 7 of
+# docs/design/validated-encryption-every-hop.md, §1.2). Off by default. On:
+#   - Kratos's public listener (4433) and Hydra's public listener (4444) serve
+#     TLS with their X.509-SVIDs (spiffe://<trust domain>/kratos, /hydra) and
+#     require a client certificate: Kratos admits selfservice-ui and traefik,
+#     Hydra admits management-a and traefik (GOAT_TLS_CLIENT_* in
+#     ops/ory-fips/client_auth.go). The admin listeners stay plain;
+#   - selfservice-ui reaches Kratos at https://kratos:4433 through the preload
+#     ops/ory-fips/selfservice-ui/goat-upstream-mtls.js, presenting its SVID;
+#   - three spiffe-helper sidecars keep the SVIDs current, rendered with the
+#     rest in /opt/mgmt-host/docker-compose.ory-mtls.yml. Their SPIRE entries are
+#     in the spire role's spire_registration_entries.
+# The role refuses it without traefik_backend_mtls, and unless every front-door
+# file on the host that routes to 4433 or 4444 does so over https with the
+# spiffe-kratos and spiffe-hydra transports, and at least one does
+# (tasks/backend-mtls-front-door.yml, reading the files in
+# ory_backend_mtls_traefik_dynamic_dir).
+# It also refuses it while NetBird management reads Hydra over plain HTTP
+# (auth_oidc_config_endpoint http://...) and, at this commit, always, because
+# the host-side readers of Hydra below still use plain HTTP (tasks/backend-mtls.yml).
+# Before turning it on, every caller of the public listeners presents a
+# certificate. The front doors' kratos and hydra rows (traefik-acme/
+# mgmt-dynamic.yml.j2, lan-traefik/lan-mgmt-dynamic.yml.j2) are built; these
+# are not built yet:
+#   - NetBird management (row 8);
+#   - the host-side reads of Hydra's discovery document listed in §1.2.
+ory_backend_mtls: false
+# Where the front doors (traefik-acme.yml, lan-traefik-routes.yml) render their
+# dynamic files on this host.
+ory_backend_mtls_traefik_dynamic_dir: "{{ traefik_dynamic_dir | default('/etc/traefik/dynamic') }}"
+# One directory per workload under this root, written by its spiffe-helper and
+# read by the workload, both as the workload's user.
+ory_backend_mtls_svid_root: /var/lib/goat-ory-svid
+# Kratos and Hydra images run as 65532:65532 (ops/ory-fips/Dockerfile). The
+# selfservice-ui runs as this user with the switch on, and its helper with it,
+# so the 0600 key the helper writes is the UI's to read: 1000:1000 is the
+# fleet consent image's own user (`node`, ops/ory-consent/Dockerfile).
+ory_backend_mtls_ory_user: "65532:65532"
+ory_backend_mtls_ui_user: "1000:1000"
+ory_backend_mtls_spire_socket_dir: /run/spire/sockets
+ory_backend_mtls_spiffe_helper_image: "{{ spire_spiffe_helper_image | default('ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9') }}"
+ory_backend_mtls_spiffe_helper_memory_limit: 512M  # each spiffe-helper container, the floor fabric-health sets

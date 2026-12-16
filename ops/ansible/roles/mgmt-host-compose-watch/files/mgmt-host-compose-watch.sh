@@ -124,6 +124,7 @@ discover_compose_files() {
     docker-compose.acme.yml \
     docker-compose.phase2.yml \
     docker-compose.ory.yml \
+    docker-compose.ory-mtls.yml \
     docker-compose.obs.yml \
     docker-compose.admit-audit.yml \
     docker-compose.dashboard.yml \

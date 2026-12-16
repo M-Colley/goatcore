@@ -25,6 +25,18 @@ serve:
         - Content-Type
       exposed_headers:
         - Content-Type
+{% if ory_backend_mtls | default(false) | bool %}
+    # ory_backend_mtls: TLS with Hydra's SVID, written by hydra-spiffe-helper
+    # (docker-compose.ory-mtls.yml), read again when it changes; GOAT_TLS_CLIENT_*
+    # there require a client certificate. serve.tls stays unset, so the admin
+    # listener stays plain.
+    tls:
+      enabled: true
+      cert:
+        path: /etc/goat-svid/svid.pem
+      key:
+        path: /etc/goat-svid/svid-key.pem
+{% endif %}
   admin:
     port: 4445
 

@@ -1,10 +1,10 @@
 ---
 - name: restart kratos
   ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yml -f docker-compose.ory.yml restart kratos
+    cmd: docker compose {{ _ory_compose_args }} restart kratos
     chdir: "{{ ory_compose_dir }}"
 
 - name: restart hydra
   ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yml -f docker-compose.ory.yml restart hydra
+    cmd: docker compose {{ _ory_compose_args }} restart hydra
     chdir: "{{ ory_compose_dir }}"

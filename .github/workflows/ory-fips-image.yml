@@ -11,7 +11,12 @@ name: ory-fips-image
 #         a FIPS-mode client ends on (SecP256r1MLKEM768 when it offers it,
 #         P-256 when it offers only P-256), and sign-in end to end (Kratos
 #         password login, Hydra authorization-code flow, ID token verified,
-#         access token introspected); then
+#         access token introspected), client certificates on the TLS
+#         listeners, and the public listeners' callers (§1.2): Kratos and Hydra
+#         on SVID-shaped certificates with the selfservice-ui image and its
+#         preload; then
+#         ops/ory-fips/tests/ui-preload/run.sh tests the preload in the
+#         selfservice-ui image's Node; then
 #         ops/ory-fips/tests/compose-healthcheck.sh runs the compose file's
 #         Kratos and Hydra healthchecks against these images and the upstream
 #         ones.
@@ -64,6 +69,10 @@ jobs:
           docker build --target hydra -t ory-fips-hydra:probe ops/ory-fips
       - name: Probe the module, the TLS hops and sign-in
         run: bash ops/ory-fips/tests/probe.sh ory-fips-kratos:probe ory-fips-hydra:probe
+      - name: The selfservice-ui preload, in the selfservice-ui image's Node
+        run: >-
+          bash ops/ory-fips/tests/ui-preload/run.sh
+          oryd/kratos-selfservice-ui-node:v1.3.1@sha256:2d6f9a84456c0e6797664e65f2a743f695794788f1e276f915d247f9e35684a3
       # The compose file's Kratos and Hydra healthchecks, as written, against these
       # images (GNU wget) and the upstream images the role ran before them (busybox
       # wget): compose starts selfservice-ui only once both pass.

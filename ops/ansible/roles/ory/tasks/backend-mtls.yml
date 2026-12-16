@@ -1,0 +1,137 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# ory_backend_mtls (defaults/main.yml): mutual TLS on Kratos's and Hydra's
+# public listeners, row 7 of docs/design/validated-encryption-every-hop.md
+# (§1.2). Renders docker-compose.ory-mtls.yml and what it mounts when on;
+# stops the helpers and removes all of it when off. Sets _ory_compose_args,
+# the compose files every compose command of the role names.
+
+- name: backend-mtls | the switch needs the front door's
+  ansible.builtin.assert:
+    that:
+      - traefik_backend_mtls | default(false) | bool
+    fail_msg: >-
+      ory_backend_mtls is on and traefik_backend_mtls is off. With it on, Kratos
+      and Hydra refuse every public caller without a SPIFFE certificate, and the
+      front door presents Traefik's only with traefik_backend_mtls (row 7 of
+      docs/design/validated-encryption-every-hop.md). Turn traefik_backend_mtls
+      on, or ory_backend_mtls off. Nothing on the host was changed.
+    quiet: true
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | NetBird management reads Hydra with a certificate
+  ansible.builtin.assert:
+    that:
+      - auth_oidc_config_endpoint | default('') | length > 0
+      - auth_oidc_config_endpoint | default('') is not match('http://')
+    fail_msg: >-
+      ory_backend_mtls is on and {{ ("NetBird management reads Hydra's discovery
+      document over plain HTTP (auth_oidc_config_endpoint is " ~ auth_oidc_config_endpoint ~ ")")
+      if auth_oidc_config_endpoint | default('') | length > 0
+      else "auth_oidc_config_endpoint is not set, so where NetBird management reads Hydra's
+      discovery document from is unknown" }}. With the switch on, Hydra's public
+      listener requires a SPIFFE client certificate, so management-a cannot
+      read it and exits. Management presents one only once row 8 of
+      docs/design/validated-encryption-every-hop.md is built. Turn
+      ory_backend_mtls off. Nothing on the host was changed.
+    quiet: true
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | the host's readers of Hydra present a certificate
+  ansible.builtin.fail:
+    msg: >-
+      ory_backend_mtls is on, and these readers of Hydra's public listener on
+      this host still use plain HTTP to http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}
+      with no client certificate: obs.yml and grafana-oidc-client-at-hub.yml
+      (grafana_oidc_hydra_public), roles/site-oidc-client-at-hub
+      (site_oidc_client_hydra_public) and roles/netbird-dashboard
+      (netbird_dashboard_hydra_public_url). With the switch on, Hydra refuses
+      them. The switch is refused until they present a SPIFFE certificate
+      (docs/design/validated-encryption-every-hop.md §1.2, designed). Turn
+      ory_backend_mtls off. Nothing on the host was changed.
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | the front door's routes (tasks/backend-mtls-front-door.yml)
+  ansible.builtin.include_tasks: backend-mtls-front-door.yml
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | the trust domain
+  ansible.builtin.set_fact:
+    _ory_trust_domain: "{{ spire_trust_domain if spire_trust_domain is defined else (site_id | mandatory) ~ '.' ~ (site_dns_zone | mandatory) }}"
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | the compose files
+  ansible.builtin.set_fact:
+    _ory_compose_args: >-
+      -f docker-compose.yml -f docker-compose.ory.yml{{ ' -f docker-compose.ory-mtls.yml' if ory_backend_mtls | bool else '' }}
+
+# One directory per workload, written by its helper and read by the workload,
+# both as the workload's user: the key is 0600.
+- name: backend-mtls | SVID directories
+  ansible.builtin.file:
+    path: "{{ ory_backend_mtls_svid_root }}/{{ item.svc }}"
+    state: directory
+    owner: "{{ item.user.split(':')[0] }}"
+    group: "{{ item.user.split(':')[1] }}"
+    mode: "0700"
+  loop:
+    - { svc: kratos, user: "{{ ory_backend_mtls_ory_user }}" }
+    - { svc: hydra, user: "{{ ory_backend_mtls_ory_user }}" }
+    - { svc: selfservice-ui, user: "{{ ory_backend_mtls_ui_user }}" }
+  loop_control:
+    label: "{{ item.svc }}"
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | spiffe-helper config
+  ansible.builtin.template:
+    src: ory/spiffe-helper.conf.j2
+    dest: "{{ ory_compose_dir }}/{{ ory_config_subdir }}/spiffe-helper.conf"
+    mode: "0644"
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | the selfservice-ui preload
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../ory-fips/selfservice-ui/goat-upstream-mtls.js"
+    dest: "{{ ory_compose_dir }}/{{ ory_config_subdir }}/goat-upstream-mtls.js"
+    mode: "0644"
+  when: ory_backend_mtls | bool
+
+- name: backend-mtls | render docker-compose.ory-mtls.yml
+  ansible.builtin.template:
+    src: docker-compose.ory-mtls.yml.j2
+    dest: "{{ ory_compose_dir }}/docker-compose.ory-mtls.yml"
+    mode: "0644"
+  when: ory_backend_mtls | bool
+
+# Off: the helpers are services of the overlay only, so a compose command
+# without it would leave them running. Stop and remove them while the file is
+# still there; the role's `up -d` then recreates kratos, hydra and
+# selfservice-ui without the overlay.
+- name: backend-mtls | is the overlay on the host
+  ansible.builtin.stat:
+    path: "{{ ory_compose_dir }}/docker-compose.ory-mtls.yml"
+  register: _ory_mtls_overlay
+  when: not (ory_backend_mtls | bool)
+
+- name: backend-mtls | stop and remove the helpers
+  ansible.builtin.command:
+    cmd: >-
+      docker compose -f docker-compose.yml -f docker-compose.ory.yml -f docker-compose.ory-mtls.yml
+      rm --stop --force kratos-spiffe-helper hydra-spiffe-helper selfservice-ui-spiffe-helper
+    chdir: "{{ ory_compose_dir }}"
+  changed_when: true
+  when:
+    - not (ory_backend_mtls | bool)
+    - _ory_mtls_overlay.stat.exists | default(false)
+
+- name: backend-mtls | remove the overlay and what it mounts
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ ory_compose_dir }}/docker-compose.ory-mtls.yml"
+    - "{{ ory_compose_dir }}/{{ ory_config_subdir }}/spiffe-helper.conf"
+    - "{{ ory_compose_dir }}/{{ ory_config_subdir }}/goat-upstream-mtls.js"
+    - "{{ ory_backend_mtls_svid_root }}"
+  when: not (ory_backend_mtls | bool)

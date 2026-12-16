@@ -1,0 +1,69 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# ory_backend_mtls needs the front door's Kratos and Hydra rows (row 7 of
+# docs/design/validated-encryption-every-hop.md): with the switch on, Kratos's
+# and Hydra's public listeners refuse a caller without a SPIFFE certificate,
+# so a front door that still dials http://kratos:4433 or http://hydra:4444
+# breaks every sign-in through it. Reads the dynamic files the front doors
+# render on this host (traefik-acme.yml's mgmt.yml, lan-traefik-routes.yml's
+# lan-mgmt-<site>.yml) and refuses unless at least one routes to Kratos and
+# Hydra, and every file that routes to either does so to both over https with
+# the spiffe-kratos and spiffe-hydra transports. Changes nothing on the host.
+
+- name: backend-mtls | the front door's dynamic files
+  ansible.builtin.find:
+    paths: "{{ ory_backend_mtls_traefik_dynamic_dir }}"
+    patterns: ["*.yml", "*.yaml"]
+  register: _ory_front_door_files
+
+- name: backend-mtls | read them
+  ansible.builtin.slurp:
+    src: "{{ item.path }}"
+  loop: "{{ _ory_front_door_files.files | sort(attribute='path') }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: _ory_front_door_text
+
+- name: backend-mtls | which route to Kratos and Hydra, and how
+  ansible.builtin.set_fact:
+    _ory_front_door_routing: >-
+      {%- set out = [] -%}
+      {%- for r in _ory_front_door_text.results if r.content is defined -%}
+      {%- if r.content | b64decode is search(_ory_route_re, multiline=true) -%}
+      {%- set _ = out.append(r.source) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    _ory_front_door_mtls: >-
+      {%- set out = [] -%}
+      {%- for r in _ory_front_door_text.results if r.content is defined -%}
+      {%- set t = r.content | b64decode -%}
+      {%- if t is search('url: *"?https://kratos:4433"?') and t is search('url: *"?https://hydra:4444"?')
+             and t is search('serversTransport: *"?spiffe-kratos"?') and t is search('serversTransport: *"?spiffe-hydra"?')
+             and t is not search(_ory_plain_re, multiline=true) -%}
+      {%- set _ = out.append(r.source) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+  vars:
+    _ory_route_re: '^\s*-?\s*url: *"?[a-z0-9]+://(kratos:4433|hydra:4444)/?"?\s*$'
+    _ory_plain_re: '^\s*-?\s*url: *"?(http|h2c)://(kratos:4433|hydra:4444)/?"?\s*$'
+
+- name: backend-mtls | the front door dials Kratos and Hydra with its SVID
+  ansible.builtin.assert:
+    that:
+      - _ory_front_door_mtls | length > 0
+      - _ory_front_door_routing | difference(_ory_front_door_mtls) | length == 0
+    fail_msg: >-
+      ory_backend_mtls is on, but a front door on this host does not reach
+      Kratos and Hydra over mutual TLS. Files routing to kratos:4433 or
+      hydra:4444 without https and the spiffe-kratos and spiffe-hydra
+      transports: {{ _ory_front_door_routing | difference(_ory_front_door_mtls) | join(', ') or 'none' }}.
+      Files routing to both with them: {{ _ory_front_door_mtls | join(', ') or 'none' }}
+      (in {{ ory_backend_mtls_traefik_dynamic_dir }}). Kratos and Hydra would
+      refuse every sign-in through it. Deploy the front door with
+      traefik_backend_mtls and ory_backend_mtls on first (traefik-acme.yml,
+      and lan-traefik-routes.yml where the host runs the LAN front door), or turn
+      ory_backend_mtls off. Nothing on the host was changed.
+    quiet: true

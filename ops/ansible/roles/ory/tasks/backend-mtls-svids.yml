@@ -1,0 +1,26 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# ory_backend_mtls on: the helpers come up first, and kratos, hydra and
+# selfservice-ui start only once each one's SVID, key and bundle are on disk.
+# Each refuses to start without them (client_auth.go, goat-upstream-mtls.js).
+
+- name: backend-mtls | bring the spiffe-helpers up
+  ansible.builtin.command:
+    cmd: >-
+      docker compose {{ _ory_compose_args }} up -d --no-deps
+      kratos-spiffe-helper hydra-spiffe-helper selfservice-ui-spiffe-helper
+    chdir: "{{ ory_compose_dir }}"
+  changed_when: true
+
+- name: backend-mtls | each SVID, key and bundle is on disk
+  ansible.builtin.wait_for:
+    path: "{{ ory_backend_mtls_svid_root }}/{{ item.0 }}/{{ item.1 }}"
+    timeout: 120
+    msg: >-
+      {{ item.0 }}-spiffe-helper wrote no {{ item.1 }} in 120 s. Check the SPIRE
+      entry for spiffe://{{ _ory_trust_domain }}/{{ item.0 }} under this host's
+      agent (spire_registration_entries) and `docker logs {{ item.0 }}-spiffe-helper`.
+  loop: "{{ ['kratos', 'hydra', 'selfservice-ui'] | product(['svid.pem', 'svid-key.pem', 'bundle.pem']) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1 }}"

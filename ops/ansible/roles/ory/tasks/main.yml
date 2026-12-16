@@ -200,6 +200,11 @@
     state: directory
     mode: "0750"
 
+# Mutual TLS on the public listeners (ory_backend_mtls): the overlay and what
+# it mounts, or their removal; sets _ory_compose_args.
+- name: backend-mtls | docker-compose.ory-mtls.yml (tasks/backend-mtls.yml)
+  ansible.builtin.include_tasks: backend-mtls.yml
+
 - name: Render Kratos config
   ansible.builtin.template:
     src: ory/kratos.yaml.j2
@@ -528,7 +533,7 @@
 - name: docker compose pull (Ory overlay images)
   # pull-needed.py: no registry question for a digest the host holds.
   ansible.builtin.script:
-    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose -f docker-compose.yml -f docker-compose.ory.yml"
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose {{ _ory_compose_args }}"
     chdir: "{{ ory_compose_dir }}"
     executable: python3
   register: _ory_pull
@@ -540,15 +545,19 @@
 - name: consent-image-gate | Verify the consent image before starting it
   ansible.builtin.include_tasks: consent-image-gate.yml
 
+- name: backend-mtls | the SVIDs before the services (tasks/backend-mtls-svids.yml)
+  ansible.builtin.include_tasks: backend-mtls-svids.yml
+  when: ory_backend_mtls | bool
+
 - name: Run Kratos migrations (one-shot)
   ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yml -f docker-compose.ory.yml run --rm --no-deps kratos-migrate
+    cmd: docker compose {{ _ory_compose_args }} run --rm --no-deps kratos-migrate
     chdir: "{{ ory_compose_dir }}"
   changed_when: true
 
 - name: Run Hydra migrations (one-shot)
   ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yml -f docker-compose.ory.yml run --rm --no-deps hydra-migrate
+    cmd: docker compose {{ _ory_compose_args }} run --rm --no-deps hydra-migrate
     chdir: "{{ ory_compose_dir }}"
   changed_when: true
 
@@ -581,7 +590,7 @@
 
 - name: Bring up Kratos + Hydra + selfservice-ui long-running services
   ansible.builtin.command:
-    cmd: docker compose -f docker-compose.yml -f docker-compose.ory.yml up -d --no-deps kratos hydra selfservice-ui
+    cmd: docker compose {{ _ory_compose_args }} up -d --no-deps kratos hydra selfservice-ui
     chdir: "{{ ory_compose_dir }}"
   changed_when: true
 
@@ -649,6 +658,16 @@
   ansible.builtin.include_tasks: bootstrap-admin.yml
   when: goatnet_founder | default(true) | bool
 
+# With ory_backend_mtls on, Hydra's public listener answers only a caller with
+# a listed SPIFFE certificate, which this host has not: the check is then that
+# the listener is up, and the discovery document is the front door's to show.
+- name: Smoke-check — Hydra's public listener is up (ory_backend_mtls on)
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ hydra_public_host_port | default(4444) }}"
+    timeout: 60
+  when: ory_backend_mtls | bool
+
 - name: Smoke-check — Kratos public OIDC discovery (proxied test)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}/.well-known/openid-configuration"
@@ -663,6 +682,7 @@
   retries: 20
   delay: 3
   until: oidc_discovery.status == 200
+  when: not (ory_backend_mtls | bool)
 
 - name: Surface OIDC issuer (sanity)
   ansible.builtin.debug:
