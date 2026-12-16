@@ -27,7 +27,9 @@ services:
       - --metrics-addr=:9090
       - --federation-peers=
     environment:
-      - GODEBUG=multipathtcp=0
+      # This value replaces the image's GODEBUG, so it repeats the image's
+      # fips140=only (signal-server/Dockerfile), as the mgmt-host compose file does.
+      - GODEBUG=multipathtcp=0,fips140=only
     ports:
       - "10000:10000"
       - "127.0.0.1:9090:9090"
