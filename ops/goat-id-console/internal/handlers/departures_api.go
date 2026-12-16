@@ -1,8 +1,12 @@
 package handlers
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -85,8 +89,9 @@ func (s *Server) apiListDepartures(w http.ResponseWriter, r *http.Request) {
 }
 
 type offboardFinishRequest struct {
-	Outcome string `json:"outcome"`
-	Summary string `json:"summary,omitempty"`
+	Outcome       string `json:"outcome"`
+	Summary       string `json:"summary,omitempty"`
+	GitHubReceipt string `json:"github_receipt,omitempty"`
 }
 
 // apiOffboardFinish serves POST /api/onboard/proposals/{id}/offboard-finish:
@@ -94,6 +99,10 @@ type offboardFinishRequest struct {
 // operator key's holder is recorded as the person who ran it.
 func (s *Server) apiOffboardFinish(w http.ResponseWriter, r *http.Request) {
 	if !requireOperatorPrincipal(w, r) {
+		return
+	}
+	if !s.securityAdvanceAuthority() {
+		onboardError(w, http.StatusConflict, "finish_at_hub", "report workstation finish at the hub console")
 		return
 	}
 	var req offboardFinishRequest
@@ -106,7 +115,32 @@ func (s *Server) apiOffboardFinish(w http.ResponseWriter, r *http.Request) {
 		summary = summary[:500]
 	}
 	by := onboardPrincipalFromCtx(r.Context()).Handle
-	err := s.Onboard.RecordOffboardFinish(r.Context(), r.PathValue("id"), by, req.Outcome, summary)
+	id := r.PathValue("id")
+	var checked *onboardstore.Proposal
+	if req.Outcome == "success" || req.GitHubReceipt != "" {
+		p, err := s.Onboard.GetProposal(r.Context(), id)
+		if errors.Is(err, onboardstore.ErrNotFound) {
+			onboardError(w, http.StatusConflict, "not_departed", "no departure is recorded at this console")
+			return
+		}
+		if err != nil {
+			onboardError(w, http.StatusInternalServerError, "finish_error", "could not read the departure")
+			return
+		}
+		bindings, err := onboardstore.SecurityAdvanceFinishBindings(p)
+		if err != nil {
+			onboardError(w, http.StatusConflict, "github_unverified", "could not read the security-notice grant bindings")
+			return
+		}
+		if len(bindings) != 0 || p.SecurityAdvancePending != "" || p.SecurityAdvanceClosed || req.GitHubReceipt != "" {
+			if !p.SecurityAdvanceClosed || !hmac.Equal([]byte(req.GitHubReceipt), []byte(s.githubFinishReceipt(p, by))) {
+				onboardError(w, http.StatusConflict, "github_unverified", "prepare GitHub cleanup at the hub and verify every recorded binding before reporting finish")
+				return
+			}
+			checked = p
+		}
+	}
+	err := s.Onboard.RecordOffboardFinish(r.Context(), id, by, req.Outcome, summary, checked)
 	switch {
 	case errors.Is(err, onboardstore.ErrFinishNotDeparted):
 		onboardError(w, http.StatusConflict, "not_departed", err.Error())
@@ -119,4 +153,36 @@ func (s *Server) apiOffboardFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	onboardJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "outcome": req.Outcome, "finished_by": by})
+}
+
+func (s *Server) securityAdvanceAuthority() bool {
+	return s.Cfg.Site.SingleSite() || s.Cfg.Site.IsHub()
+}
+
+func (s *Server) githubFinishReceipt(p *onboardstore.Proposal, by string) string {
+	mac := hmac.New(sha256.New, []byte(s.securityAdvanceKey))
+	_, _ = fmt.Fprintf(mac, "github-offboard|%q|%d|%q|%q|%q|%q", p.ID, p.OffboardRequestedAt,
+		p.OffboardRequestedBy, by, p.RepoGrantsJSON, p.SecurityAdvanceHistory)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) apiPrepareGitHubFinish(w http.ResponseWriter, r *http.Request) {
+	if !requireOperatorPrincipal(w, r) {
+		return
+	}
+	if !s.securityAdvanceAuthority() {
+		onboardError(w, http.StatusConflict, "finish_at_hub", "prepare workstation finish at the hub console")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	p, bindings, err := s.Onboard.PrepareSecurityAdvanceFinish(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, onboardstore.ErrNotFound), errors.Is(err, onboardstore.ErrFinishNotDeparted):
+		onboardError(w, http.StatusConflict, "departure_pending_at_hub", "wait for the departure to reach the hub console before verifying GitHub cleanup")
+	case err != nil:
+		onboardError(w, http.StatusServiceUnavailable, "github_unverified", "could not prepare GitHub cleanup at the hub")
+	default:
+		by := onboardPrincipalFromCtx(r.Context()).Handle
+		onboardJSON(w, http.StatusOK, map[string]any{"bindings": bindings, "receipt": s.githubFinishReceipt(p, by)})
+	}
 }

@@ -692,11 +692,6 @@ func (s *Server) apiProposalResult(w http.ResponseWriter, r *http.Request) {
 		p.BundlePath = req.BundlePath
 		p.CollabAccount = req.CollabAccount
 		p.CollabActivated = req.CollabActivated
-		// Repo-collaborator grants (docs/design/onboarding-github-repo-grants.md).
-		// Fail-open — a GitHub error never fails the onboard or blocks the welcome;
-		// grantRepoAccess records the outcomes on the proposal (p.RepoGrantsJSON) so
-		// sendWelcomeEmail surfaces them via recipientFromProposal.
-		s.grantRepoAccess(r.Context(), p)
 		// The one-time collab setup link is passed through for the email only (not
 		// persisted — it is credential-bearing).
 		// Bind the slot to the person in the portal registry (ADR 1051). Done

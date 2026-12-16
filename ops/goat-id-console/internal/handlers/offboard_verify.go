@@ -132,6 +132,11 @@ func (s *Server) handleOffboardVerify(w http.ResponseWriter, r *http.Request) {
 	mesh, fabric := s.portalPlanes(ctx, person)
 
 	ov.Planes = []offboardPlane{login, opKeys, sshKeys, mesh, fabric}
+	if found {
+		if github := s.githubOffboardPlane(ctx, p.ID); github != nil {
+			ov.Planes = append(ov.Planes, *github)
+		}
+	}
 	ov.Verdict = verdictClear
 	for _, pl := range ov.Planes {
 		if pl.Status == planeUnknown && ov.Verdict != verdictLingering {
@@ -142,6 +147,26 @@ func (s *Server) handleOffboardVerify(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, "offboard_verify", vars)
+}
+
+func (s *Server) githubOffboardPlane(ctx context.Context, id string) *offboardPlane {
+	p, err := s.Onboard.GetProposal(ctx, id)
+	plane := &offboardPlane{Key: "github", Label: "GitHub", Status: planeUnknown,
+		Detail: "No GitHub cleanup readback is recorded for this departure."}
+	if err != nil {
+		return plane
+	}
+	bindings, err := onboardstore.SecurityAdvanceFinishBindings(p)
+	if !s.securityAdvanceAuthority() {
+		plane.Detail = "Open the hub console to see GitHub cleanup evidence."
+	} else if p.SecurityAdvanceVerified {
+		plane.Status = planeAbsent
+		plane.Detail = "The workstation finish verified the declared GitHub scope and recorded account bindings."
+	} else if err == nil && len(bindings) == 0 && p.SecurityAdvancePending == "" &&
+		!p.SecurityAdvanceClosed && s.SecurityAdvance == nil {
+		return nil
+	}
+	return plane
 }
 
 // loginPlane checks the Ory identity plane. Disabled-but-retained is absent

@@ -30,6 +30,10 @@
 id_admin_console_compose_file: /opt/mgmt-host/docker-compose.id-admin-console.yml
 id_admin_console_envfile: /opt/mgmt-host/id-admin-console.env
 
+# Optional explicit admin grants to ONE private security-notice repository.
+# No default repository, automatic grants, or general repository policy.
+id_admin_console_security_advance_repo: ""
+id_admin_console_security_advance_token: "{{ lookup('env', 'GITHUB_SECURITY_ADVANCE_TOKEN') | default('', true) }}"
 # Image — digest-pinned per ADR 0859 (easy rollback). Bumps require an
 # append to deploy-history.yml (CI checks via deploy-history-check.yml).
 # `latest` is intentionally NOT pinned in this default; deploy_history.yml
@@ -110,22 +114,6 @@ id_admin_console_coalition_framework: ""
 # group_vars when the deployment's operator is known.
 id_admin_console_operating_sovereign: ""
 
-# --- Onboarding GitHub repo-grants (docs/design/onboarding-github-repo-grants.md) ---
-# repo-access policy: role/identity -> GitHub repos to grant as a collaborator at
-# onboarding. The role writes this content to the host + bind-mounts it; the
-# console reads it fresh at each provision so editing it is an operator action, no
-# redeploy. Default = no rules (feature inert). A goatnet sets
-# id_admin_console_repo_access_content to its real policy (see group_vars).
-id_admin_console_repo_access_host_path: /opt/goat/repo-access/repo-access.yaml
-id_admin_console_repo_access_container_path: /etc/goat-id-console/repo-access.yaml
-id_admin_console_repo_access_content: |
-  # No repo-access policy declared for this goatnet — repo grants are inert.
-  version: 1
-  rules: []
-# The GitHub token (fine-grained PAT, Administration:write on the granted repos)
-# resolved from the controller env; empty = grants skipped (fail-open). Never
-# committed — set GITHUB_ONBOARD_TOKEN in the deploy environment.
-id_admin_console_github_onboard_token: "{{ lookup('env', 'GITHUB_ONBOARD_TOKEN') | default('', true) }}"
 
 # Per-IdP admin URLs (loopback on the mgmt-host since the console runs
 # on the same host as Kratos + Hydra).
@@ -409,6 +397,9 @@ id_admin_console_public_door_admin_pw: ""
 #     and the binary refuses to start on one of the two without the other. ---
 id_admin_console_site: "{{ goatnet_site | default('') }}"
 id_admin_console_hub_site: "{{ goatnet_hub_site | default('') }}"
+id_admin_console_is_hub_or_single_site: >-
+  {{ (id_admin_console_site | trim | length == 0)
+     or (id_admin_console_site | trim == id_admin_console_hub_site | trim) }}
 
 # --- The write classes open at every site (island_write_classes, a
 #     goatnet-level list of 1 to 5 declared once in the goatnet's group_vars;

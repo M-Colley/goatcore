@@ -77,6 +77,9 @@ func withListedActions(pattern string, h http.Handler) http.Handler {
 // needs no target-identity check. targetGate passes an admin route listed
 // here and refuses an admin route listed nowhere.
 var routeNotTargetVr6w = map[string]string{ //nolint:gosec // behavior kept as reviewed for disclosure; lint cleanup goatcore#1028
+	"GET /onboarding/{id}/security-advance":  "admin-only profile preview; changes no identity or repository",
+	"POST /onboarding/{id}/security-advance": "admin-only explicit read access to one configured notice repository; does not change goatnet identity privileges",
+	"POST /onboarding":                       "admin-only profile preview for a pending approval; changes no identity or repository",
 	// Unauthenticated or infrastructure.
 	"GET /healthz":                   "health check, no data",
 	"GET /healthz/operator-keys":     stackOnlyVr6w + "health check: counts operator keys, acts on no identity",
@@ -103,8 +106,6 @@ var routeNotTargetVr6w = map[string]string{ //nolint:gosec // behavior kept as r
 	"POST /setup-code":               "self-service: the session's own setup code",
 	"GET /ssh-key":                   "self-service: the session's own SSH key request",
 	"POST /ssh-key":                  "self-service: the session's own SSH key request",
-	"GET /github":                    "self-service: the session's own GitHub handle",
-	"POST /github":                   "self-service: the session's own GitHub handle",
 	"GET /operator-key":              "self-service: the session's own key request",
 	"POST /operator-key":             "self-service: the session's own key request",
 	"GET /operator-key/collect/{id}": "self-service: collects the session's own approved key",
@@ -138,7 +139,6 @@ var routeNotTargetVr6w = map[string]string{ //nolint:gosec // behavior kept as r
 	"GET /onboarding":                      "queue page, view only",
 	"GET /api/onboard/proposals/counts":    "queue badge counts, sponsor-scoped, no credential",
 	"GET /onboarding/{id}/devices":         "view only",
-	"GET /onboarding/{id}/repo-access":     "view only",
 	"GET /onboarding/invite":               "invite form, view only",
 	"POST /onboarding/invite":              "invite mint; tier capped in handleOnboardInviteCreate (sponsor cap, or inviteTierRankVr6w for an admin)",
 	"POST /onboarding/invite/email/verify": "checks an address for an invite, no identity",
@@ -152,9 +152,6 @@ var routeNotTargetVr6w = map[string]string{ //nolint:gosec // behavior kept as r
 	"POST /onboarding/{id}/org-new":        "proposal record (organisation), not a login identity",
 	"POST /onboarding/{id}/{action}":       "proposal decision; approvalCeiling and the retry arm cap the tier, offboard-cut is capped in handleOffboardCut",
 	"POST /onboarding/{id}/restore":        "restore; capped in handleOnboardingRestore (queueCeilingVr6w)",
-	"POST /onboarding/{id}/github":         "proposal record (GitHub handle), not a login identity",
-	"POST /onboarding/{id}/github-request": "proposal record (GitHub request), not a login identity",
-	"POST /onboarding/{id}/repo-access":    "proposal record (repository access), not a login identity",
 }
 
 // routeClassifiedVr6w reports whether pattern is classified by name.

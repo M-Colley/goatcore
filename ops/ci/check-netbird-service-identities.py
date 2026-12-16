@@ -209,7 +209,7 @@ def self_test():
         spec["identities"][both_key].setdefault("external_consumers", []).append(both_role)
         reg.write_text(yaml.safe_dump(spec, sort_keys=False))
         (roles / "rogue/templates").mkdir(parents=True)
-        (roles / "rogue/templates/env.j2").write_text("ROGUE_NB_TOKEN={{ x }}\nGITHUB_ONBOARD_TOKEN={{ y }}\n")
+        (roles / "rogue/templates/env.j2").write_text("ROGUE_NB_TOKEN={{ x }}\nUNRELATED_SERVICE_TOKEN={{ y }}\n")
         g = root / "ops/ansible/group_vars/zagros_dev_hosts"
         g.mkdir(parents=True)
         (g / "vars.yml").write_text("site_id: zagros-dev\nnetvis_netbird_token: \"{{ lookup('env', 'ZAGROS_NB_API_TOKEN') }}\"\n"
@@ -229,7 +229,7 @@ def self_test():
     print("self-test ok: refused the ungated consumer, the external consumer whose role is here without "
           "the include, the role listed as both kinds of consumer, the unregistered role and the "
           "cross-goatnet name; passed the external consumer whose role is here with the include, "
-          "GITHUB_ONBOARD_TOKEN, the correctly named portal variable and the longer-suffix warrant variable")
+          "UNRELATED_SERVICE_TOKEN, the correctly named portal variable and the longer-suffix warrant variable")
     return 0
 
 

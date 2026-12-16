@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/securityadvance"
 )
 
 // diffFieldEdits applies fields to the manifest m in place and returns the
@@ -23,7 +24,7 @@ func (s *Server) diffFieldEdits(m map[string]any, fields map[string]string) ([]f
 	for _, name := range names {
 		val := strings.TrimSpace(fields[name])
 		// `stored` is what actually landed in the manifest, which is NOT always
-		// what was typed (nation upper-cases, a github login loses its @). The
+		// what was typed (surrounding whitespace is trimmed). The
 		// diff and the audit record `stored`, because an audit row that disagrees
 		// with the document it describes is worse than no audit row.
 		var before, stored string
@@ -36,8 +37,8 @@ func (s *Server) diffFieldEdits(m map[string]any, fields map[string]string) ([]f
 			before, stored, ferr = setNation(m, val)
 		case FieldOrgDisplayName:
 			before, stored, ferr = setDisplayName(m, val)
-		case FieldIdentityGitHub:
-			before, stored, ferr = setGitHub(m, val)
+		case FieldGitHubUsernameHint:
+			before, stored, ferr = setGitHubUsernameHint(m, val)
 		}
 		if ferr != nil {
 			return nil, ferr
@@ -48,6 +49,21 @@ func (s *Server) diffFieldEdits(m map[string]any, fields map[string]string) ([]f
 		edits = append(edits, fieldEdit{Field: name, Before: before, After: stored})
 	}
 	return edits, nil
+}
+
+func setGitHubUsernameHint(m map[string]any, val string) (string, string, *fieldEditError) {
+	login, err := securityadvance.NormalizeLogin(val)
+	if err != nil {
+		return "", "", badRequest("%s: %s", FieldGitHubUsernameHint, err)
+	}
+	identity := mapAt(m, "identity")
+	before, _ := identity["github_username_hint"].(string)
+	if login == "" {
+		delete(identity, "github_username_hint")
+	} else {
+		identity["github_username_hint"] = login
+	}
+	return before, login, nil
 }
 
 // setDisplayName sets the organisation display name. The schema requires a

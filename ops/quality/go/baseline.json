@@ -64,15 +64,6 @@
       "total": 16,
       "score": 1.0
     },
-    "idc-repoaccess": {
-      "killed": 59,
-      "lived": 0,
-      "not_covered": 0,
-      "timed_out": 0,
-      "not_viable": 0,
-      "total": 59,
-      "score": 1.0
-    },
     "idc-siteid": {
       "killed": 36,
       "lived": 0,

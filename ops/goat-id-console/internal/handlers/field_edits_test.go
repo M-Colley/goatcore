@@ -231,23 +231,6 @@ func TestApplyFieldEdits_validation(t *testing.T) {
 	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldAffiliationNat: "Ukraine"}); ferr == nil {
 		t.Error("a full country name must be refused")
 	}
-	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldIdentityGitHub: "not a login!"}); ferr == nil {
-		t.Error("a malformed github login must be refused")
-	}
-	// A leading @ is a paste artifact, not an error.
-	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldIdentityGitHub: "@TaylorEx"}); ferr != nil {
-		t.Errorf("@-prefixed github login should be accepted and stripped: %v", ferr)
-	}
-	if got := mustManifest(t, s, id)["identity"].(map[string]any)["github"]; got != "TaylorEx" {
-		t.Errorf("github = %v, want TaylorEx (@ stripped)", got)
-	}
-	// Clearing an optional field is a legitimate correction.
-	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldIdentityGitHub: ""}); ferr != nil {
-		t.Errorf("clearing github should be allowed: %v", ferr)
-	}
-	if _, present := mustManifest(t, s, id)["identity"].(map[string]any)["github"]; present {
-		t.Error("github should be absent after being cleared")
-	}
 	// Clearing the org is NOT: a proposal with no org is unattributable.
 	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldAffiliationID: ""}); ferr == nil {
 		t.Error("clearing affiliation.id must be refused")
@@ -306,7 +289,6 @@ func TestApplyFieldEdits_diffRecordsStoredValueNotInput(t *testing.T) {
 
 	applied, ferr := s.applyFieldEdits(r, id, map[string]string{
 		FieldAffiliationNat: "UKR",
-		FieldIdentityGitHub: "@TaylorEx",
 	})
 	if ferr != nil {
 		t.Fatalf("edit refused: %v", ferr)
@@ -318,15 +300,9 @@ func TestApplyFieldEdits_diffRecordsStoredValueNotInput(t *testing.T) {
 	if got[FieldAffiliationNat] != "UKR" {
 		t.Errorf("diff nation = %q, want the stored UKR", got[FieldAffiliationNat])
 	}
-	if got[FieldIdentityGitHub] != "TaylorEx" {
-		t.Errorf("diff github = %q, want the stored TaylorEx", got[FieldIdentityGitHub])
-	}
 	m := mustManifest(t, s, id)
 	if m["affiliation"].(map[string]any)["nation"] != got[FieldAffiliationNat] {
 		t.Error("audit diff and manifest disagree on nation")
-	}
-	if m["identity"].(map[string]any)["github"] != got[FieldIdentityGitHub] {
-		t.Error("audit diff and manifest disagree on github")
 	}
 }
 
@@ -369,7 +345,6 @@ func TestHandleFieldEdits_RealCallerShape(t *testing.T) {
 	form.Set("affiliation.id", "demoforge")
 	form.Set("affiliation.nation", "UKR")
 	form.Set("org.display_name", "Demoforge")
-	form.Set("identity.github", "") // Blank github
 
 	r := httptest.NewRequestWithContext(context.Background(), "POST", "/onboarding/"+id+"/fields", strings.NewReader(form.Encode()))
 	r.SetPathValue("id", id)
@@ -398,7 +373,7 @@ func TestTemplates_reviewFieldEditor(t *testing.T) {
 		Proposal: &proposalView{
 			ID: "prop-test-1", Handle: "taylor-example", Status: "proposed",
 			Editable: true, OrgTyped: "taylor-example",
-			OrgNation: "", OrgDisplayName: "Taylor Example", GitHub: "",
+			OrgNation: "", OrgDisplayName: "Taylor Example",
 		},
 	})
 
@@ -408,12 +383,10 @@ func TestTemplates_reviewFieldEditor(t *testing.T) {
 		`name="affiliation.id"`,
 		`name="affiliation.nation"`,
 		`name="org.display_name"`,
-		`name="identity.github"`,
 		`value="nonce-123"`,
 		"start typing to search the registry", // the input the attach panel lacks
 		"initOrgParentSuggest",                // wired to the same typeahead
 		"every change is audited",
-		"repo grants skip this person", // why a blank github matters
 		// A blank nation used to be explained in a paragraph. It is now shown:
 		// the derived panel renders the standing and the ours-vs-foreign answer
 		// live, so the operator sees the consequence instead of reading about it.
@@ -477,8 +450,8 @@ func TestFillEditable_nationSurvivesOrgRegistration(t *testing.T) {
 	if v.OrgNation != "USA" {
 		t.Errorf("nation prefill = %q, want USA · a blank box silently clears the field on the next Apply", v.OrgNation)
 	}
-	if v.GitHub != "patexample" || v.OrgDisplayName != "Demoforge" {
-		t.Errorf("other prefills regressed: github=%q display=%q", v.GitHub, v.OrgDisplayName)
+	if v.OrgDisplayName != "Demoforge" {
+		t.Errorf("display prefill = %q", v.OrgDisplayName)
 	}
 }
 
@@ -507,14 +480,10 @@ func TestFillEditable_everyRenderedFieldIsPrefilled(t *testing.T) {
 	for _, want := range []string{
 		`name="affiliation.nation" value="USA"`,
 		`name="org.display_name" value="Demoforge"`,
-		`name="identity.github"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered form missing prefill %q", want)
 		}
-	}
-	if !strings.Contains(out, "patexample") {
-		t.Error("github prefill missing from the rendered form")
 	}
 	// The harness registers demoforge as UKR while this manifest says USA.
 	// A registered org does NOT feed the proposal · nothing copies its nation
@@ -538,7 +507,7 @@ func TestTemplates_editorWithNoOrgPanel(t *testing.T) {
 		Proposal: &proposalView{
 			ID: "prop-x", Handle: "user246x", Status: "proposed", Editable: true,
 			OrgTyped: "", OrgResolved: nil, OrgID: "structure", OrgNation: "USA",
-			OrgDisplayName: "Structure", GitHub: "patexample",
+			OrgDisplayName: "Structure",
 		},
 	})
 	if !strings.Contains(out, "Correct a Field") {

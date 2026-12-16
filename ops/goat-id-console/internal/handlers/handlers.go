@@ -51,6 +51,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/orgstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/permissions"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/securityadvance"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/sesapi"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/store"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/welcome"
@@ -60,6 +61,8 @@ import (
 // Server is the HTTP entrypoint. Wires together the per-IdP Kratos and
 // Hydra clients, the invite store, and the audit emitter.
 type Server struct {
+	SecurityAdvance    *securityadvance.Client
+	securityAdvanceKey string
 	// trustedProxies caches the resolved oauth2-proxy sidecar addresses (GHSA-6x9h).
 	trustedProxies trustedProxySet
 
@@ -160,6 +163,17 @@ func NewServer(
 		return nil, err
 	}
 	nonce := mintNonce()
+	isHubOrSingle := cfg.Site.SingleSite() || cfg.Site.IsHub()
+	var advance *securityadvance.Client
+	if !isHubOrSingle && cfg.SecurityAdvanceToken != "" {
+		return nil, errors.New("X-ADVANCE-001: GITHUB_SECURITY_ADVANCE_TOKEN is restricted to the hub")
+	}
+	if isHubOrSingle && (cfg.SecurityAdvanceRepo != "" || cfg.SecurityAdvanceToken != "") {
+		advance, err = securityadvance.New(cfg.SecurityAdvanceRepo, cfg.SecurityAdvanceToken, nil)
+		if err != nil {
+			return nil, fmt.Errorf("X-ADVANCE-001: %w", err)
+		}
+	}
 	// The framework registry is a DISPLAY input, so a load failure must not
 	// refuse startup — an operator locked out of the whole console because a
 	// standing row cannot render is a worse outcome than the row saying it is
@@ -180,15 +194,17 @@ func NewServer(
 		Cfg: cfg, Kratos: kratosClients, Hydra: hydraClients,
 		Invites: invites, Audit: auditEmitter, Permissions: perms,
 		Templates: tmpl, csrfNonce: nonce,
-		rotateNonces:     map[string]time.Time{},
-		StepUps:          newStepUpStore(),
-		Onboard:          onboard,
-		Coalition:        coalReg,
-		CoalitionLoadErr: coalErr,
-		Mailer:           newMailer(cfg),
-		SES:              sesapi.New(cfg.SESAPIRegion, cfg.SESAPIAccessKeyID, cfg.SESAPISecretAccessKey),
-		CollabDoor:       kanidmdoor.New(cfg.CollabDoorURL, cfg.CollabDoorAdminPW),
-		PublicDoor:       kanidmdoor.New(cfg.PublicDoorURL, cfg.PublicDoorAdminPW),
+		SecurityAdvance:    advance,
+		securityAdvanceKey: mintNonce(),
+		rotateNonces:       map[string]time.Time{},
+		StepUps:            newStepUpStore(),
+		Onboard:            onboard,
+		Coalition:          coalReg,
+		CoalitionLoadErr:   coalErr,
+		Mailer:             newMailer(cfg),
+		SES:                sesapi.New(cfg.SESAPIRegion, cfg.SESAPIAccessKeyID, cfg.SESAPISecretAccessKey),
+		CollabDoor:         kanidmdoor.New(cfg.CollabDoorURL, cfg.CollabDoorAdminPW),
+		PublicDoor:         kanidmdoor.New(cfg.PublicDoorURL, cfg.PublicDoorAdminPW),
 	}
 	if len(cfg.TrustedProxyHosts) > 0 && !cfg.TrustNoProxy && !cfg.DevBypassAuth {
 		// Read this container's networks now, at startup (GHSA-6x9h): a
@@ -406,11 +422,6 @@ func (s *Server) Routes() http.Handler {
 	// no user-initiated recovery of its own. F-351.
 	mux.HandleFunc("GET /setup-code", s.selfServiceAuth(s.handleSetupCodeSelf))
 	mux.HandleFunc("POST /setup-code", s.selfServiceAuth(s.handleSetupCodeMint))
-	// A person's own GitHub username, any time after intake: storing it re-runs
-	// the repo-access grant, so a username added late still gets the
-	// repositories an on-time one would have (github_retro.go).
-	mux.HandleFunc("GET /github", s.selfServiceAuth(s.handleGitHubSelf))
-	mux.HandleFunc("POST /github", s.selfServiceAuth(s.handleGitHubSelfSubmit))
 	mux.HandleFunc("GET /fabric-credential", s.selfServiceAuth(s.handleFabricCredentialSelf))
 	mux.HandleFunc("POST /fabric-credential", s.selfServiceAuth(s.handleFabricCredentialCollect))
 	mux.HandleFunc("GET /operator-key", s.selfServiceAuth(s.handleOperatorKeySelf))
@@ -461,22 +472,11 @@ func (s *Server) Routes() http.Handler {
 	// step's report (the run on an admin's own computer that completes it).
 	mux.HandleFunc("GET /api/onboard/departures", m(s.apiListDepartures))
 	mux.HandleFunc("POST /api/onboard/proposals/{id}/offboard-finish", m(s.apiOffboardFinish))
-	// Per-onboardee repo-access "audibles" (docs/design/onboarding-github-repo-grants.md
-	// §2/§4): GET the effective set (policy ⊕ overrides), POST the full desired
-	// override set (replaces the stored one). Read-scoped like the proposal GET.
-	mux.HandleFunc("GET /api/onboard/proposals/{id}/repo-access", m(s.apiGetProposalRepoAccess))
-	mux.HandleFunc("POST /api/onboard/proposals/{id}/repo-access", m(s.apiSetProposalRepoAccess))
-	// GitHub username at any stage; post-mint it re-runs the repo grant.
-	mux.HandleFunc("POST /api/onboard/proposals/{id}/github", m(s.apiSetProposalGitHub))
-	mux.HandleFunc("POST /api/onboard/proposals/{id}/github-request", m(s.apiRequestProposalGitHub))
-	mux.HandleFunc("POST /api/onboard/github-requests", m(s.apiRequestGitHubMissing))
+	mux.HandleFunc("POST /api/onboard/proposals/{id}/offboard-github-prepare", m(s.apiPrepareGitHubFinish))
 	// Review-gate field edits (ADR 1137). The machine-realm door is the
 	// substantive one: without it a correction can only be made from a browser,
 	// which invites hand-editing the store on the mgmt host.
 	mux.HandleFunc("POST /api/onboard/proposals/{id}/fields", m(s.apiFieldEdits))
-	// The loaded on-rails repo-access policy (the rules the effective set starts
-	// from) — the `goat access repo policy` view.
-	mux.HandleFunc("GET /api/onboard/repo-access/policy", m(s.apiRepoAccessPolicy))
 	mux.HandleFunc("POST /api/onboard/invite", m(s.apiMintInvite))
 	mux.HandleFunc("GET /api/onboard/invites", m(s.apiListInvites))
 	mux.HandleFunc("GET /api/onboard/invites/{id}", m(s.apiGetInvite))
@@ -573,6 +573,7 @@ func (s *Server) Routes() http.Handler {
 	// a sponsorship annotation, and is then scoped to their OWN invitees at
 	// their annotated tier cap.
 	mux.HandleFunc("GET /onboarding", s.onboardGate(s.handleOnboarding))
+	mux.HandleFunc("POST /onboarding", s.adminGate(s.handleOnboardingAdvancePreview))
 	// Device details are admin-only and fetched separately from page rendering
 	// so a slow NetBird does not block the candidate list or detail card (#2384).
 	mux.HandleFunc("GET /onboarding/{id}/devices", s.adminGate(s.handleOnboardingDevices))
@@ -599,16 +600,13 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /onboarding/{id}/org-attach", s.onboardGate(s.handleOrgAttach))
 	mux.HandleFunc("POST /onboarding/{id}/fields", s.onboardGate(s.handleFieldEdits))
 	mux.HandleFunc("POST /onboarding/{id}/org-new", s.onboardGate(s.handleOrgNew))
+	// A separate admin action, never a provisioning or username-change hook.
+	mux.HandleFunc("GET /onboarding/{id}/security-advance", s.adminGate(s.handleSecurityAdvance))
+	mux.HandleFunc("POST /onboarding/{id}/security-advance", s.adminGate(s.handleSecurityAdvanceGrant))
 	mux.HandleFunc("POST /onboarding/{id}/{action}", s.onboardGate(s.proposalApprovalFence7788(s.handleOnboardingDecide)))
 	// The Archived card's way back (#1037): admin-only inside the handler,
 	// same store write + audit event as the operator API's .../restore.
 	mux.HandleFunc("POST /onboarding/{id}/restore", s.onboardGate(s.proposalApprovalFence7788(s.handleOnboardingRestore)))
-	// GitHub username on the Onboarded / Enrolled card (admin-only inside the
-	// handler), and the browser read of the repo-access set the card draws.
-	mux.HandleFunc("POST /onboarding/{id}/github", s.onboardGate(s.handleOnboardingGitHub))
-	mux.HandleFunc("POST /onboarding/{id}/github-request", s.onboardGate(s.handleOnboardingGitHubRequest))
-	mux.HandleFunc("GET /onboarding/{id}/repo-access", s.onboardGate(s.handleOnboardingRepoAccessView))
-	mux.HandleFunc("POST /onboarding/{id}/repo-access", s.onboardGate(s.handleOnboardingRepoAccessSet))
 	// The generated welcome package — a complete, tier-correct
 	// hand-over artifact for an onboarded enrollee, downloadable when email is
 	// unavailable.
@@ -657,7 +655,7 @@ func (s *Server) selfServiceAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		// Identify against the identity as it is now, not the session
 		// cookie: an offboarded person's open tab must not mint a setup
-		// code, collect a fabric credential or re-run a repo grant.
+		// code or collect a fabric credential.
 		if !s.Cfg.DevBypassAuth {
 			live, status, err := s.liveActor(r.Context(), actor)
 			if err != nil {
@@ -949,9 +947,10 @@ type pageVars struct {
 	Users []userRow
 	User  *userDetail
 	// Offboard-verification page (goat#319).
-	OffboardVerify *offboardVerifyVars
-	Departures     *departuresVars
-	AccessReview   *accessReviewVars
+	OffboardVerify  *offboardVerifyVars
+	Departures      *departuresVars
+	AccessReview    *accessReviewVars
+	SecurityAdvance *securityAdvanceView
 	// Reset2FAOK drives the post-reset success banner on the user-detail page,
 	// set from the ?reset2fa=ok redirect the reset handler issues.
 	Reset2FAOK          bool
@@ -993,8 +992,6 @@ type pageVars struct {
 	// can be re-read by anyone, including an admin.
 	// Sign-on setup codes (/setup-code). SetupCodeValue is shown ONCE, on the
 	// post-mint render only, and is never emailed or logged.
-	// GitHubSelf is the /github self-service page (github_retro.go).
-	GitHubSelf          *githubSelfView
 	Identity            *identitySelfView
 	SetupCodeDoors      []setupCodeDoor
 	SetupCodeIssued     bool
@@ -1272,15 +1269,9 @@ type proposalView struct {
 	// stages, ADMIN sessions only — the same posture as the org panel above,
 	// for the same reason (correcting org facts is not vouching for a person).
 	Editable bool
-	// OrgDisplayName / GitHub prefill the editor with the CURRENT values so an
-	// admin sees what is there before changing it. A blank GitHub box is not
-	// cosmetic: blank means repo grants skip the person at provision.
-	OrgDisplayName string
-	GitHub         string
-	// GitHubPostMint turns on the GitHub username form on the Onboarded and
-	// Enrolled cards (admin sessions): adding one after onboarding re-runs the
-	// repo-access grant, so the person gets the repositories they missed.
-	GitHubPostMint bool
+	// OrgDisplayName prefills the review editor.
+	OrgDisplayName     string
+	GitHubUsernameHint string
 	// Devices lists the mesh peers this person owns, with each one's OS, on
 	// the Onboarded and Enrolled cards (admin sessions). ServerOnly flags a
 	// person whose only peers are servers: enrolled, yet unable to open the
@@ -1374,6 +1365,26 @@ type flash struct {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, vars *pageVars) {
 	s.renderStatus(w, r, page, vars, http.StatusOK)
+}
+
+func (s *Server) renderFragment(w http.ResponseWriter, r *http.Request, name string, data any, status int) {
+	// Execute a clone so the page renderer can keep cloning the shared set.
+	t, err := s.Templates.Clone()
+	if err != nil {
+		s.renderFailure(w, r, name, err)
+		return
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, name, data); err != nil {
+		s.renderFailure(w, r, name, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(status)
+	//nolint:errcheck // Response delivery is best-effort after the fragment is rendered.
+	_, _ = buf.WriteTo(w)
 }
 
 func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, page string, vars *pageVars, status int) {

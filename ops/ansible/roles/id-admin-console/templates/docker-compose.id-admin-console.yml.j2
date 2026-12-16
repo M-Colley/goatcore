@@ -53,12 +53,6 @@ services:
       # container at the path the env file points at. Single source of
       # truth — the same file the L7 fence survey markdown cites.
       - /opt/goat/permissions/group-permissions.yml:/etc/goat-id-console/group-permissions.yml:ro
-      # Bind-mount the repo-access policy read-only (onboarding GitHub repo-grants,
-      # docs/design/onboarding-github-repo-grants.md). Always present (the role
-      # lays down a no-rules default when the goatnet declares none), so the
-      # console reads it at REPO_ACCESS_CONFIG; an empty/no-rules policy or an
-      # unset GITHUB_ONBOARD_TOKEN means grants are skipped (fail-open).
-      - /opt/goat/repo-access/repo-access.yaml:/etc/goat-id-console/repo-access.yaml:ro
       # Bind-mount the coalition framework registry read-only. Backs the
       # identity-detail coalition-standing row; absent ⇒ that row renders
       # "unresolved" and names the missing file (it never guesses a standing),

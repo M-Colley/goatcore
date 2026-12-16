@@ -76,6 +76,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     departures = []
     reports = []
     auth = []
+    github_bindings = []
+    github_ready = True
 
     def log_message(self, *_args):
         pass
@@ -99,7 +101,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         type(self).auth.append(self.headers.get("Authorization"))
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length) or b"{}")
-        if self.path.endswith("/offboard-finish"):
+        if self.path.endswith("/offboard-github-prepare"):
+            if type(self).github_ready:
+                self.answer(200, {"bindings": type(self).github_bindings, "receipt": "fixture-receipt"})
+            else:
+                self.answer(409, {"message": "departure has not reached the hub"})
+        elif self.path.endswith("/offboard-finish"):
             type(self).reports.append((self.path, body))
             self.answer(200, {"outcome": body.get("outcome")})
         else:
@@ -952,6 +959,62 @@ fi
         self.assertIn("finish step recorded (success)", proc.stdout)
         self.assertNotIn("op-test-key", proc.stdout + proc.stderr)
 
+    def test_finish_removes_accepted_access_and_pending_repository_invitation(self):
+        console, profile = self.console([self.DEPARTURE])
+        proc, receipt = self.invoke("repo-invitation", finish=True, reason=None,
+                                    confirmed_by=None, goat_profile=profile)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.state / "gh-outside-first-org").exists())
+        self.assertTrue((self.state / "gh-repo-invite-first-org-goat-201").exists())
+        self.assertTrue(receipt["goatnets"]["test"]["github"]["verified"])
+        self.assertEqual([body["outcome"] for _, body in console.reports], ["success"])
+
+    def test_finish_verifies_all_recorded_security_notice_accounts(self):
+        console, profile = self.console([self.DEPARTURE])
+        console.github_bindings = [
+            {"repository": "first-org/goat", "github_id": 42},
+            {"repository": "first-org/goat", "github_id": 99},
+        ]
+        proc, receipt = self.invoke("notice-bindings", finish=True, reason=None,
+                                    confirmed_by=None, goat_profile=profile)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.state / "gh-repo-invite-first-org-goat-201").exists())
+        self.assertTrue((self.state / "gh-notice-former-person").exists())
+        self.assertTrue(receipt["goatnets"]["test"]["github"]["verified"])
+        self.assertEqual(console.reports[0][1]["github_receipt"], "fixture-receipt")
+
+    def test_finish_waits_for_github_preparation_at_the_hub(self):
+        console, profile = self.console([self.DEPARTURE])
+        console.github_ready = False
+        proc, receipt = self.invoke(finish=True, reason=None, confirmed_by=None,
+                                    goat_profile=profile)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(receipt["goatnets"]["test"]["github"]["verified"])
+        self.assertEqual(console.reports[0][1]["github_receipt"], "")
+        self.assertNotEqual(console.reports[0][1]["outcome"], "success")
+
+    def test_finish_without_github_checks_org_email_invites_and_host_keys(self):
+        manifest = self.root / "ops/operators/test/example-user.yml"
+        data = yaml.safe_load(manifest.read_text())
+        data["identity"]["github"] = "-"
+        manifest.write_text(yaml.safe_dump(data))
+        console, profile = self.console([self.DEPARTURE])
+        proc, receipt = self.invoke("email-invitation", finish=True, reason=None,
+                                    confirmed_by=None, goat_profile=profile)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.state / "gh-org-invite-first-org-102").exists())
+        self.assertEqual([body["outcome"] for _, body in console.reports], ["success"])
+        rows = receipt["goatnets"]["test"]
+        self.assertEqual(rows["github"]["login_source"], "manifest-none")
+        self.assertTrue(rows["host-ssh-keys"]["host_readback"])
+        self.assertTrue(any("--no-github-keys" in call for call in self.calls()))
+        self.assertTrue(any("github_login=- github_source=manifest-none" in arg
+                            for call in self.calls() for arg in call))
+        for call in self.calls():
+            if call[:2] == ["gh", "api"]:
+                self.assertTrue(any(arg.startswith("orgs/") and "/invitations" in arg
+                                    for arg in call))
+
     def test_finish_without_a_departure_on_the_console_refuses_before_any_call(self):
         _, profile = self.console([])
         proc, receipt = self.invoke(finish=True, reason=None, confirmed_by=None,
@@ -1320,6 +1383,11 @@ elif name == "gh":
     elif endpoint.startswith("repos/") and "/invitations/" in endpoint:
         _, org, repo, _, invite = endpoint.split("/")
         (root / f"gh-repo-invite-{org}-{repo}-{invite}").touch()
+    elif endpoint == "repos/first-org/goat/collaborators/former-person":
+        (root / "gh-notice-former-person").touch()
+    elif endpoint.startswith("repos/first-org/goat/collaborators?"):
+        if mode == "notice-bindings" and not (root / "gh-notice-former-person").exists():
+            print(json.dumps({"login": "former-person", "id": 99}))
     elif endpoint.startswith("orgs/") and "/invitations?" in endpoint:
         if mode == "unreadable-invitations" and org == "first-org": sys.exit(1)
         rows = []
@@ -1332,6 +1400,8 @@ elif name == "gh":
         print(json.dumps({"name":"goat"}))
     elif endpoint.startswith("repos/") and "/invitations?" in endpoint:
         _, org, repo, _ = endpoint.split("/", 3)
+        if mode == "notice-bindings" and org == "first-org" and not (root / f"gh-repo-invite-{org}-{repo}-201").exists():
+            print(json.dumps({"id": 201, "invitee": {"login": "other-account", "id": 42}}))
         if mode == "repo-invitation" and org == "first-org" and not (root / f"gh-repo-invite-{org}-{repo}-201").exists():
             print(json.dumps({"id":201,"invitee":{"login":"EXAMPLE"}}))
 elif name == "goat":
@@ -1377,8 +1447,9 @@ elif name == "goat":
         no_keys = mode in ("no-keys", "github-fetch-failed", "no-keys-console-row",
                            "no-keys-boolean-count", "no-keys-float-count",
                            "no-keys-negative-count", "no-keys-pre-status-present")
-        login = "other-login" if mode == "wrong-github" else "example"
-        source = "proposal" if mode == "proposal-github" else "flag"
+        github_enabled = "--no-github-keys" not in args
+        login = ("other-login" if mode == "wrong-github" else "example") if github_enabled else None
+        source = ("proposal" if mode == "proposal-github" else "flag") if github_enabled else "none"
         keys_checked = (False if mode == "no-keys-boolean-count" else
                         0.0 if mode == "no-keys-float-count" else
                         -1 if mode == "no-keys-negative-count" else
@@ -1389,7 +1460,7 @@ elif name == "goat":
                                        "host_readback": mode != "host-unavailable" and not no_keys,
                                        "github_login": login,
                                        "github_login_source": source,
-                                       "github_keys_read_ok": mode != "github-fetch-failed",
+                                       "github_keys_read_ok": github_enabled and mode != "github-fetch-failed",
                                        "keys_checked": keys_checked,
                                        "console_rows_any_status": 1 if mode == "no-keys-console-row" else (0 if no_keys else 1),
                                        "pubkey_files": 0}]}))

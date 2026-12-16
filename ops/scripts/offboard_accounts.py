@@ -139,7 +139,7 @@ def declared_handles(repo: Path, subjects, account_id: str) -> list[str] | None:
     return list(dict.fromkeys(found)) if said else None
 
 
-def identities(account: dict, repo: Path, subjects, email: str, github_login: str,
+def identities(account: dict, repo: Path, subjects, email: str, github_login: str | None,
                supplied: dict[str, list[str]]) -> list[str]:
     """Who the person is in this account. Never a name pattern: the login
     email, the manifest-bound GitHub login, or handles declared for this
@@ -150,7 +150,8 @@ def identities(account: dict, repo: Path, subjects, email: str, github_login: st
     if account["match"] == "email":
         return list(dict.fromkeys([email, *(declared or []), *(extra or [])]))
     if account["match"] == "github":
-        return list(dict.fromkeys([github_login, *(declared or []), *(extra or [])]))
+        base = [github_login] if github_login else []
+        return list(dict.fromkeys([*base, *(declared or []), *(extra or [])]))
     if declared is None and extra is None:
         raise Refusal(
             f"account {identifier} matches by declared handle and none is declared: add "

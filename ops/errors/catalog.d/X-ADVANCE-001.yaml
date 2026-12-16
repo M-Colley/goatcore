@@ -1,0 +1,16 @@
+code: X-ADVANCE-001
+tool: goat-id-console
+title: security-notice grants lack valid deployment configuration
+what: "Security-notice grants use one configured private repository and its restricted token on the hub or single-site console."
+causes:
+  - "SECURITY_ADVANCE_REPO is not one owner/repository"
+  - "only one of SECURITY_ADVANCE_REPO and GITHUB_SECURITY_ADVANCE_TOKEN is set on the hub"
+  - "GITHUB_SECURITY_ADVANCE_TOKEN is set on a spoke"
+fixes:
+  - "set both values on the hub or single-site console, using a token restricted to that repository in GitHub"
+  - "leave both values empty to disable optional security-notice grants"
+  - "remove GITHUB_SECURITY_ADVANCE_TOKEN from the spoke configuration"
+read: docs/design/identity-lifecycle-github-boundary.md
+exit: 1
+matches:
+  - "X-ADVANCE-001: "

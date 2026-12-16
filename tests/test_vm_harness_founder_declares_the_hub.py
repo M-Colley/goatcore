@@ -13,12 +13,13 @@ and its ory-narrow-repset writes goat_hub_site from it. The step is run here as 
 harness writes it."""
 import re
 import subprocess
+import tempfile
+import unittest
+from graphlib import TopologicalSorter
+from pathlib import Path
 
 import jinja2
 import yaml
-import tempfile
-import unittest
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "ops/e2e/vm" / ("found" + "er.sh")
@@ -167,13 +168,15 @@ def resolved(site_dir):
                 deps.add(k)
                 changed = True
     out = {k: v.get(k, "") for k in STEP_KEYS}
-    for _ in range(5):
-        for k in deps - set(STEP_KEYS):
-            val = v[k]
-            if isinstance(val, str) and "{{" in val:
-                out[k] = env.from_string(val).render(**out)
-            else:
-                out[k] = val
+    derived = sorted(deps - set(STEP_KEYS))
+    # Resolve each site's aliases before evaluating templates that use them.
+    dependencies = {
+        key: [other for other in derived if re.search(rf"\b{other}\b", v[key])]
+        for key in derived
+    }
+    for key in TopologicalSorter(dependencies).static_order():
+        val = v[key]
+        out[key] = env.from_string(val).render(**out) if "{{" in val else val
     return out, deps
 
 

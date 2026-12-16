@@ -173,7 +173,9 @@ and a link to `/offboard-verify`. It shows no login email.
 asked) from each goatnet's console through the machine API
 (`GET /api/onboard/departures?handle=`), using the operator profile of context
 `<goatnet>-op` (`onboard_endpoint` in `profile.toml`, the key in
-`portal.token`), so the admin types nothing the console already holds. A value
+`portal.token`). In a multi-site deployment use the hub's
+`onboard_endpoint`. The hub confirms the departure has arrived and closes
+the invitation queue before the workstation verifies GitHub access. A value
 on the command line wins. With no departure on any console and no `--reason`
 it refuses: it completes a departure, it does not start one. After the run it
 records the outcome (`success`, `failed` or `incomplete`) and one line of
@@ -251,7 +253,7 @@ Run the driver from the repository containing the operator manifests. Python 3
 and PyYAML are required, as for the existing operator validation tools.
 Each selected goatnet needs `ops/operators/<goatnet>/<handle>.yml` with an
 `identity.handle` matching the filename and a valid `identity.email`. When
-present, the optional `identity.github` must be a valid bare GitHub login.
+present, `identity.github` must be a valid bare GitHub login or `"-"`.
 
 The driver resolves either input form against these local manifests before any
 revocation begins. Every selected goatnet must resolve uniquely to the same
@@ -274,21 +276,28 @@ keys. An old login can have been reassigned to another person, so key removal
 must not follow stale proposal data.
 
 The GitHub login is resolved before any plane can mutate. All selected
-manifests that name `identity.github` must agree case-insensitively. A supplied
-`--github-user` is only a cross-check and a mismatch refuses the entire run.
-When none of the manifests names a login, the driver refuses by default; the
-operator must supply both `--github-user <login>` and
-`--github-user-unverified` to acknowledge that the login is not bound to the
-subject's manifests. The driver verifies that the resolved login exists on
-GitHub during preflight. Plan mode prints the login and whether its source is
-`manifest` or `operator-unverified`.
+manifests that name a login must agree case-insensitively. A supplied
+`--github-user` must match a manifest-bound login. The driver verifies that a
+resolved login exists on GitHub during preflight.
 
-The live manifest sync copies `identity.github` only when the candidate's
-stored manifest supplied it; the sync does not infer or enrich that field.
-Therefore a person without `identity.github` can reach `incomplete` at best,
-never `success`, until someone adds the login to their manifest. Live operator
-manifests are deliberately untracked; this checkout contained zero local live
-manifests to inspect.
+New console intake may store `identity.github_username_hint`. An operator
+verifies the GitHub account and records its current login as `identity.github`
+through the manifest workflow. For an explicit security-notice invitation,
+the operator-only finish preparation returns every repository and verified
+numeric account ID recorded on the departure's proposal. The workstation
+checks those accounts even when the manifest names a different login. It
+removes direct access and pending invitations on each bound repository and
+requires a fresh readback before reporting success. Each repository's
+organization must be among the workstation sweep targets.
+
+If the person holds no GitHub account, set `identity.github: "-"` on every
+selected manifest. The driver still cancels and verifies pending organization
+invitations addressed to their login email. Host SSH removal uses console
+records and any supplied public keys, with host readback. A declared external
+account using `match: github` can still specify its own handles.
+
+An omitted binding requires review. Plan mode prints the resolved login and
+source, or the explicit no-account declaration.
 
 An operator-supplied login acknowledged with `--github-user-unverified` is
 removed and read back, but its GitHub and host SSH rows are

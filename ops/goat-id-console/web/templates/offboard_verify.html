@@ -2,9 +2,8 @@
 {{$ov := .OffboardVerify}}
 <h1 class="page-title">Offboard verification</h1>
 <p class="muted">
-  Read-only proof-of-absence check: is this person actually gone, on every
-  plane? A plane the console cannot read shows <strong>unknown</strong> —
-  an outage never reads as a completed offboard.
+  Read-only verification for the planes listed below. GitHub evidence comes
+  from workstation finish. A plane without verification shows <strong>unknown</strong>.
 </p>
 
 <form method="get" action="/offboard-verify" class="inline-form">
@@ -50,8 +49,8 @@
     <p>Offboard recorded{{if $ov.ReceiptBy}} by <strong>{{$ov.ReceiptBy}}</strong>{{end}}{{if $ov.ReceiptAt}} at {{$ov.ReceiptAt}} (unix){{end}}.{{if $ov.ReceiptNote}} Note: {{$ov.ReceiptNote}}{{end}}</p>
     <p class="muted">
       This is the console's own row. The CLI's full revoke outcome travels
-      encrypted to the operator roster and is not readable here — the plane
-      checks above are live reads, not a replay of that receipt.
+      encrypted to the operator roster. The console reads its own planes
+      directly and shows any GitHub evidence reported by workstation finish.
     </p>
   {{else if eq $ov.Receipt "not-offboarded"}}
     <p><strong>No offboard recorded.</strong> The console knows this person (row status: <code>{{$ov.RowStatus}}</code>) and has no offboard mark for them.</p>

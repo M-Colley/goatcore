@@ -485,9 +485,8 @@ type effectiveInputs struct {
 	// UsageLimit is the setup-key CAPACITY — how many of their OWN devices the
 	// person may put on the mesh with the key they are issued. 0 leaves
 	// `netbird.usage_limit` at the intake-form default (5).
-	UsageLimit     int
-	Sponsor        string
-	GitHubUsername string // identity.github — repo-collaborator grants (optional; normalized to a bare login)
+	UsageLimit int
+	Sponsor    string
 	// Standing is affiliation.alliance_standing (ADR 1148): ALLIANCE standing relative to
 	// the active framework — member = an ALLY, partner = EXTERNAL TO THE ALLIANCE.
 	// Says nothing about coalition participation: a coalition is an ACTIVATED
@@ -500,9 +499,10 @@ type effectiveInputs struct {
 	// (ADR 1171). Distinct from Nation, which is the ORGANISATION's controlling
 	// nation, and never derived from it: the two disagreeing is the normal state
 	// for a liaison officer or anyone posted to another country's command.
-	Nationality   string
-	NongovSectors bool // whether the non-governmental affiliation.sector cluster is accepted (ONBOARD_SECTORS_NONGOV_ENABLED)
-	Collab        bool // collab.enabled — include this identity in the cloud collaboration environment (sponsor decision, prebound at invite mint)
+	Nationality        string
+	GitHubUsernameHint string
+	NongovSectors      bool // whether the non-governmental affiliation.sector cluster is accepted (ONBOARD_SECTORS_NONGOV_ENABLED)
+	Collab             bool // collab.enabled — include this identity in the cloud collaboration environment (sponsor decision, prebound at invite mint)
 	// OperatingSovereign is the nation running THIS goatnet (OPERATING_SOVEREIGN).
 	// It is one side of the organic test that derives affiliation.kind for a
 	// state-sector org (ADR 1151); blank means the test cannot be answered and a
@@ -564,18 +564,6 @@ func assembleManifest(h *intakeHints, in effectiveInputs) (map[string]any, error
 	setPath(m, "identity.status", "active")
 	setPath(m, "identity.added_by", sponsorAddedBy(in.Sponsor, in.Site))
 	setPath(m, "identity.added", time.Now().UTC().Format("2006-01-02"))
-	// identity.github (optional) — a bare login for repo-collaborator grants at
-	// provision (docs/design/onboarding-github-repo-grants.md). Use the same
-	// validator as intake and later edits; an internal caller must not be able to
-	// silently persist a malformed login by bypassing the HTTP validation path.
-	gh, githubErr := normalizeGitHubLogin(in.GitHubUsername)
-	if githubErr != nil {
-		return nil, githubErr
-	}
-	if gh != "" {
-		setPath(m, "identity.github", gh)
-	}
-
 	// 4. site → netbird.sites + ory_site.sites (required when ory_site.enabled).
 	//
 	// The fallback is the goatnet this console serves, never a literal site name: a
@@ -670,6 +658,9 @@ func assembleManifest(h *intakeHints, in effectiveInputs) (map[string]any, error
 	// the organisation's nation, which is the inference this exists to end.
 	if n := strings.ToUpper(strings.TrimSpace(in.Nationality)); validNationCode(n) {
 		setPath(m, "identity.nationality", n)
+	}
+	if in.GitHubUsernameHint != "" {
+		setPath(m, "identity.github_username_hint", in.GitHubUsernameHint)
 	}
 	if uc := strings.TrimSpace(in.UnitCode); uc != "" {
 		// unit_code is a structured object {scheme, value, source}. The enrollee

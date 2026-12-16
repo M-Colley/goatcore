@@ -101,10 +101,6 @@ const (
 	flashOffboardCutQueued = "offboard_cut_queued"
 	flashOffboardCutState  = "offboard_cut_state"
 	flashOffboardCutFailed = "offboard_cut_failed"
-	// GitHub username set or cleared after onboarding (github_retro.go).
-	flashGitHubSet       = "github_set"
-	flashGitHubCleared   = "github_cleared"
-	flashGitHubRequested = "github_requested"
 )
 
 var onboardFlashes = map[string]flash{
@@ -127,9 +123,6 @@ var onboardFlashes = map[string]flash{
 	flashOffboardCutQueued:    {Level: "info", Message: "The cut is queued. The runner will revoke this person's access (mesh peer, login, slot, portal keys); this row shows offboarded when it lands, or the failure reason if it does not."},
 	flashOffboardCutState:     {Level: "error", Message: "Nothing was queued: the row is not in an offboardable state, or a cut is already queued or running. The queue below shows its current state."},
 	flashOffboardCutFailed:    {Level: "error", Message: "Could not queue the cut. Nothing was changed; try again, and check the console logs if it keeps failing."},
-	flashGitHubSet:            {Level: "success", Message: "GitHub username saved and the repo-access grant re-run. The Repo access panel below shows what GitHub was asked to grant; the person accepts each invitation from GitHub."},
-	flashGitHubCleared:        {Level: "info", Message: "GitHub username removed. Repositories the person was already added to are not revoked by this; remove them on GitHub or through offboarding."},
-	flashGitHubRequested:      {Level: "success", Message: "Request emailed. It links the person to /github, where they add their username signed in as themselves; saving it re-runs the repo-access grant. The request is in the audit log as onboard_github_requested."},
 }
 
 // offboardNoteRequiredMsg is the one sentence both realms return when an
@@ -566,6 +559,11 @@ func (s *Server) handleOnboarding(w http.ResponseWriter, r *http.Request) {
 				v.OrgTypedName, v.OrgClaimed = f.Typed, f.Registered
 				s.fillEditable(&v, p, hints)
 			}
+			// Device reads belong to the selected card, never the list.
+			// Load after HTML arrives so NetBird cannot block navigation (#2384).
+			if sponsorKeys == nil && (p.Status == onboardstore.ProposalOnboarded || p.Status == onboardstore.ProposalEnrolled) {
+				v.DevicesURL = "/onboarding/" + url.PathEscape(p.ID) + "/devices"
+			}
 			// Registered-org chain: read-only proof of capture, all
 			// stages, sponsor sessions included.
 			v.OrgResolved = s.orgChainForProposal(p)
@@ -679,13 +677,9 @@ func (s *Server) handleOnboarding(w http.ResponseWriter, r *http.Request) {
 				v.OrgTypedName, v.OrgClaimed = f.Typed, f.Registered
 				s.fillEditable(&v, *p, loadIntakeHints)
 			}
-			// Post-mint GitHub username: admin sessions on an onboarded or
-			// enrolled person, the only stages SetProposalGitHub accepts.
+			// Device reads belong to the selected card, never the list.
+			// Load after HTML arrives so NetBird cannot block navigation (#2384).
 			if sponsorKeys == nil && (p.Status == onboardstore.ProposalOnboarded || p.Status == onboardstore.ProposalEnrolled) {
-				v.GitHubPostMint = true
-				_, v.GitHub = manifestIdentity(p.ManifestJSON)
-				// Device reads belong to the selected card, never the list.
-				// Load after HTML arrives so NetBird cannot block navigation (#2384).
 				v.DevicesURL = "/onboarding/" + url.PathEscape(p.ID) + "/devices"
 			}
 			// Registered-org chain: read-only proof of capture, all
@@ -694,6 +688,9 @@ func (s *Server) handleOnboarding(w http.ResponseWriter, r *http.Request) {
 			v.seedNationFromRegisteredOrg()
 			v.Relationship = s.relationshipChoiceFor(*p)
 			vars.Proposal = &v
+			if sponsorKeys == nil {
+				s.fillSecurityAdvancePanel(w, r, vars, p)
+			}
 			// The restore banners are built from THIS row, so they can only be
 			// set once it is loaded — after vars was assembled above.
 			if f := restoreFlash(flashCode, *p); f != nil {
@@ -1998,7 +1995,17 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			return "", &decideError{status: http.StatusBadRequest,
 				msg: "proposal no longer passes the onboard lint gate: " + lintFindingsSummary(lint.Findings)}
 		}
-		if err := s.Onboard.DecideProposal(r.Context(), id, onboardstore.ProposalApproved, decidedBy, note); err != nil {
+		var approveErr error
+		if r.PostForm.Get("advance_invite") == "yes" {
+			approveErr = s.approveSecurityAdvance(r, p, decidedBy, note)
+		} else {
+			approveErr = s.Onboard.ApproveReviewedProposal(r.Context(), p, decidedBy, note, "")
+		}
+		if err := approveErr; err != nil {
+			var de *decideError
+			if errors.As(err, &de) {
+				return "", de
+			}
 			if rq, refused := asRunnerQueueRefusal7788(err); refused {
 				return "", &decideError{status: http.StatusForbidden, msg: rq.Msg}
 			}

@@ -116,17 +116,11 @@ func (m *Mailer) ComposeInvite(to, link, sponsor, goatnet, tagline, purpose stri
 		}() +
 		"Open this one-time link and fill in your details:\r\n\r\n" +
 		"    " + link + "\r\n\r\n" +
-		// Four fields decide what you actually get, and three of them are
-		// marked "optional" on the form, which reads as "unimportant". It is
-		// cheaper to say so here than to correct it at review — a wrong
-		// organization used to be a dead end for the reviewer, and a blank
-		// GitHub username silently means no repositories.
-		"Four answers decide what you actually get, so they are worth a moment:\r\n\r\n" +
+		// Explain the inputs that shape the person's goatnet access.
+		"Three answers decide what you actually get, so they are worth a moment:\r\n\r\n" +
 		"  * Organization — your employer or unit, NOT your own name. It is your\r\n" +
 		"    organization of record, it groups you with your colleagues, and your\r\n" +
 		"    teammates should all type the same name.\r\n" +
-		"  * GitHub username — repository access is granted to this account when you\r\n" +
-		"    are approved. Leave it blank and you get no repositories.\r\n" +
 		"  * Nationality — YOUR OWN citizenship, required. Which shared data you can be\r\n" +
 		"    shown follows from it. Your organization's nation is a separate fact,\r\n" +
 		"    recorded by the administrator who registers the organization.\r\n" +

@@ -139,7 +139,6 @@ records release and live non-admin mesh acceptance still required.
 | `access co-publish create-topic\|list-topics\|grant\|revoke` | **ABSENT** | Shared-topic co-publish (ADR 1105), API-only. Owned by goat#1905 |
 | `access co-publish export` | CLI-ONLY | Materializes a group_var for ansible — an infra artifact, not an operator page |
 | `access probation list\|hold\|decide` | **ABSENT** | The portal exposes only the API. The console's completed hold-status/list slices (goat#1041/#1042) read mesh hold records, not this probation ledger; member explanation and guarded release remain in goat#1038/#1044. No page renders or invokes these three portal actions; goat#1906 owns that gap |
-| `access repo policy\|preview\|add\|remove` | UI:console | Identity card repo-access panel |
 | `acl test` | CLI-ONLY | Compiled-in assertions, no network — a pre-deploy/CI tool; netvis is gated *by* it (ADR 1126) |
 | `warrant port-sets` | SIBLING(netvis) | netvis already renders the declared port sets through the same shared code |
 | `warrant why-blocked` | PARTIAL | netvis answers the *live* reachability half; the declared-plane "why is A→B:p blocked" query has no web form. Owned by goat#1909 |

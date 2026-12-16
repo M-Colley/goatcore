@@ -278,7 +278,7 @@ var Roles = []Role{
 			"hello-galaxy-human-machine-onboarding", "hello-galaxy-zagros-pod",
 			"hello-galaxy-spire-spiffe-patterns", "hello-galaxy-access-mgmt",
 			"hello-galaxy-mesh-change-control", "hello-galaxy-time-hygiene",
-			"hello-galaxy-goatnet-from-scratch",
+			"hello-galaxy-goatenv",
 		},
 	},
 	{
@@ -415,12 +415,10 @@ type RepoRef struct {
 // the partner-showcase kit is NOT listed because its governance distributes a
 // release zip, never repo access). Ordered roughly from on-ramp to specialist.
 //
-// EVERY ENTRY MUST BE A REPO A READER CAN ACTUALLY BE GIVEN. GitHub refuses to
-// add a collaborator to an archived repo, so an archived entry can never be in
-// the grant lane and sends readers to a 404. Remove it rather than annotate it:
-// a card that says "you cannot open this" is not an on-ramp. This list and the
-// grant rules change together, because the two have to agree or the catalog
-// lies.
+// Every entry is a public worked example or public community product. A
+// goatnet role orders these references by relevance and never grants access.
+// Keep slugs current when a repository moves; no private repository belongs
+// in this reader-facing catalog.
 var Catalogue = []RepoRef{ //nolint:misspell // keep "Catalogue" as the exported name used in docs
 	{Slug: "hello-galaxy-zenoh-patterns", Title: "Fabric usage patterns",
 		What:     "When one topic is right and when it is not, how to design key expressions you can actually retrieve by, and latest-vs-history storage.",
@@ -458,7 +456,7 @@ var Catalogue = []RepoRef{ //nolint:misspell // keep "Catalogue" as the exported
 		What:     "Runnable proof that two trust domains can do cross-domain mTLS.",
 		Roles:    []string{"platform-admin"},
 		Category: "Trust federation", ReadMin: 10, DoMin: 40},
-	{Slug: "hello-galaxy-goatnet-from-scratch", Title: "A goatnet from scratch",
+	{Slug: "hello-galaxy-goatenv", Title: "A goatnet from scratch",
 		What:     "The worked example behind the goatnet tutorials: a founder site, then its first federated node, each rehearsed with goatbuilder against a recorded checkpoint before the real run. Nothing in it touches a network.",
 		Roles:    []string{"platform-admin"},
 		Category: "Standing up a goatnet", ReadMin: 10, DoMin: 20},

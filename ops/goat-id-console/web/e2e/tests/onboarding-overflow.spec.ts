@@ -49,7 +49,7 @@ function fixture(theme: "dark" | "light"): string {
   <div class="ob-detail">
     <div id="idcard"></div>
     <h3>Provisioning Failed · Retry the Mint</h3>
-    <pre class="ob-failnote">repository grant failed for a coalition partner repository</pre>
+    <pre class="ob-failnote">provisioning failed for a candidate with a long organisation name</pre>
     <div class="ob-actions"><button class="ok">Retry provisioning</button></div>
   </div>
 </div>
@@ -88,30 +88,10 @@ async function mount(page: import("@playwright/test").Page, theme: "dark" | "lig
   await page.route("**/onboarding-overflow-fixture", (route: Route) =>
     route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: fixture(theme) }),
   );
-  await page.route("**/onboarding/proposal-1/repo-access", (route: Route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json; charset=utf-8",
-      body: JSON.stringify({
-        github: "alice-coalition-partner",
-        has_token: true,
-        effective: [
-          {
-            // GitHub's limits are 39 characters for an owner and 100 for a
-            // repository. Neither is required to contain a wrap opportunity.
-            owner: "PartnerOrganisationWithVeryLongName123",
-            repo: "r".repeat(100),
-            permission: "maintain",
-            source: "policy",
-          },
-        ],
-        overrides: { add: [], remove: [] },
-      }),
-    }),
-  );
   await page.setViewportSize({ width, height: 768 });
   await page.goto("/onboarding-overflow-fixture");
-  await expect(page.locator("#repoaccess-add-btn")).toBeVisible();
+  await expect(page.locator(".idcard")).toBeVisible();
+  await expect(page.locator("#repoaccess-panel")).toHaveCount(0);
   return errors;
 }
 

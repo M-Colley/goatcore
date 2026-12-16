@@ -266,11 +266,18 @@ func TestGuide_repoCatalogueSurvivesRenamesAndOrgMoves(t *testing.T) {
 	if !strings.Contains(noBase, "hello-galaxy-zenoh-patterns") {
 		t.Error("the slug must still render so a reader can ask for it by name")
 	}
-	for _, want := range []string{"ask an admin", "renamed or moved between organisations"} { //nolint:misspell // keep "organisations" as spelled in the original copy
+	for _, want := range []string{"These worked examples are public", "no GitHub invitation", "Report the broken link"} {
 		if !strings.Contains(noBase, want) {
-			t.Errorf("repos topic missing access/rename guidance %q", want)
+			t.Errorf("repos topic missing public-source guidance %q", want)
 		}
 	}
+	if strings.Contains(noBase, "do not have access yet") {
+		t.Error("the guide must not tell readers to request repository access")
+	}
+	if !strings.Contains(withBase, "https://github.com/example-org/hello-galaxy-goatenv") {
+		t.Error("the worked-example link must use the published repository slug")
+	}
+
 }
 
 // The series is community-wide, so a role's view ORDERS the catalog — it

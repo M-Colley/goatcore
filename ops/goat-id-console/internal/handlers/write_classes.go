@@ -101,13 +101,11 @@ var routeWriteClasses = map[string]routeClass{
 	"POST /api/onboard/proposals/{id}/result":         {pick: proposalResultClass, row: "C8, C11"},
 	"POST /api/onboard/proposals/{id}/offboard":       cls("C10", cRevoke),
 	"POST /api/onboard/proposals/{id}/offboard-claim": cls("C11", cRevoke),
-	// The offboard leg's outcome, recorded by the runner that ran it, at any
-	// site, as its claim (C11).
+	// The hub closes invitation delivery before workstation GitHub cleanup.
+	"POST /api/onboard/proposals/{id}/offboard-github-prepare": {hubOnly: true, row: "C11"},
+
+	// The workstation reports its outcome to the hub (C11).
 	"POST /api/onboard/proposals/{id}/offboard-finish": cls("C11", cRevoke),
-	"POST /api/onboard/proposals/{id}/repo-access":     cls("C6", cOwned),
-	"POST /api/onboard/proposals/{id}/github":          cls("C6", cOwned),
-	"POST /api/onboard/proposals/{id}/github-request":  noWrite("sends mail"),
-	"POST /api/onboard/github-requests":                noWrite("sends mail"),
 	"POST /api/onboard/proposals/{id}/fields":          cls("C5", cOwned),
 	"POST /api/onboard/register":                       cls("C3", cUnique),
 	"POST /api/onboard/intake":                         cls("C1", cUnique),
@@ -149,7 +147,6 @@ var routeWriteClasses = map[string]routeClass{
 
 	// --- self-service
 	"POST /setup-code":        noWrite("asks the identity door, one instance reached across sites"),
-	"POST /github":            cls("C6", cOwned),
 	"POST /fabric-credential": noWrite("collects from the portal, which decides"),
 
 	// --- identities (Kratos admin writes). A group change (C43, shape X6)
@@ -186,6 +183,7 @@ var routeWriteClasses = map[string]routeClass{
 	"POST /holds/{peer}/release":               cls("C17", cRevoke),
 
 	// --- browser: onboarding
+	"POST /onboarding":                     noWrite("previews a GitHub account"),
 	"POST /onboarding/invite":              cls("C12", cNew),
 	"POST /onboarding/invite/email/verify": cls("C13", cOwned),
 	"POST /onboarding/invite/email/send":   cls("C13", cOwned),
@@ -193,15 +191,13 @@ var routeWriteClasses = map[string]routeClass{
 	"POST /onboarding/invite/{id}/revoke":  cls("C14", cRevoke),
 	// An org attach edits the proposal (C5) and adds an alias (C34); an org
 	// create edits the proposal and registers the org (C31, C33).
-	"POST /onboarding/{id}/org-attach":     cls("C5, C34", cOwned, cUnique),
-	"POST /onboarding/{id}/org-new":        cls("C5, C31, C33", cOwned, cUnique),
-	"POST /onboarding/{id}/fields":         cls("C5", cOwned),
-	"POST /onboarding/{id}/{action}":       {byAction: proposalActions, row: "C4, C9, C10"},
-	"POST /onboarding/{id}/restore":        cls("C9", cOwned),
-	"POST /onboarding/{id}/github":         cls("C6", cOwned),
-	"POST /onboarding/{id}/github-request": noWrite("sends mail"),
-	"POST /onboarding/{id}/repo-access":    cls("C6", cOwned),
-	"POST /onboarding/{id}/welcome/resend": cls("C8", cOwned),
+	"POST /onboarding/{id}/org-attach":       cls("C5, C34", cOwned, cUnique),
+	"POST /onboarding/{id}/org-new":          cls("C5, C31, C33", cOwned, cUnique),
+	"POST /onboarding/{id}/fields":           cls("C5", cOwned),
+	"POST /onboarding/{id}/{action}":         {byAction: proposalActions, row: "C4, C9, C10"},
+	"POST /onboarding/{id}/security-advance": cls("C6", cOwned),
+	"POST /onboarding/{id}/restore":          cls("C9", cOwned),
+	"POST /onboarding/{id}/welcome/resend":   cls("C8", cOwned),
 	// A reissue queues an action under a one-pending-per-proposal rule each
 	// site checks alone (C16, shape X3): class 4.
 	"POST /onboarding/{id}/handset-key/reissue": cls("C16 (X3)", cUnique),

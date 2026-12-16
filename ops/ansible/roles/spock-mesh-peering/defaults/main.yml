@@ -417,6 +417,7 @@ spock_mesh_admin_local_tables:
     - offboard_claims
     - operator_key_secrets
     - onboard_proposal_keys
+    - onboard_security_advance
   id_console_orgs: []
 
 # Revocation guard (issue #1505, ADR 1193). Last-writer-wins lets an ordinary

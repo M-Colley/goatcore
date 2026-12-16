@@ -130,23 +130,20 @@ func stageLabel(key string) string {
 	return key
 }
 
-// manifestIdentity reads the two person fields that live only in the
-// manifest. An assembled manifest carries them as identity.name and
-// identity.github. A draft (unregistered org, incomplete intake) still holds
-// the intake record onboardstore.AssembleIntakeRecord wrote, where the
-// candidate's own answers sit under candidate_submission.name and
-// candidate_submission.github_username; each field falls back to that on its
-// own. A manifest that is empty or unreadable yields neither; the row still
-// indexes by handle and email, which are columns, so a broken manifest
-// narrows a match but never hides a person.
+// manifestIdentity adds the name and GitHub username to the search index.
 func manifestIdentity(manifestJSON string) (name, github string) {
-	if strings.TrimSpace(manifestJSON) == "" {
-		return "", ""
-	}
+	name, legacy, hint := proposalIdentity(manifestJSON)
+	return name, firstNonEmpty(legacy, hint)
+}
+
+// proposalIdentity also reads drafts, where the candidate's answers have yet
+// to be assembled into identity. Keep historical logins distinct from hints.
+func proposalIdentity(manifestJSON string) (name, legacy, hint string) {
 	var m struct {
 		Identity struct {
-			Name   string `json:"name"`
-			GitHub string `json:"github"`
+			Name       string `json:"name"`
+			GitHub     string `json:"github"`
+			GitHubHint string `json:"github_username_hint"`
 		} `json:"identity"`
 		Submission struct {
 			Name   string `json:"name"`
@@ -154,11 +151,11 @@ func manifestIdentity(manifestJSON string) (name, github string) {
 		} `json:"candidate_submission"`
 	}
 	if err := json.Unmarshal([]byte(manifestJSON), &m); err != nil {
-		return "", ""
+		return "", "", ""
 	}
-	name = strings.TrimSpace(firstNonEmpty(m.Identity.Name, m.Submission.Name))
-	github = strings.TrimSpace(firstNonEmpty(m.Identity.GitHub, m.Submission.GitHub))
-	return name, github
+	return strings.TrimSpace(firstNonEmpty(m.Identity.Name, m.Submission.Name)),
+		strings.TrimSpace(m.Identity.GitHub),
+		strings.TrimSpace(firstNonEmpty(m.Identity.GitHubHint, m.Submission.GitHub))
 }
 
 // findFilter joins the searchable values into one haystack: trimmed, empties

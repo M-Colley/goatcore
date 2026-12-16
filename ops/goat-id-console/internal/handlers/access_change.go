@@ -28,7 +28,7 @@ const tenantIdPKey = "tenant"
 
 // accessChangeRecipient resolves the welcome Recipient for a group patch:
 // enriched from the person's onboarded proposal when one exists (name, mesh
-// role, fabric access, github, repo grants), with the console-plane
+// role and fabric access), with the console-plane
 // capabilities recomputed from the NEW group set — the change being announced.
 // Pure; no I/O.
 func accessChangeRecipient(before *kratos.Identity, newGroups []string, prop *onboardstore.Proposal) welcome.Recipient {

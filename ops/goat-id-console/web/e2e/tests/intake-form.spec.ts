@@ -83,6 +83,7 @@ test.describe("candidate intake form (mocked backend)", () => {
     const posts = await mockIntakeApi(page);
     await page.goto(`/onboard.html?t=${TOKEN}`);
     await expect(page.getByRole("button", { name: "Submit for review" })).toBeVisible();
+    await expect(page.getByLabel(/^GitHub username/)).toBeVisible();
 
     await fillPerson(page);
     await page.getByRole("button", { name: "Submit for review" }).click();
@@ -100,123 +101,21 @@ test.describe("candidate intake form (mocked backend)", () => {
     // The #569 rename: the control is alliance_standing, the retired key is gone.
     expect(sub).toHaveProperty("alliance_standing");
     expect(sub).not.toHaveProperty("coalition");
+    expect(sub).not.toHaveProperty("github_username");
   });
 
-  test("a blank GitHub username on a repo-granting level warns once, then submits", async ({ page }) => {
+  test("a person can submit an optional GitHub username", async ({ page }) => {
     const errors = failOnPageErrors(page);
-    const posts: Array<{ token: string; submission: Submission }> = [];
-    await page.route("**/api/onboard/preview?*", (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ valid: true, tier_locked: true, prebound: { tier: "developer" }, repo_tiers: ["developer"] }),
-      }),
-    );
-    await page.route("**/api/onboard/submit", (route: Route, req: Request) => {
-      posts.push(JSON.parse(req.postData() || "{}"));
-      return route.fulfill({
-        status: 201,
-        contentType: "application/json",
-        body: JSON.stringify({ proposal_id: "prop-e2e", status: "submitted", warnings: ["github_username_missing"] }),
-      });
-    });
+    const posts = await mockIntakeApi(page);
     await page.goto(`/onboard.html?t=${TOKEN}`);
     await fillPerson(page);
-
-    // First click: the warning, and nothing sent.
-    await page.getByRole("button", { name: "Submit for review" }).click();
-    await expect(page.getByText("You have not given a GitHub username.")).toBeVisible();
-    expect(posts).toHaveLength(0);
-
-    // Second click goes on without it; the warning is not a refusal.
-    await page.getByRole("button", { name: "Submit without a GitHub username" }).click();
-    await expect(page.getByText("your details were submitted for review")).toBeVisible();
-    await expect(page.getByText("No GitHub username was given.")).toBeVisible();
-    expect(posts).toHaveLength(1);
-    expect(posts[0].submission.github_username).toBe("");
-    expect(errors).toEqual([]);
-  });
-
-  test("a GitHub username on a repo-granting level submits with no warning", async ({ page }) => {
-    const errors = failOnPageErrors(page);
-    const posts: Array<{ token: string; submission: Submission }> = [];
-    await page.route("**/api/onboard/preview?*", (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ valid: true, tier_locked: true, prebound: { tier: "developer" }, repo_tiers: ["developer"] }),
-      }),
-    );
-    await page.route("**/api/onboard/submit", (route: Route, req: Request) => {
-      posts.push(JSON.parse(req.postData() || "{}"));
-      return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ proposal_id: "prop-e2e", status: "submitted" }) });
-    });
-    await page.goto(`/onboard.html?t=${TOKEN}`);
-    await fillPerson(page);
-    await page.getByLabel(/^GitHub username/).fill("octocat");
+    await page.getByLabel(/^GitHub username/).fill("@example-person");
     await page.getByRole("button", { name: "Submit for review" }).click();
 
     await expect(page.getByText("your details were submitted for review")).toBeVisible();
-    await expect(page.getByText("You have not given a GitHub username.")).toBeHidden();
-    expect(posts).toHaveLength(1);
-    expect(posts[0].submission.github_username).toBe("octocat");
     expect(errors).toEqual([]);
-  });
-
-  test("an invalid GitHub username can be corrected and resubmitted", async ({ page }) => {
-    const errors = failOnPageErrors(page);
-    const posts: Array<{ token: string; submission: Submission }> = [];
-    await page.route("**/api/onboard/preview?*", (route: Route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ valid: true, tier_locked: true, prebound: { tier: "developer" }, repo_tiers: ["developer"] }),
-      }),
-    );
-    await page.route("**/api/onboard/submit", (route: Route, req: Request) => {
-      posts.push(JSON.parse(req.postData() || "{}"));
-      if (posts.length === 1) {
-        return route.fulfill({
-          status: 422,
-          contentType: "application/json",
-          body: JSON.stringify({
-            error: {
-              code: "validation_failed",
-              message: "one or more fields need correction before this request can be reviewed",
-              fields: { github_username: "GitHub username may contain only letters, numbers, and single hyphens" },
-            },
-          }),
-        });
-      }
-      return route.fulfill({
-        status: 201,
-        contentType: "application/json",
-        body: JSON.stringify({ proposal_id: "prop-e2e", status: "submitted" }),
-      });
-    });
-
-    await page.goto(`/onboard.html?t=${TOKEN}`);
-    await fillPerson(page);
-    const githubInput = page.getByLabel(/^GitHub username/);
-    await githubInput.fill("invalid--login");
-    await page.getByRole("button", { name: "Submit for review" }).click();
-
-    await expect(page.locator("#err")).toContainText("GitHub username");
-    await expect(githubInput).toHaveAttribute("aria-invalid", "true");
-    await expect(githubInput).toHaveAttribute("aria-describedby", "err-msg-github_username");
-    await expect(githubInput).toBeFocused();
-    await expect(page.getByLabel(/^Full name/)).toHaveValue(NAME);
-    await expect(page.getByLabel(/^Email/)).toHaveValue(EMAIL);
-    await expect(page.getByLabel(/^Organization/)).toHaveValue("E2E Org");
     expect(posts).toHaveLength(1);
-
-    await githubInput.fill("corrected-login");
-    await page.getByRole("button", { name: "Submit for review" }).click();
-    await expect(page.getByText("your details were submitted for review")).toBeVisible();
-    expect(posts).toHaveLength(2);
-    expect(posts[0].submission.github_username).toBe("invalid--login");
-    expect(posts[1].submission.github_username).toBe("corrected-login");
-    expect(errors).toEqual([]);
+    expect(posts[0].submission.github_username).toBe("@example-person");
   });
 
   test("a person without a nationality is stopped before any request is sent", async ({ page }) => {
@@ -470,7 +369,6 @@ test.describe("candidate intake form (mocked backend)", () => {
     const emailInput = page.getByLabel(/^Email/);
     await expect(emailInput).toHaveAttribute("aria-invalid", "true");
     await expect(emailInput).toBeFocused();
-    await expect(page.getByLabel(/^GitHub username/)).not.toHaveAttribute("aria-invalid", "true");
     expect(errors).toEqual([]);
   });
 });
@@ -483,14 +381,8 @@ test.describe("candidate intake form (live goatnet)", () => {
     await page.goto(LIVE_URL);
     await expect(page.getByRole("button", { name: "Submit for review" })).toBeVisible({ timeout: 20_000 });
     await fillPerson(page);
-    // A goatnet whose repo policy covers this level warns once about the
-    // blank GitHub username and asks for a second click; go on through it.
     const respP = page.waitForResponse((r) => r.url().includes("/api/onboard/submit"));
     await page.getByRole("button", { name: "Submit for review" }).click();
-    const again = page.getByRole("button", { name: "Submit without a GitHub username" });
-    if (await again.isVisible().catch(() => false)) {
-      await again.click();
-    }
     const resp = await respP;
     expect(resp.status(), await resp.text()).toBe(201);
     await expect(page.getByText("your details were submitted for review")).toBeVisible();

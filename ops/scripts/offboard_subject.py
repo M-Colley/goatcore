@@ -58,6 +58,9 @@ def email_key(value):
                                         "abcdefghijklmnopqrstuvwxyz"))
 
 
+NO_GITHUB = "-"
+
+
 def github_login(value, label="identity.github"):
     """Validate the bare login shape used by the onboarding path."""
     if value is None:
@@ -65,6 +68,8 @@ def github_login(value, label="identity.github"):
     if not isinstance(value, str):
         raise Refusal(f"invalid {label}")
     login = value.strip()
+    if label == "identity.github" and login == NO_GITHUB:
+        return NO_GITHUB
     if (not login or len(login) > 39
             or not all(char.isascii() and (char.isalnum() or char == "-")
                        for char in login)
@@ -153,6 +158,14 @@ def github_login_owner(operators, login, subject_email):
 def resolve_github(rows, supplied, allow_unverified, operators):
     """Bind one GitHub login to the selected manifests, or refuse."""
     supplied_login = github_login(supplied, "--github-user") if supplied else None
+    none_goatnets = [goatnet for goatnet, _, _, login in rows if login == NO_GITHUB]
+    if none_goatnets:
+        if len(none_goatnets) != len(rows):
+            raise Refusal('identity.github: "-" must agree across all selected manifests; '
+                          f'only {", ".join(none_goatnets)} declares no account')
+        if supplied_login:
+            raise Refusal('--github-user conflicts with identity.github: "-"')
+        return None, "manifest-none"
     named = {}
     for goatnet, _, _, login in rows:
         if login is not None:
@@ -178,8 +191,9 @@ def resolve_github(rows, supplied, allow_unverified, operators):
         return expected, "manifest"
     if not supplied_login or not allow_unverified:
         raise Refusal(
-            "no selected manifest names identity.github; pass --github-user and "
-            "--github-user-unverified to acknowledge the unbound login",
+            'no selected manifest names identity.github; record the verified login or '
+            'declare identity.github: "-" in each selected manifest when no account is held. '
+            'For an incomplete sweep, pass --github-user and --github-user-unverified',
             github_login=supplied_login,
         )
     owner = github_login_owner(operators, supplied_login, rows[0][2])

@@ -169,6 +169,22 @@ class SubjectTests(unittest.TestCase):
         with self.assertRaises(subject.Refusal):
             subject.resolve_github(rows, "unclaimed-login", True, self.operators)
 
+    def test_explicit_no_github_requires_consistent_manifests(self):
+        for other in ("-", None, "example"):
+            with self.subTest(other=other):
+                rows = [("test", "example-user", "person@example.test", "-"),
+                        ("other", "example-user", "person@example.test", other)]
+                if other == "-":
+                    self.assertEqual(subject.resolve_github(rows, "", False, self.operators),
+                                     (None, "manifest-none"))
+                    with self.assertRaisesRegex(subject.Refusal, "conflicts"):
+                        subject.resolve_github(rows, "example", True, self.operators)
+                else:
+                    with self.assertRaisesRegex(subject.Refusal, "must agree"):
+                        subject.resolve_github(rows, "", False, self.operators)
+        with self.assertRaisesRegex(subject.Refusal, "invalid --github-user"):
+            subject.resolve_github(self.resolve(), "-", True, self.operators)
+
     def test_invalid_manifests_fail_without_echoing_content(self):
         path = self.operators / "test/example-user.yml"
         for body in ["[", "null", "[]", "identity: []", "identity: {}",
@@ -233,7 +249,7 @@ else:
         if all_goatnets:
             args.append("--all-goatnets")
         if apply:
-            args.append("--apply")
+            args += ["--apply", "--reason", "left-service", "--confirmed-by", "test-confirmer"]
         env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"],
                    HOME=str(self.home), FIXTURE_ROOT=str(self.root), FIXTURE_LOG=str(log))
         env.pop("GOAT_PROFILE_DIR", None)

@@ -108,6 +108,10 @@
         your organization can reach are narrowed by the nationality of the person reading, which is why it is
         required: a request without it cannot be reviewed.</p>
 
+      <label for="github_username">GitHub username <span class="opt">— optional</span></label>
+      <input id="github_username" name="github_username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" aria-describedby="github-username-help">
+      <p class="opt" id="github-username-help">Helps an administrator find your account if they decide to invite you to the private advance-notice repository.</p>
+
       <label for="unit_code">Unit code <span class="opt">— optional; your unit's codified identifier</span></label>
       <input id="unit_code" name="unit_code" autocomplete="off">
       <select aria-label="Unit code scheme" id="unit_code_scheme" name="unit_code_scheme" style="margin-top:6px">
@@ -119,13 +123,6 @@
 
       <label for="title">Role / title <span class="opt">— optional</span></label>
       <input id="title" name="title" autocomplete="organization-title">
-
-      <label for="github_username">GitHub username <span class="opt">— optional, but it is how you get repo access</span></label>
-      <input id="github_username" name="github_username" placeholder="e.g. octocat" autocomplete="off">
-      <p class="opt" style="margin:6px 0 0">Repository access is granted to this account when your onboarding is
-        approved. <strong>Leave it blank and you get no repositories</strong> until you add it, which you can do
-        yourself after onboarding on the GitHub page of the identity console (<code>/github</code>). Your GitHub
-        username, not your email.</p>
 
       <div id="sysRow" class="hide">
         <label style="display:flex;align-items:center;gap:9px;margin-top:16px;cursor:pointer">
@@ -169,13 +166,6 @@
         </select>
       </div>
 
-      <div id="githubWarn" class="msg err hide" role="alert" style="margin-top:14px">
-        <b>You have not given a GitHub username.</b> Your access level includes GitHub repositories:
-        worked examples, partner code, and the repositories other participants build from. Without a
-        username you are added to none of them, and you will not see that work. You can still submit
-        and add it later on the GitHub page of the identity console (<code>/github</code>), but until
-        you do you are left out. To add it now, fill in the GitHub username box above.
-      </div>
       <button id="submit" type="submit">Submit for review</button>
       <div id="err" class="msg err hide" role="alert" style="margin-top:14px"></div>
     </form>
@@ -189,10 +179,6 @@
 (function(){
   var params = new URLSearchParams(location.search);
   var token = (params.get("t") || "").trim();
-  // Tiers the goatnet's repo-access policy grants repositories to (from the
-  // preview), the invite's locked tier, and whether the candidate has already
-  // seen the no-GitHub warning and chosen to go on.
-  var repoTiers = [], lockedTier = "", githubWarned = false;
   var gate = document.getElementById("gate");
   var form = document.getElementById("form");
   var done = document.getElementById("done");
@@ -251,9 +237,9 @@
       case "organization": return "Organization";
       case "tier": return "Access level";
       case "nationality": return "Nationality";
+      case "github_username": return "GitHub username";
       case "nation": return "Organisation's nation";
       case "handle": return "Email";
-      case "github_username": return "GitHub username";
       default: return cap(name.replace(/_/g, " "));
     }
   }
@@ -263,7 +249,7 @@
     if(!fields) return;
     var ul = document.createElement("ul");
     var first = null;
-    var ordered = ["name", "email", "organization", "nationality", "handle", "tier", "github_username", "nation"];
+    var ordered = ["name", "email", "organization", "nationality", "github_username", "handle", "tier", "nation"];
 
     function addField(name){
       if(!Object.prototype.hasOwnProperty.call(fields, name)) return;
@@ -368,8 +354,6 @@
             "You've been invited by <b>" + esc(d.sponsor) + "</b> to onboard. Fill in your details below — " +
             "your sponsor and an administrator will review and provision your access.";
         }
-        repoTiers = (d.repo_tiers || []).map(function(t){ return String(t).toLowerCase(); });
-        lockedTier = String((d.prebound && d.prebound.tier) || "").toLowerCase();
         form.classList.remove("hide"); buildAccess(d); showNetwork(d.network);
       }
       else if(d && d.submission){ showStatus(d.submission); }
@@ -646,13 +630,14 @@
       unit_code: document.getElementById("unit_code").value.trim(),
       unit_code_scheme: document.getElementById("unit_code_scheme").value,
       title: document.getElementById("title").value.trim(),
-      github_username: document.getElementById("github_username").value.trim(),
       alliance_standing: document.getElementById("alliance_standing").value,
       sector: document.getElementById("sector").value,
       notes: document.getElementById("notes").value.trim(),
       spire_federated: document.getElementById("ptype").value === "system" && document.getElementById("spire").checked
     };
     var tier = readField("tierRow"); if(tier) submission.tier = tier;
+    var githubUsername = document.getElementById("github_username").value.trim();
+    if(githubUsername) submission.github_username = githubUsername;
     // ADR 1151: no affiliation row is rendered — kind is derived from sector +
     // nation. gov_branch rides along with sector, and only under state.
     var gb = document.getElementById("gov_branch");
@@ -680,19 +665,6 @@
       renderFieldErrors(clientErrors);
       return;
     }
-    // No GitHub username on a level that includes repositories: warn once,
-    // then let them go on. A warning, never a refusal — the username is
-    // optional and can be added later at /github on the identity console.
-    var effTier = String(tier || lockedTier || "").toLowerCase();
-    var gw = document.getElementById("githubWarn");
-    if(!submission.github_username && effTier && repoTiers.indexOf(effTier) >= 0 && !githubWarned){
-      githubWarned = true;
-      gw.classList.remove("hide");
-      btn.textContent = "Submit without a GitHub username";
-      gw.scrollIntoView({block:"center"});
-      return;
-    }
-    gw.classList.add("hide");
     btn.disabled = true; btn.textContent = "Submitting…";
     fetch("/api/onboard/submit", {
       method:"POST", headers:{"Content-Type":"application/json"},
@@ -710,8 +682,6 @@
           var petd = (document.getElementById("tierRow").dataset.petition==="1" || document.getElementById("mqRow").dataset.petition==="1");
           done.innerHTML = "Thank you, " + esc(submission.name) + " — your details were submitted for review. Your sponsor and an administrator will finish setting up your access." +
             (petd ? "<br><br>Your change request has been flagged for their review." : "") +
-            ((res.body && (res.body.warnings||[]).indexOf("github_username_missing") >= 0) ?
-              "<br><br><b>No GitHub username was given.</b> You will not be added to the example and partner repositories your level includes until you add one. Once you can sign in, open the GitHub page of the identity console (<code>/github</code>) and add it; the repositories are granted then." : "") +
             "<br><br>Keep this link — reopening it any time shows your request's current status.";
           done.classList.remove("hide");
         } else {

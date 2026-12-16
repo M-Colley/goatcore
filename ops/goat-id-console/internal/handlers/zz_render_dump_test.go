@@ -17,12 +17,12 @@ func TestDumpOrgNewPanel(t *testing.T) {
 		CSRFToken:     "nonce-123",
 		OnboardStatus: "proposed",
 		Proposal: &proposalView{
-			ID: "prop-8daccb028c699894", Handle: "cutepotatodev",
+			ID: "prop-example", Handle: "example-person",
 			Status: "proposed", Editable: true,
 			// The REGISTERED-org case: the create-new panel suppresses itself,
 			// which is exactly when the operator used to lose the derived fields.
-			OrgTyped: "", OrgID: "cis", OrgNation: "SVK",
-			OrgDisplayName: "CIS", GitHub: "CutePotatoDev",
+			OrgTyped: "", OrgID: "demoforge", OrgNation: "CAN",
+			OrgDisplayName: "Demoforge",
 		},
 	})
 	if err := os.WriteFile(out, []byte(html), 0o600); err != nil { //nolint:gosec // developer affordance: the path is the developer's own GOAT_DUMP_HTML, never request input

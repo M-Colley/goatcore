@@ -412,6 +412,21 @@ header.topbar .brand .sub { color: var(--fog-3); font-weight: 400; }
 .ob-restored { border-left: 3px solid var(--blue); padding: 6px 10px; margin: 8px 0 4px; color: var(--info-text); background: var(--blue-deep); border-radius: 4px; }
 .ob-archive .row:hover { opacity: 1; }
 .ob-actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.ob-repo-access h4 { margin: 0 0 6px; }
+.ob-repo-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center;
+  gap: 6px 12px;
+}
+.ob-repo-name code { padding: 0; background: transparent; font-size: .85em; overflow-wrap: anywhere; }
+.ob-repo-name .gloss { display: block; }
+.ob-repo-preview {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px;
+}
+.ob-repo-preview label { flex-basis: 100%; margin: 0; }
+.ob-repo-preview input[type="text"] { min-width: 0; flex: 1 1 12ch; }
+.ob-repo-details > summary { display: inline-block; cursor: pointer; color: var(--fog-0); }
+.ob-repo-details > summary::-webkit-details-marker { display: none; }
+.ob-repo-details .ob-repo-preview { max-width: 35rem; }
 /* Invite record — everything the link that went out carried: who it was
    addressed to, how and when it left, the clock, and every pre-bound field.
    Label/value pairs rather than a prose paragraph, so a reader scans straight

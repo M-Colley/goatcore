@@ -114,6 +114,31 @@ class TransitionTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(self.record()["runs"][-1]["outcome"], "failed")
 
+    def test_developer_with_no_github_account_disables_only_github_keys(self):
+        manifest = self.root / "ops/operators/test/example-user.yml"
+        data = yaml.safe_load(manifest.read_text())
+        data["identity"]["github"] = "-"
+        manifest.write_text(yaml.safe_dump(data))
+        proc = self.invoke()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        demote = next(call for call in self.calls() if "platform-admin" in call and "revoke" in call)
+        self.assertIn("--no-github-keys", demote)
+        self.assertNotIn("--github", demote)
+
+    def test_outside_collaborator_needs_a_bound_github_login(self):
+        manifest = self.root / "ops/operators/test/example-user.yml"
+        data = yaml.safe_load(manifest.read_text())
+        for binding in (None, "-"):
+            with self.subTest(binding=binding):
+                if binding is None:
+                    data["identity"].pop("github")
+                else:
+                    data["identity"]["github"] = binding
+                manifest.write_text(yaml.safe_dump(data))
+                proc = self.invoke(to="outside-collaborator")
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(self.calls(), [])
+
     def test_outside_collaborator_converts_and_reads_back(self):
         proc = self.invoke(to="outside-collaborator")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

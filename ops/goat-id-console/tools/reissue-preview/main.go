@@ -31,7 +31,6 @@ func main() {
 		email     = flag.String("email", "", "recipient email")
 		tier      = flag.String("tier", "", "tier")
 		groups    = flag.String("groups", "", "comma-separated NetBird auto-groups")
-		github    = flag.String("github", "", "github username")
 		setupKey  = flag.String("setup-key", "", "NetBird setup key")
 		portalKey = flag.String("portal-key", "", "portal API key (vp_...)")
 		recLink   = flag.String("recovery-link", "", "Kratos recovery link (admin POST /admin/recovery/code)")
@@ -65,7 +64,7 @@ func main() {
 		gs = strings.Split(*groups, ",")
 	}
 	rcpt := welcome.Recipient{Name: *name, Handle: *handle, Email: *email, Tier: *tier,
-		Groups: gs, GitHubUsername: *github, FabricAccess: *fabric, Publisher: *publisher,
+		Groups: gs, FabricAccess: *fabric, Publisher: *publisher,
 		AffiliationKind: *affil}
 	// DERIVED, never a flag: the console derives these from the tier, so a flag
 	// here would be a second home for the rule and a chance for an operator to

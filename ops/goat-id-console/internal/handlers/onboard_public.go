@@ -19,6 +19,7 @@ import (
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/orgstore"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/securityadvance"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/web"
 )
 
@@ -70,12 +71,6 @@ type onboardPreviewResponse struct {
 	// ONBOARD_SECTORS_NONGOV_ENABLED (ADR 1077). The web form renders exactly
 	// these, so a gated-off goatnet never shows the non-gov options.
 	SelectableSectors []string `json:"selectable_sectors"`
-	// RepoTiers is the tiers this goatnet's repo-access policy can grant
-	// GitHub repositories to (repo-access.yaml, read fresh). The form warns a
-	// candidate on one of these tiers who leaves the GitHub username blank:
-	// they may still submit, but without it they get none of the example and
-	// partner repositories until they add one.
-	RepoTiers []string `json:"repo_tiers"`
 	// Submission is the candidate's own submission status, present only when
 	// the invite has been consumed. The invite token is the read capability:
 	// whoever holds the link may see how far their request has moved, but only
@@ -249,7 +244,6 @@ func (s *Server) handleOnboardPreview(w http.ResponseWriter, r *http.Request) {
 		// operator-minted invite ('' cap) offers every non-escalated tier.
 		resp.SelectableTiers = h.selectableTiers(pb.SponsorMaxTier)
 	}
-	resp.RepoTiers = s.repoGrantingTiers(pb.Tier, resp.SelectableTiers)
 	onboardJSON(w, http.StatusOK, resp)
 }
 
@@ -281,21 +275,19 @@ type onboardSubmitResponse struct {
 	Status     string `json:"status"`
 	Escalated  bool   `json:"escalated"`
 	Complete   bool   `json:"complete"`
-	// Warnings are consequences of what was submitted that did not stop it.
-	// Today the only one is githubMissingWarning.
-	Warnings []string `json:"warnings,omitempty"`
 }
 
 // candidateSubmission is what the enrollee sends: their identity, plus any access
 // fields the invite left open (or a value for a locked field → a petition).
 type candidateSubmission struct {
-	Name          string `json:"name"`
-	Email         string `json:"email"`
-	Handle        string `json:"handle"`
-	Organization  string `json:"organization"`
-	Title         string `json:"title"`
-	Notes         string `json:"notes"`
-	PrincipalType string `json:"principal_type"`
+	Name           string `json:"name"`
+	Email          string `json:"email"`
+	Handle         string `json:"handle"`
+	Organization   string `json:"organization"`
+	Title          string `json:"title"`
+	Notes          string `json:"notes"`
+	GitHubUsername string `json:"github_username,omitempty"`
+	PrincipalType  string `json:"principal_type"`
 	// Nation is the ORGANISATION's controlling nation. The intake form no longer
 	// asks a person for it (ADR 1171) — it is an org fact typed by an admin at
 	// org registration — but the field stays accepted so an in-flight submission
@@ -323,10 +315,6 @@ type candidateSubmission struct {
 	MachineQuota   int    `json:"machine_quota"`
 	Site           string `json:"site"`
 	SpireFederated bool   `json:"spire_federated"`
-	// GitHubUsername is an optional login captured for repo-collaborator grants at
-	// onboarding (docs/design/onboarding-github-repo-grants.md). Written to the
-	// manifest as identity.github, normalized to a bare login at assembly.
-	GitHubUsername string `json:"github_username"`
 }
 
 // petition is an enrollee request to change a sponsor-locked field.
@@ -344,8 +332,7 @@ var errTierExceedsSponsorship = errors.New("the requested role exceeds what your
 // one-time invite is consumed so the candidate can reopen the same link and
 // fix everything in one pass. The keys match intake field names; messages are
 // the same ones the single-field errors used to carry, and they surface in
-// the 422 `validation_failed` `error.fields` payload. Valid GitHub logins are
-// normalized in place so the value passed to manifest assembly is canonical.
+// the 422 `validation_failed` `error.fields` payload.
 func validationErrorsForSubmission(inv *onboardstore.Invite, sub *candidateSubmission) (map[string]string, error) {
 	fields := map[string]string{}
 
@@ -358,6 +345,9 @@ func validationErrorsForSubmission(inv *onboardstore.Invite, sub *candidateSubmi
 		if strings.TrimSpace(sub.Email) == "" {
 			fields["email"] = msg
 		}
+	}
+	if _, err := securityadvance.NormalizeLogin(sub.GitHubUsername); err != nil {
+		fields["github_username"] = err.Error()
 	}
 
 	pb, err := inv.Prebound()
@@ -414,13 +404,6 @@ func validationErrorsForSubmission(inv *onboardstore.Invite, sub *candidateSubmi
 		}
 	} else if !isSystem {
 		fields["nationality"] = "please provide your nationality as an ISO 3166-1 alpha-3 code (e.g. CAN, USA) — it decides which shared data you may be shown, so a request without it cannot be reviewed"
-	}
-
-	github, githubErr := normalizeGitHubLogin(sub.GitHubUsername)
-	if githubErr != nil {
-		fields["github_username"] = githubErr.Message
-	} else {
-		sub.GitHubUsername = github
 	}
 
 	if len(fields) == 0 {
@@ -657,14 +640,6 @@ func (s *Server) handleOnboardSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := onboardSubmitResponse{
 		ProposalID: p.ID, Status: onboardstore.InviteSubmitted, Escalated: p.Escalated, Complete: p.Complete,
-	}
-	if strings.TrimSpace(sub.GitHubUsername) == "" && len(s.repoGrantingTiers(p.Tier, nil)) > 0 {
-		// The submit still succeeds: a GitHub username is optional. The page
-		// warned before sending; this is the server's own record of the
-		// choice, so the warning does not depend on the browser having shown it.
-		resp.Warnings = append(resp.Warnings, githubMissingWarning)
-		s.emitAudit(r, Actor{Email: p.Email}, "onboard_submit_without_github", nil, "", nil,
-			map[string]interface{}{"proposal_id": p.ID, "tier": p.Tier}, false, "ok", "")
 	}
 	onboardJSON(w, http.StatusCreated, resp)
 }

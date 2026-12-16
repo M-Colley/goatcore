@@ -34,8 +34,8 @@ import (
 //     site; anywhere else they return ErrNotOwnerSite;
 //   - so are the other writes on a proposal: a manifest or draft edit
 //     (UpdateProposalManifest, SetProposalOrgSource, CompleteProposal,
-//     UpdateDraftNote), the GitHub login and repository grants
-//     (SetProposalGitHub, SetProposalRepoGrants, SetProposalRepoOverrides),
+//     UpdateDraftNote), the explicit private repository grants
+//     (ApproveReviewedProposal, RecordSecurityAdvance, ProcessSecurityAdvance),
 //     archive, restore and retry (ArchiveProposal, RestoreProposal,
 //     RetryProposal) and the enrolled mark (MarkEnrolled);
 //   - an action queued for a proposal is owned by the proposal's owner, at

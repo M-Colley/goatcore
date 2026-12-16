@@ -423,6 +423,7 @@ jobs:
           console-c1-recovery-use-both-sides
           console-c2-claim-both-runners
           console-c2-decide-off-owner-refused
+          console-c2-github-lifecycle-at-hub
           console-c2-invite-edit-owner-only
           console-c2-operator-key-approve-owner-only
           console-c2-org-edit-owner-only

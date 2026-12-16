@@ -351,9 +351,9 @@ const guidePageHTML = `<!doctype html>
       <p>Not picked for the {{.Role.Title}} path, but the series is one set and every repository in it is open to the same community — one of these may be exactly what you are building today.</p>
       {{range .ReposRest}}{{template "repocard" .}}{{end}}
     {{end}}
-    <div class="warn"><span class="tag">Access</span>
-      <p>If a repository will not open for you, you probably do not have access yet — ask an admin rather than assuming it is gone.</p>
-      <p>Repositories are also occasionally renamed or moved between organisations. The name above is what to ask for; if it does not resolve, ask where it lives now.</p></div>
+    <div class="warn"><span class="tag">Links</span>
+      <p>These worked examples are public. Reading them needs no GitHub invitation or goatnet onboarding.</p>
+      <p>If a link does not open, it may be stale or incorrectly configured. Report the broken link to the guide maintainer so its published location can be corrected.</p></div>
   {{end}}
 {{else}}
   <p class="total"><strong>Your path:</strong> {{len .Role.Path}} steps, {{.RoleTotal}} end to end.

@@ -464,9 +464,10 @@ What changed, by step:
   step. The `ZAGROS_`-prefixed env-var names remain literal (matches the reference
   for ZAGROS; see the latent-limitation note below for non-ZAGROS goatnets).
 
-Repository access is deliberately **not** hardcoded — the renderer faithfully
-lists whatever `RepoGrants` it is given, so any "missing repo" is a
-provisioning-data gap (what was recorded at grant time), not a renderer bug.
+GitHub repository grants and their welcome rendering are retired under
+[ADR 1291](../adr/1291-security-notice-repository-access-requires-an-explicit-admin-action.md).
+Welcome messages do not list grant outcomes or request a GitHub username.
+Worked examples point at public repositories and need no onboarding invitation.
 
 Tests live alongside the code (`internal/welcome/welcome_test.go`): the two
 assertions that had pinned the *old buggy* behavior (stale `queue` verb,
@@ -739,13 +740,15 @@ steps, because a reader who skims reaches step 5 well after a 15-minute window
 has closed. It renders only when the package actually carries something
 expiring, so it never cries wolf.
 
-**A worked-example catalogue that survives renames.** Nine hello-galaxy repos,
+**A worked-example catalogue that survives renames.** Public hello-galaxy repos,
 mapped to the roles each is worth. Entries carry a SLUG and a description, never
 a URL: repositories get renamed and move between organisations — a live
 migration here — and a page of hardcoded links rots into a page of 404s that
 teaches readers the docs are stale. Links are composed at render time from
 `GUIDE_REPO_BASE_URL`; unset renders names WITHOUT links plus instructions to
-ask. A standing note says access may need requesting and names may have moved.
+ask for the published location. The guide states that worked examples are public,
+require no GitHub invitation, and that broken links should be reported for
+correction. The stand-up example uses the published `hello-galaxy-goatenv` slug.
 
 **An anti-patterns topic.** The traps that have already cost days: rotating to
 hand somebody a key (it invalidates the copy in their own bundle), guessing who

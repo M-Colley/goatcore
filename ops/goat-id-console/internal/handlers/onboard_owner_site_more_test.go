@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,25 +46,23 @@ func sameRow(t *testing.T, at *Server, before *onboardstore.Proposal, what strin
 	}
 	if got.Status != before.Status || got.ManifestJSON != before.ManifestJSON || got.Complete != before.Complete ||
 		got.RepoOverridesJSON != before.RepoOverridesJSON || got.RepoGrantsJSON != before.RepoGrantsJSON ||
+		got.SecurityAdvancePending != before.SecurityAdvancePending ||
 		got.OrgSource != before.OrgSource || got.Note != before.Note {
 		t.Fatalf("%s changed the proposal: before %+v, after %+v", what, before, got)
 	}
 }
 
-// The machine API writes on a proposal that inventory rows C5, C6 and C9
-// cover. At a site that does not own the proposal each answers 409 not_owner,
-// changes nothing, and makes no GitHub call.
+// The machine API writes on a proposal that inventory rows C5 and C9
+// cover. At a site that does not own the proposal each answers 409 not_owner
+// and changes nothing.
 func TestProposalWriteAPIsRefuseNonOwnerSite(t *testing.T) {
 	a, b := twoSites(t)
-	github := withDeveloperRepoPolicy(t, b)
 
 	for _, tc := range []struct {
 		name, status, path string
 		body               any
 	}{
-		{"field edit", onboardstore.ProposalProposed, "/fields", map[string]any{"fields": map[string]string{FieldIdentityGitHub: "other-login"}}},
-		{"github login", onboardstore.ProposalOnboarded, "/github", map[string]any{"github": "other-login"}},
-		{"repository access", onboardstore.ProposalOnboarded, "/repo-access", map[string]any{"add": []map[string]string{{"repo": "hello-galaxy", "permission": "pull"}}}},
+		{"field edit", onboardstore.ProposalProposed, "/fields", map[string]any{"fields": map[string]string{FieldGitHubUsernameHint: "other-login"}}},
 		{"archive", onboardstore.ProposalOnboarded, "/archive", nil},
 		{"restore", onboardstore.ProposalArchived, "/restore", nil},
 		{"retry", onboardstore.ProposalFailed, "/retry", nil},
@@ -81,43 +80,27 @@ func TestProposalWriteAPIsRefuseNonOwnerSite(t *testing.T) {
 			sameRow(t, a, before, tc.name+" at site_b")
 		})
 	}
-	if calls := github.calls(); len(calls) != 0 {
-		t.Fatalf("the refused writes made GitHub calls: %v", calls)
-	}
 }
 
-// The same GitHub login and repository-access writes at the owner site are
-// accepted and do grant, so the refusals above are the owner rule and not a
-// broken fixture.
-func TestProposalGitHubWritesAtOwnerSiteGrant(t *testing.T) {
-	a, _ := twoSites(t)
-	github := withDeveloperRepoPolicy(t, a)
-	p := ownedProposal(t, a, "owner-grant", onboardstore.ProposalOnboarded, ownedDeveloperManifest)
-	if res := postMachine(t, a.Routes(), "/api/onboard/proposals/"+p.ID+"/github", map[string]any{"github": "octo-login"}); res.code != http.StatusOK {
-		t.Fatalf("github login at the owner = %d %s; want 200", res.code, res.body)
-	}
-	if len(github.calls()) == 0 {
-		t.Fatal("the owner's GitHub login write granted nothing; the policy fixture does not match the manifest")
-	}
-}
-
-// grantRepoAccess is the one place a GitHub grant is made. For a proposal
-// another site owns it grants nothing and records nothing.
-func TestGrantRepoAccessSkipsAProposalAnotherSiteOwns(t *testing.T) {
+// Repository grants are class 2 writes at the owner site only. Refusing a
+// grant must happen before making the external write.
+func TestSecurityAdvanceGrantRefusesNonOwnerSite(t *testing.T) {
 	a, b := twoSites(t)
-	github := withDeveloperRepoPolicy(t, b)
+	var calls, writes atomic.Int64
+	b.SecurityAdvance = advanceClient(t, &calls, &writes, false)
 	p := ownedProposal(t, a, "grant-skip", onboardstore.ProposalOnboarded, ownedDeveloperManifest)
-	stored, err := b.Onboard.GetProposal(context.Background(), p.ID)
+	before, err := a.Onboard.GetProposal(t.Context(), p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := b.grantRepoAccess(context.Background(), stored); got != nil {
-		t.Fatalf("grantRepoAccess at site_b returned %v, want nil", got)
+	res := advancePost(t, b, p.ID, url.Values{"csrf": {b.csrfNonce}})
+	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "only for records owned by the hub") {
+		t.Fatalf("grant away from owner = %d %s", res.Code, res.Body.String())
 	}
-	if calls := github.calls(); len(calls) != 0 {
-		t.Fatalf("grantRepoAccess at site_b called GitHub: %v", calls)
+	if calls.Load() != 0 {
+		t.Fatalf("the refused grant called GitHub %d times", calls.Load())
 	}
-	sameRow(t, a, stored, "grantRepoAccess at site_b")
+	sameRow(t, a, before, "grant at site_b")
 }
 
 // The browser org actions edit the proposal and the org registry. At a site

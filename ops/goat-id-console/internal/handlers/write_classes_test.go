@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"sync/atomic"
+
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
@@ -223,7 +225,8 @@ func TestClosedWriteClassRefusesBeforeAnySideEffect(t *testing.T) {
 	ctx := context.Background()
 	dsn := pgtest.DSN(t)
 	b := siteServerWithClasses(t, dsn, siteid.Identity{Site: "site_b", Hub: "site_a"}, siteid.OpenClasses(1))
-	github := withDeveloperRepoPolicy(t, b)
+	var calls, writes atomic.Int64
+	b.SecurityAdvance = advanceClient(t, &calls, &writes, false)
 	p := &onboardstore.Proposal{Sponsor: "op", Env: "zagros", Handle: "gated", Email: "gated@example.org",
 		ManifestJSON: ownedDeveloperManifest, Status: onboardstore.ProposalOnboarded, Complete: true}
 	if err := b.Onboard.CreateProposal(ctx, p); err != nil {
@@ -231,19 +234,21 @@ func TestClosedWriteClassRefusesBeforeAnySideEffect(t *testing.T) {
 	}
 	before, _ := b.Onboard.GetProposal(ctx, p.ID)
 
-	// This site owns the proposal, so only the gate stands in the way.
-	res := postMachine(t, b.Routes(), "/api/onboard/proposals/"+p.ID+"/github", map[string]any{"github": "octo-login"})
-	if res.code != http.StatusConflict || !strings.Contains(res.body, `"write_class_closed"`) {
-		t.Fatalf("github login with class 2 closed = %d %s; want 409 write_class_closed", res.code, res.body)
+	// Use a real preview and check that refusing delivery also leaves no queued intent.
+	form := advanceForm(t, b, advancePreview(t, b, p.ID))
+	callsBefore := calls.Load()
+	res := advancePost(t, b, p.ID, form)
+	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "write_class_closed") {
+		t.Fatalf("security-notice grant with class 2 closed = %d %s; want 409 write_class_closed", res.Code, res.Body.String())
 	}
 	for _, want := range []string{"write class 2", "site_b", "site_a", "C6"} {
-		if !strings.Contains(res.body, want) {
-			t.Errorf("refusal %s does not name %q", res.body, want)
+		if !strings.Contains(res.Body.String(), want) {
+			t.Errorf("refusal %s does not name %q", res.Body.String(), want)
 		}
 	}
 	sameRow(t, b, before, "the refused write")
-	if calls := github.calls(); len(calls) != 0 {
-		t.Fatalf("the refused write called GitHub: %v", calls)
+	if calls.Load() != callsBefore {
+		t.Fatalf("the refused write called GitHub %d times", calls.Load()-callsBefore)
 	}
 
 	// A browser route answers with the error page, not JSON.

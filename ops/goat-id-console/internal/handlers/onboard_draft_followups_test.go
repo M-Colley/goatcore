@@ -310,7 +310,7 @@ func TestFieldEdit_DraftCompletionAudit(t *testing.T) {
 
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/onboard/proposals/"+id+"/fields", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxKeyActor, Actor{Email: "editor@example.test"}))
-	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldIdentityGitHub: "edited-person"}); ferr != nil {
+	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldOrgDisplayName: "edited-person"}); ferr != nil {
 		t.Fatalf("field edit on completable draft refused: %v", ferr)
 	}
 	e := draftCompletionAudit(t, s, id)

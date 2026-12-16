@@ -5,7 +5,7 @@
 // (escalated admin role, change-requests, incomplete draft). The raw manifest
 // stays available, collapsed, for the operator who wants the bytes.
 //
-// Usage: renderIdentityCard(containerEl, proposal)   // proposal = the /api/onboard/proposals row
+// Usage: renderIdentityCard(containerEl, proposal, repoAccess) // repoAccess is an optional server-rendered panel
 "use strict";
 (function () {
   // Escapes ' as well as ": this file builds most attributes with single quotes.
@@ -95,7 +95,7 @@
       .idcard .kv span{margin-bottom:6px}
     }
     .idcard .auth{display:flex;gap:11px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--ic-bd)}
-    .idcard .auth:first-of-type{border-top:0}
+    .idcard h3 + .auth{border-top:0}
     .idcard .auth .ico{font-size:16px;width:22px;text-align:center;flex:none;line-height:1.4}
     .idcard .auth .body{flex:1;min-width:0;overflow-wrap:anywhere}
     .idcard .auth .lab{font-size:11px;color:var(--ic-mut);text-transform:uppercase;letter-spacing:.04em}
@@ -177,7 +177,7 @@
       (gloss ? "<div class='gloss'>" + esc(gloss) + "</div>" : "") + "</div></div>";
   }
 
-  function renderIdentityCard(container, p) {
+  function renderIdentityCard(container, p, repoAccess) {
     ensureStyle();
     var m = {}; try { m = JSON.parse(p.manifest_json || "{}"); } catch (e) { }
     var idn = m.identity || {}, aff = m.affiliation || {}, nb = m.netbird || {}, ory = m.ory_site || {};
@@ -280,19 +280,7 @@
       var cred = (ory.credentials && ory.credentials.passkey) ? "passkey" : "password";
       a += authRow(ICON.lock, "Login", "Portal OIDC", cred + " credential" + (nb.ttl_days ? " · " + esc(nb.ttl_days) + "-day validity" : ""));
     }
-    // Repo access — an interactive panel populated after render from
-    // GET /api/onboard/proposals/{id}/repo-access: the effective set (each repo
-    // tagged policy/audible), an "add repo" input, and a remove per row that POST
-    // the updated overrides (docs/design/onboarding-github-repo-grants.md §2/§6).
-    // A placeholder shows the captured username until the fetch resolves.
-    var gh = String(idn.github || "").trim();
-    a += "<div class='auth' id='repoaccess-panel'><div class='ico'>" + ICON.branch + "</div><div class='body'>" +
-      "<div class='lab'>Repo access</div>" +
-      "<div class='val' id='repoaccess-summary'>" + (gh ? "@" + esc(gh) :
-        "<span style='color:var(--ic-warn)'>no GitHub username: added to no repositories</span>") + "</div>" +
-      "<div class='gloss' id='repoaccess-body'>loading effective repos…</div>" +
-      "</div></div>";
-    var auth = "<div class='panel'><h3>Access &amp; authorities</h3>" + a + "</div>";
+    var auth = "<div class='panel' data-authorities><h3>Access &amp; authorities</h3>" + a + "</div>";
 
     var html = "<div class='idcard'>" +
       "<div class='hero'><div class='who'><h2>" + esc(idn.name || p.handle || "candidate") + "</h2>" +
@@ -303,149 +291,7 @@
       "<details class='raw'><summary>Show raw manifest</summary><pre>" + esc(JSON.stringify(m, null, 2)) + "</pre></details>" +
       "</div>";
     container.innerHTML = html;
-    // Populate + wire the repo-access panel from the live effective set.
-    wireRepoAccess(container, p);
-  }
-
-  // --- repo-access audible panel (fetch + add/remove) ----------------------
-
-  var PERMS = ["pull", "triage", "push", "maintain", "admin"];
-
-  // wireRepoAccess fetches the effective repo-access set for the proposal and
-  // renders it into #repoaccess-body: each repo tagged policy/audible with a
-  // remove control, plus an "add repo" input. Fail-soft — a fetch error leaves a
-  // short note, never breaks the card.
-  function wireRepoAccess(container, p) {
-    var body = container.querySelector("#repoaccess-body");
-    var summary = container.querySelector("#repoaccess-summary");
-    if (!body || !p || !p.id) return;
-    // Already onboarded: a repo can still be added (the grant fires at once), but
-    // removing one here would not take it away on GitHub, so no Remove control.
-    var locked = p.status === "onboarded" || p.status === "enrolled";
-    // The browser-session read. The /api/onboard/... route takes only a bearer
-    // key, so from this page it always failed and the panel never named a repo.
-    fetch("/onboarding/" + encodeURIComponent(p.id) + "/repo-access", {
-      headers: { "Accept": "application/json" }, credentials: "same-origin"
-    }).then(function (r) {
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.json();
-    }).then(function (v) {
-      renderRepoBody(container, p, v, locked);
-      if (summary && v.github) summary.textContent = "@" + v.github;
-    }).catch(function () {
-      body.textContent = "could not load the repo-access set for this person";
-    });
-  }
-
-  // missingRepoWarning names what a person with no GitHub username is left out
-  // of, and how that is fixed. Empty when nothing is missing.
-  function missingRepoWarning(v) {
-    var miss = arr(v.missing_without_github);
-    if (v.github || !miss.length) return "";
-    var names = miss.map(function (g) { return esc(g.owner) + "/" + esc(g.repo); }).join(", ");
-    return "<div style='color:var(--ic-warn)'>No GitHub username, so not added to " + names +
-      ". Add one in the GitHub box on this card, or the person adds it at /github; either re-runs the grant.</div>";
-  }
-
-  function renderRepoBody(container, p, v, locked) {
-    var body = container.querySelector("#repoaccess-body");
-    if (!body) return;
-    var eff = arr(v.effective);
-    var parts = [];
-    if (!v.has_token) {
-      parts.push("<div style='color:var(--ic-warn)'>no onboarding token — grants will be skipped</div>");
-    }
-    var warn = missingRepoWarning(v);
-    if (warn) {
-      parts.push(warn);
-    } else if (!eff.length) {
-      parts.push("<div>no repos (policy grants nothing; add one below)</div>");
-    } else {
-      var rows = eff.map(function (g) {
-        var slug = esc(g.owner) + "/" + esc(g.repo);
-        var tag = g.source === "audible"
-          ? "<span style='color:var(--ic-acc)'>audible</span>"
-          : "<span style='color:var(--ic-mut)'>policy</span>";
-        var rm = locked ? "" :
-          " <button type='button' data-rmrepo='" + slug + "' aria-label='Remove " + slug + "' style='color:var(--ic-err);padding:2px 6px'>Remove</button>";
-        return "<div>" + slug + " <span style='color:var(--ic-mut)'>(" + esc(g.permission) + ")</span> " + tag + rm + "</div>";
-      });
-      parts.push(rows.join(""));
-    }
-    arr(v.grants).forEach(function (g) {
-      if (g.Outcome === "failed") {
-        parts.push("<div style='color:var(--ic-err)'>" + esc(g.Owner) + "/" + esc(g.Repo) + " was not granted" +
-          (g.Failure === "repo_not_visible_to_token" ? ": the console's GitHub token cannot see this repo" : "") + "</div>");
-      }
-    });
-    if (locked) {
-      parts.push("<div style='color:var(--ic-mut)'>Already onboarded: adding a repo invites them now. To remove a repo, remove them on GitHub.</div>");
-    }
-    {
-      var opts = PERMS.map(function (x) { return "<option value='" + x + "'>" + x + "</option>"; }).join("");
-      parts.push(
-        "<div style='margin-top:7px;display:flex;gap:5px;flex-wrap:wrap;align-items:center'>" +
-        "<input id='repoaccess-add-repo' placeholder='owner/name' aria-label='Repository (owner/name)' style='flex:1 1 6em;min-width:5em;background:var(--ic-well);border:1px solid var(--ic-bd);border-radius:6px;color:inherit;padding:7px 10px'>" +
-        "<select id='repoaccess-add-perm' aria-label='Permission' style='width:auto;flex:none;background:var(--ic-well);border:1px solid var(--ic-bd);border-radius:6px;color:inherit;padding:7px 8px'>" + opts + "</select>" +
-        "<button id='repoaccess-add-btn' type='button' class='primary'>Add</button>" +
-        "</div>"
-      );
-    }
-    body.innerHTML = parts.join("");
-
-    // Wire remove links.
-    body.querySelectorAll("[data-rmrepo]").forEach(function (el) {
-      el.addEventListener("click", function (ev) {
-        ev.preventDefault();
-        postRepoOverride(container, p, v, { removeRepo: el.getAttribute("data-rmrepo") });
-      });
-    });
-    // Wire add.
-    var btn = body.querySelector("#repoaccess-add-btn");
-    if (btn) btn.addEventListener("click", function () {
-      var repo = (body.querySelector("#repoaccess-add-repo").value || "").trim();
-      var perm = body.querySelector("#repoaccess-add-perm").value || "pull";
-      if (!repo) return;
-      postRepoOverride(container, p, v, { addRepo: repo, addPerm: perm });
-    });
-  }
-
-  // postRepoOverride merges one change into the current overrides and POSTs the
-  // full desired set back (the API replaces the stored overrides), then re-renders.
-  function postRepoOverride(container, p, v, change) {
-    var ov = v.overrides || { add: [], remove: [] };
-    var add = arr(ov.add).slice(), remove = arr(ov.remove).slice();
-    var eqRepo = function (a, b) { return String(a).toLowerCase() === String(b).toLowerCase(); };
-    if (change.addRepo) {
-      add = add.filter(function (g) { return !eqRepo(g.repo, change.addRepo); });
-      add.push({ repo: change.addRepo, permission: change.addPerm });
-    }
-    if (change.removeRepo) {
-      add = add.filter(function (g) { return !eqRepo(g.repo, change.removeRepo); });
-      if (!remove.some(function (g) { return eqRepo(g.repo, change.removeRepo); })) {
-        remove.push({ repo: change.removeRepo });
-      }
-    }
-    var body = container.querySelector("#repoaccess-body");
-    if (body) body.style.opacity = "0.5";
-    var csrf = document.querySelector("input[name=csrf]");
-    fetch("/onboarding/" + encodeURIComponent(p.id) + "/repo-access", {
-      method: "POST", credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "Accept": "application/json", "X-CSRF-Token": csrf ? csrf.value : "" },
-      body: JSON.stringify({ add: add, remove: remove })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
-        return j;
-      });
-    }).then(function (nv) {
-      renderRepoBody(container, p, nv, p.status === "onboarded" || p.status === "enrolled");
-    }).catch(function (e) {
-      if (body) { body.style.opacity = "1"; }
-      var note = document.createElement("div");
-      note.style.color = "var(--ic-err)"; note.textContent = "not saved: " + e.message;
-      if (body) body.appendChild(note);
-    });
+    if (repoAccess) container.querySelector("[data-authorities]").append(repoAccess);
   }
 
   window.renderIdentityCard = renderIdentityCard;

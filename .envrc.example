@@ -176,8 +176,8 @@ export GHCR_TOKEN=""  # SECRET
 # ops/ansible/roles/goat-docs/defaults/main.yml, ops/ansible/roles/goat-get/defaults/main.yml …
 export GH_TOKEN=""  # SECRET
 
-# ops/ansible/roles/id-admin-console/defaults/main.yml, ops/goat-id-console/internal/config/config.go …
-export GITHUB_ONBOARD_TOKEN=""  # SECRET
+# ops/ansible/roles/id-admin-console/defaults/main.yml, ops/goat-id-console/internal/config/config.go
+export GITHUB_SECURITY_ADVANCE_TOKEN=""  # SECRET
 
 # ops/enrollment/cmd/wg-cp0/bundle_create_invoke.go
 export GOAT_CA_KEY=""  # SECRET
@@ -3468,6 +3468,9 @@ export SCENARIO=""
 # ops/loadtest/rca-throughput-decomposition.sh
 export SCRATCH_ROCKSDB=""
 
+# ops/goat-id-console/internal/config/config.go
+export SECURITY_ADVANCE_REPO=""
+
 # ops/e2e/vm/platform-admin-web-hub-probe.sh
 export SEED_FILE=""
 
@@ -3812,6 +3815,18 @@ export TD_KILL_WAIT=""
 
 # ops/federation-e2e/units/twodrivers.sh
 export TD_PHASE_14_ONLY=""
+
+# ops/goat-id-console/internal/handlers/github_partition_test.go
+export TEST_GITHUB_PARTITION_DSN=""
+
+# ops/goat-id-console/internal/handlers/github_partition_test.go
+export TEST_GITHUB_PARTITION_ID=""
+
+# ops/goat-id-console/internal/handlers/github_partition_test.go
+export TEST_GITHUB_PARTITION_PHASE=""
+
+# ops/goat-id-console/internal/handlers/github_partition_test.go
+export TEST_GITHUB_PARTITION_SITE=""
 
 # ops/snitch/internal/auth/browser_auth_test.go
 export TEST_PG_DSN=""

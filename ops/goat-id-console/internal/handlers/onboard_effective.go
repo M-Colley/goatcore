@@ -7,6 +7,7 @@ import (
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/coalition"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/securityadvance"
 )
 
 // onboard_effective.go is the one place the sponsor's prebound set and the
@@ -113,10 +114,9 @@ func (s *Server) intakeEffective(hints *intakeHints, inv *onboardstore.Invite, s
 		PrincipalType: sub.PrincipalType,
 		UnitCode:      sub.UnitCode, UnitCodeScheme: sub.UnitCodeScheme,
 		MachineQuota: effMachineQuota, UsageLimit: effUsageLimit,
-		// github + coalition are enrollee-only fields (no sponsor lock in the
-		// invite); the manifest captures an explicit value only. Sector is
-		// sponsor-lockable like tier: a prebound sector is the effective one.
-		GitHubUsername: sub.GitHubUsername, Sector: effSector,
+		// Sector is sponsor-lockable like tier: a prebound sector is the
+		// effective one.
+		Sector: effSector,
 		// Standing FIRST, Coalition as the deprecated alias. The literal used
 		// to pass only Coalition — the legacy key the intake page has never
 		// sent — so in.Standing was always empty and assembleManifest's write
@@ -137,6 +137,11 @@ func (s *Server) intakeEffective(hints *intakeHints, inv *onboardstore.Invite, s
 		// collab is a sponsor decision locked at invite mint (prebound); the
 		// candidate does not set it. Stamped into the manifest either way.
 		Collab: pb.Collab,
+	}
+	// Fresh submissions already passed format validation. An invalid hint
+	// in an older draft can be omitted during completion.
+	if username, err := securityadvance.NormalizeLogin(sub.GitHubUsername); err == nil {
+		in.GitHubUsernameHint = username
 	}
 	return in, petitions, nil
 }

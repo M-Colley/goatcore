@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -34,19 +33,19 @@ import (
 // Editable field names. The set IS the policy: an unknown name is refused, not
 // ignored, so a caller can never believe it set something it did not.
 const (
-	FieldAffiliationID  = "affiliation.id"
-	FieldAffiliationNat = "affiliation.nation"
-	FieldOrgDisplayName = "org.display_name"
-	FieldIdentityGitHub = "identity.github"
+	FieldAffiliationID      = "affiliation.id"
+	FieldAffiliationNat     = "affiliation.nation"
+	FieldOrgDisplayName     = "org.display_name"
+	FieldGitHubUsernameHint = "identity.github_username_hint"
 )
 
 // editableFields is the closed set (ADR 1137 D1). Adding one is an ADR
 // amendment, not a judgement call at the keyboard.
 var editableFields = map[string]bool{
-	FieldAffiliationID:  true,
-	FieldAffiliationNat: true,
-	FieldOrgDisplayName: true,
-	FieldIdentityGitHub: true,
+	FieldAffiliationID:      true,
+	FieldAffiliationNat:     true,
+	FieldOrgDisplayName:     true,
+	FieldGitHubUsernameHint: true,
 }
 
 // frozenFieldReasons names the fields most likely to be asked for, with the
@@ -67,12 +66,6 @@ var frozenFieldReasons = map[string]string{
 // nationPattern + validNationCode live in onboard_support.go — the SAME
 // validator the candidate submit path uses, deliberately shared so a value a
 // reviewer can set is exactly a value intake would have accepted.
-
-// githubPattern is GitHub's own login shape: alphanumeric with single hyphens,
-// no leading or trailing hyphen, max 39. RE2 has no lookahead, so the
-// no-consecutive-hyphens half is a separate check in setGitHub rather than a
-// cleverer regex.
-var githubPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
 
 // fieldEdit is one applied change, for the audit diff and the API response.
 type fieldEdit struct {
@@ -118,8 +111,8 @@ func badRequest(format string, a ...any) *fieldEditError {
 // the machine API call through here, so validation, the stage gate and the
 // audit shape cannot drift between them.
 //
-// Empty-string values are meaningful: they CLEAR an optional field (a github
-// handle entered in error). affiliation.id is the exception — clearing the org
+// Empty-string values are meaningful: they CLEAR an optional field (a nation
+// entered in error). affiliation.id is the exception — clearing the org
 // would leave the proposal unattributable, so it is refused.
 func (s *Server) applyFieldEdits(r *http.Request, id string, fields map[string]string) ([]fieldEdit, *fieldEditError) {
 	return s.applyFieldEditsSourced(r, id, fields, "")
@@ -343,21 +336,6 @@ func setOrgDisplayName(m map[string]any, val string) {
 	}
 }
 
-func setGitHub(m map[string]any, val string) (string, string, *fieldEditError) {
-	ident := mapAt(m, "identity")
-	before, _ := ident["github"].(string)
-	if val == "" {
-		delete(ident, "github")
-		return before, "", nil
-	}
-	val = strings.TrimPrefix(val, "@") // a paste artifact, not an error
-	if !githubPattern.MatchString(val) || strings.Contains(val, "--") {
-		return before, "", badRequest("%q is not a GitHub login (alphanumeric with single hyphens, max 39)", val)
-	}
-	ident["github"] = val
-	return before, val, nil
-}
-
 // mapAt returns m[key] as a map, creating it when absent so a manifest that
 // never carried the block can still be corrected.
 func mapAt(m map[string]any, key string) map[string]any {
@@ -484,8 +462,8 @@ func (s *Server) fillEditable(v *proposalView, p onboardstore.Proposal, hints in
 		s.fillStandingReconcile(v, aff)
 	}
 	if ident, ok := m["identity"].(map[string]any); ok {
-		v.GitHub, _ = ident["github"].(string)
 		v.CandidateNationality, _ = ident["nationality"].(string)
+		v.GitHubUsernameHint, _ = ident["github_username_hint"].(string)
 	}
 }
 

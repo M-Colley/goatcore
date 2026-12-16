@@ -458,6 +458,63 @@ func TestTierCeiling_offboardAboveTier(t *testing.T) {
 	}
 }
 
+// Preparing GitHub cleanup closes the notice queue, returns the person's
+// repository and GitHub account bindings and mints the finish receipt; the
+// finish report closes the departure and records the GitHub verdict. Both
+// carry the access cut's ceiling: a per-person key may not act for a person
+// at the platform tier, by the row or by their identity; a service key may.
+func TestTierCeiling_githubCleanupAboveTier(t *testing.T) {
+	s, _ := tgKeyServer(t)
+	paID := &onboardstore.Proposal{Sponsor: "x@example.org", Env: "zagros", Handle: "pa-cleanup-id", Email: "pa@example.org",
+		Status: onboardstore.ProposalOnboarded, Tier: "developer", ManifestJSON: "{}", Complete: true}
+	if err := s.Onboard.CreateProposal(context.Background(), paID); err != nil {
+		t.Fatal(err)
+	}
+	pa := tgProposal(t, s, "pa-cleanup", onboardstore.ProposalOnboarded, "platform-admin", "{}")
+	dev := tgProposal(t, s, "dev-cleanup", onboardstore.ProposalOnboarded, "developer", "{}")
+	for _, step := range []struct{ path, body string }{
+		{"offboard-github-prepare", `{}`},
+		{"offboard-finish", `{"outcome":"success","summary":"done"}`},
+	} {
+		call := func(key, id string) *httptest.ResponseRecorder {
+			return tgAPI(t, s, http.MethodPost, key, "/api/onboard/proposals/"+id+"/"+step.path, step.body)
+		}
+		if w := call("k-casey", pa.ID); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), perPersonTierRefusal) {
+			t.Fatalf("%s: per-person key on a platform admin: %d %s", step.path, w.Code, w.Body.String())
+		}
+		if w := call("k-casey", paID.ID); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), perPersonTierRefusal) {
+			t.Fatalf("%s: per-person key on a platform admin's developer row: %d %s", step.path, w.Code, w.Body.String())
+		}
+		if w := call("k-casey", dev.ID); w.Code == http.StatusForbidden {
+			t.Fatalf("%s: per-person key on a developer: 403 %s", step.path, w.Body.String())
+		}
+		if w := call("k-runner", pa.ID); w.Code == http.StatusForbidden {
+			t.Fatalf("%s: service key on a platform admin: 403 %s", step.path, w.Body.String())
+		}
+	}
+}
+
+// The proposal tier fence refuses when it cannot read the proposal: a store
+// error answers 503 for every proposal route, and an unknown id passes to the
+// handler, which finds nothing to act on.
+func TestTierCeiling_proposalReadErrorRefuses(t *testing.T) {
+	s, _ := tgKeyServer(t)
+	dev := tgProposal(t, s, "dev-read-error", onboardstore.ProposalOnboarded, "developer", "{}")
+	if w := tgAPI(t, s, http.MethodPost, "k-casey", "/api/onboard/proposals/no-such-id/offboard-github-prepare", `{}`); w.Code == http.StatusForbidden || w.Code == http.StatusServiceUnavailable {
+		t.Fatalf("unknown proposal: gate answered %d %s", w.Code, w.Body.String())
+	}
+	if err := s.Onboard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for route := range machineProposalRoutes {
+		path := strings.Replace(strings.TrimPrefix(route, "POST "), "{id}", dev.ID, 1)
+		w := tgAPI(t, s, http.MethodPost, "k-casey", path, `{"outcome":"success","summary":"done"}`)
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "get_error") {
+			t.Fatalf("%s with the store unreadable: %d %s", route, w.Code, w.Body.String())
+		}
+	}
+}
+
 // r4 F2: a per-person key reads no platform-tier person's mesh keys.
 func TestTierCeiling_proposalReadsRedactAboveTier(t *testing.T) {
 	s, _ := tgKeyServer(t)

@@ -133,7 +133,7 @@ func postSeededForm(t *testing.T, s *Server, id string, override map[string]stri
 	form.Set(FieldAffiliationID, v.OrgID)
 	form.Set(FieldAffiliationNat, v.OrgNation)
 	form.Set(FieldOrgDisplayName, v.OrgDisplayName)
-	form.Set(FieldIdentityGitHub, v.GitHub)
+	form.Set(FieldGitHubUsernameHint, v.GitHubUsernameHint)
 	if v.OrgNationFromOrg != "" {
 		form.Set(nationSeedField, v.OrgNationFromOrg)
 	}
@@ -179,11 +179,11 @@ func typedOrgServer(t *testing.T, manifest string) (*Server, string) {
 
 // An untouched seed is written, and the audit row says where it came from:
 // a registry value, not an admin's correction. The form promises "leave a box
-// untouched to leave it alone", and an unrelated fix (here the GitHub login)
+// untouched to leave it alone", and an unrelated fix (here the GitHub username)
 // must not read in the audit as the admin having corrected the nation.
 func TestReviewNation_UntouchedSeedAuditSaysRegistrySourced(t *testing.T) {
 	s, id := typedOrgServer(t, typedDemoforgeManifest)
-	code, body := postSeededForm(t, s, id, map[string]string{FieldIdentityGitHub: "lukesky"})
+	code, body := postSeededForm(t, s, id, map[string]string{FieldGitHubUsernameHint: "example-person"})
 	if code != 303 {
 		t.Fatalf("apply: want 303, got %d: %s", code, body)
 	}
@@ -279,8 +279,8 @@ func TestReviewNation_UnshapedRegistryNationIsNotSeeded(t *testing.T) {
 	if !strings.Contains(out, "<code>NATO-ACT</code>") {
 		t.Error("the registry's value must still be visible beside the empty box")
 	}
-	code, body := postSeededForm(t, s, id, map[string]string{FieldIdentityGitHub: "lukesky"})
+	code, body := postSeededForm(t, s, id, map[string]string{FieldGitHubUsernameHint: "example-person"})
 	if code != 303 {
-		t.Fatalf("a GitHub-only fix must apply: got %d: %s", code, body)
+		t.Fatalf("a GitHub username correction must apply: got %d: %s", code, body)
 	}
 }

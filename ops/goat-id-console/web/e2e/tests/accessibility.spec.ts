@@ -157,7 +157,7 @@ test.describe('rendered challenge and offboarding states', () => {
   }
 });
 
-test('expanded proposal repository input uses the shared input size', async ({ page, request }) => {
+test('expanded proposal review input uses the shared input size', async ({ page, request }) => {
   const headers = { Authorization: `Bearer ${CONSOLE_API_KEY}` };
   const invite = await request.post(CONSOLE_URL + '/api/onboard/invite', {
     headers, data: { env: 'zagros', tier: 'developer', affiliation: 'partner' },
@@ -170,7 +170,7 @@ test('expanded proposal repository input uses the shared input size', async ({ p
   expect(submitted.status()).toBe(201);
   const { proposal_id: id } = await submitted.json();
   await page.goto(`${CONSOLE_URL}/onboarding?status=submitted&id=${id}`);
-  const input = page.locator('#repoaccess-add-repo');
+  const input = page.locator('input[name="org.display_name"]');
   await expect(input).toBeVisible();
   expect(await input.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
 });

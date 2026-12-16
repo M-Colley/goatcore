@@ -15,7 +15,7 @@ use crate::text::truncate as trunc;
 use clap::Subcommand;
 use panoscope_core::portal::{
     AccessTopic, AccessWho, AccessWhy, PortalClient, PortalError, Probation, ProbationHold,
-    RecipientCert, RepoGrantRef, RosterFreshness,
+    RecipientCert, RosterFreshness,
 };
 
 #[derive(Subcommand, Debug)]
@@ -88,11 +88,6 @@ pub enum AccessCmd {
     /// the existing `goat admin` paths. Operator-only.
     #[command(subcommand)]
     Probation(ProbationCmd),
-    /// Per-onboardee GitHub repo-access audibles (docs/design/onboarding-github-repo-grants.md
-    /// §2): preview the effective set (on-rails policy ⊕ overrides) for a proposal,
-    /// or add/remove a repo override on top of the policy at review time.
-    #[command(subcommand)]
-    Repo(RepoCmd),
     /// Preemptively GRANT a producer's data to a grantee (ADR 1075 §12) — the
     /// mutation half of the access language. Operator or the producer's
     /// custodian only; the same grant row the request-approve path writes.
@@ -281,46 +276,6 @@ pub enum CoPublishCmd {
     },
 }
 
-/// `goat access repo <subcmd>` — the repo-access audible layer from the CLI.
-#[derive(Subcommand, Debug)]
-pub enum RepoCmd {
-    /// Show the loaded on-rails repo-access policy (default owner + rules) — the
-    /// default set a proposal's effective grants start from.
-    Policy {
-        /// Emit the raw JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Preview the effective repo-access set (policy ⊕ overrides) for a proposal,
-    /// each repo tagged with its source (policy / audible).
-    Preview {
-        /// Proposal id (`prop-…`).
-        id: String,
-        /// Emit the raw JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Add a repo override onto a proposal (or raise its permission). GETs the
-    /// current overrides, applies this one add, POSTs them back.
-    Add {
-        /// Proposal id (`prop-…`).
-        id: String,
-        /// Repo as `owner/name` (or a bare `name` for the policy default owner),
-        /// optionally `owner/name:perm` (perm ∈ pull|triage|push|maintain|admin;
-        /// default pull).
-        repo: String,
-    },
-    /// Remove a repo override from a proposal (drops it from the effective set —
-    /// wins over the policy AND any add). GETs the current overrides, applies this
-    /// one remove, POSTs them back.
-    Remove {
-        /// Proposal id (`prop-…`).
-        id: String,
-        /// Repo as `owner/name` (or a bare `name`).
-        repo: String,
-    },
-}
-
 #[derive(Subcommand, Debug)]
 pub enum ProbationCmd {
     /// List entities on probation (open by default; `--all` for history), with
@@ -427,7 +382,6 @@ pub async fn run(ctx: &super::Ctx, op: AccessCmd) -> anyhow::Result<()> {
             strays(out, &portal, json, goatnet.as_deref()).await
         }
         AccessCmd::Probation(op) => probation(out, &portal, op).await,
-        AccessCmd::Repo(op) => repo(out, &portal, op).await,
         AccessCmd::Grant {
             producer,
             grantee,
@@ -1230,192 +1184,6 @@ async fn confirm_revoke_on_fabric(
     result
 }
 
-/// `goat access repo <policy|preview|add|remove>` — the repo-access audible layer
-/// (docs/design/onboarding-github-repo-grants.md §2/§3). `add`/`remove` GET the
-/// current overrides, apply the one change, and POST the full desired set back
-/// (the API replaces the stored overrides with the posted set).
-async fn repo(out: &OutputContext, portal: &PortalClient, op: RepoCmd) -> anyhow::Result<()> {
-    match op {
-        RepoCmd::Policy { json } => {
-            let v = with_spinner(
-                out,
-                "loading repo-access policy",
-                portal.repo_access_policy(),
-            )
-            .await
-            .map_err(|e| super::vendor::append_onboard_hint(portal, map_access_err(e)))?;
-            if json {
-                println!("{}", serde_json::to_string(&v).unwrap_or_default());
-                return Ok(());
-            }
-            render_repo_policy(&v);
-            Ok(())
-        }
-        RepoCmd::Preview { id, json } => {
-            let v = with_spinner(
-                out,
-                "computing effective repo access",
-                portal.repo_access_get(&id),
-            )
-            .await
-            .map_err(|e| super::vendor::append_onboard_hint(portal, map_repo_err(e)))?;
-            if json {
-                println!("{}", serde_json::to_string(&v).unwrap_or_default());
-                return Ok(());
-            }
-            render_repo_access(&id, &v);
-            Ok(())
-        }
-        RepoCmd::Add { id, repo } => {
-            let (repo, perm) = split_repo_perm(&repo);
-            // GET current → apply this add → POST the full set back.
-            let cur = with_spinner(out, "loading overrides", portal.repo_access_get(&id))
-                .await
-                .map_err(|e| super::vendor::append_onboard_hint(portal, map_repo_err(e)))?;
-            let (mut add, remove) = (cur.overrides.add, cur.overrides.remove);
-            // Replace an existing add for the same repo (idempotent), else append.
-            add.retain(|g| !g.repo.eq_ignore_ascii_case(&repo));
-            add.push(RepoGrantRef {
-                repo: repo.clone(),
-                permission: perm.clone(),
-                owner: String::new(),
-            });
-            let v = with_spinner(
-                out,
-                "setting repo override",
-                portal.repo_access_set(&id, add, remove),
-            )
-            .await
-            .map_err(|e| super::vendor::append_onboard_hint(portal, map_repo_err(e)))?;
-            println!("added override: {repo} ({perm}) on {id}\n");
-            render_repo_access(&id, &v);
-            Ok(())
-        }
-        RepoCmd::Remove { id, repo } => {
-            let (repo, _) = split_repo_perm(&repo);
-            let cur = with_spinner(out, "loading overrides", portal.repo_access_get(&id))
-                .await
-                .map_err(|e| super::vendor::append_onboard_hint(portal, map_repo_err(e)))?;
-            let (mut add, mut remove) = (cur.overrides.add, cur.overrides.remove);
-            // Drop any matching add, and ensure a remove is recorded so it also
-            // wins over a policy grant.
-            add.retain(|g| !g.repo.eq_ignore_ascii_case(&repo));
-            if !remove.iter().any(|g| g.repo.eq_ignore_ascii_case(&repo)) {
-                remove.push(RepoGrantRef {
-                    repo: repo.clone(),
-                    permission: String::new(),
-                    owner: String::new(),
-                });
-            }
-            let v = with_spinner(
-                out,
-                "setting repo override",
-                portal.repo_access_set(&id, add, remove),
-            )
-            .await
-            .map_err(|e| super::vendor::append_onboard_hint(portal, map_repo_err(e)))?;
-            println!("removed override: {repo} on {id}\n");
-            render_repo_access(&id, &v);
-            Ok(())
-        }
-    }
-}
-
-/// Split a `owner/name:perm` (or `name`, `owner/name`) selector into (repo, perm).
-/// A missing perm defaults to `pull`. The `:perm` is only split off the last
-/// segment so an `owner/name` with no perm is untouched.
-fn split_repo_perm(s: &str) -> (String, String) {
-    match s.rsplit_once(':') {
-        Some((repo, perm)) if !perm.is_empty() && !perm.contains('/') => {
-            (repo.to_string(), perm.to_string())
-        }
-        _ => (s.to_string(), "pull".to_string()),
-    }
-}
-
-fn render_repo_access(id: &str, v: &panoscope_core::portal::RepoAccessView) {
-    println!("repo access — proposal {id}");
-    if !v.github.is_empty() {
-        println!("github:    {}", v.github);
-    } else {
-        println!("github:    (none captured — grants can't target a login)");
-    }
-    if !v.has_token {
-        println!("⚠ no onboarding token configured — these grants will be SKIPPED at provision");
-    }
-    println!("\neffective ({}):", v.effective.len());
-    if v.effective.is_empty() {
-        println!("  (none)");
-    }
-    for g in &v.effective {
-        println!(
-            "  {}/{:<28} {:<10} [{}]",
-            g.owner, g.repo, g.permission, g.source
-        );
-    }
-    let ov = &v.overrides;
-    if !ov.add.is_empty() || !ov.remove.is_empty() {
-        println!("\noverrides:");
-        for a in &ov.add {
-            let perm = if a.permission.is_empty() {
-                "pull"
-            } else {
-                &a.permission
-            };
-            println!("  + {} ({})", a.repo, perm);
-        }
-        for r in &ov.remove {
-            println!("  - {}", r.repo);
-        }
-    }
-}
-
-fn render_repo_policy(v: &serde_json::Value) {
-    if v.get("configured").and_then(|c| c.as_bool()) != Some(true) {
-        println!("repo-access policy: not configured (no policy file — feature off; audibles still apply)");
-        return;
-    }
-    let owner = v
-        .get("default_owner")
-        .and_then(|o| o.as_str())
-        .unwrap_or("");
-    println!("repo-access policy — default owner: {owner}");
-    let empty = vec![];
-    let rules = v.get("rules").and_then(|r| r.as_array()).unwrap_or(&empty);
-    println!("\nrules ({}):", rules.len());
-    for rule in rules {
-        let name = rule.get("Name").and_then(|n| n.as_str()).unwrap_or("");
-        println!("  {name}");
-        if let Some(grants) = rule.get("Grant").and_then(|g| g.as_array()) {
-            for g in grants {
-                let repo = g.get("Repo").and_then(|r| r.as_str()).unwrap_or("");
-                let perm = g.get("Permission").and_then(|p| p.as_str()).unwrap_or("");
-                println!("    → {repo} ({perm})");
-            }
-        }
-    }
-}
-
-/// Map repo-access portal errors (404 = unknown/out-of-scope proposal, 409 =
-/// already onboarded) to operator-friendly messages.
-fn map_repo_err(e: PortalError) -> anyhow::Error {
-    match e {
-        PortalError::NotFound { .. } => anyhow::anyhow!(
-            "proposal not found (or outside your sponsorship scope) — `goat admin queue ls --status all`"
-        ),
-        PortalError::Http { status, .. } if status.as_u16() == 409 => anyhow::anyhow!(
-            "this person is already onboarded (409): a repo can be added, but one cannot be removed here; remove them as a collaborator on GitHub"
-        ),
-        other => map_access_err(other),
-    }
-}
-
-/// Resolve the `me` selector to the caller's own principal via the
-/// portal's `GET /api/whoami` (the self tier the design doc promises —
-/// `access who me` / `why me <key>`). Preference order mirrors what the
-/// access graph can match: the org prefix (vendor/org keys), then the
-/// live slot alias, then the per-person operator actor handle.
-/// Fail-closed with a named reason — never a guessed identity.
 async fn resolve_me(
     out: &OutputContext,
     portal: &PortalClient,
@@ -2303,180 +2071,8 @@ mod tests {
     }
 
     #[test]
-    fn split_repo_perm_parses() {
-        // owner/name → default pull.
-        assert_eq!(
-            split_repo_perm("acme/thing"),
-            ("acme/thing".into(), "pull".into())
-        );
-        // owner/name:perm → split off the perm.
-        assert_eq!(
-            split_repo_perm("acme/thing:push"),
-            ("acme/thing".into(), "push".into())
-        );
-        // bare name → default pull.
-        assert_eq!(split_repo_perm("thing"), ("thing".into(), "pull".into()));
-        // bare name:perm.
-        assert_eq!(
-            split_repo_perm("thing:admin"),
-            ("thing".into(), "admin".into())
-        );
-    }
-
-    #[test]
-    fn repo_404_maps_to_scope_hint() {
-        let err = map_repo_err(PortalError::NotFound {
-            path: String::new(),
-        });
-        assert!(err.to_string().contains("proposal not found"));
-    }
-
-    #[test]
-    fn repo_409_maps_to_onboarded_hint() {
-        let err = map_repo_err(PortalError::status(reqwest::StatusCode::CONFLICT));
-        assert!(err.to_string().contains("already onboarded"));
-    }
-
-    #[test]
-    fn onboard_endpoint_hint_present_on_fallback_repo_access() {
-        let portal = PortalClient::new("https://portal.example".to_string(), "k".to_string());
-        let base = map_repo_err(PortalError::NotFound {
-            path: String::new(),
-        });
-        let err = crate::cmd::vendor::append_onboard_hint(&portal, base);
-        let rendered = err.to_string();
-        assert!(rendered.contains("proposal not found"));
-        assert!(rendered.contains("GOAT_ONBOARD_ENDPOINT"));
-    }
-
-    #[test]
-    fn onboard_endpoint_hint_absent_when_configured_repo_access() {
-        let portal = PortalClient::new("https://portal.example".to_string(), "k".to_string())
-            .with_onboard_endpoint("https://onboard.example");
-        let base = map_repo_err(PortalError::NotFound {
-            path: String::new(),
-        });
-        let err = crate::cmd::vendor::append_onboard_hint(&portal, base);
-        let rendered = err.to_string();
-        assert!(rendered.contains("proposal not found"));
-        assert!(!rendered.contains("GOAT_ONBOARD_ENDPOINT"));
-    }
-
-    #[test]
     fn probation_409_maps_to_already_held() {
         let err = map_probation_err(PortalError::status(reqwest::StatusCode::CONFLICT));
         assert!(err.to_string().contains("already held"));
-    }
-
-    #[tokio::test]
-    async fn repo_policy_onboard_endpoint_hint_added_on_fallback() {
-        use crate::output::{ColorChoice, OutputContext};
-        use tempfile::TempDir;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/onboard/repo-access/policy"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&server)
-            .await;
-
-        let tmp = TempDir::new().unwrap();
-        let profile = crate::profile::Profile {
-            dir: tmp.path().join("profile"),
-            context: "default".into(),
-        };
-        std::fs::create_dir_all(profile.context_dir()).unwrap();
-        std::fs::write(
-            profile.profile_toml_path(),
-            format!("portal_endpoint = \"{}\"\n", server.uri()),
-        )
-        .unwrap();
-        std::fs::write(profile.portal_token_path(), "test-token").unwrap();
-
-        // Ensure the onboard endpoint falls back to the portal base URL.
-        let _guard = super::OnboardEndpointEnvGuard::set_for_test(None);
-
-        let ctx = crate::cmd::Ctx {
-            profile,
-            output: OutputContext::from_env(ColorChoice::Never),
-            narrate: false,
-            narrate_json: false,
-            uuid: false,
-        };
-
-        let err = crate::cmd::access::run(&ctx, AccessCmd::Repo(RepoCmd::Policy { json: false }))
-            .await
-            .expect_err("HTTP error must surface from repo policy");
-
-        // Mirror main.rs's report_anyhow: GoatError → DisplayHuman, else {err:#}.
-        let rendered = if let Some(g) = err.downcast_ref::<crate::errors::GoatError>() {
-            format!("{}", crate::errors::DisplayHuman(g))
-        } else {
-            format!("{err:#}")
-        };
-        assert!(
-            rendered.contains("HTTP 500") && rendered.contains("E_PORTAL_SERVER_ERROR"),
-            "must include underlying portal error: {rendered}"
-        );
-        assert!(
-            rendered.contains("GOAT_ONBOARD_ENDPOINT"),
-            "must include onboard-endpoint configuration hint when falling back: {rendered}"
-        );
-    }
-
-    #[tokio::test]
-    async fn repo_policy_onboard_endpoint_hint_suppressed_when_configured() {
-        use crate::output::{ColorChoice, OutputContext};
-        use tempfile::TempDir;
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/onboard/repo-access/policy"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&server)
-            .await;
-
-        let tmp = TempDir::new().unwrap();
-        let profile = crate::profile::Profile {
-            dir: tmp.path().join("profile"),
-            context: "default".into(),
-        };
-        std::fs::create_dir_all(profile.context_dir()).unwrap();
-        let toml_body = format!(
-            "portal_endpoint = \"{url}\"\nonboard_endpoint = \"{url}\"\n",
-            url = server.uri()
-        );
-        std::fs::write(profile.profile_toml_path(), toml_body).unwrap();
-        std::fs::write(profile.portal_token_path(), "test-token").unwrap();
-
-        let ctx = crate::cmd::Ctx {
-            profile,
-            output: OutputContext::from_env(ColorChoice::Never),
-            narrate: false,
-            narrate_json: false,
-            uuid: false,
-        };
-
-        let err = crate::cmd::access::run(&ctx, AccessCmd::Repo(RepoCmd::Policy { json: false }))
-            .await
-            .expect_err("HTTP error must surface from repo policy");
-
-        let rendered = if let Some(g) = err.downcast_ref::<crate::errors::GoatError>() {
-            format!("{}", crate::errors::DisplayHuman(g))
-        } else {
-            format!("{err:#}")
-        };
-        assert!(
-            rendered.contains("HTTP 500") && rendered.contains("E_PORTAL_SERVER_ERROR"),
-            "must include underlying portal error: {rendered}"
-        );
-        assert!(
-            !rendered.contains("GOAT_ONBOARD_ENDPOINT"),
-            "must NOT include onboard-endpoint hint when override is configured: {rendered}"
-        );
     }
 }

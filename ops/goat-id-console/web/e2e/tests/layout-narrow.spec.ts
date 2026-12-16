@@ -83,27 +83,11 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 
-  test(`repository editor and identity card read cleanly at 1366px (${theme})`, async ({ page, request }, info) => {
+  test(`identity card reads cleanly at 1366px (${theme})`, async ({ page, request }, info) => {
     const p = await seedSubmitted(request);
     await withTheme(page, theme);
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(`/onboarding?status=submitted&id=${p.id}`);
-
-    // Repository editor: one row, unstretched select, standard "Add" button.
-    const input = page.locator("#repoaccess-add-repo");
-    const select = page.locator("#repoaccess-add-perm");
-    const add = page.locator("#repoaccess-add-btn");
-    await expect(input).toBeVisible();
-    await expect(add).toHaveText("Add");
-    await expect(add).toHaveClass(/\bprimary\b/);
-    const [ib, sb, bb] = [await input.boundingBox(), await select.boundingBox(), await add.boundingBox()];
-    const panel = await page.locator("#repoaccess-panel").boundingBox();
-    expect(ib && sb && bb && panel).toBeTruthy();
-    const mid = (b: { y: number; height: number }) => b.y + b.height / 2;
-    expect(Math.abs(mid(ib!) - mid(sb!)), "input and select share a row").toBeLessThan(4);
-    expect(Math.abs(mid(sb!) - mid(bb!)), "select and button share a row").toBeLessThan(4);
-    expect(sb!.width, "the select is only as wide as its options").toBeLessThan(panel!.width / 2);
-    expect(ib!.width, "the text field takes the free width").toBeGreaterThan(sb!.width);
 
     // Identity card: the email wraps only at natural points (@ . / - _), not
     // mid-word. Walk the text one character at a time and record the character

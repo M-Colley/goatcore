@@ -83,6 +83,12 @@ var machineUngatedRoutes = map[string]bool{
 // reads redact credentials in the handlers (redactAboveTierVr6w).
 var machineProposalRoutes = map[string]string{
 	"POST /api/onboard/proposals/{id}/offboard": "onboard_offboard",
+	// Preparing GitHub cleanup closes the person's notice queue, returns
+	// their repository and GitHub account bindings, and mints the receipt
+	// that lets the finish report set the GitHub verdict; the finish report
+	// closes the departure and records that verdict.
+	"POST /api/onboard/proposals/{id}/offboard-github-prepare": "onboard_offboard_github_prepare",
+	"POST /api/onboard/proposals/{id}/offboard-finish":         "onboard_offboard_finish",
 }
 
 // machineActionRoutesVr6w are the follow-up action queue routes (mesh-key
@@ -232,8 +238,16 @@ func (s *Server) machineTargetGate(next http.HandlerFunc) http.HandlerFunc {
 			if action, ok := machineProposalRoutes[r.Pattern]; ok && s.Onboard != nil {
 				pr := onboardPrincipalFromCtx(r.Context())
 				if pr.IsOperator && perPersonOperatorKeyVr6w(r) {
-					if p, err := s.Onboard.GetProposal(r.Context(), r.PathValue("id")); err == nil && s.personTierRankVr6w(r, p, nil) >= platformTier {
-						s.emitAuditWithInviteToken(r, Actor{Email: pr.Handle}, action, p.ID, "", nil, nil, false, "refused", perPersonTierRefusal)
+					id := r.PathValue("id")
+					p, err := s.Onboard.GetProposal(r.Context(), id)
+					if err != nil && !errors.Is(err, onboardstore.ErrNotFound) {
+						// No person to rank: refuse rather than pass unchecked.
+						s.emitAuditWithInviteToken(r, Actor{Email: pr.Handle}, action, id, "", nil, nil, false, "refused", "could not load the proposal to check its person's tier")
+						onboardError(w, http.StatusServiceUnavailable, "get_error", "could not load the proposal to check its person's tier")
+						return
+					}
+					if err == nil && s.personTierRankVr6w(r, p, nil) >= platformTier {
+						s.emitAuditWithInviteToken(r, Actor{Email: pr.Handle}, action, id, "", nil, nil, false, "refused", perPersonTierRefusal)
 						onboardError(w, http.StatusForbidden, "forbidden", perPersonTierRefusal)
 						return
 					}

@@ -42,7 +42,11 @@
         },
         "github": {
           "type": "string",
-          "description": "Optional GitHub username (login) for repo-collaborator grants at onboarding (docs/design/onboarding-github-repo-grants.md). Normalized to a bare login, no leading @."
+          "description": "Operator-verified GitHub login for workstation offboarding. Set to \"-\" when the person holds no GitHub account. Intake leaves this field unset."
+        },
+        "github_username_hint": {
+          "type": "string",
+          "description": "Optional GitHub username entered at intake or corrected at review. Used to prefill the account preview for advance security notices. Carries no verified account binding or access."
         },
         "email": {
           "type": "string",

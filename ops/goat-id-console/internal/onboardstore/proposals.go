@@ -112,17 +112,14 @@ type Proposal struct {
 	// the welcome package renders it as a link (portal base + this path). '' when
 	// absent (legacy rows / browse tier with no fabric cert).
 	BundlePath string `db:"bundle_path" json:"bundle_path,omitempty"`
-	// RepoGrantsJSON is the JSON array of GitHub repo-collaborator grants
-	// attempted at provision ({owner, repo, permission, outcome}), recorded
-	// fail-open so the welcome package can surface them. "[]" when none / feature
-	// off (docs/design/onboarding-github-repo-grants.md).
-	RepoGrantsJSON string `db:"repo_grants" json:"repo_grants,omitempty"`
-	// RepoOverridesJSON is the JSON object of per-onboardee repo-grant OVERRIDES
-	// (the "audible" layer): {add:[{repo,permission}], remove:[{repo}]}. Set at
-	// sponsor-approve / admin-approve / provision; the effective grant set is the
-	// on-rails policy composed with these (docs/design/onboarding-github-repo-grants.md
-	// §2). "{}" when none / on pre-column rows.
-	RepoOverridesJSON string `db:"repo_overrides" json:"repo_overrides,omitempty"`
+	// Legacy repository grant history and retired policy overrides. The
+	// security-notice fields below are read from the local invitation table.
+	RepoGrantsJSON          string `db:"repo_grants" json:"-"`
+	RepoOverridesJSON       string `db:"repo_overrides" json:"-"`
+	SecurityAdvancePending  string `db:"advance_pending" json:"-"`
+	SecurityAdvanceHistory  string `db:"advance_history" json:"-"`
+	SecurityAdvanceClosed   bool   `db:"advance_closed" json:"-"`
+	SecurityAdvanceVerified bool   `db:"advance_verified" json:"-"`
 	// CollabAccount is the collaboration-environment account the runner provisioned
 	// (collab.enabled), written back on the onboarded result. Recorded read-only for
 	// mesh-plane awareness (the mesh tracks who has collab access, never governs it).
@@ -401,7 +398,11 @@ func (s *Store) ListProposalsFiltered(ctx context.Context, status, email string)
 // GetProposal returns one proposal by id, or ErrNotFound.
 func (s *Store) GetProposal(ctx context.Context, id string) (*Proposal, error) {
 	var p Proposal
-	err := s.db.GetContext(ctx, &p, `SELECT * FROM onboard_proposals WHERE id = $1`, id)
+	err := s.db.GetContext(ctx, &p, `SELECT p.*, COALESCE(a.pending,'') AS advance_pending,
+	    COALESCE(a.history,'[]') AS advance_history, COALESCE(a.closed,false) AS advance_closed,
+	    COALESCE(a.verified_for=p.offboard_requested_at,false) AS advance_verified
+	    FROM onboard_proposals p LEFT JOIN onboard_security_advance a ON a.proposal_id=p.id
+	    WHERE p.id=$1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -680,7 +681,7 @@ var ErrFinishNotDeparted = errors.New("this person has no departure on record he
 // RecordOffboardFinish records the departure's finish step (ADR 1272 section
 // 6) on a row that holds a departure. A later report replaces an earlier
 // one, so a failed finish that is run again shows its last outcome.
-func (s *Store) RecordOffboardFinish(ctx context.Context, id, by, outcome, summary string) error {
+func (s *Store) RecordOffboardFinish(ctx context.Context, id, by, outcome, summary string, checked *Proposal) error {
 	ok := false
 	for _, o := range FinishOutcomes {
 		ok = ok || o == outcome
@@ -688,11 +689,20 @@ func (s *Store) RecordOffboardFinish(ctx context.Context, id, by, outcome, summa
 	if !ok {
 		return fmt.Errorf("record offboard finish: %q is not one of success, failed, incomplete", outcome)
 	}
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	requestedAt := int64(-1)
+	if checked != nil {
+		requestedAt = checked.OffboardRequestedAt
+	}
+	res, err := tx.ExecContext(ctx,
 		`UPDATE onboard_proposals SET offboard_finished_at = $1, offboard_finished_by = $2,
 		   offboard_finish_outcome = $3, offboard_finish_summary = $4
-		 WHERE id = $5 AND status = ANY($6)`,
-		time.Now().Unix(), by, outcome, summary, id, DepartureStatuses)
+		 WHERE id = $5 AND status = ANY($6) AND ($7::bigint=-1 OR offboard_requested_at=$7)`,
+		time.Now().Unix(), by, outcome, summary, id, DepartureStatuses, requestedAt)
 	if err != nil {
 		return fmt.Errorf("record offboard finish: %w", err)
 	}
@@ -701,7 +711,11 @@ func (s *Store) RecordOffboardFinish(ctx context.Context, id, by, outcome, summa
 	if n == 0 {
 		return ErrFinishNotDeparted
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `UPDATE onboard_security_advance SET verified_for=$2
+	    WHERE proposal_id=$1 AND closed`, id, requestedAt); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetOffboardResult records the offboard leg's terminal result in ONE
@@ -872,51 +886,6 @@ func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, han
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit proposal result: %w", err)
-	}
-	return nil
-}
-
-// SetProposalRepoGrants persists the JSON array of GitHub repo-collaborator
-// grant outcomes recorded at provision (fail-open — this never gates the
-// onboard). A blank value is normalized to "[]". Returns ErrNotFound when id is
-// unknown.
-func (s *Store) SetProposalRepoGrants(ctx context.Context, id, repoGrantsJSON string) error {
-	if strings.TrimSpace(repoGrantsJSON) == "" {
-		repoGrantsJSON = "[]"
-	}
-	// With a site configured only the owner site records them (owner.go).
-	owned, args := s.ownerFilter("owner_site", []any{repoGrantsJSON, id})
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET repo_grants = $1 WHERE id = $2`+owned, args...)
-	if err != nil {
-		return fmt.Errorf("set proposal repo grants: %w", err)
-	}
-	n, raErr := res.RowsAffected()
-	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
-	if n == 0 {
-		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
-	}
-	return nil
-}
-
-// SetProposalRepoOverrides persists the JSON object of per-onboardee repo-grant
-// overrides (the "audible" layer). A blank value is normalized to "{}". Returns
-// ErrNotFound when id is unknown.
-func (s *Store) SetProposalRepoOverrides(ctx context.Context, id, repoOverridesJSON string) error {
-	if strings.TrimSpace(repoOverridesJSON) == "" {
-		repoOverridesJSON = "{}"
-	}
-	// With a site configured only the owner site records them (owner.go).
-	owned, args := s.ownerFilter("owner_site", []any{repoOverridesJSON, id})
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET repo_overrides = $1 WHERE id = $2`+owned, args...)
-	if err != nil {
-		return fmt.Errorf("set proposal repo overrides: %w", err)
-	}
-	n, raErr := res.RowsAffected()
-	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
-	if n == 0 {
-		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -1134,6 +1103,11 @@ func (s *Store) reenterApproved(ctx context.Context, id, from, update string, ar
 	}
 	if err := ValidateProvisioningManifest(manifest); err != nil {
 		return false, err
+	}
+	if from == ProposalArchived {
+		if err := cancelSecurityAdvance(ctx, tx, id); err != nil {
+			return false, err
+		}
 	}
 	res, err := tx.ExecContext(ctx, update, args(manifest)...)
 	if err != nil {

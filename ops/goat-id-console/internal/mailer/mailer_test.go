@@ -34,17 +34,13 @@ func TestComposeInvite_blankPurposeRendersNameOnly(t *testing.T) {
 	}
 }
 
-// The invite tells the candidate which answers have consequences. Three of the
-// four are labeled "optional" on the form, which reads as "unimportant" — a
-// wrong organization was a dead end for the reviewer, and a blank GitHub
-// username silently means no repositories.
+// The invite explains the inputs that shape the candidate's goatnet access.
 func TestComposeInvite_namesTheConsequentialFields(t *testing.T) {
 	msg := (&Mailer{}).ComposeInvite("c@example.test", "https://intake.example/onboard.html?t=tok",
 		"sponsor@example.test", "zagros", "sandbox", "partner onboarding", 0)
 
 	for _, want := range []string{
 		"Organization — your employer or unit, NOT your own name",
-		"Leave it blank and you get no repositories",
 		"YOUR OWN citizenship, required",
 		"allowance on your enrollment key",
 	} {
@@ -59,6 +55,10 @@ func TestComposeInvite_namesTheConsequentialFields(t *testing.T) {
 	if !strings.Contains(msg, "single-use and time-limited") {
 		t.Error("invite lost the single-use warning")
 	}
+	if strings.Contains(msg, "GitHub username") || strings.Contains(msg, "repository access") {
+		t.Fatal("invite must not promise or request GitHub access")
+	}
+
 }
 
 // F-363: "time-limited" told the candidate nothing and told the sponsor nothing.

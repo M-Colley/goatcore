@@ -38,6 +38,14 @@
       turn off id_admin_console_frontdoor_tls_enabled.
     quiet: true
 
+- name: Validate optional security-notice access configuration on the hub
+  ansible.builtin.assert:
+    that:
+      - (id_admin_console_security_advance_repo | trim | length > 0) == (id_admin_console_security_advance_token | trim | length > 0)
+    fail_msg: "X-ADVANCE-001: set both SECURITY_ADVANCE_REPO and GITHUB_SECURITY_ADVANCE_TOKEN on the hub, or leave both empty"
+  no_log: true
+  when: id_admin_console_is_hub_or_single_site | bool
+
 - name: Require id-admin-console inputs
   ansible.builtin.assert:
     that:
@@ -137,131 +145,6 @@
     owner: root
     group: root
     mode: "0644"
-
-# Repo-access policy (onboarding GitHub repo-grants). Content-driven from a
-# group_var so a goatnet's policy is declared in config, not a fleet file; the
-# console reads it fresh at each provision (editing it needs no redeploy — see
-# docs/design/onboarding-github-repo-grants.md §"Editing the policy").
-- name: Ensure repo-access policy host directory
-  ansible.builtin.file:
-    path: "{{ id_admin_console_repo_access_host_path | dirname }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Write repo-access policy to host
-  ansible.builtin.copy:
-    content: "{{ id_admin_console_repo_access_content }}"
-    dest: "{{ id_admin_console_repo_access_host_path }}"
-    owner: root
-    group: root
-    mode: "0644"
-  notify: reload id-admin-console compose
-
-# Token clobber-safety. The repo-grant lane depends on GITHUB_ONBOARD_TOKEN,
-# which this role templates from the DEPLOYING SHELL'S environment. So any
-# deploy run without it in scope rewrites a working token to empty and kills
-# the lane — silently, because grantRepoAccess treats an empty token as "off".
-#
-# An unrelated, perfectly legitimate console deploy by another operator is
-# enough to do this.
-#
-# Refuse the REGRESSION only (host has one, this run would clear it). A first
-# deploy with no token anywhere stays allowed — that is a goatnet that has not
-# adopted the lane, not a mistake. Override with
-# -e id_admin_console_allow_github_token_clear=true when clearing is intended.
-- name: Token clobber-safety — does the host currently hold a GitHub onboard token?
-  ansible.builtin.shell:
-    cmd: "grep -c '^GITHUB_ONBOARD_TOKEN=.' {{ id_admin_console_compose_dir }}/id-admin-console.env 2>/dev/null || true"
-  register: idac_live_gh_token
-  changed_when: false
-  check_mode: false
-  failed_when: false
-
-- name: Token clobber-safety — refuse to clear a working GITHUB_ONBOARD_TOKEN
-  ansible.builtin.assert:
-    that:
-      - (idac_live_gh_token.stdout | trim | int) == 0
-        or (id_admin_console_github_onboard_token | default('') | trim | length) > 0
-        or (id_admin_console_allow_github_token_clear | default(false) | bool)
-    quiet: true
-    fail_msg: |
-      REFUSING: {{ id_admin_console_compose_dir }}/id-admin-console.env on this host
-      currently holds a GITHUB_ONBOARD_TOKEN, and this run would write an EMPTY one —
-      silently disabling every repo grant at onboarding.
-
-      Almost certainly your shell lacks the variable. It lives in
-      .envrc.local.d/10-cloud-and-thirdparty.envrc; run the deploy from a shell
-      where direnv has loaded it, or `direnv exec <repo> <deploy command>`.
-
-      If clearing IS what you want, re-run with
-        -e id_admin_console_allow_github_token_clear=true
-    success_msg: "GitHub onboard token: no regression (live={{ idac_live_gh_token.stdout | trim }}, incoming={{ 'set' if (id_admin_console_github_onboard_token | default('') | trim | length) > 0 else 'empty' }})."
-
-# A policy that grants repos while no token exists anywhere is not an error —
-# it is a goatnet that has declared intent and not yet supplied the credential.
-# Say so once, loudly, rather than leaving it to be discovered by a partner who
-# never received a repo.
-- name: Token clobber-safety — warn when a repo policy is declared but no token exists
-  ansible.builtin.debug:
-    msg: >-
-      NOTE: this goatnet declares a repo-access policy but GITHUB_ONBOARD_TOKEN is
-      empty, so onboarding will grant NO repositories. The console records an empty
-      grant list, which reads identically to "the policy matched nothing". Mint a
-      fine-grained PAT (Administration: write on the granted repos) and export
-      GITHUB_ONBOARD_TOKEN — see docs/design/onboarding-github-repo-grants.md.
-  when:
-    - (id_admin_console_github_onboard_token | default('') | trim | length) == 0
-    - (idac_live_gh_token.stdout | trim | int) == 0
-    - "'repo:' in (id_admin_console_repo_access_content | default(''))"
-
-# The token must be able to grant every repository the policy names. A
-# fine-grained token sees only the repositories chosen when it was made, so a
-# repository added to the policy later answers 404 and every grant to it fails
-# for everyone onboarded after (#2107: three repositories failed for months).
-# One read-only GET per policy repository with the token this deploy writes.
-# Override with -e id_admin_console_allow_token_short_of_policy=true.
-- name: Token coverage — can the incoming token see every policy repository?
-  ansible.builtin.command:
-    argv:
-      - python3
-      - "{{ playbook_dir }}/../scripts/repo-policy-token-coverage.py"
-      - --policy
-      - "-"
-    stdin: "{{ id_admin_console_repo_access_content }}"
-  environment:
-    GITHUB_ONBOARD_TOKEN: "{{ id_admin_console_github_onboard_token | default('') | trim }}"
-  delegate_to: localhost
-  run_once: true
-  become: false
-  register: idac_token_coverage
-  changed_when: false
-  check_mode: false
-  failed_when: false
-  when:
-    - (id_admin_console_github_onboard_token | default('') | trim | length) > 0
-    - "'repo:' in (id_admin_console_repo_access_content | default(''))"
-
-- name: Token coverage — refuse a token that cannot grant the whole policy
-  ansible.builtin.assert:
-    that:
-      - idac_token_coverage.rc == 0
-        or (id_admin_console_allow_token_short_of_policy | default(false) | bool)
-    quiet: true
-    fail_msg: |
-      REFUSING: the GitHub token this deploy would write cannot see every
-      repository in this goatnet's repo-access policy, so every grant to the
-      repositories marked MISS would fail at onboarding:
-
-      {{ idac_token_coverage.stdout | default('') }}
-
-      Add them under Repository access on the token
-      (github.com/settings/personal-access-tokens), then re-run. Nothing on the
-      host has changed. If the gap is intended, re-run with
-        -e id_admin_console_allow_token_short_of_policy=true
-    success_msg: "{{ (idac_token_coverage.stdout_lines | default(['token coverage: skipped'])) | last }}"
-  when: idac_token_coverage is not skipped
 
 # --- Store engine (ADR 1165 step A) ---
 # Refuses before anything below is rendered or started unless the image's

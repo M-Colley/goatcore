@@ -405,13 +405,6 @@ type Recipient struct {
 	Publisher       bool // may WRITE to the Zenoh data fabric (implies FabricAccess)
 	AdminConsole    bool // tier grants the admin console
 
-	// GitHubUsername is the enrollee's GitHub login (identity.github), when
-	// captured — surfaced on the summary line + the repo-access section.
-	GitHubUsername string
-	// RepoGrants are the GitHub repo-collaborator grants attempted at provision
-	// (docs/design/onboarding-github-repo-grants.md), each with its outcome. The
-	// "Repository access" section lists them so the person knows what to accept.
-	RepoGrants []RepoGrant
 	// AdminOperator is set for the escalated admin tiers (iam-admin /
 	// platform-admin): they get an extra "Operator setup" section pointing at the
 	// out-of-band operator bundle + the admin CLI capabilities.
@@ -426,34 +419,6 @@ type Recipient struct {
 	// a blank value renders a generic "the shared account your operator gives you"
 	// instruction rather than fabricating a per-handle login.
 	MgmtSSHUser string
-}
-
-// RepoGrant is one GitHub repo-collaborator grant surfaced in the welcome
-// package: the repo, the permission level, the outcome (added/invited/failed) of
-// the provision-time attempt, and the Source that put it on the list
-// ("policy" from the on-rails engine, or "audible" from a per-onboardee override).
-type RepoGrant struct {
-	Owner      string
-	Repo       string
-	Permission string
-	Outcome    string
-	// Source is "policy" | "audible" | "" (legacy rows / pre-audible grants,
-	// which render with no source tag).
-	Source string
-	// HTTPStatus is the status GitHub answered a FAILED grant with (0 when the
-	// request never got an answer, and on every success). Failure is a short
-	// safe class derived from it (repoaccess.FailureClass). Both are persisted
-	// with the proposal so the durable record is enough to triage a refusal
-	// without the console log (#2107). Neither carries a token or a body.
-	HTTPStatus int    `json:",omitempty"`
-	Failure    string `json:",omitempty"`
-}
-
-// Granted reports whether GitHub confirmed this grant: an invitation was
-// created or the person already had access. Anything else, a recorded
-// failure or a blank or unknown outcome, is not evidence of access.
-func (g RepoGrant) Granted() bool {
-	return g.Outcome == "added" || g.Outcome == "invited"
 }
 
 // Artifacts are the one-time secrets minted at provisioning. Either may be blank
@@ -754,9 +719,6 @@ func build(cat Catalog, r Recipient, a Artifacts, up *Upgrade, reissue bool) *do
 	}
 	if r.Publisher {
 		summary += " | data fabric: Publisher"
-	}
-	if gh := strings.TrimSpace(r.GitHubUsername); gh != "" {
-		summary += " | github: " + gh
 	}
 	d.meta(summary)
 	d.blank()
@@ -1393,11 +1355,6 @@ func build(cat Catalog, r Recipient, a Artifacts, up *Upgrade, reissue bool) *do
 		d.blank()
 	}
 
-	// Repository access (docs/design/onboarding-github-repo-grants.md). Present
-	// only when repos were granted, or as a gentle nudge when a code-facing tier
-	// gave no github username. Never shown for browse / iam-admin with no username.
-	renderRepoAccess(d, r, cat)
-
 	// Admin tiers onboard other people — teach the two-door distinction up
 	// front, because identities created through the login-only form are never
 	// usable.
@@ -1460,93 +1417,6 @@ func guideTierParam(tier string) string {
 	// never name a view the guide would not render (and a hand-edited value
 	// degrades to browse there too, never to something broader).
 	return RoleByKey(tier).Key
-}
-
-// codeFacingTier reports whether a tier is expected to want repo access (so a
-// missing github username warrants a nudge rather than silence).
-func codeFacingTier(tier string) bool {
-	return tier == "developer" || tier == "platform-admin"
-}
-
-// renderRepoAccess writes the "Repository access" section. Grants GitHub
-// confirmed (added / invited) are listed with their github.com link and the
-// accept-the-invite note. Grants it refused, or whose outcome is unknown, are
-// listed separately as unconfirmed with the next step, never under "You've
-// been added" (#2107). When none were attempted but the tier is code-facing
-// and no github username was captured, it tells the person what they are
-// missing and where to add one: the identity console's /github page, which
-// re-runs the grant. Browse / iam-admin with no username: nothing.
-func renderRepoAccess(d *doc, r Recipient, cat Catalog) {
-	if len(r.RepoGrants) > 0 {
-		var granted, notGranted []RepoGrant
-		for _, g := range r.RepoGrants {
-			if g.Granted() {
-				granted = append(granted, g)
-			} else {
-				notGranted = append(notGranted, g)
-			}
-		}
-		d.rule()
-		d.h2("Repository access")
-		d.rule()
-		if len(granted) > 0 {
-			d.para("You've been added to these repositories — accept the invite (if any) to open each:")
-			for _, g := range granted {
-				d.cmd("  " + repoGrantLine(g) + " — https://github.com/" + g.Owner + "/" + g.Repo)
-			}
-			d.para("If a repo shows a pending invitation, accept it from your GitHub notifications.")
-		}
-		if len(notGranted) > 0 {
-			if len(granted) > 0 {
-				d.blank()
-			}
-			d.para("Access to these repositories has not been confirmed:")
-			for _, g := range notGranted {
-				d.cmd("  " + repoGrantLine(g))
-			}
-			d.para("Ask your sponsor or a goatnet")
-			d.para("operator to check the grant outcome; the GitHub page of")
-			d.para("the identity console re-runs the grant:")
-			if u := joinConsolePath(cat.AdminConsole, "/github"); u != "" {
-				d.cmd("  " + u)
-			} else {
-				d.para("the GitHub page of the identity console (/github).")
-			}
-		}
-		d.blank()
-		return
-	}
-	if strings.TrimSpace(r.GitHubUsername) == "" && codeFacingTier(r.Tier) {
-		d.rule()
-		d.h2("Repository access")
-		d.rule()
-		d.para("You gave no GitHub username, so you have not been added to the example and")
-		d.para("partner repositories your level includes. Add it yourself, any time, and the")
-		d.para("repositories are granted then:")
-		if u := joinConsolePath(cat.AdminConsole, "/github"); u != "" {
-			d.cmd("  " + u)
-		} else {
-			d.para("the GitHub page of the identity console (/github).")
-		}
-		d.blank()
-	}
-}
-
-// repoGrantLine is "owner/repo (permission) (source)": the permission and the
-// reason the repo is on the list (policy default vs a per-onboardee audible).
-// Empty values (legacy rows) render nothing.
-func repoGrantLine(g RepoGrant) string {
-	line := g.Owner + "/" + g.Repo
-	if g.Permission != "" {
-		line += " (" + g.Permission + ")"
-	}
-	switch g.Source {
-	case "policy":
-		line += " (policy)"
-	case "audible":
-		line += " (audible)"
-	}
-	return line
 }
 
 // renderAdminOnboardingGuide writes the admin-tier "onboarding other people"

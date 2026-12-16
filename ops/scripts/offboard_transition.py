@@ -154,8 +154,8 @@ def main() -> int:
     orgs = [o.strip() for o in (os.getenv("GOAT_OFFBOARD_GITHUB_ORGS", "").strip() or
             offboard_driver.declared_value(repo, "goat_offboard_github_orgs") or "").split(",") if o.strip()]
     if to == "outside-collaborator" and not (login and orgs):
-        print("offboard: REFUSE — outside-collaborator needs the person's GitHub login (identity.github "
-              "or --github-user) and goat_offboard_github_orgs", file=sys.stderr)
+        print("offboard: REFUSE — outside-collaborator needs the person's GitHub login (identity.github) "
+              "and goat_offboard_github_orgs", file=sys.stderr)
         return 1
     print(f"\n==> transition {handle} to {to}: {BUILT[to]}")
     if to == "developer":
@@ -183,8 +183,7 @@ def main() -> int:
     for index, (goatnet, _, _, _) in enumerate(subjects if to == "developer" else []):
         argv = ["goat", "--context", f"{goatnet}-op", "admin", "platform-admin", "revoke", email,
                 "--env", goatnet, "--apply", "--json"]
-        if login:
-            argv += ["--github", login]
+        argv += ["--github", login] if login else ["--no-github-keys"]
         if index:
             argv.append("--no-1password")
         demote = run(argv)

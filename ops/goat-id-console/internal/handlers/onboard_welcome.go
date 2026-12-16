@@ -69,8 +69,7 @@ func (s *Server) welcomeCatalog(env string) welcome.Catalog {
 // welcomeManifest is the subset of the onboard manifest the welcome package reads.
 type welcomeManifest struct {
 	Identity struct {
-		Name   string `json:"name"`
-		GitHub string `json:"github"`
+		Name string `json:"name"`
 	} `json:"identity"`
 	Affiliation struct {
 		Kind string `json:"kind"`
@@ -98,7 +97,6 @@ func recipientFromProposal(p *onboardstore.Proposal) welcome.Recipient {
 		Email:           p.Email,
 		Tier:            p.Tier,
 		Groups:          m.Netbird.AutoGroups,
-		GitHubUsername:  strings.TrimSpace(m.Identity.GitHub),
 		AffiliationKind: strings.TrimSpace(m.Affiliation.Kind),
 		NoHandset:       m.Netbird.HandsetLimit != nil && *m.Netbird.HandsetLimit == 0,
 	}
@@ -110,11 +108,6 @@ func recipientFromProposal(p *onboardstore.Proposal) welcome.Recipient {
 	// Admin console + operator setup are granted to the escalated admin tiers only.
 	r.AdminConsole = p.Tier == "iam-admin" || p.Tier == "platform-admin"
 	r.AdminOperator = r.AdminConsole
-	// Repo-collaborator grants recorded at provision (fail-open), surfaced in the
-	// "Repository access" section. '' / '[]' → none.
-	if grants := parseRepoGrants(p.RepoGrantsJSON); len(grants) > 0 {
-		r.RepoGrants = grants
-	}
 	return r
 }
 
@@ -135,20 +128,6 @@ func needsSetupKey(p *onboardstore.Proposal) bool {
 		return true
 	}
 	return m.Netbird.Enabled
-}
-
-// parseRepoGrants decodes the persisted repo-grant outcomes into welcome
-// RepoGrant values (nil on empty / malformed — the section just renders nothing).
-func parseRepoGrants(raw string) []welcome.RepoGrant {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "[]" {
-		return nil
-	}
-	var gs []welcome.RepoGrant
-	if err := json.Unmarshal([]byte(raw), &gs); err != nil {
-		return nil
-	}
-	return gs
 }
 
 func containsFold(xs []string, want string) bool {

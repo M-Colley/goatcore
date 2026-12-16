@@ -291,6 +291,10 @@ type Config struct {
 	// and the membership-authority panel link to (admin guide, git clone,
 	// warrant membership declarations), e.g. "https://github.com/example/goat".
 	PlatformRepoURL string
+	// SecurityAdvanceRepo is the only private repository an explicit admin
+	// action can grant. Both fields empty disables this optional integration.
+	SecurityAdvanceRepo  string
+	SecurityAdvanceToken string
 	// CollabURL is the collaboration environment's front door named in the
 	// welcome package's collab block (NOTIFY_COLLAB_URL).
 	CollabURL string
@@ -383,15 +387,6 @@ type Config struct {
 	FrontDoorTLSEnabled       bool
 	FrontDoorTLSAddr          string   // e.g. ":8443"
 	FrontDoorAllowedClientIDs []string // front door SPIFFE ID(s), e.g. spiffe://<td>/traefik
-
-	// RepoAccessConfigPath points at the declarative role/identity → GitHub repo
-	// collaborator policy (docs/design/onboarding-github-repo-grants.md). The
-	// console reads it fresh at each provision. Absent file = feature off.
-	RepoAccessConfigPath string
-	// GitHubOnboardToken is the fine-grained PAT (Administration: write on the
-	// listed repos) used to add a collaborator at onboarding. Empty → repo grants
-	// are skipped (logged); the onboard proceeds. Never in a committed file.
-	GitHubOnboardToken string
 
 	// Dev-only flags. Refuse to start if any are true outside dev.
 	DevBypassAuth bool
@@ -554,8 +549,6 @@ func Load() (*Config, error) {
 	c.SESAPIRegion = envOr("SES_API_REGION", "")
 	c.SESAPIAccessKeyID = envOr("SES_API_ACCESS_KEY_ID", "")
 	c.SESAPISecretAccessKey = envOr("SES_API_SECRET_ACCESS_KEY", "")
-	c.RepoAccessConfigPath = envOr("REPO_ACCESS_CONFIG", "/etc/goat-id-console/repo-access.yaml")
-	c.GitHubOnboardToken = os.Getenv("GITHUB_ONBOARD_TOKEN")
 	c.NotifyToken = envOr("NOTIFY_TOKEN", "")
 	c.NotifyMgmtURL = envOr("NOTIFY_MGMT_URL", "")
 	c.SSHKeyTTLDays = envIntOr("SSH_KEY_TTL_DAYS", 90)
@@ -592,6 +585,8 @@ func Load() (*Config, error) {
 	c.NotifyPortalURL = envOr("NOTIFY_PORTAL_URL", "")
 	c.GuideRepoBaseURL = envOr("GUIDE_REPO_BASE_URL", "")
 	c.PlatformRepoURL = strings.TrimRight(envOr("PLATFORM_REPO_URL", "https://github.com/usareur-af/goatcore"), "/")
+	c.SecurityAdvanceRepo = strings.TrimSpace(os.Getenv("SECURITY_ADVANCE_REPO"))
+	c.SecurityAdvanceToken = strings.TrimSpace(os.Getenv("GITHUB_SECURITY_ADVANCE_TOKEN"))
 	c.CollabURL = strings.TrimRight(envOr("NOTIFY_COLLAB_URL", "https://collab.goat.example"), "/")
 	c.NotifyRelayHealthURL = envOr("NOTIFY_RELAY_HEALTH_URL", "")
 	c.NotifyMapURL = envOr("NOTIFY_MAP_URL", "")

@@ -84,7 +84,7 @@ func TestApplyFieldEdits_blankDisplayNameRefused(t *testing.T) {
 func TestFillEditable_draftPrefillsWhatCompletionWouldWrite(t *testing.T) {
 	s := newOnboardTestServer(t)
 	id := storeDraft(t, s, onboardstore.Prebound{Tier: "developer", Sector: "commercial"},
-		map[string]any{"name": "Pat Vendor", "email": "pat@demoforge.example", "organization": "Demoforge", "github_username": "patvendor"})
+		map[string]any{"name": "Pat Vendor", "email": "pat@demoforge.example", "organization": "Demoforge"})
 	p, err := s.Onboard.GetProposal(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
@@ -98,9 +98,6 @@ func TestFillEditable_draftPrefillsWhatCompletionWouldWrite(t *testing.T) {
 
 	if v.OrgDisplayName != "Demoforge" {
 		t.Errorf("OrgDisplayName = %q, want the organisation completion would write", v.OrgDisplayName)
-	}
-	if v.GitHub != "patvendor" {
-		t.Errorf("GitHub = %q, want the candidate's login", v.GitHub)
 	}
 	if v.OrgID != "demoforge" {
 		t.Errorf("OrgID = %q, want the id completion would derive", v.OrgID)
@@ -140,7 +137,6 @@ func TestHandleFieldEdits_draftApplyKeepsTheDisplayName(t *testing.T) {
 	form.Set(FieldAffiliationID, v.OrgID)
 	form.Set(FieldAffiliationNat, "UKR")
 	form.Set(FieldOrgDisplayName, v.OrgDisplayName)
-	form.Set(FieldIdentityGitHub, v.GitHub)
 	r := httptest.NewRequestWithContext(ctx, "POST", "/onboarding/"+id+"/fields", strings.NewReader(form.Encode()))
 	r.SetPathValue("id", id)
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -190,7 +186,6 @@ func TestHandleFieldEdits_draftNoOpApplyWritesNothing(t *testing.T) {
 	form.Set(FieldAffiliationID, v.OrgID)
 	form.Set(FieldAffiliationNat, v.OrgNation)
 	form.Set(FieldOrgDisplayName, v.OrgDisplayName)
-	form.Set(FieldIdentityGitHub, v.GitHub)
 	r := httptest.NewRequestWithContext(ctx, "POST", "/onboarding/"+id+"/fields", strings.NewReader(form.Encode()))
 	r.SetPathValue("id", id)
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

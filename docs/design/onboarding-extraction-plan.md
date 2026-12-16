@@ -18,17 +18,11 @@ on ZAGROS. Verified against the running fleet (not inferred):
 - **Front-desk collector** (`onboard-intake-collector`, `intake.zagros.example`) forwards
   the candidate paths to the console's `/public/onboard/*`; the portal is out of the candidate
   path.
-- **Deployed console** `sha-a8644ac` = the commit of #1539 — it carries the
-  coalition/sector/github capture + repo-grant hook. Env has the matching runner key
-  (`ONBOARD_OPERATOR_API_KEYS`), `GITHUB_ONBOARD_TOKEN`, and `PORTAL_INTERNAL_URL` for the
-  ADR 1071/1072 read-back.
-- **Proven end-to-end:** a live submit through the public front desk
-  (`POST intake.zagros.example/api/onboard/submit`) produced a console-store proposal whose
-  manifest carried `identity.github`, `affiliation.coalition`, and `affiliation.sector` — the
-  exact fields a portal-path submit drops. Test proposal rejected + single-use invite consumed
-  (no identity minted, no collaborator added). Repo-collaborator grant leg is wired
-  (`GITHUB_ONBOARD_TOKEN` + mounted `repo-access.yaml` + unit-tested); a full live-fire of the
-  provision-time grant is deferred (needs a real mint + real collaborator add).
+- **Historical cutover:** the console-owned candidate flow captured affiliation
+  metadata and produced proposals in the identity plane. Its former GitHub
+  repository-grant hook and username capture are now removed. See
+  [the current lifecycle boundary](identity-lifecycle-github-boundary.md).
+  Onboarding no longer needs a source-host token or repository policy.
 
 **Two follow-ons remain** (both already sequenced under "Sequenced follow-ons" below); neither
 is the candidate cutover, which is done:

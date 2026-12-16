@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -246,5 +247,50 @@ func TestDepartures_FinishStepClosesTheDeparture(t *testing.T) {
 	body := page.Body.String()
 	if !strings.Contains(body, `data-departure="`+handle+`" data-state="cut"`) || !strings.Contains(body, `data-departures-open="0"`) {
 		t.Errorf("a departure whose cut landed and whose finish succeeded is not closed")
+	}
+}
+
+func TestDepartures_GitHubFinishRequiresPreparedScope(t *testing.T) {
+	s := newOnboardTestServer(t)
+	h := s.Routes()
+	ctx := t.Context()
+	id := onboardedProposalInState(t, s, h, "person-50@example.org", onboardstore.ProposalOnboarded)
+	p := mustGetProposal(t, s, id)
+	const intent = `{"source":"security-advance-explicit","state":"queued","repository":"example-org/notices","github_id":42}`
+	if err := s.Onboard.QueueSecurityAdvance(ctx, p, intent); err != nil {
+		t.Fatal(err)
+	}
+	prepare := "/api/onboard/proposals/" + id + "/offboard-github-prepare"
+	report := "/api/onboard/proposals/" + id + "/offboard-finish"
+	if w := machineReq(t, h, "runner-key", http.MethodPost, prepare, ""); w.Code != http.StatusConflict {
+		t.Fatalf("prepare without departure = %d: %s", w.Code, w.Body.String())
+	}
+	if ok, err := s.Onboard.MarkOffboardedFrom(ctx, id, "operator", "fixture cut"); err != nil || !ok {
+		t.Fatalf("record departure = %v, %v", ok, err)
+	}
+	if w := machineReq(t, h, "runner-key", http.MethodPost, report, `{"outcome":"success"}`); w.Code != http.StatusConflict {
+		t.Fatalf("finish without preparation = %d: %s", w.Code, w.Body.String())
+	}
+	w := machineReq(t, h, "runner-key", http.MethodPost, prepare, "")
+	var prepared struct {
+		Bindings []onboardstore.SecurityAdvanceBinding `json:"bindings"`
+		Receipt  string                                `json:"receipt"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &prepared); w.Code != http.StatusOK || err != nil ||
+		prepared.Receipt == "" || len(prepared.Bindings) != 1 || prepared.Bindings[0].GitHubID != 42 {
+		t.Fatalf("prepare = %d: %s (%v)", w.Code, w.Body.String(), err)
+	}
+	p = mustGetProposal(t, s, id)
+	if p.SecurityAdvancePending != "" || !p.SecurityAdvanceClosed || p.SecurityAdvanceVerified {
+		t.Fatal("preparation must close the queue without reporting GitHub cleanup")
+	}
+	body := `{"outcome":"success","github_receipt":"` + prepared.Receipt + `"}`
+	if w := machineReq(t, h, "runner-key", http.MethodPost, report, body); w.Code != http.StatusOK {
+		t.Fatalf("report with verified scope = %d: %s", w.Code, w.Body.String())
+	}
+	plane := s.githubOffboardPlane(ctx, id)
+	if p := mustGetProposal(t, s, id); p.OffboardFinishOutcome != "success" || !p.SecurityAdvanceVerified ||
+		plane == nil || plane.Status != planeAbsent {
+		t.Fatalf("finish did not record GitHub verification: proposal=%+v plane=%+v", p, plane)
 	}
 }

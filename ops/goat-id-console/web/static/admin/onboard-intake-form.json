@@ -62,7 +62,6 @@
         { "path": "identity.email", "label": "Email", "type": "email", "schemaPath": "identity.email", "required": true, "help": "The Ory/Kratos login identifier. Also the de-dup key — a second onboarding with the same email is a collision, not a new person." },
         { "path": "identity.name", "label": "Display name", "type": "text", "schemaPath": "identity.name", "required": true, "help": "The person's (or system's) human-readable name. UTF-8 / diacritics are fine." },
         { "path": "identity.type", "label": "Principal type", "type": "enum", "enumFrom": "identity.type", "default": "person", "enumLabels": { "person": "person — a human", "system": "system — a machine / service / autonomous asset" }, "help": "person = a human; system = a machine/service/autonomous asset." },
-        { "path": "identity.github", "label": "GitHub username", "type": "text", "schemaPath": "identity.github", "help": "Optional GitHub login (e.g. octocat). Used to add them as a collaborator to policy-selected repos at onboarding (docs/design/onboarding-github-repo-grants.md). Normalized to a bare login (no leading @)." },
         { "path": "identity.added_by", "label": "Your email (you, the submitter)", "type": "email", "schemaPath": "identity.added_by", "required": true, "help": "YOUR email — not the person being onboarded (that's 'Email' above). Recorded as who provisioned this onboarding. This is the same 'you' shown as Sponsor at the bottom; the schema needs it as an email, the queue records it as your login handle." }
       ]
     },

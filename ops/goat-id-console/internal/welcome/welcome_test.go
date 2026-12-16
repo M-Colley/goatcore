@@ -294,73 +294,7 @@ func TestRender_adminTierGetsConsole(t *testing.T) {
 	}
 }
 
-// --- github repo access + admin/operator section --------------------------
-
-func TestRender_githubSummaryAndRepoSection(t *testing.T) {
-	out := Render(zagrosCatalog(),
-		Recipient{Name: "Dev", Handle: "dev", Tier: "developer",
-			Groups: []string{"DEVELOPER", "OBSERVER"}, FabricAccess: true, Publisher: true,
-			GitHubUsername: "octocat",
-			RepoGrants: []RepoGrant{
-				{Owner: "example-org", Repo: "example-pod", Permission: "pull", Outcome: "invited"},
-				{Owner: "example-org", Repo: "hello-galaxy-access-mgmt", Permission: "pull", Outcome: "added"},
-			}},
-		Artifacts{SetupKey: "K"})
-
-	must := []string{
-		"| github: octocat", // summary line append
-		"Repository access", // the section heading
-		"example-org/example-pod (pull) — https://github.com/example-org/example-pod",
-		"example-org/hello-galaxy-access-mgmt (pull) — https://github.com/example-org/hello-galaxy-access-mgmt",
-	}
-	for _, m := range must {
-		if !strings.Contains(out, m) {
-			t.Errorf("developer-with-repos package missing %q\n---\n%s", m, out)
-		}
-	}
-}
-
-func TestRender_repoGrantSourceTag(t *testing.T) {
-	out := Render(zagrosCatalog(),
-		Recipient{Name: "Dev", Handle: "dev", Tier: "developer",
-			Groups: []string{"DEVELOPER"}, GitHubUsername: "octocat",
-			RepoGrants: []RepoGrant{
-				{Owner: "example-org", Repo: "example-pod", Permission: "pull", Outcome: "added", Source: "policy"},
-				{Owner: "example-org", Repo: "extra-repo", Permission: "push", Outcome: "invited", Source: "audible"},
-			}},
-		Artifacts{SetupKey: "K"})
-	must := []string{
-		"example-org/example-pod (pull) (policy) — https://github.com/example-org/example-pod",
-		"example-org/extra-repo (push) (audible) — https://github.com/example-org/extra-repo",
-	}
-	for _, m := range must {
-		if !strings.Contains(out, m) {
-			t.Errorf("source-tagged repo line missing %q\n---\n%s", m, out)
-		}
-	}
-}
-
-func TestRender_developerNoGithubGetsNudge(t *testing.T) {
-	out := Render(zagrosCatalog(),
-		Recipient{Name: "Dev", Handle: "dev", Tier: "developer",
-			Groups: []string{"DEVELOPER"}, FabricAccess: true, Publisher: true},
-		Artifacts{SetupKey: "K"})
-	if !strings.Contains(out, "You gave no GitHub username") || !strings.Contains(out, "/github") {
-		t.Errorf("a code-facing developer with no github username should get the nudge:\n%s", out)
-	}
-	if strings.Contains(out, "| github:") {
-		t.Error("no github username should not append to the summary")
-	}
-}
-
-func TestRender_browseNoGithubRendersNoRepoSection(t *testing.T) {
-	out := Render(zagrosCatalog(),
-		Recipient{Name: "Obs", Handle: "obs", Tier: "browse", Groups: []string{"OBSERVER"}},
-		Artifacts{SetupKey: "K"})
-	if strings.Contains(out, "Repository access") {
-		t.Errorf("browse tier with no github should get no repo-access section:\n%s", out)
-	}
-}
+// --- admin/operator section ----------------------------------------------
 
 func TestRender_adminOperatorSectionForEscalatedTiers(t *testing.T) {
 	for _, tier := range []string{"iam-admin", "platform-admin"} {

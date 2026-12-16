@@ -378,15 +378,15 @@ func TestFieldEdit_OnStrandedDraftCompletesFirst(t *testing.T) {
 		map[string]any{"name": "Edit Draft", "email": "edit@example.test", "organization": "Draft Org", "sector": "commercial"})
 
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/onboard/proposals/"+id+"/fields", nil)
-	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldIdentityGitHub: "edit-person"}); ferr != nil {
+	if _, ferr := s.applyFieldEdits(r, id, map[string]string{FieldOrgDisplayName: "edit-person"}); ferr != nil {
 		t.Fatalf("field edit on completable draft refused: %v", ferr)
 	}
 	p, m := loadProposal(t, s, id)
 	if !p.Complete {
 		t.Fatalf("draft must be complete after the edit, note=%q", p.Note)
 	}
-	if gh, _ := m["identity"].(map[string]any)["github"].(string); gh != "edit-person" {
-		t.Fatalf("identity.github = %q, want edit-person", gh)
+	if gh := orgDisplayName(m); gh != "edit-person" {
+		t.Fatalf("org.display_name = %q, want edit-person", gh)
 	}
 }
 
@@ -397,7 +397,7 @@ func TestFieldEdit_OnTierlessDraftRefusesWithReason(t *testing.T) {
 	id := storeDraft(t, s, onboardstore.Prebound{}, map[string]any{"name": "Tierless Edit", "email": "tedit@example.test"})
 
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/onboard/proposals/"+id+"/fields", nil)
-	_, ferr := s.applyFieldEdits(r, id, map[string]string{FieldIdentityGitHub: "someone"})
+	_, ferr := s.applyFieldEdits(r, id, map[string]string{FieldOrgDisplayName: "someone"})
 	if ferr == nil {
 		t.Fatal("edit on an uncompletable draft must be refused")
 	}

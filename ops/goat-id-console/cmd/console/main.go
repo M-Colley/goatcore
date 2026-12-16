@@ -171,6 +171,9 @@ func run() error {
 	// Graceful shutdown plumbing.
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	if ownedWrites && srv.SecurityAdvance != nil {
+		go srv.RunSecurityAdvance(ctx)
+	}
 
 	// Enrollment watcher (internal/enrollwatch): the one OBSERVED transition in
 	// the onboarding lifecycle — onboarded → enrolled, when the person actually

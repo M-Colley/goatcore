@@ -9,7 +9,7 @@
          the URL fragment (#q=), read and written by onboard-find.js only; the
          server never sees it, so there is nothing to prefill here. */}}
     <input id="candidate-filter" type="search" autocomplete="off" spellcheck="false"
-           placeholder="Find a candidate by email, name, handle or GitHub"
+           placeholder="Find a candidate by email, name or handle"
            aria-label="Find a candidate across every stage" aria-controls="ob-find"
            oninput="filterCandidates(this.value)">
     <a class="btn primary" href="/onboarding/invite">+ Sponsor a Candidate</a>
@@ -273,6 +273,64 @@
     {{else if .Proposal}}
       <div id="idcard"></div>
       {{$p := .Proposal}}
+      {{if eq $p.Status "sponsor_approved"}}
+      {{with .SecurityAdvance}}
+      <section id="repoaccess-panel" class="auth ob-repo-access" aria-labelledby="repoaccess-heading">
+        <div class="body">
+          <h4 id="repoaccess-heading" class="lab">Private Repo Access</h4>
+          <div class="ob-repo-row">
+            <div class="ob-repo-name">
+              <code>{{.Repository}}</code>
+              <span class="gloss">Read access</span>
+            </div>
+            {{if .Unavailable}}
+            <p>{{.Unavailable}}</p>
+            {{else if .InvitationOpen}}
+            <a class="btn" href="/onboarding?status=sponsor_approved&amp;id={{$p.ID}}#repoaccess-panel">Cancel</a>
+            {{else}}
+            <form method="get" action="/onboarding#repoaccess-panel">
+              <input type="hidden" name="status" value="sponsor_approved">
+              <input type="hidden" name="id" value="{{$p.ID}}">
+              <button type="submit" name="advance" value="add" aria-label="Add read access to {{.Repository}}">Add</button>
+            </form>
+            {{end}}
+          </div>
+          {{if .InvitationOpen}}
+          <form method="post" action="/onboarding?status=sponsor_approved&amp;id={{$p.ID}}&amp;advance=add#repoaccess-panel" class="ob-repo-preview">
+            <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+            <label for="advance-login">GitHub username</label>
+            <input id="advance-login" type="text" name="advance_login" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" required value="{{.Username}}" {{if .Account}}oninput="document.getElementById('advance-confirmation').hidden = true; document.getElementById('advance-invite').disabled = true; document.getElementById('advance-approval-label')?.setAttribute('hidden', '')"{{end}}>
+            <button type="submit">Preview GitHub account</button>
+          </form>
+          {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+          {{with .Account}}
+          <div id="advance-confirmation">
+            <p role="status"><strong style="color:var(--ok-text)"><span aria-hidden="true">✓</span> GitHub account found</strong></p>
+            <p>{{if .Name}}{{.Name}} · {{end}}<a href="https://github.com/{{.Login}}" target="_blank" rel="noopener noreferrer">@{{.Login}}</a> · account ID {{.ID}}</p>
+            <input form="onboard-approval" type="hidden" name="login" value="{{.Login}}">
+            <input form="onboard-approval" type="hidden" name="github_id" value="{{.ID}}">
+            <input form="onboard-approval" type="hidden" name="confirmation" value="{{$.SecurityAdvance.Confirmation}}">
+            <input form="onboard-approval" type="hidden" name="verified" value="yes">
+            <input id="advance-invite" form="onboard-approval" type="hidden" name="advance_invite" value="yes">
+            <p>The console sends the invitation after provisioning succeeds.</p>
+          </div>
+          {{end}}
+          {{end}}
+        </div>
+      </section>
+      {{end}}
+      {{end}}
+      {{$repoAccess := .SecurityAdvance}}
+      {{if and $repoAccess (ne $p.Status "sponsor_approved") (or $repoAccess.Proposal.SecurityAdvancePending $repoAccess.Record $repoAccess.PreviousFailure $repoAccess.CanGrant $repoAccess.Unavailable)}}
+      <section class="ob-note" aria-labelledby="private-repository-access">
+        <h3 id="private-repository-access">{{$repoAccess.RepositoryAccessTitle}}</h3>
+        <div data-private-repository-access>
+          <p data-repo-request-error role="alert" hidden></p>
+          {{template "private_repository_controls" .}}
+        </div>
+      </section>
+      {{if $repoAccess.CanGrant}}<script src="/static/onboard-repo-access.js" defer></script>{{end}}
+      {{end}}
       {{if $p.OrgResolved}}
       <div class="ob-orgchain">
         <span class="lbl">Organization</span>
@@ -494,10 +552,9 @@
               <input type="text" name="org.display_name" value="{{$p.OrgDisplayName}}" spellcheck="false">
               <span class="muted">Display only. Shared by everyone at the same org.</span>
             </label>
-            <label>GitHub username
-              <input type="text" name="identity.github" value="{{$p.GitHub}}"
-                     placeholder="e.g. github-login" spellcheck="false">
-              <span class="muted">Blank means repo grants skip this person entirely at provision.</span>
+            <label>GitHub username (optional)
+              <input type="text" name="identity.github_username_hint" value="{{$p.GitHubUsernameHint}}" maxlength="40" autocapitalize="none" spellcheck="false">
+              <span class="muted">Used to prefill the account preview for advance security notices.</span>
             </label>
           </div>
           <button type="submit">Apply correction</button>
@@ -551,7 +608,7 @@
              shape. A commercial or civil-society organisation is in or out,
              so the server records `assigned` and nothing is asked
              (relationship_scope.go). */}}
-        <form method="post" action="/onboarding/{{$p.ID}}/approve" class="ob-relationship">
+        <form id="onboard-approval" method="post" action="/onboarding/{{$p.ID}}/approve" class="ob-relationship">
           <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
           {{if $p.Relationship.Ask}}
           <label>Membership relationship
@@ -578,7 +635,7 @@
           {{if $p.OrgUnregistered}}
           <p class="ob-note warn" role="note">This organization is not registered. Approving now provisions the person under an unregistered organization; use the Organization panel above first.</p>
           {{end}}
-          <button class="ok" type="submit">Approve &amp; provision</button>
+          <button class="ok" type="submit">Approve &amp; provision{{if and $.SecurityAdvance $.SecurityAdvance.Account}}<span id="advance-approval-label"> with read invitation</span>{{end}}</button>
           {{end}}
         </form>
           <form method="post" action="/onboarding/{{$p.ID}}/reject" onsubmit="return confirm('Reject this candidate?')"><input type="hidden" name="csrf" value="{{$.CSRFToken}}"><button class="bad" type="submit">Reject</button></form>
@@ -607,7 +664,6 @@
           </form>
         </div>
         {{template "device_key_form" (dict "ID" $p.ID "Handle" $p.Handle "CSRFToken" $.CSRFToken)}}
-        {{if $p.GitHubPostMint}}{{template "github_form" (dict "ID" $p.ID "Handle" $p.Handle "GitHub" $p.GitHub "CSRFToken" $.CSRFToken)}}{{end}}
         {{/* Its own block, NOT a member of .ob-actions: that row is a flex
              container, and a multi-line form inside it stretches every
              sibling to the form's height · which turned the welcome-package
@@ -626,7 +682,6 @@
           </form>
         </div>
         {{template "device_key_form" (dict "ID" $p.ID "Handle" $p.Handle "CSRFToken" $.CSRFToken)}}
-        {{if $p.GitHubPostMint}}{{template "github_form" (dict "ID" $p.ID "Handle" $p.Handle "GitHub" $p.GitHub "CSRFToken" $.CSRFToken)}}{{end}}
         {{template "offboard_form" (dict "ID" $p.ID "Handle" $p.Handle "Env" $p.Env "CSRFToken" $.CSRFToken "Required" false "ConfirmLead" "Mark this onboarding record offboarded? " "Button" "Mark offboarded")}}
         {{template "offboard_cut_form" (dict "ID" $p.ID "Handle" $p.Handle "Env" $p.Env "CSRFToken" $.CSRFToken "ConfirmTail" "Reversible: a returning person is a re-onboard.")}}
       {{else if eq $p.Status "archived"}}
@@ -692,7 +747,7 @@
       {{end}}
       <script>window.GOAT_CONSOLE_ADMIN = "{{if $.SponsorMode}}false{{else}}true{{end}}" === "true";</script>
       <script src="/static/identity-card.js"></script>
-      <script>renderIdentityCard(document.getElementById('idcard'), JSON.parse("{{if .ProposalJSON}}{{.ProposalJSON}}{{else}}null{{end}}"));</script>
+      <script>renderIdentityCard(document.getElementById('idcard'), JSON.parse("{{if .ProposalJSON}}{{.ProposalJSON}}{{else}}null{{end}}"), document.getElementById('repoaccess-panel'));</script>
     {{else}}
       <div class="ob-empty">Select a candidate to review their identity + requested authorities.</div>
     {{end}}
@@ -704,27 +759,56 @@
 {{if and .Proposal .Proposal.DevicesURL}}<script src="/static/onboard-devices.js"></script>{{end}}
 {{end}}
 
+{{define "private_repository_controls"}}
+{{$v := .SecurityAdvance}}
+<div data-private-repository-controls>
+  {{if $v.Unavailable}}<p>{{$v.Unavailable}}</p>{{end}}
+  {{with $v.PreviousFailure}}<p role="status">Last invitation failure for <code>{{.Repository}}</code>. {{.Error}}</p>{{end}}
+  {{if $v.Error}}<p role="alert" tabindex="-1">{{$v.Error}}</p>{{end}}
+  {{if $v.Proposal.SecurityAdvancePending}}
+  <p>{{if eq $v.Proposal.Status "failed"}}Invitation held until provisioning succeeds.{{else}}Approved invitation queued.{{end}}</p>
+  {{else}}
+  {{with $v.Record}}
+  <p role="status" tabindex="-1">Last recorded for @{{.Login}}.
+    {{if eq .State "invited"}}<strong>Invitation pending acceptance</strong>.
+    {{else if eq .State "failed"}}<strong>Invitation failed</strong>. {{.Error}}
+    {{else if eq .State "canceled"}}<strong>Invitation canceled for departure</strong>.
+    {{else if eq .State "unresolved"}}<strong>Invitation outcome unverified</strong>. Check GitHub for access or an existing invitation before granting again.
+    {{else}}<strong>Access confirmed</strong> at the last check.{{end}}
+  </p>
+  {{end}}
+  {{if $v.CanGrant}}
+  <details class="ob-repo-details"{{if $v.InvitationOpen}} open{{end}}>
+    <summary class="btn">{{$v.RepositoryName}}</summary>
+    <form method="get" action="/onboarding/{{$v.Proposal.ID}}/security-advance" class="ob-repo-preview">
+      <label for="repo-preview-login">GitHub username</label>
+      <input id="repo-preview-login" type="text" name="login" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" value="{{$v.Username}}">
+      <button type="submit">Preview GitHub account</button>
+    </form>
+    {{with $v.Account}}
+    <div data-repo-grant>
+      <p data-repo-account role="status" tabindex="-1"><strong style="color:var(--ok-text)"><span aria-hidden="true">✓</span> GitHub account found</strong></p>
+      <p>{{if .Name}}{{.Name}} · {{end}}<a href="https://github.com/{{.Login}}" target="_blank" rel="noopener noreferrer">@{{.Login}}</a> · account ID {{.ID}}</p>
+      <form method="post" action="/onboarding/{{$v.Proposal.ID}}/security-advance">
+        <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+        <input type="hidden" name="login" value="{{.Login}}">
+        <input type="hidden" name="github_id" value="{{.ID}}">
+        <input type="hidden" name="confirmation" value="{{$v.Confirmation}}">
+        <input type="hidden" name="verified" value="yes">
+        <button type="submit">Grant read access</button>
+      </form>
+    </div>
+    {{end}}
+  </details>
+  {{end}}
+  {{end}}
+</div>
+{{end}}
+
 {{/* The Offboard form of the onboarded, enrolled and archived cards. One
      block so the three cannot drift apart: the caller picks the confirm()
      lead, the button text, and whether the note is required (archived only:
      that transition is one-way, and the gate refuses a blank note). */}}
-{{define "github_form" -}}
-{{/* GitHub username after onboarding (github_retro.go). Saving re-runs the
-     repo-access grant, so a person who left it blank at intake is invited to
-     the repositories they missed. Own row, like device_key_form. */}}
-{{if not .GitHub}}<p class="ob-note warn"><b>No GitHub username on file.</b> This person has been added to none of the example or partner repositories their level includes. Add their username here, or they can add it themselves at <code>/github</code>; either re-runs the grant.</p>{{end}}
-<form class="ob-rekey" method="post" action="/onboarding/{{.ID}}/github">
-  <input type="hidden" name="csrf" value="{{.CSRFToken}}">
-  <label for="github-{{.ID}}">GitHub</label>
-  <input id="github-{{.ID}}" type="text" name="github" value="{{.GitHub}}" placeholder="github-login" spellcheck="false">
-  <button type="submit" aria-label="Save GitHub username for {{.Handle}} and re-run repo grants">Save &amp; grant repos</button>
-</form>
-{{if not .GitHub}}<form class="ob-rekey" method="post" action="/onboarding/{{.ID}}/github-request">
-  <input type="hidden" name="csrf" value="{{.CSRFToken}}">
-  <button type="submit" aria-label="Email {{.Handle}} a request to add their GitHub username">Email a request</button>
-</form>{{end}}
-{{- end}}
-
 {{define "device_key_form" -}}
 {{/* A person whose device setup key expired or was used up gets a fresh one
      here, with the reuse count the operator chooses. Own row for the same

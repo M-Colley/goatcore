@@ -208,6 +208,11 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s.%s: %w", m.table, m.column, err)
 		}
 	}
+	st.db = db
+	if err := st.openSecurityAdvance(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open security-notice invitations: %w", err)
+	}
 	// GHSA-2w7v: who filed each operator-key request. Its own table, created
 	// here for new and existing databases alike, and deliberately not one of
 	// the tables storemigrate copies: a request that arrives without a row
@@ -290,7 +295,6 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	st.db = db
 	return st, nil
 }
 

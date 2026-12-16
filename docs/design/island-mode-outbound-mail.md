@@ -30,8 +30,10 @@ Every send goes through `internal/mailer` (`Send`, `SendMultipart`, `SendInvite`
 | Welcome package | `onboard_welcome.go` (`sendWelcomeEmail`, and the resend) | yes: a recovery link and code, and the setup key, collaboration link or portal key when the run produced them |
 | Stage notice | `notify.go` | only the `onboarded` event's setup key |
 | Access-change and reference notices | `access_change.go` | no |
-| Repository-access request | `github_request.go` | no |
 | Operator notice | `onboard_notify_ops.go` | no |
+
+Repository-access request mail is retired with the GitHub lifecycle integration;
+see [the current boundary](identity-lifecycle-github-boundary.md).
 
 Two sends already have an out-of-band path: the invitation as a `.eml` download
 (`POST /onboarding/invite/email/eml`), and the welcome package as a resend

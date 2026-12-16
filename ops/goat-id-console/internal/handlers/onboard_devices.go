@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"errors"
 	"net/http"
 
@@ -31,21 +30,5 @@ func (s *Server) handleOnboardingDevices(w http.ResponseWriter, r *http.Request)
 	}
 	v := &proposalView{}
 	v.Devices, v.DevicesErr = s.devicesForHandle(r.Context(), p.Handle)
-	// Execute a clone: executing the shared template set would prevent the
-	// normal page renderer from cloning it on subsequent requests.
-	t, err := s.Templates.Clone()
-	if err != nil {
-		s.renderFailure(w, r, "onboard_devices", err)
-		return
-	}
-	var buf bytes.Buffer
-	if err := t.ExecuteTemplate(&buf, "devices_block", v); err != nil {
-		s.renderFailure(w, r, "onboard_devices", err)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	//nolint:errcheck // Response delivery is best-effort after the fragment is rendered.
-	_, _ = buf.WriteTo(w)
+	s.renderFragment(w, r, "devices_block", v, http.StatusOK)
 }

@@ -23,7 +23,6 @@ ops/ansible/roles/icam-keycloak-cac/tasks/main.yml :: Generate the Keycloak serv
 ops/ansible/roles/icam-mtls-proxy/tasks/main.yml :: Generate the proxy server TLS cert (self-signed; a goatnet uses traefik-acme)
 ops/ansible/roles/id-admin-console/handlers/main.yml :: reload id-admin-console compose
 ops/ansible/roles/id-admin-console/tasks/main.yml :: Bring up id-admin-console (idempotent)
-ops/ansible/roles/id-admin-console/tasks/main.yml :: Token clobber-safety — does the host currently hold a GitHub onboard token?
 ops/ansible/roles/isitup/tasks/main.yml :: Bring up isitup + oauth2-proxy (idempotent)
 ops/ansible/roles/netbird-dashboard/tasks/main.yml :: dashboard | read the site identity of the dashboard.env already on the host
 ops/ansible/roles/node-net-health/tasks/main.yml :: node-net-health | prove the textfile is being written

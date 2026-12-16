@@ -574,9 +574,6 @@ collab_door_kanidm_url: "https://idm.collab.goat.example"
 # operator-tier-onboard.yml and operator-onboard.yml state it on the call, so a
 # leaf carries it whatever the tool was built from.
 goat_cert_organization: "goat"
-# offboard.sh: the GitHub organisations a person is removed from when
-# GOAT_OFFBOARD_GITHUB_ORGS is unset.
-goat_offboard_github_orgs: "usareur-af,USAREUR-AF"
 # === END names of this deployment that operator tools read (oss-switchover tail-tools) =====
 
 # --- Island mode: the write classes open at every site (ADR 1165;

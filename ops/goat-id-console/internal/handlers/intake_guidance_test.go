@@ -8,10 +8,9 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/web"
 )
 
-// The intake form must say what a field DECIDES, not just its format. Three of
-// the four consequential fields are marked "optional", which reads as
-// "unimportant" — and the live cohort produced a candidate's own name in the
-// Organization field and two blank GitHub usernames.
+// The intake form must say what a field DECIDES, not just its format. Optional
+// fields can read as unimportant, and candidates have entered their own name
+// in the Organization field.
 //
 // Pinned as a test because this is copy: it is the first thing edited away by
 // someone tidying the form, and nothing else would notice.
@@ -28,9 +27,6 @@ func TestIntakeForm_explainsWhatFieldsDecide(t *testing.T) {
 		// own name, and that teammates should all type the same label.
 		"organization or unit your access is grouped under",
 		"same</strong> name here",
-		// GitHub: the consequence of leaving it blank.
-		"it is how you get repo access",
-		"you get no repositories",
 		// Nationality: whose it is, and what follows from it. The field used to
 		// be "Nation" and to mean the ORGANISATION's, which is how a person
 		// filling in a form about themselves answered it with their own

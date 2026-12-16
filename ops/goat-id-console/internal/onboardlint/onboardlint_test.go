@@ -56,6 +56,13 @@ func TestLint_ValidDeveloper(t *testing.T) {
 	}
 }
 
+func TestLint_LegacyGitHubLoginRemainsReadable(t *testing.T) {
+	manifest := strings.Replace(validDeveloper, "identity:\n", "identity:\n  github: historical-login\n", 1)
+	if r := Lint([]byte(manifest), "yaml"); !r.OK {
+		t.Fatalf("legacy GitHub metadata must remain schema-valid: %+v", r.Findings)
+	}
+}
+
 func TestLint_MissingAffiliationAfterCutover(t *testing.T) {
 	m := strings.Replace(validDeveloper, `affiliation:
   id: demo-org

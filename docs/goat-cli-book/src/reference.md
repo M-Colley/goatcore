@@ -506,7 +506,6 @@ Data-Access COP: who can access which data, and why
 - [`goat access why`](#goat-access-why) — Trace one allow/deny decision for `<id>` against `<key>` across mesh → identity → Zenoh ACL → release
 - [`goat access strays`](#goat-access-strays) — Collect every stray (live, no declared match) and bucket it by WHY it didn't reconcile — the safe first step of a stray sweep. Read-only: builds the cut-candidate + verify-first lists; it never cuts. The cut stays the audited `goat admin onboard --revoke`, one at a time
 - [`goat access probation`](#goat-access-probation) — Anomaly probation (ADR 1068): hold something that doesn't reconcile instead of leaving or deleting it — verify, then repair or purge. The hold/decide are recorded + audited; the actual repair/purge runs through the existing `goat admin` paths. Operator-only
-- [`goat access repo`](#goat-access-repo) — Per-onboardee GitHub repo-access audibles (docs/design/onboarding-github-repo-grants.md §2): preview the effective set (on-rails policy ⊕ overrides) for a proposal, or add/remove a repo override on top of the policy at review time
 - [`goat access grant`](#goat-access-grant) — Preemptively GRANT a producer's data to a grantee (ADR 1075 §12) — the mutation half of the access language. Operator or the producer's custodian only; the same grant row the request-approve path writes
 - [`goat access audience`](#goat-access-audience) — AUDIENCE — who can actually read a producer's stream: the machine anchors its grant-keyed DEK is wrapped to (the derived audience, WS4). Shows the members plus any honesty notes (browser-only readers, grantee-less orgs)
 - [`goat access revoke`](#goat-access-revoke) — REVOKE a grant by id (ADR 1031 reversibility) — end-dates it, keeping the row for audit history. Operator or the producer's custodian only
@@ -721,65 +720,6 @@ Record a terminal disposition for a held entry. `repair` regularizes it (via `go
 | Flag | Description | Default |
 |---|---|---|
 | `--note <NOTE>` | A note recorded with the decision | `` |
-
-## `goat access repo`
-
-Per-onboardee GitHub repo-access audibles (docs/design/onboarding-github-repo-grants.md §2): preview the effective set (on-rails policy ⊕ overrides) for a proposal, or add/remove a repo override on top of the policy at review time
-
-**Subcommands**
-
-- [`goat access repo policy`](#goat-access-repo-policy) — Show the loaded on-rails repo-access policy (default owner + rules) — the default set a proposal's effective grants start from
-- [`goat access repo preview`](#goat-access-repo-preview) — Preview the effective repo-access set (policy ⊕ overrides) for a proposal, each repo tagged with its source (policy / audible)
-- [`goat access repo add`](#goat-access-repo-add) — Add a repo override onto a proposal (or raise its permission). GETs the current overrides, applies this one add, POSTs them back
-- [`goat access repo remove`](#goat-access-repo-remove) — Remove a repo override from a proposal (drops it from the effective set — wins over the policy AND any add). GETs the current overrides, applies this one remove, POSTs them back
-
-## `goat access repo policy`
-
-Show the loaded on-rails repo-access policy (default owner + rules) — the default set a proposal's effective grants start from
-
-**Options**
-
-| Flag | Description | Default |
-|---|---|---|
-| `--json` | Emit the raw JSON |  |
-
-## `goat access repo preview`
-
-Preview the effective repo-access set (policy ⊕ overrides) for a proposal, each repo tagged with its source (policy / audible)
-
-**Arguments**
-
-| Argument | Description |
-|---|---|
-| `<ID>` | Proposal id (`prop-…`) |
-
-**Options**
-
-| Flag | Description | Default |
-|---|---|---|
-| `--json` | Emit the raw JSON |  |
-
-## `goat access repo add`
-
-Add a repo override onto a proposal (or raise its permission). GETs the current overrides, applies this one add, POSTs them back
-
-**Arguments**
-
-| Argument | Description |
-|---|---|
-| `<ID>` | Proposal id (`prop-…`) |
-| `<REPO>` | Repo as `owner/name` (or a bare `name` for the policy default owner), optionally `owner/name:perm` (perm ∈ pull\|triage\|push\|maintain\|admin; default pull) |
-
-## `goat access repo remove`
-
-Remove a repo override from a proposal (drops it from the effective set — wins over the policy AND any add). GETs the current overrides, applies this one remove, POSTs them back
-
-**Arguments**
-
-| Argument | Description |
-|---|---|
-| `<ID>` | Proposal id (`prop-…`) |
-| `<REPO>` | Repo as `owner/name` (or a bare `name`) |
 
 ## `goat access grant`
 

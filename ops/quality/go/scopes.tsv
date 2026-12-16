@@ -3,7 +3,6 @@
 idc-onboardlint	ops/goat-id-console	./internal/onboardlint
 idc-permissions	ops/goat-id-console	./internal/permissions
 idc-coalition	ops/goat-id-console	./internal/coalition
-idc-repoaccess	ops/goat-id-console	./internal/repoaccess
 idc-siteid	ops/goat-id-console	./internal/siteid
 zp-acl	ops/goat-zenoh-portal	./internal/acl
 zp-access	ops/goat-zenoh-portal	./internal/access

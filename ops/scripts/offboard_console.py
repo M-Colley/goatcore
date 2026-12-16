@@ -85,6 +85,14 @@ def departures(goatnet: str, handle: str) -> list[dict]:
     return [row for row in rows if isinstance(row, dict) and row.get("handle") == handle]
 
 
-def report(goatnet: str, proposal_id: str, outcome: str, summary: str) -> None:
+def prepare_github(goatnet: str, proposal_id: str) -> tuple[list[dict], str]:
+    value = call(goatnet, "POST", f"/api/onboard/proposals/{quote(proposal_id, safe='')}/offboard-github-prepare")
+    bindings, receipt = value.get("bindings"), value.get("receipt")
+    if not isinstance(bindings, list) or not isinstance(receipt, str) or not receipt:
+        raise ConsoleError(f"{goatnet} console: invalid GitHub cleanup preparation")
+    return bindings, receipt
+
+
+def report(goatnet: str, proposal_id: str, outcome: str, summary: str, github_receipt="") -> None:
     call(goatnet, "POST", f"/api/onboard/proposals/{quote(proposal_id)}/offboard-finish",
-         {"outcome": outcome, "summary": summary[:500]})
+         {"outcome": outcome, "summary": summary[:500], "github_receipt": github_receipt})

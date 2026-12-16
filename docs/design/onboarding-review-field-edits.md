@@ -20,14 +20,14 @@ Org-attach was built for **name variants** — an abbreviation vs the full name 
 
 ## 3. The closed set — and the fields deliberately outside it
 
-Editable in slice 1:
+Editable before approval:
 
 | Field | Rule |
 |---|---|
 | `affiliation.id` | must **resolve** to a registered org id or alias (ADR 1112). Never creates one — creation stays the deliberate `org-new` act that records negative pairs. |
 | `affiliation.nation` | ISO 3166-1 alpha-3, or a multinational marker (`NATO`, `EU`). Load-bearing: coalition standing is derived **from** nation, so a blank silently resolves to `partner`. |
 | org display name | `vendor.display_name` / `org.display_name` — display only, both keys honoured (ADR 1052 dual-read). |
-| `identity.github` | the repo-grant handle; absent means repo grants skip the person. |
+| `identity.github_username_hint` | Optional username for the advance-notice account preview. A blank clears it. |
 
 **Not editable here, with the reason — none of these is caution:**
 
@@ -42,7 +42,7 @@ Unknown field names are refused with a 400 rather than ignored, so a caller cann
 
 ## 3a. Every rendered box must be prefilled — the near-miss that made it a rule
 
-The form promises *"leave a box untouched to leave the field alone."* Nothing in the browser door can keep that promise on its own: it posts **every field it renders**, and an empty value is meaningful — it CLEARS the field (`setNation` deletes `affiliation.nation`, `setGitHub` deletes `identity.github`, deliberately, so a handle entered in error can be removed). "Untouched" and "cleared" arrive identically. The only thing that makes the promise true is that every rendered box starts prefilled with the value currently in the manifest. The org display name is the one box a blank does not clear: the schema requires a name, so a blank is refused (see the draft case below).
+The form promises *"leave a box untouched to leave the field alone."* Nothing in the browser door can keep that promise on its own: it posts **every field it renders**, and an empty value is meaningful — it CLEARS the field (`setNation` deletes `affiliation.nation` so a mistaken value can be removed). "Untouched" and "cleared" arrive identically. The only thing that makes the promise true is that every rendered box starts prefilled with the value currently in the manifest. The org display name is the one box a blank does not clear: the schema requires a name, so a blank is refused (see the draft case below).
 
 Nation was the exception, and it was empty exactly where it mattered. Its prefill was sourced from the **org-match panel**, and that panel suppresses itself the moment the typed org resolves in the registry — correctly, since there is no match left to decide. So the sequence was:
 
@@ -51,13 +51,13 @@ Nation was the exception, and it was empty exactly where it mattered. Its prefil
 3. The org now resolves → the panel returns zero facts → **the nation box renders empty from that click onward**, on every later view and at every later stage, while the manifest still says `USA`.
 4. Any subsequent *Apply correction*, for any unrelated field, posts `affiliation.nation=""` and deletes it.
 
-Observed live 2026-08-19 on `prop-cbfe2e78867c623b` at both the sponsor and admin gates. Step 4 did not happen — the audit carries no `onboard_field_edit` for that proposal and the manifest kept `USA` — so this is a near-miss, not a loss. Had it fired, the consequence is not cosmetic: coalition standing is **derived from the manifest's nation** (`repoSubjectWith`), a blank resolves to `partner`, and repo-access policy keyed on standing would then grant a member's lanes to nobody.
+Observed live 2026-08-19 on `prop-cbfe2e78867c623b` at both the sponsor and admin gates. Step 4 did not happen — the audit carries no `onboard_field_edit` for that proposal and the manifest kept `USA` — so this is a near-miss, not a loss. Had it fired, the consequence is not cosmetic: coalition standing is **derived from the manifest's nation**, and a blank resolves to `partner`. The former repository-grant policy also depended on that standing; GitHub integration is now retired.
 
 **The invariant, now pinned by `TestFillEditable_everyRenderedFieldIsPrefilled`:** `fillEditable` reads every prefill from the manifest, never from a panel that may or may not render. A prefill sourced from an adjacent feature inherits that feature's suppression rules, and suppression rules are written for the panel's own correctness, not for this form's.
 
 The same sourcing mistake had a second, louder consequence in the org box, which was composed as *typed value, falling back to the resolved org* — `index $p.OrgResolved 0`. `index` on an empty slice is a template **execution error**, so on every path where both panels are quiet the whole onboarding page failed to render. Those paths are the ones `orgMatchesForProposal` and `orgChainForProposal` explicitly document as degrading rather than 500-ing: org matching disabled on a goatnet, a matcher hiccup, an org-store read failure. A deliberate quiet degradation was taking the page down. Pinned by `TestTemplates_editorWithNoOrgPanel`.
 
-**A registered org never overwrites the proposal, and a candidate's answer never feeds the org.** Since ADR 1171 the form no longer asks a candidate for their organisation's nation at all — it asks for `identity.nationality`, the person's own, which is a different fact and theirs to state. The org's nation is typed by an admin at registration. Where a manifest's nation and the registered org's nation differ, the surface says so beside the box rather than reconciling them: the manifest value is the one standing and repo grants read, so the divergence has to stay visible.
+**A registered org never overwrites the proposal, and a candidate's answer never feeds the org.** Since ADR 1171 the form no longer asks a candidate for their organisation's nation at all — it asks for `identity.nationality`, the person's own, which is a different fact and theirs to state. The org's nation is typed by an admin at registration. Where a manifest's nation and the registered org's nation differ, the surface says so beside the box rather than reconciling them: the manifest value is the one standing reads, so the divergence has to stay visible.
 
 **An empty box is seeded from the registry, never from the candidate (#1122).** A candidate who typed an org that resolves carries no `affiliation.nation`, because intake asks only for their nationality and the seed at `onboard_effective.go` covers a sponsor-pinned org only. The box rendered empty and the reviewer read the registered nation off the hint and typed it back in; a blank left there resolves standing to `partner`. `seedNation` (`onboard_review_nation.go`) now fills an EMPTY box from the resolved org's registered nation and the card names the source org, because Apply writes the value to the manifest. It is the pinned-org rule with a reviewer's click in between, and it is a registry fact, so ADR 1171 Decision 6 holds. Three consequences of a box that posts a value it used to post empty are handled server-side. The card posts a hidden `affiliation.nation.seed` naming the org; an untouched seed (posted value still equals that org's registered nation) is written with `affiliation.nation.source: registry:<org>` on the audit row, so an unrelated fix on the card never reads as the admin correcting the nation, and a value the admin typed over the seed carries no tag. When the admin changes the org in the same Apply, the seed belongs to the org they left; because edits apply in field order (`affiliation.id` first), `reconcileSeededNation` re-reads it from the org they chose, or drops it from the Apply when that org has no usable nation, so the old org's nation never stands beside the new one. The registry does not shape-check what it stores while `setNation` refuses anything that is not a 2–4 letter code, so a registered value that would fail Apply (`NATO-ACT`, a country name) is not seeded: the box stays empty and the divergence hint still shows it. For an org the registry does not know, the create-new Nation box stays empty and the candidate's nationality shows beside it as a labelled reference. A one-click "use the candidate's nationality" fill would amend Decision 6 and is not built. Pinned by `TestSeedNation` and the `TestReviewNation_*` cases, which drive the browser form door.
 
@@ -109,18 +109,17 @@ Edits are admissible while the proposal is `proposed` or `sponsor_approved`. Aft
 
 ## 8. The upstream half — say what a field decides
 
-Correcting a field at review is the safety net. The cheaper fix is the candidate getting it right, and the form was not helping: **three of the four consequential fields are labelled "optional"**, which reads as "unimportant". The live cohort produced a candidate's own name in Organization and two blank GitHub usernames.
+The optional GitHub username prefills the preview for advance security notices. An admin can save a corrected username or clear it in the review editor. The saved username carries no verified account binding. [ADR 1291](../adr/1291-security-notice-repository-access-requires-an-explicit-admin-action.md)
 
 Both the invite email and the intake form now name the consequence rather than the format:
 
 | Field | What the candidate is now told |
 |---|---|
 | Organization | your employer or unit, **not your own name**; it is your organization of record, and teammates should type the same name |
-| GitHub username | repo access is granted to this account at approval — **blank means no repositories** |
 | Nation | your organization's controlling nation; releasability follows from it, so blank is treated as the most restrictive case |
 | Machines / devices | it sets the allowance on your enrollment key — count the reinstall you will do later |
 
-The email carries the same four, because a candidate reads it before they see any form. Both are pinned by tests (`TestIntakeForm_explainsWhatFieldsDecide`, `TestComposeInvite_namesTheConsequentialFields`) — this is copy, which is the first thing edited away by someone tidying, and nothing else would notice.
+The email carries the same guidance, because a candidate reads it before they see any form. Both are pinned by tests (`TestIntakeForm_explainsWhatFieldsDecide`, `TestComposeInvite_namesTheConsequentialFields`) — this is copy, which is the first thing edited away by someone tidying, and nothing else would notice.
 
 The machine-quota note also closes a real trap: the same number sets the setup-key device allowance, and a candidate who leaves it at zero on a goatnet running a pre-#2629 minter gets a **single-use** key whose second use fails with "couldn't add peer: setup key is invalid".
 

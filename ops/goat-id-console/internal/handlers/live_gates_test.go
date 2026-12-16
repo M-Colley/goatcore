@@ -39,7 +39,7 @@ func TestSelfService_refusesInactiveIdentity(t *testing.T) {
 	kc, _ := fakeKratosMeta(t, goneSub, "gone@example.org", "Gone", []string{"PLATFORM-ADMIN"}, "inactive")
 	s := newUsersAPITestServer(t, kc)
 	s.Cfg.LiveIdentityCheck = true
-	for _, p := range []string{"/github", "/operator-key", "/setup-code", "/fabric-credential"} {
+	for _, p := range []string{"/operator-key", "/setup-code", "/fabric-credential"} {
 		if rec := gateReq(t, s, http.MethodGet, p, "gone@example.org", goneSub, "PLATFORM-ADMIN", nil); rec.Code != http.StatusForbidden {
 			t.Errorf("GET %s as an inactive identity: status %d, want 403", p, rec.Code)
 		}

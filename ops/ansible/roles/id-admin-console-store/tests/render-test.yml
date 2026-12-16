@@ -250,6 +250,27 @@
       loop_control:
         loop_var: idrt_case
 
+    - name: Supply a synthetic notice repository and token
+      ansible.builtin.set_fact:
+        id_admin_console_security_advance_repo: example-org/notices
+        id_admin_console_security_advance_token: fixture-token
+
+    - name: Security-notice credentials render only on the hub or single-site console
+      ansible.builtin.assert:
+        that:
+          - ('GITHUB_SECURITY_ADVANCE_TOKEN=fixture-token' in idrt_advance_env) == item.enabled
+          - ('SECURITY_ADVANCE_REPO=example-org/notices' in idrt_advance_env) == item.enabled
+      vars:
+        role_path: "{{ playbook_dir }}/../../id-admin-console"
+        goatnet_hub_site: site_a
+        goatnet_site: "{{ item.site }}"
+        id_admin_console_store: sqlite
+        idrt_advance_env: "{{ lookup('ansible.builtin.template', role_path ~ '/templates/id-admin-console.env.j2') }}"
+      loop:
+        - {site: "", enabled: true}
+        - {site: site_a, enabled: true}
+        - {site: site_b, enabled: false}
+
     - name: Remove the renders
       ansible.builtin.file:
         path: "{{ idrt_dir }}/idrt-{{ item }}.env"
