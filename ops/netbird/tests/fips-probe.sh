@@ -16,19 +16,25 @@
 #      TLS_AES_256_GCM_SHA384 over ECDHE P-256 connects, the certificate
 #      verifies against the CA, and the REST API answers through it.
 #   3. The listener refuses what it must: TLS 1.3 offering only
-#      TLS_CHACHA20_POLY1305_SHA256, TLS 1.2 offering only
-#      ECDHE-ECDSA-CHACHA20-POLY1305, and key exchange offering only X25519.
-#      The same image run with GODEBUG=fips140=off accepts all three (checked
-#      here too), so the refusal is the module enforcing approved mode.
+#      TLS_CHACHA20_POLY1305_SHA256 and TLS 1.2 offering only
+#      ECDHE-ECDSA-CHACHA20-POLY1305. The same image run with
+#      GODEBUG=fips140=off accepts both (checked here too), so the refusal is
+#      the module enforcing approved mode. Key exchange offering only X25519 is
+#      refused in both modes: the listener's group list
+#      (fips-listener-tls.patch) does not hold it.
 #   4. The key-exchange group a TLS client in FIPS mode (tests/tlsgroup, built
-#      with GOFIPS140, run with GODEBUG=fips140=only) ends on: offering
-#      SecP256r1MLKEM768 first, SecP256r1MLKEM768 (ADR 1305 decision 5,
-#      step 1: the server accepts it); offering X25519MLKEM768 first and
-#      SecP256r1MLKEM768 second, X25519MLKEM768 (a Go 1.26 server holding both
-#      picks X25519MLKEM768); offering X25519MLKEM768 alone, X25519MLKEM768
-#      (management sets no group list, so it keeps the groups it accepted
-#      before until step 3 of the same decision drops X25519MLKEM768);
-#      offering P-256 only, P-256.
+#      with GOFIPS140, run with GODEBUG=fips140=only) ends on. The listener
+#      offers SecP256r1MLKEM768, P-256 and P-384 (ADR 1305 decision 1):
+#      offering SecP256r1MLKEM768 first, SecP256r1MLKEM768; offering
+#      X25519MLKEM768 first and SecP256r1MLKEM768 second, SecP256r1MLKEM768;
+#      offering X25519MLKEM768 alone, refused; offering P-256 only, P-256;
+#      offering P-384 only, P-384.
+#   5. Client certificates. With GOAT_TLS_CLIENT_CA_FILE and
+#      GOAT_TLS_CLIENT_SPIFFE_IDS set, the REST API answers a client whose
+#      certificate chains to the bundle and carries a listed SPIFFE ID, and
+#      the handshake fails with no client certificate, with an unlisted SPIFFE
+#      ID, and over TLS 1.2. With only one of the two set, management does not
+#      start.
 # Management end to end on this image (Postgres, signal, an account, the
 # bootstrap service user and the REST API) is the mgmt-host-bootstrap
 # integration test, which netbird-mgmt-fips-image.yml runs against it.
@@ -55,13 +61,13 @@ die() { printf 'FATAL %s\n' "$*"; exit 1; }
 cleanup() {
     rc=$?
     if [ "$rc" -ne 0 ] || [ "$FAILS" -ne 0 ]; then
-        for c in mgmt mgmt-off; do
+        for c in mgmt mgmt-off mgmt-mtls mgmt-half; do
             docker inspect "$TAG-$c" >/dev/null 2>&1 || continue
             echo "--- last log lines: $c"
             docker logs --tail 40 "$TAG-$c" 2>&1 || true
         done
     fi
-    docker rm -f "$TAG-mgmt" "$TAG-mgmt-off" >/dev/null 2>&1 || true
+    docker rm -f "$TAG-mgmt" "$TAG-mgmt-off" "$TAG-mgmt-mtls" "$TAG-mgmt-half" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -170,26 +176,33 @@ got="$(tls "$PORT" -tls1_2 -cipher ECDHE-ECDSA-CHACHA20-POLY1305)"
 got="$(tls "$PORT" -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups X25519)"
 [ -z "$got" ] && pass "listener refuses X25519-only key exchange" \
     || fail "listener accepted X25519-only key exchange ($got)"
+got="$(tls "$PORT" -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups P-384)"
+[ "$got" = "TLS_AES_256_GCM_SHA384" ] \
+    && pass "listener accepts TLS 1.3 AES-256-GCM over P-384" \
+    || fail "listener did not complete TLS 1.3 AES-256-GCM over P-384 (got '${got}')"
 
-# The control: the same binary outside approved mode accepts all three.
+# The control: the same binary outside approved mode accepts both ChaCha20
+# offers; X25519 stays refused, by the listener's group list.
 OFF_PORT=$((PORT + 1))
 start_mgmt mgmt-off "$OFF_PORT" -e GODEBUG=fips140=off
 if wait_api mgmt-off "$OFF_PORT"; then
     a="$(tls "$OFF_PORT" -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups P-256)"
     b="$(tls "$OFF_PORT" -tls1_2 -cipher ECDHE-ECDSA-CHACHA20-POLY1305)"
     c="$(tls "$OFF_PORT" -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups X25519)"
-    if [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ]; then
-        pass "control: with GODEBUG=fips140=off the same image accepts all three"
+    if [ -n "$a" ] && [ -n "$b" ]; then
+        pass "control: with GODEBUG=fips140=off the same image accepts both ChaCha20 offers"
     else
-        fail "control: with GODEBUG=fips140=off the image refused one of the three ('$a' '$b' '$c')"
+        fail "control: with GODEBUG=fips140=off the image refused a ChaCha20 offer ('$a' '$b')"
     fi
+    [ -z "$c" ] && pass "control: with GODEBUG=fips140=off X25519-only key exchange is still refused (group list)" \
+        || fail "control: with GODEBUG=fips140=off X25519-only key exchange was accepted ($c)"
 else
     fail "control: management with GODEBUG=fips140=off did not answer"
 fi
 docker rm -f "$TAG-mgmt-off" >/dev/null 2>&1 || true
 
 # --- 4. the key-exchange group -----------------------------------------------
-OFFERS="SecP256r1MLKEM768,CurveP256 X25519MLKEM768,SecP256r1MLKEM768,CurveP256 X25519MLKEM768 CurveP256"
+OFFERS="SecP256r1MLKEM768,CurveP256 X25519MLKEM768,SecP256r1MLKEM768,CurveP256 X25519MLKEM768 CurveP256 CurveP384"
 GROUPS_OUT="$(docker run --rm --network host \
     -v "$HERE/tlsgroup:/src:ro" -v "$WORK/cfg/ca.pem:/ca.pem:ro" \
     -e GOFIPS140="$MODULE" -e GOTOOLCHAIN=local -e CGO_ENABLED=0 -e OFFERS="$OFFERS" \
@@ -208,21 +221,86 @@ got="$(group_of SecP256r1MLKEM768,CurveP256)"
     && pass "negotiates SecP256r1MLKEM768 with a FIPS client offering it first" \
     || fail "with a FIPS client offering SecP256r1MLKEM768 first ended on '${got}'"
 got="$(group_of X25519MLKEM768,SecP256r1MLKEM768,CurveP256)"
-[ "$got" = "X25519MLKEM768" ] \
-    && pass "picks X25519MLKEM768 when a FIPS client offers it ahead of SecP256r1MLKEM768" \
+[ "$got" = "SecP256r1MLKEM768" ] \
+    && pass "ends on SecP256r1MLKEM768 when a FIPS client offers X25519MLKEM768 ahead of it" \
     || fail "with a FIPS client offering X25519MLKEM768 then SecP256r1MLKEM768 ended on '${got}'"
 got="$(group_of X25519MLKEM768)"
-[ "$got" = "X25519MLKEM768" ] \
-    && pass "still accepts a FIPS client offering X25519MLKEM768 alone" \
+[ "$got" = "error" ] \
+    && pass "refuses a FIPS client offering X25519MLKEM768 alone" \
     || fail "with a FIPS client offering X25519MLKEM768 alone ended on '${got}'"
 got="$(group_of CurveP256)"
 [ "$got" = "CurveP256" ] \
-    && pass "still accepts a FIPS client offering P-256 only" \
+    && pass "accepts a FIPS client offering P-256 only" \
     || fail "with a FIPS client offering P-256 only ended on '${got}'"
+got="$(group_of CurveP384)"
+[ "$got" = "CurveP384" ] \
+    && pass "accepts a FIPS client offering P-384 only" \
+    || fail "with a FIPS client offering P-384 only ended on '${got}'"
 if [ "$FAILS" -ne 0 ]; then
     echo "--- FIPS client output"
     printf '%s\n' "$GROUPS_OUT" | tail -20
 fi
+
+# --- 5. client certificates -------------------------------------------------
+TD="zagros.example"
+client_cert() { # <file stem> <SPIFFE ID>
+    openssl ecparam -name prime256v1 -genkey -noout -out "$WORK/cli/$1.key" 2>/dev/null
+    openssl req -new -key "$WORK/cli/$1.key" -subj "/CN=$1" -out "$WORK/cli/$1.csr" 2>/dev/null
+    printf 'subjectAltName=URI:%s\nextendedKeyUsage=clientAuth\n' "$2" > "$WORK/cli/$1.ext"
+    openssl x509 -req -in "$WORK/cli/$1.csr" -CA "$WORK/cfg/ca.pem" -CAkey "$WORK/cfg/ca.key" \
+        -CAcreateserial -days 1 -extfile "$WORK/cli/$1.ext" -out "$WORK/cli/$1.pem" 2>/dev/null
+}
+client_cert traefik "spiffe://$TD/traefik"
+client_cert intruder "spiffe://$TD/intruder"
+mtls_code() { # <host port> [curl args...]; the REST API's HTTP status, or 000
+    p="$1"; shift
+    curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$WORK/cfg/ca.pem" "$@" \
+        --resolve "$NAME:$p:127.0.0.1" "https://$NAME:$p/api/users" 2>/dev/null || true
+}
+MTLS_PORT=$((PORT + 2))
+start_mgmt mgmt-mtls "$MTLS_PORT" \
+    -e GOAT_TLS_CLIENT_CA_FILE=/cfg/ca.pem -e GOAT_TLS_CLIENT_SPIFFE_IDS="spiffe://$TD/traefik"
+i=0
+while :; do
+    code="$(mtls_code "$MTLS_PORT" --cert "$WORK/cli/traefik.pem" --key "$WORK/cli/traefik.key")"
+    case "$code" in 000|"") ;; *) break ;; esac
+    [ "$(docker inspect -f '{{.State.Running}}' "$TAG-mgmt-mtls" 2>/dev/null)" = true ] || break
+    i=$((i + 1)); [ "$i" -lt 90 ] || break; sleep 1
+done
+case "$code" in
+    000|"") fail "client auth: the REST API did not answer a client with a listed SPIFFE ID" ;;
+    *) pass "client auth: the REST API answers a client certificate carrying spiffe://$TD/traefik (HTTP $code)" ;;
+esac
+code="$(mtls_code "$MTLS_PORT")"
+[ "$code" = 000 ] && pass "client auth: a client with no certificate is refused" \
+    || fail "client auth: a client with no certificate got HTTP $code"
+code="$(mtls_code "$MTLS_PORT" --cert "$WORK/cli/intruder.pem" --key "$WORK/cli/intruder.key")"
+[ "$code" = 000 ] && pass "client auth: a certificate carrying an unlisted SPIFFE ID is refused" \
+    || fail "client auth: a certificate carrying spiffe://$TD/intruder got HTTP $code"
+code="$(mtls_code "$MTLS_PORT" --tls-max 1.2 --cert "$WORK/cli/traefik.pem" --key "$WORK/cli/traefik.key")"
+[ "$code" = 000 ] && pass "client auth: TLS 1.2 is refused when client certificates are required" \
+    || fail "client auth: TLS 1.2 with a listed SPIFFE ID got HTTP $code"
+docker rm -f "$TAG-mgmt-mtls" >/dev/null 2>&1 || true
+
+start_mgmt mgmt-half "$((PORT + 3))" -e GOAT_TLS_CLIENT_CA_FILE=/cfg/ca.pem
+i=0
+while [ "$(docker inspect -f '{{.State.Status}}' "$TAG-mgmt-half" 2>/dev/null)" != exited ]; do
+    i=$((i + 1)); [ "$i" -lt 90 ] || break; sleep 1
+done
+if [ "$(docker inspect -f '{{.State.Status}}' "$TAG-mgmt-half" 2>/dev/null)" = exited ]; then
+    half_rc="$(docker inspect -f '{{.State.ExitCode}}' "$TAG-mgmt-half")"
+else
+    half_rc=running
+fi
+half_log="$(docker logs "$TAG-mgmt-half" 2>&1 || true)"
+if [ "$half_rc" != running ] && [ "$half_rc" != 0 ] \
+    && printf '%s\n' "$half_log" | grep -q 'set together or not at all'; then
+    pass "client auth: GOAT_TLS_CLIENT_CA_FILE without GOAT_TLS_CLIENT_SPIFFE_IDS stops management (exit $half_rc)"
+else
+    fail "client auth: management with only GOAT_TLS_CLIENT_CA_FILE set did not stop naming the pair (exit: $half_rc)"
+    printf '%s\n' "$half_log" | tail -15
+fi
+docker rm -f "$TAG-mgmt-half" >/dev/null 2>&1 || true
 
 if docker logs "$TAG-mgmt" 2>&1 | grep -E -i 'panic|fips140|not allowed in FIPS' >"$WORK/fipslog"; then
     fail "management log names a FIPS refusal or a panic: $(head -3 "$WORK/fipslog" | tr '\n' ' ')"

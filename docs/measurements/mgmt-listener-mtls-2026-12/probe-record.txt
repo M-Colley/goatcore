@@ -1,0 +1,83 @@
+# Traefik to NetBird management over mutual TLS with SPIFFE certificates: probe record
+
+Probes: ops/netbird/tests/fips-probe.sh, ops/netbird/tests/traefik-mtls-probe.sh
+goatcore commit: 833d6075656999e91e928794c7b68a7867b540a3 (ops/netbird tree 99827971202091362d7307cbad55443a6fcf6898, the same at the commit that adds this record)
+Target: design rows 7 and 8, the management backend; Traefik -> management-a's listener (:443, gRPC and REST on one port), lab host cloud-horse (amd64, Ubuntu 24.04, Docker), job nbfips-mgmt-mtls-probe-5
+Management image: target fips of ops/netbird/Dockerfile at the commit above (NetBird v0.85.0 with ops/netbird/patches, fips-listener-tls.patch included), image id sha256:010b1efa63046e132f0c4b03a7d05f81ba7497af755e1985edc3518390120fe7; the build ran TestGoatTLS (ok)
+Traefik: traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65 (HOLD 150 s), then ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5 (HOLD 30 s)
+SPIRE: ghcr.io/usareur-af/goat-spire-server-fips@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331, ghcr.io/usareur-af/goat-spire-agent-fips@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148
+Peers: netbirdio/netbird:0.71.4@sha256:c4195811bf9999544db5176950a0d6513c880d0195450b59eb156c254e0dd3b5; signal netbirdio/signal:0.79.0
+Module: Go Cryptographic Module v1.0.0-c2097c7c (GOFIPS140), CMVP certificate 5247; management runs with GODEBUG=fips140=on
+Clients: openssl s_client and curl on the lab host; the group part of fips-probe.sh uses ops/netbird/tests/tlsgroup built with GOFIPS140 and run with fips140=only; hoptap reports each handshake on the Traefik -> management hop
+Date: 2026-12-09 (UTC)
+
+## fips-probe.sh
+PASS  management answers its REST API over TLS on a SQLite store (HTTP 401)
+PASS  netbird-mgmt binary built with GOFIPS140=v1.0.0-c2097c7c
+PASS  PID 1 is netbird-mgmt (the entrypoint exec'd it)
+PASS  management process runs with GODEBUG=fips140=on
+PASS  listener accepts TLS 1.3 AES-256-GCM over P-256, certificate verified
+PASS  listener refuses TLS 1.3 ChaCha20-Poly1305
+PASS  listener refuses TLS 1.2 ChaCha20-Poly1305
+PASS  listener refuses X25519-only key exchange
+PASS  listener accepts TLS 1.3 AES-256-GCM over P-384
+PASS  control: with GODEBUG=fips140=off the same image accepts both ChaCha20 offers
+PASS  control: with GODEBUG=fips140=off X25519-only key exchange is still refused (group list)
+PASS  negotiates SecP256r1MLKEM768 with a FIPS client offering it first
+PASS  ends on SecP256r1MLKEM768 when a FIPS client offers X25519MLKEM768 ahead of it
+PASS  refuses a FIPS client offering X25519MLKEM768 alone
+PASS  accepts a FIPS client offering P-256 only
+PASS  accepts a FIPS client offering P-384 only
+PASS  client auth: the REST API answers a client certificate carrying spiffe://zagros.example/traefik (HTTP 401)
+PASS  client auth: a client with no certificate is refused
+PASS  client auth: a certificate carrying an unlisted SPIFFE ID is refused
+PASS  client auth: TLS 1.2 is refused when client certificates are required
+PASS  client auth: GOAT_TLS_CLIENT_CA_FILE without GOAT_TLS_CLIENT_SPIFFE_IDS stops management (exit 1)
+PASS  management log has no FIPS refusal and no panic
+netbird-mgmt fips probe: all checks passed (GODEBUG=fips140=on)
+
+## traefik-mtls-probe.sh, upstream Traefik
+PASS  listener: management logs TLS 1.3 with a client certificate required, SPIFFE IDs spiffe://zagros.example/traefik
+PASS  listener: Traefik's SVID reaches the REST API directly (HTTP 401)
+PASS  listener: refuses a client with no certificate
+PASS  listener: refuses a valid SVID that is not Traefik's (spiffe://zagros.example/onboard-runner)
+PASS  listener: refuses TLS 1.2 with Traefik's SVID
+FIPS 140-3: Go Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0-c2097c7c), fips140 enabled=true enforced=true
+FIPS 140-3: Go Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0-c2097c7c), fips140 enabled=true enforced=true
+PASS  peers: two peers enroll through Traefik and report management connected
+PASS  peers: management lists both peers as connected, so each Sync stream is open over the hop
+    hoptap: 1 TLS handshakes; first: {"conn":1,"tls":true,"offered":["X25519MLKEM768","SecP256r1MLKEM768","SecP384r1MLKEM1024","X25519","CurveP256","CurveP384","CurveP521"],"key_shares":["X25519MLKEM768","X25519"],"hrr":true,"version":"TLS 1.3","cipher":"TLS_AES_128_GCM_SHA256","group":"SecP256r1MLKEM768"}
+PASS  hop: Traefik to management is TLS 1.3 (TLS_AES_128_GCM_SHA256)
+PASS  hop: Traefik offers [X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521]; management chose SecP256r1MLKEM768, HelloRetryRequest=true
+PASS  hop: every one of the 1 handshakes ended on SecP256r1MLKEM768, P-256 or P-384
+    holding the peers' streams for 150 s
+PASS  stream: after 150 s both peers still report management connected and management lists both connected
+PASS  stream: a third peer enrolls after the hold and management lists it connected
+PASS  stream: peer a logged no management disconnect
+PASS  control: Traefik dialing management without a client certificate gets HTTP 502
+PASS  management log has no FIPS refusal and no panic
+    images: management nbmtls-mgmt-fips:1; traefik traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65; peer netbirdio/netbird:0.71.4@sha256:c4195811bf9999544db5176950a0d6513c880d0195450b59eb156c254e0dd3b5; module v1.0.0-c2097c7c
+traefik-mtls-probe: every part passed
+
+## traefik-mtls-probe.sh, goat-traefik-fips
+PASS  listener: management logs TLS 1.3 with a client certificate required, SPIFFE IDs spiffe://zagros.example/traefik
+PASS  listener: Traefik's SVID reaches the REST API directly (HTTP 401)
+PASS  listener: refuses a client with no certificate
+PASS  listener: refuses a valid SVID that is not Traefik's (spiffe://zagros.example/onboard-runner)
+PASS  listener: refuses TLS 1.2 with Traefik's SVID
+FIPS 140-3: Go Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0-c2097c7c), fips140 enabled=true enforced=true
+FIPS 140-3: Go Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0-c2097c7c), fips140 enabled=true enforced=true
+PASS  peers: two peers enroll through Traefik and report management connected
+PASS  peers: management lists both peers as connected, so each Sync stream is open over the hop
+    hoptap: 1 TLS handshakes; first: {"conn":1,"tls":true,"offered":["X25519MLKEM768","SecP256r1MLKEM768","SecP384r1MLKEM1024","CurveP256","CurveP384","CurveP521"],"key_shares":["X25519MLKEM768"],"hrr":true,"version":"TLS 1.3","cipher":"TLS_AES_128_GCM_SHA256","group":"SecP256r1MLKEM768"}
+PASS  hop: Traefik to management is TLS 1.3 (TLS_AES_128_GCM_SHA256)
+PASS  hop: Traefik offers [X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,CurveP256,CurveP384,CurveP521]; management chose SecP256r1MLKEM768, HelloRetryRequest=true
+PASS  hop: every one of the 1 handshakes ended on SecP256r1MLKEM768, P-256 or P-384
+    holding the peers' streams for 30 s
+PASS  stream: after 30 s both peers still report management connected and management lists both connected
+PASS  stream: a third peer enrolls after the hold and management lists it connected
+PASS  stream: peer a logged no management disconnect
+PASS  control: Traefik dialing management without a client certificate gets HTTP 502
+PASS  management log has no FIPS refusal and no panic
+    images: management nbmtls-mgmt-fips:1; traefik ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5; peer netbirdio/netbird:0.71.4@sha256:c4195811bf9999544db5176950a0d6513c880d0195450b59eb156c254e0dd3b5; module v1.0.0-c2097c7c
+traefik-mtls-probe: every part passed

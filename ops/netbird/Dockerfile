@@ -76,13 +76,21 @@ FROM source AS builder-fips
 ENV GOFIPS140=v1.0.0-c2097c7c \
     GOTOOLCHAIN=local
 RUN test "$(cat "$(go env GOROOT)/lib/fips140/certified.txt")" = "v1.0.0-c2097c7c"
-# Key exchange (ADR 1305 decision 5, step 1): management sets no group list on
-# the TLS listener it serves from HttpConfig.CertFile and CertKey
-# (loadTLSConfig, management/internals/server/boot.go, used for gRPC and HTTP),
-# so under fips140 Go 1.26 accepts SecP256r1MLKEM768 beside the groups it
-# accepted before, X25519MLKEM768 among them, with no patch. X25519MLKEM768
-# stays until step 3 drops it; tests/fips-probe.sh checks each group.
-RUN CGO_ENABLED=1 go test -count=1 -run '^TestServiceUser' ./management/cmd/
+# fips-listener-tls.patch (this target only) changes the TLS listener management
+# serves from HttpConfig.CertFile and CertKey (loadTLSConfig,
+# management/internals/server/boot.go: the HTTP and gRPC listener and the
+# legacy gRPC port 33073). Key exchange (ADR 1305 decision 1): SecP256r1MLKEM768,
+# P-256, P-384. The certificate and key are read again when a file changes.
+# With GOAT_TLS_CLIENT_CA_FILE and GOAT_TLS_CLIENT_SPIFFE_IDS both set: TLS 1.3,
+# a client certificate chaining to that bundle (read again when it changes) and
+# carrying one listed SPIFFE ID as its only URI SAN; one without the other
+# refuses start, and so do both with no CertFile and CertKey listener (checked
+# when the management command starts, management/cmd/management.go). Unset, no
+# client certificate is asked for, as upstream.
+# tests/fips-probe.sh checks each part on the image.
+RUN git apply --verbose /build/patches/fips-listener-tls.patch
+RUN CGO_ENABLED=1 go test -count=1 -run '^TestServiceUser' ./management/cmd/ \
+ && CGO_ENABLED=1 go test -count=1 -run '^TestGoatTLS' ./management/internals/server/
 RUN CGO_ENABLED=1 GOOS=linux \
     go build -trimpath -ldflags "-s -w" -o /build/netbird-mgmt ./management \
  && go version -m /build/netbird-mgmt | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c'

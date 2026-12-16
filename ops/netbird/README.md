@@ -33,6 +33,19 @@ Patched build of the Netbird management server, from upstream v0.85.0. Three
    copy. Its `--datadir` flag binds upstream's admin-command variable
    (`adminDatadir`).
 
+**`fips` target only.** `patches/fips-listener-tls.patch` changes the TLS
+listener management serves from `HttpConfig.CertFile` and `CertKey` (the HTTP
+and gRPC listener and the legacy gRPC port 33073): key exchange
+SecP256r1MLKEM768, P-256, P-384 (ADR 1305 decision 1); the certificate and key
+are read again when either file's modification time or size changes, keeping
+the last good pair (a replacement that keeps both needs a restart); with
+`GOAT_TLS_CLIENT_CA_FILE` and `GOAT_TLS_CLIENT_SPIFFE_IDS` (comma-separated)
+both set, TLS 1.3 only and a client certificate that chains to the bundle and
+carries one listed SPIFFE ID as its only URI SAN; one without the other refuses
+start, and so do both when management serves no listener from `CertFile` and
+`CertKey` (no certificate, Let's Encrypt or an injected config). Unset, no client certificate is asked for. The fleet image
+(`runtime`) does not carry it.
+
 **Not carried since v0.85.0:**
 
 - `peer-id-bound-relay-tokens.patch` (ADR 1021) — dropped. It was off on every
@@ -82,7 +95,11 @@ that build moves.
   ([`validated-encryption-every-hop.md`](../../docs/design/validated-encryption-every-hop.md) row 8).
 - [`tests/fips-probe.sh`](tests/fips-probe.sh) — the `fips` image's probe: the
   module in the process, the TLS listener's accepted and refused handshakes,
-  and the key-exchange group a FIPS client ends on.
+  the key-exchange group a FIPS client ends on, and the client-certificate
+  rule of `fips-listener-tls.patch`.
+- [`tests/traefik-mtls-probe.sh`](tests/traefik-mtls-probe.sh) — NetBird peers
+  through Traefik's SPIFFE `serversTransport` to the `fips` image with the
+  client-certificate rule on, with SPIRE SVIDs (row 7). Run it with `bash`.
 - [`patches/skip-migrations.patch`](patches/skip-migrations.patch) — unified
   diff against upstream. Defaults preserve upstream behavior (env var unset =
   AutoMigrate runs).

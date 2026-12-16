@@ -1,0 +1,770 @@
+diff --git a/management/cmd/management.go b/management/cmd/management.go
+index 8723d30..81afa91 100644
+--- a/management/cmd/management.go
++++ b/management/cmd/management.go
+@@ -136,6 +136,11 @@ var (
+ 			}
+ 			agentnetworkpricing.StartReloader(ctx, agentnetworkpricing.ReloadInterval)
+ 
++			// goat: client-certificate variables checked before the server is built (goat_tls.go).
++			if err := server.GoatCheckClientAuthConfig(config); err != nil {
++				return err
++			}
++
+ 			srv := newServer(&server.Config{
+ 				NbConfig:                    config,
+ 				DNSDomain:                   dnsDomain,
+diff --git a/management/internals/server/boot.go b/management/internals/server/boot.go
+index 109d043..3b675be 100644
+--- a/management/internals/server/boot.go
++++ b/management/internals/server/boot.go
+@@ -451,22 +451,8 @@ func (s *BaseServer) AccessLogsManager() accesslogs.Manager {
+ }
+ 
+ func loadTLSConfig(certFile, certKey string) (*tls.Config, error) {
+-	// Load server's certificate and private key
+-	serverCert, err := tls.LoadX509KeyPair(certFile, certKey)
+-	if err != nil {
+-		return nil, err
+-	}
+-
+-	// NewDefaultAppMetrics the credentials and return it
+-	config := &tls.Config{
+-		Certificates: []tls.Certificate{serverCert},
+-		ClientAuth:   tls.NoClientCert,
+-		NextProtos: []string{
+-			"h2", "http/1.1", // enable HTTP/2
+-		},
+-	}
+-
+-	return config, nil
++	// goat: groups, a required SPIFFE client certificate and file reloading (goat_tls.go).
++	return goatLoadTLSConfig(certFile, certKey, os.Getenv(goatClientCAFileEnv), os.Getenv(goatClientIDsEnv))
+ }
+ 
+ func unaryInterceptor(
+diff --git a/management/internals/server/goat_tls.go b/management/internals/server/goat_tls.go
+new file mode 100644
+index 0000000..265653c
+--- /dev/null
++++ b/management/internals/server/goat_tls.go
+@@ -0,0 +1,344 @@
++package server
++
++// goat (ADR 1302 decisions 2 and 10, ADR 1305 decision 1): the TLS listener
++// management serves from HttpConfig.CertFile and CertKey.
++//
++//   - Key exchange groups: SecP256r1MLKEM768, P-256, P-384, in that order. A
++//     client offering only X25519MLKEM768 or X25519 is refused.
++//   - The certificate and key are read again when either file changes, so a
++//     rotated SPIFFE certificate written by spiffe-helper needs no restart. A
++//     pair that does not load (a half-written rotation) leaves the last good
++//     pair in use.
++//   - GOAT_TLS_CLIENT_CA_FILE (a PEM bundle of CAs) and
++//     GOAT_TLS_CLIENT_SPIFFE_IDS (comma-separated SPIFFE IDs), set together:
++//     TLS 1.3 only, a client certificate that chains to the bundle is
++//     required, and its only URI SAN must be a listed ID. The bundle is read
++//     again when it changes. One without the other refuses start, and so do
++//     both when management serves no listener from CertFile and CertKey
++//     (checked by GoatCheckClientAuthConfig when the management command
++//     starts, before the server is built). Unset, the listener asks for no
++//     client certificate, as upstream builds it.
++//
++// The same config serves the HTTP and gRPC listener and the gRPC listener on
++// the legacy port 33073.
++
++import (
++	"bytes"
++	"crypto/tls"
++	"crypto/x509"
++	"encoding/pem"
++	"errors"
++	"fmt"
++	"os"
++	"sort"
++	"strings"
++	"sync"
++	"time"
++
++	nbconfig "github.com/netbirdio/netbird/management/internals/server/config"
++)
++
++const (
++	goatClientCAFileEnv = "GOAT_TLS_CLIENT_CA_FILE"
++	goatClientIDsEnv    = "GOAT_TLS_CLIENT_SPIFFE_IDS"
++)
++
++var goatListenerGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256, tls.CurveP384}
++
++func goatLoadTLSConfig(certFile, keyFile, caFile, idList string) (*tls.Config, error) {
++	kp, err := goatNewKeyPair(certFile, keyFile)
++	if err != nil {
++		return nil, err
++	}
++	base := &tls.Config{
++		GetCertificate:   kp.get,
++		CurvePreferences: goatListenerGroups,
++		ClientAuth:       tls.NoClientCert,
++		NextProtos:       []string{"h2", "http/1.1"},
++	}
++	a, err := goatClientAuthFromEnv(caFile, idList)
++	if err != nil {
++		return nil, err
++	}
++	if a == nil {
++		fmt.Fprintln(os.Stderr, "goat TLS: listener groups SecP256r1MLKEM768, P-256, P-384; no client certificate asked")
++		return base, nil
++	}
++	base.MinVersion = tls.VersionTLS13
++	base.ClientAuth = tls.RequireAndVerifyClientCert
++	base.ClientCAs = a.pool
++	base.VerifyConnection = a.verify
++	l := &goatListener{a: a, base: base}
++	base.GetConfigForClient = l.configFor
++	fmt.Fprintf(os.Stderr, "goat TLS: listener groups SecP256r1MLKEM768, P-256, P-384; TLS 1.3; client certificate required, SPIFFE IDs %s\n", a.idString())
++	return base, nil
++}
++
++// goatFileStamp tells whether a file changed since it was read.
++type goatFileStamp struct {
++	mod  time.Time
++	size int64
++}
++
++func goatStamp(path string) (goatFileStamp, error) {
++	fi, err := os.Stat(path)
++	if err != nil {
++		return goatFileStamp{}, err
++	}
++	return goatFileStamp{fi.ModTime(), fi.Size()}, nil
++}
++
++type goatKeyPair struct {
++	certFile, keyFile string
++
++	mu       sync.Mutex
++	cert     *tls.Certificate
++	stamps   [2]goatFileStamp
++	reported string
++}
++
++func goatNewKeyPair(certFile, keyFile string) (*goatKeyPair, error) {
++	k := &goatKeyPair{certFile: certFile, keyFile: keyFile}
++	stamps, err := k.stampsNow()
++	if err != nil {
++		return nil, err
++	}
++	c, err := tls.LoadX509KeyPair(certFile, keyFile)
++	if err != nil {
++		return nil, err
++	}
++	k.cert, k.stamps = &c, stamps
++	return k, nil
++}
++
++func (k *goatKeyPair) stampsNow() ([2]goatFileStamp, error) {
++	c, err := goatStamp(k.certFile)
++	if err != nil {
++		return [2]goatFileStamp{}, err
++	}
++	key, err := goatStamp(k.keyFile)
++	if err != nil {
++		return [2]goatFileStamp{}, err
++	}
++	return [2]goatFileStamp{c, key}, nil
++}
++
++func (k *goatKeyPair) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
++	k.mu.Lock()
++	defer k.mu.Unlock()
++	stamps, err := k.stampsNow()
++	if err == nil && stamps == k.stamps {
++		return k.cert, nil
++	}
++	if err == nil {
++		var c tls.Certificate
++		if c, err = tls.LoadX509KeyPair(k.certFile, k.keyFile); err == nil {
++			k.cert, k.stamps, k.reported = &c, stamps, ""
++			fmt.Fprintf(os.Stderr, "goat TLS: %s read again\n", k.certFile)
++			return k.cert, nil
++		}
++	}
++	if msg := err.Error(); msg != k.reported {
++		fmt.Fprintf(os.Stderr, "goat TLS: %s and %s could not be read again, the previous pair stays in use: %v\n", k.certFile, k.keyFile, err)
++		k.reported = msg
++	}
++	return k.cert, nil
++}
++
++type goatClientAuth struct {
++	caFile string
++	ids    map[string]bool
++
++	mu       sync.Mutex
++	pool     *x509.CertPool
++	stamp    goatFileStamp
++	reported string
++}
++
++// GoatCheckClientAuthConfig runs when the management command starts, before
++// the server is built: one of the two variables without the other refuses
++// start, and so do both when the configuration serves no listener from
++// HttpConfig.CertFile and CertKey (no certificate, or Let's Encrypt), where no
++// client certificate would be asked for. A TLS config injected by an embedder
++// through server.Config is not visible here; an embedder that injects one
++// owns its client authentication.
++func GoatCheckClientAuthConfig(cfg *nbconfig.Config) error {
++	h := cfg.HttpConfig
++	certListener := h != nil && h.LetsEncryptDomain == "" && h.CertFile != "" && h.CertKey != ""
++	return goatCheckClientAuthEnv(certListener)
++}
++
++// goatCheckClientAuthEnv refuses one variable without the other, and both
++// when certListener is false.
++func goatCheckClientAuthEnv(certListener bool) error {
++	caFile, idList := os.Getenv(goatClientCAFileEnv), os.Getenv(goatClientIDsEnv)
++	switch {
++	case caFile == "" && idList == "":
++		return nil
++	case caFile == "" || idList == "":
++		return fmt.Errorf("%s and %s are set together or not at all", goatClientCAFileEnv, goatClientIDsEnv)
++	case !certListener:
++		return fmt.Errorf("%s and %s are set, but management serves no listener from HttpConfig.CertFile and CertKey to require a client certificate on", goatClientCAFileEnv, goatClientIDsEnv)
++	}
++	return nil
++}
++
++func goatClientAuthFromEnv(caFile, idList string) (*goatClientAuth, error) {
++	if caFile == "" && idList == "" {
++		return nil, nil
++	}
++	if caFile == "" || idList == "" {
++		return nil, fmt.Errorf("%s and %s are set together or not at all", goatClientCAFileEnv, goatClientIDsEnv)
++	}
++	ids := map[string]bool{}
++	for _, s := range strings.Split(idList, ",") {
++		s = strings.TrimSpace(s)
++		if err := goatCheckSPIFFEID(s); err != nil {
++			return nil, fmt.Errorf("%s: %q: %v", goatClientIDsEnv, s, err)
++		}
++		ids[s] = true
++	}
++	pool, stamp, err := goatReadCABundle(caFile)
++	if err != nil {
++		return nil, fmt.Errorf("%s: %v", goatClientCAFileEnv, err)
++	}
++	return &goatClientAuth{caFile: caFile, ids: ids, pool: pool, stamp: stamp}, nil
++}
++
++func (a *goatClientAuth) idString() string {
++	ids := make([]string, 0, len(a.ids))
++	for id := range a.ids {
++		ids = append(ids, id)
++	}
++	sort.Strings(ids)
++	return strings.Join(ids, ", ")
++}
++
++// goatCheckSPIFFEID accepts a SPIFFE ID in the SPIFFE standard's form: a
++// trust domain of lowercase letters, digits, '.', '-' and '_', and a path of
++// one or more segments of letters, digits, '.', '-' and '_', none empty, "."
++// or "..". Percent-encoding, a port, user info, a query and a fragment are
++// refused, so a listed ID compares equal to the URI SAN of a valid certificate.
++func goatCheckSPIFFEID(s string) error {
++	if s == "" {
++		return errors.New("empty entry")
++	}
++	rest, ok := strings.CutPrefix(s, "spiffe://")
++	if !ok {
++		return errors.New("not spiffe://<trust domain>/<path>")
++	}
++	td, path, ok := strings.Cut(rest, "/")
++	if td == "" || strings.Trim(td, "abcdefghijklmnopqrstuvwxyz0123456789.-_") != "" {
++		return errors.New("trust domain is not lowercase letters, digits, '.', '-' and '_'")
++	}
++	if !ok || path == "" {
++		return errors.New("no workload path")
++	}
++	for _, seg := range strings.Split(path, "/") {
++		switch {
++		case seg == "":
++			return errors.New("empty path segment")
++		case seg == "." || seg == "..":
++			return errors.New("dot path segment")
++		case strings.Trim(seg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") != "":
++			return fmt.Errorf("path segment %q is not letters, digits, '.', '-' and '_'", seg)
++		}
++	}
++	return nil
++}
++
++func goatReadCABundle(path string) (*x509.CertPool, goatFileStamp, error) {
++	stamp, err := goatStamp(path)
++	if err != nil {
++		return nil, goatFileStamp{}, err
++	}
++	data, err := os.ReadFile(path)
++	if err != nil {
++		return nil, goatFileStamp{}, err
++	}
++	pool := x509.NewCertPool()
++	n := 0
++	// pem.Decode skips text before a block and a malformed block before a
++	// good one, so each block must start where the last ended and be the only
++	// BEGIN line in what Decode consumed: a damaged entry refuses the whole
++	// bundle and the previous one stays in use.
++	for rest := bytes.TrimLeft(data, " \t\r\n"); len(rest) > 0; rest = bytes.TrimLeft(rest, " \t\r\n") {
++		if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
++			return nil, goatFileStamp{}, fmt.Errorf("after certificate %d, text that is not a PEM block", n)
++		}
++		b, next := pem.Decode(rest)
++		if b == nil || bytes.Count(rest[:len(rest)-len(next)], []byte("-----BEGIN ")) != 1 {
++			return nil, goatFileStamp{}, fmt.Errorf("certificate %d: a malformed PEM block", n+1)
++		}
++		rest = next
++		if b.Type != "CERTIFICATE" {
++			return nil, goatFileStamp{}, fmt.Errorf("a %s block; only CERTIFICATE blocks belong in the bundle", b.Type)
++		}
++		c, err := x509.ParseCertificate(b.Bytes)
++		if err != nil {
++			return nil, goatFileStamp{}, fmt.Errorf("certificate %d: %v", n+1, err)
++		}
++		pool.AddCert(c)
++		n++
++	}
++	if n == 0 {
++		return nil, goatFileStamp{}, errors.New("no certificate")
++	}
++	return pool, stamp, nil
++}
++
++func (a *goatClientAuth) currentPool() *x509.CertPool {
++	a.mu.Lock()
++	defer a.mu.Unlock()
++	if stamp, err := goatStamp(a.caFile); err == nil && stamp == a.stamp {
++		return a.pool
++	}
++	pool, stamp, err := goatReadCABundle(a.caFile)
++	if err != nil {
++		if msg := err.Error(); msg != a.reported {
++			fmt.Fprintf(os.Stderr, "goat TLS client auth: %s could not be read again, the previous bundle stays in use: %v\n", a.caFile, err)
++			a.reported = msg
++		}
++		return a.pool
++	}
++	a.pool, a.stamp, a.reported = pool, stamp, ""
++	fmt.Fprintf(os.Stderr, "goat TLS client auth: %s read again\n", a.caFile)
++	return a.pool
++}
++
++func (a *goatClientAuth) verify(cs tls.ConnectionState) error {
++	if len(cs.PeerCertificates) == 0 {
++		return errors.New("goat TLS client auth: no client certificate")
++	}
++	leaf := cs.PeerCertificates[0]
++	if len(leaf.URIs) != 1 {
++		return fmt.Errorf("goat TLS client auth: client certificate has %d URI SANs, not exactly one", len(leaf.URIs))
++	}
++	if id := leaf.URIs[0].String(); !a.ids[id] {
++		return fmt.Errorf("goat TLS client auth: client SPIFFE ID %q is not allowed", id)
++	}
++	return nil
++}
++
++// goatListener hands each handshake a config carrying the current bundle.
++type goatListener struct {
++	a    *goatClientAuth
++	base *tls.Config
++
++	mu      sync.Mutex
++	cfgPool *x509.CertPool
++	cfg     *tls.Config
++}
++
++func (l *goatListener) configFor(*tls.ClientHelloInfo) (*tls.Config, error) {
++	pool := l.a.currentPool()
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.cfg == nil || l.cfgPool != pool {
++		c := l.base.Clone()
++		c.GetConfigForClient = nil
++		c.ClientCAs = pool
++		l.cfg, l.cfgPool = c, pool
++	}
++	return l.cfg, nil
++}
+diff --git a/management/internals/server/goat_tls_test.go b/management/internals/server/goat_tls_test.go
+new file mode 100644
+index 0000000..54a0d2a
+--- /dev/null
++++ b/management/internals/server/goat_tls_test.go
+@@ -0,0 +1,369 @@
++package server
++
++import (
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"crypto/x509/pkix"
++	"encoding/pem"
++	"math/big"
++	"net"
++	"net/url"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	nbconfig "github.com/netbirdio/netbird/management/internals/server/config"
++)
++
++const (
++	goatTDTraefik = "spiffe://zagros.example/traefik"
++	goatTDOther   = "spiffe://zagros.example/onboard-runner"
++	goatTDMgmt    = "spiffe://zagros.example/management-a"
++)
++
++type goatTestCA struct {
++	cert *x509.Certificate
++	key  *ecdsa.PrivateKey
++	pem  []byte
++}
++
++var goatSerial int64 = 1
++
++func goatNewCA(t *testing.T, name string) *goatTestCA {
++	t.Helper()
++	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	goatSerial++
++	tmpl := &x509.Certificate{
++		SerialNumber: big.NewInt(goatSerial), Subject: pkix.Name{CommonName: name},
++		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
++		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	c, _ := x509.ParseCertificate(der)
++	return &goatTestCA{c, key, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
++}
++
++// leaf returns a certificate and key PEM with the given URI SANs, for server and client use.
++func (ca *goatTestCA) leaf(t *testing.T, uris ...string) (certPEM, keyPEM []byte) {
++	t.Helper()
++	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	goatSerial++
++	tmpl := &x509.Certificate{
++		SerialNumber: big.NewInt(goatSerial), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
++		KeyUsage:    x509.KeyUsageDigitalSignature,
++		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
++		DNSNames:    []string{"management-a"},
++	}
++	for _, s := range uris {
++		u, _ := url.Parse(s)
++		tmpl.URIs = append(tmpl.URIs, u)
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	kd, _ := x509.MarshalECPrivateKey(key)
++	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd})
++}
++
++func (ca *goatTestCA) client(t *testing.T, uris ...string) tls.Certificate {
++	c, k := ca.leaf(t, uris...)
++	pair, err := tls.X509KeyPair(c, k)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return pair
++}
++
++// write writes data and moves the file's time forward, so a rewrite within the
++// file system's time resolution is still seen as a change.
++func goatWrite(t *testing.T, path string, data []byte) {
++	t.Helper()
++	if err := os.WriteFile(path, data, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	next := time.Now().Add(time.Duration(goatSerial) * time.Second)
++	if err := os.Chtimes(path, next, next); err != nil {
++		t.Fatal(err)
++	}
++}
++
++type goatFixture struct {
++	dir, cert, key, bundle string
++	ca                     *goatTestCA
++}
++
++func goatNewFixture(t *testing.T) *goatFixture {
++	f := &goatFixture{dir: t.TempDir(), ca: goatNewCA(t, "spire")}
++	f.cert, f.key, f.bundle = filepath.Join(f.dir, "svid.pem"), filepath.Join(f.dir, "svid_key.pem"), filepath.Join(f.dir, "bundle.pem")
++	c, k := f.ca.leaf(t, goatTDMgmt)
++	goatWrite(t, f.cert, c)
++	goatWrite(t, f.key, k)
++	goatWrite(t, f.bundle, f.ca.pem)
++	return f
++}
++
++// handshake runs one TLS handshake over a loopback connection and returns the
++// client's view and the server's error.
++func goatHandshake(t *testing.T, srv *tls.Config, cli *tls.Config) (tls.ConnectionState, error, error) {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	serr := make(chan error, 1)
++	go func() {
++		c, err := ln.Accept()
++		if err != nil {
++			serr <- err
++			return
++		}
++		defer c.Close()
++		tc := tls.Server(c, srv)
++		err = tc.Handshake()
++		if err == nil {
++			// TLS 1.3 client certificates are checked after the client's
++			// Finished: read once so the client sees a refusal.
++			_, _ = tc.Write([]byte("x"))
++		}
++		serr <- err
++	}()
++	conn, err := tls.Dial("tcp", ln.Addr().String(), cli)
++	var st tls.ConnectionState
++	if err == nil {
++		st = conn.ConnectionState()
++		buf := make([]byte, 1)
++		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
++		if _, rerr := conn.Read(buf); rerr != nil {
++			err = rerr
++		}
++		conn.Close()
++	}
++	return st, err, <-serr
++}
++
++func (f *goatFixture) clientCfg(certs ...tls.Certificate) *tls.Config {
++	roots := x509.NewCertPool()
++	roots.AppendCertsFromPEM(f.ca.pem)
++	return &tls.Config{RootCAs: roots, ServerName: "management-a", Certificates: certs}
++}
++
++func TestGoatTLSEnvPairing(t *testing.T) {
++	f := goatNewFixture(t)
++	cfg, err := goatLoadTLSConfig(f.cert, f.key, "", "")
++	if err != nil || cfg.ClientAuth != tls.NoClientCert || cfg.GetConfigForClient != nil {
++		t.Fatalf("unset: err=%v cfg=%+v", err, cfg)
++	}
++	for _, c := range [][2]string{{f.bundle, ""}, {"", goatTDTraefik}} {
++		if _, err := goatLoadTLSConfig(f.cert, f.key, c[0], c[1]); err == nil || !strings.Contains(err.Error(), "set together") {
++			t.Errorf("%q: want refusal, got %v", c, err)
++		}
++	}
++	for _, bad := range []string{"https://x/y", "spiffe://zagros.example", "spiffe://zagros.example/", "spiffe://z:1/x", "spiffe://zagros.example/x?y", goatTDTraefik + ",",
++		"spiffe://zagros.example/%74raefik", "spiffe://zagros.example/a/../traefik", "spiffe://zagros.example//traefik",
++		"spiffe://zagros.example/./traefik", "spiffe://Zagros.example/traefik", "spiffe://zagros.example/x#y"} {
++		if _, err := goatLoadTLSConfig(f.cert, f.key, f.bundle, bad); err == nil {
++			t.Errorf("%q: want refusal", bad)
++		}
++	}
++	empty := filepath.Join(f.dir, "empty.pem")
++	goatWrite(t, empty, []byte("\n"))
++	if _, err := goatLoadTLSConfig(f.cert, f.key, empty, goatTDTraefik); err == nil {
++		t.Error("empty bundle: want refusal")
++	}
++	if _, err := goatLoadTLSConfig(f.cert, filepath.Join(f.dir, "none"), "", ""); err == nil {
++		t.Error("missing key: want refusal")
++	}
++}
++
++func TestGoatTLSGroups(t *testing.T) {
++	f := goatNewFixture(t)
++	srv, err := goatLoadTLSConfig(f.cert, f.key, "", "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	cases := []struct {
++		name   string
++		offer  []tls.CurveID
++		want   tls.CurveID
++		refuse bool
++	}{
++		{"Go default list", nil, tls.SecP256r1MLKEM768, false},
++		{"X25519MLKEM768 first", []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.CurveP256}, tls.SecP256r1MLKEM768, false},
++		{"P-256 only", []tls.CurveID{tls.CurveP256}, tls.CurveP256, false},
++		{"P-384 only", []tls.CurveID{tls.CurveP384}, tls.CurveP384, false},
++		{"X25519MLKEM768 only", []tls.CurveID{tls.X25519MLKEM768}, 0, true},
++		{"X25519 only", []tls.CurveID{tls.X25519}, 0, true},
++	}
++	for _, c := range cases {
++		cli := f.clientCfg()
++		cli.CurvePreferences = c.offer
++		st, cerr, serr := goatHandshake(t, srv, cli)
++		if c.refuse {
++			if cerr == nil || serr == nil {
++				t.Errorf("%s: want refused, client %v server %v", c.name, cerr, serr)
++			}
++			continue
++		}
++		if cerr != nil || serr != nil || st.CurveID != c.want {
++			t.Errorf("%s: client %v server %v group %v, want %v", c.name, cerr, serr, st.CurveID, c.want)
++		}
++	}
++}
++
++func TestGoatTLSClientAuth(t *testing.T) {
++	f := goatNewFixture(t)
++	srv, err := goatLoadTLSConfig(f.cert, f.key, f.bundle, goatTDTraefik+", "+"spiffe://zagros.example/dashboard")
++	if err != nil {
++		t.Fatal(err)
++	}
++	stranger := goatNewCA(t, "other")
++	cases := []struct {
++		name  string
++		certs []tls.Certificate
++		ok    bool
++		tls12 bool
++	}{
++		{"Traefik's SVID", []tls.Certificate{f.ca.client(t, goatTDTraefik)}, true, false},
++		{"no client certificate", nil, false, false},
++		{"another SVID", []tls.Certificate{f.ca.client(t, goatTDOther)}, false, false},
++		{"two URI SANs", []tls.Certificate{f.ca.client(t, goatTDTraefik, goatTDOther)}, false, false},
++		{"no URI SAN", []tls.Certificate{f.ca.client(t)}, false, false},
++		{"Traefik's ID from another CA", []tls.Certificate{stranger.client(t, goatTDTraefik)}, false, false},
++		{"TLS 1.2 with Traefik's SVID", []tls.Certificate{f.ca.client(t, goatTDTraefik)}, false, true},
++	}
++	for _, c := range cases {
++		cli := f.clientCfg(c.certs...)
++		if c.tls12 {
++			cli.MaxVersion = tls.VersionTLS12
++		}
++		st, cerr, serr := goatHandshake(t, srv, cli)
++		if c.ok != (cerr == nil && serr == nil) {
++			t.Errorf("%s: want ok=%v, client %v server %v", c.name, c.ok, cerr, serr)
++		}
++		if c.ok && (st.Version != tls.VersionTLS13 || st.CurveID != tls.SecP256r1MLKEM768 || st.NegotiatedProtocol != "") {
++			t.Errorf("%s: version %x group %v alpn %q", c.name, st.Version, st.CurveID, st.NegotiatedProtocol)
++		}
++	}
++	// ALPN: h2 stays on offer for the gRPC and HTTP/2 callers.
++	cli := f.clientCfg(f.ca.client(t, goatTDTraefik))
++	cli.NextProtos = []string{"h2"}
++	if st, cerr, serr := goatHandshake(t, srv, cli); cerr != nil || serr != nil || st.NegotiatedProtocol != "h2" {
++		t.Errorf("h2: client %v server %v alpn %q", cerr, serr, st.NegotiatedProtocol)
++	}
++}
++
++func TestGoatTLSBundleReread(t *testing.T) {
++	f := goatNewFixture(t)
++	srv, err := goatLoadTLSConfig(f.cert, f.key, f.bundle, goatTDTraefik)
++	if err != nil {
++		t.Fatal(err)
++	}
++	next := goatNewCA(t, "spire-next")
++	newClient := next.client(t, goatTDTraefik)
++	if _, cerr, serr := goatHandshake(t, srv, f.clientCfg(newClient)); cerr == nil && serr == nil {
++		t.Fatal("client from a CA not yet in the bundle accepted")
++	}
++	goatWrite(t, f.bundle, next.pem)
++	if _, cerr, serr := goatHandshake(t, srv, f.clientCfg(newClient)); cerr != nil || serr != nil {
++		t.Fatalf("after the bundle changed: client %v server %v", cerr, serr)
++	}
++	if _, cerr, serr := goatHandshake(t, srv, f.clientCfg(f.ca.client(t, goatTDTraefik))); cerr == nil && serr == nil {
++		t.Fatal("client from the CA removed from the bundle still accepted")
++	}
++	goatWrite(t, f.bundle, []byte("not pem"))
++	if _, cerr, serr := goatHandshake(t, srv, f.clientCfg(newClient)); cerr != nil || serr != nil {
++		t.Fatalf("unreadable bundle must keep the last good one: client %v server %v", cerr, serr)
++	}
++}
++
++func TestGoatTLSKeyPairReread(t *testing.T) {
++	f := goatNewFixture(t)
++	srv, err := goatLoadTLSConfig(f.cert, f.key, "", "")
++	if err != nil {
++		t.Fatal(err)
++	}
++	serverSerial := func() *big.Int {
++		st, cerr, serr := goatHandshake(t, srv, f.clientCfg())
++		if cerr != nil || serr != nil {
++			t.Fatalf("client %v server %v", cerr, serr)
++		}
++		return st.PeerCertificates[0].SerialNumber
++	}
++	first := serverSerial()
++	c2, k2 := f.ca.leaf(t, goatTDMgmt)
++	// Half a rotation: the new certificate beside the old key does not load.
++	goatWrite(t, f.cert, c2)
++	if got := serverSerial(); got.Cmp(first) != 0 {
++		t.Fatalf("mismatched pair served: %v", got)
++	}
++	goatWrite(t, f.key, k2)
++	second := serverSerial()
++	if second.Cmp(first) == 0 {
++		t.Fatal("rotated pair not served")
++	}
++	if err := os.Remove(f.key); err != nil {
++		t.Fatal(err)
++	}
++	if got := serverSerial(); got.Cmp(second) != 0 {
++		t.Fatalf("missing key file must keep the last pair: %v", got)
++	}
++}
++
++func TestGoatTLSEnvCheckedAtCommandStart(t *testing.T) {
++	certs := &nbconfig.HttpServerConfig{CertFile: "/c.pem", CertKey: "/k.pem"}
++	letsEncrypt := &nbconfig.HttpServerConfig{CertFile: "/c.pem", CertKey: "/k.pem", LetsEncryptDomain: "mgmt.example"}
++	cases := []struct {
++		ca, ids string
++		http    *nbconfig.HttpServerConfig
++		refuse  bool
++	}{
++		{"", "", nil, false},
++		{"", "", certs, false},
++		{"/b.pem", "", certs, true},
++		{"", goatTDTraefik, certs, true},
++		{"/b.pem", goatTDTraefik, nil, true},
++		{"/b.pem", goatTDTraefik, &nbconfig.HttpServerConfig{}, true},
++		{"/b.pem", goatTDTraefik, letsEncrypt, true},
++		{"/b.pem", goatTDTraefik, certs, false},
++	}
++	for _, c := range cases {
++		t.Setenv(goatClientCAFileEnv, c.ca)
++		t.Setenv(goatClientIDsEnv, c.ids)
++		if err := GoatCheckClientAuthConfig(&nbconfig.Config{HttpConfig: c.http}); (err != nil) != c.refuse {
++			t.Errorf("%+v: err=%v", c, err)
++		}
++	}
++}
++
++func TestGoatTLSBundleRefusesDamagedBlock(t *testing.T) {
++	f := goatNewFixture(t)
++	other := goatNewCA(t, "spire-other")
++	both := append(append([]byte{}, f.ca.pem...), other.pem...)
++	goatWrite(t, f.bundle, both)
++	if _, _, err := goatReadCABundle(f.bundle); err != nil {
++		t.Fatalf("two-CA bundle: %v", err)
++	}
++	damaged := append([]byte{}, f.ca.pem...)
++	damaged[len("-----BEGIN CERTIFICATE-----\n")+5] = '*'
++	for name, data := range map[string][]byte{
++		"damaged first block, good second": append(damaged, other.pem...),
++		"text before the first block":      append([]byte("junk\n"), both...),
++		"text between blocks":              append(append(append([]byte{}, f.ca.pem...), []byte("junk\n")...), other.pem...),
++		"text after the last block":        append(append([]byte{}, both...), []byte("junk\n")...),
++	} {
++		goatWrite(t, f.bundle, data)
++		if _, _, err := goatReadCABundle(f.bundle); err == nil {
++			t.Errorf("%s: want refusal", name)
++		}
++	}
++}

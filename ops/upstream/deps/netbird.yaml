@@ -47,6 +47,9 @@ patches:
   - file: ops/netbird/patches/service-user-token-bootstrap.patch
     purpose: offline bootstrap admin token, switched on only once stored (ADR 1274)
     fixed_in: null
+  - file: ops/netbird/patches/fips-listener-tls.patch
+    purpose: listener groups SecP256r1MLKEM768, P-256, P-384 (ADR 1305), certificate reread, optional SPIFFE client certificate (ADR 1302 row 7); fips target only
+    fixed_in: null
   - file: ops/netbird/client-patches/client-signal-backoff-jitter.patch
     purpose: client signal backoff jitter (ADR 1081), against the 0.71.4 client source; applied by no build here, source for the client fork
     fixed_in: null
