@@ -61,6 +61,11 @@ goat_falco_output_fields:
   - fs.path.name
   - fd.name
   - container.id
+  - fd.l4proto
+  - fd.lip
+  - fd.lport
+  - fd.rip
+  - fd.rport
 
 # Where each sensor role names its file for goat-edr: one JSON object per
 # sensor, goat-edr's SensorConfig (crates/goat-edr/src/config.rs).
@@ -74,3 +79,15 @@ goat_falco_health_script: /usr/local/sbin/goat-falco-health
 goat_falco_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 # false only in tests, which run without root.
 goat_falco_files_owned: true
+
+# Falco's own rules and the SigmaHQ rules that map to Falco, loaded before
+# goat's rules and, like them, tagged goat and detect-only. Each is pinned to an
+# upstream commit in rules-build/sources.yaml: Falco's rules file vendored
+# verbatim (Apache-2.0), the Sigma rules converted by rules-build/build.py
+# (Detection Rule License 1.1: each keeps its author in its alerts).
+goat_falco_vendor_rules_dir: /etc/falco/goat
+goat_falco_rules_files:
+  - "{{ goat_falco_vendor_rules_dir }}/falco_rules.yaml"
+  - "{{ goat_falco_vendor_rules_dir }}/goat-upstream-overlay.yaml"
+  - "{{ goat_falco_vendor_rules_dir }}/goat-sigma-rules.yaml"
+  - "{{ goat_falco_rules_path }}"

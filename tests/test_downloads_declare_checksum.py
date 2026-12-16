@@ -72,6 +72,12 @@ TEMPLATE_VERIFIED = {
         'if ! tar tzf "$TARBALL" >/dev/null; then',
 }
 
+# Templates that run nothing and name curl or wget only as text, with the reason.
+NOT_A_SCRIPT = {
+    "roles/goat-falco/templates/goat-sigma-rules.yaml.j2":
+        "Falco rules generated from Sigma; a condition names curl or wget as a process to detect",
+}
+
 
 PICK = re.compile(r"\{\{\s*(\w+)(?:\[[^\]]+\])?\s*\}\}")
 
@@ -178,7 +184,7 @@ def calls(text):
 
 def templates():
     return sorted(Path(f) for f in glob.glob(str(ANSIBLE / "roles/*/templates/**/*.j2"), recursive=True)
-                  if not f.endswith(".html.j2"))
+                  if not f.endswith(".html.j2") and str(Path(f).relative_to(ANSIBLE)) not in NOT_A_SCRIPT)
 
 
 def template_saves():
@@ -326,6 +332,10 @@ class DownloadsDeclareChecksum(unittest.TestCase):
             elif check not in (ANSIBLE / rel).read_text():
                 problems.append(f"{rel}: its check {check!r} is not in the template")
         self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_each_template_listed_as_not_a_script_exists(self):
+        for rel in NOT_A_SCRIPT:
+            self.assertTrue((ANSIBLE / rel).is_file(), f"{rel} is gone; remove it from NOT_A_SCRIPT")
 
     def test_each_template_check_still_has_its_download(self):
         seen = set(template_saves())

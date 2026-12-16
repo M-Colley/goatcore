@@ -1,0 +1,33 @@
+# The upstream sources goat-falco's rules come from, each pinned to a commit
+# and checked by tests/test_goat_falco_role.py. To move a pin: replace the
+# vendored files from the new commit, update this file, run build.py.
+falco_rules:
+  repo: https://github.com/falcosecurity/rules
+  tag: falco-rules-5.2.0
+  commit: 80880bd59906ee9619dedc6cd60f6603252052f6
+  license: Apache-2.0
+  files:
+    # upstream path -> vendored path (relative to the role), sha256
+    - from: rules/falco_rules.yaml
+      to: files/upstream/falco_rules.yaml
+      sha256: 30a1a60263ab97650c851011468da03b17fc0096a7cfa3b6686eba5de73b865b
+    - from: LICENSE
+      to: files/upstream/LICENSE
+      sha256: f65bbfe8deb986105063c967001b84c00232c31ea4b28564d54b5133435c6453
+sigma:
+  repo: https://github.com/SigmaHQ/sigma
+  tag: r2026-07-01
+  commit: 552f3fee420ef232a8e5790c4fae591847e32347  # r2026-07-01^{}, the commit the annotated tag names
+  license: DRL-1.1
+  license_text: rules-build/sigma/LICENSE.Detection.Rules.md
+  # rules/linux, vendored under rules-build/sigma less the files in omitted.
+  # Digest: sha256 of the sha256sum lines of every *.yml there, sorted by path (C locale), as
+  # "find . -name '*.yml' | LC_ALL=C sort | xargs sha256sum | sha256sum" prints it.
+  from: rules/linux
+  to: rules-build/sigma
+  digest: 62b39e837a48e4fdb9b0893ae11fc58ff600495571f5b46ea5b4bf7feb3bca36
+  # Upstream files left out of the vendored tree. Each cites a third-party
+  # paste goat does not republish; their detections are not converted.
+  omitted:
+    - process_creation/proc_creation_lnx_install_suspicious_packages.yml
+    - process_creation/proc_creation_lnx_susp_git_clone.yml

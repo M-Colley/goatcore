@@ -27,8 +27,8 @@ upgrades a tracked component.
 
 ## Tier 1 — Permissive licenses
 
-Components below are under Apache-2.0, MIT, BSD-2/3-Clause, ISC, or the
-PostgreSQL License. No source-redistribution obligation; copyright notices
+Components below are under Apache-2.0, MIT, BSD-2/3-Clause, ISC, the
+PostgreSQL License, or the Detection Rule License 1.1. No source-redistribution obligation; copyright notices
 preserved per their respective licenses.
 
 ### Apache-2.0
@@ -44,6 +44,7 @@ preserved per their respective licenses.
 | Prometheus postgres_exporter | https://github.com/prometheus-community/postgres_exporter |
 | OpenTelemetry Collector | https://github.com/open-telemetry/opentelemetry-collector |
 | Falco | https://github.com/falcosecurity/falco |
+| Falco rules (`falco_rules.yaml`, vendored in `ops/ansible/roles/goat-falco/files/upstream/`, pinned in its `rules-build/sources.yaml`) | https://github.com/falcosecurity/rules |
 | osquery (dual-licensed Apache-2.0 / GPL-2.0; we elect Apache-2.0) | https://github.com/osquery/osquery |
 | eclipse-zenoh (dual-licensed Apache-2.0 / EPL-2.0; we elect Apache-2.0) | https://github.com/eclipse-zenoh/zenoh |
 | Zenoh DDS bridge | https://github.com/eclipse-zenoh/zenoh-plugin-dds |
@@ -85,6 +86,14 @@ preserved per their respective licenses.
 |---|---|
 | PostgreSQL | https://www.postgresql.org/ |
 | pgEdge Spock multi-master replication extension | https://github.com/pgedge/spock |
+
+### Detection Rule License (DRL) 1.1
+
+A permissive license for detection rules. Sharing the rules keeps each rule's author, a link to the rule and the license; an alert from a rule keeps its author.
+
+| Component | Upstream |
+|---|---|
+| SigmaHQ Linux rules (vendored in `ops/ansible/roles/goat-falco/rules-build/sigma/`, converted to Falco rules whose descriptions and alerts carry each author) | https://github.com/SigmaHQ/sigma |
 
 ### ISC / 0BSD / Unlicense — none currently in our direct stack
 

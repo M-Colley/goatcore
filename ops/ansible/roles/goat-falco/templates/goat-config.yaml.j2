@@ -2,18 +2,25 @@
 # Merged over /etc/falco/falco.yaml (its config_files names this directory).
 engine:
   kind: modern_ebpf
-# goat's rules only: every event a goat rule emits names the fields goat-edr's
+# Falco's own rules (pinned, vendored), the overlay that tags them goat and
+# detect-only and names goat-edr's fields in their output, the SigmaHQ rules
+# that map to Falco, then goat's rules: every output names the fields goat-edr's
 # Falco adapter reads (crates/goat-edr/src/falco.rs).
 rules_files:
-  - {{ goat_falco_rules_path }}
+{% for f in goat_falco_rules_files %}
+  - {{ f }}
+{% endfor %}
 # config.d appends to falco.yaml's lists, so the package's default rules files
-# still load; Falco fires only the first rule an event matches, so they would
-# take events from goat's rules. Every rule is off but goat's.
+# still load. Every rule is off but those tagged goat.
 rules:
   - disable:
       rule: "*"
   - enable:
       tag: goat
+# Every rule an event matches writes its alert: goat's, Falco's and Sigma's
+# rules overlap (a read of /etc/shadow matches one of each), and Falco's
+# default writes only the first.
+rule_matching: all
 json_output: true
 json_include_output_property: true
 json_include_tags_property: true

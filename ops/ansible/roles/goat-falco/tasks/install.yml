@@ -59,11 +59,12 @@
   loop:
     - {path: "{{ goat_falco_config_dir }}", mode: "0755"}
     - {path: "{{ goat_falco_rules_path | dirname }}", mode: "0755"}
+    - {path: "{{ goat_falco_vendor_rules_dir }}", mode: "0755"}
     # Events carry process arguments: root only.
     - {path: "{{ goat_falco_events_path | dirname }}", mode: "0750"}
     - {path: "{{ goat_edr_sensors_dir }}", mode: "0755"}
 
-- name: goat-falco | goat's configuration (modern eBPF, JSON lines to the events file, goat rules only)
+- name: goat-falco | goat's configuration (modern eBPF, JSON lines to the events file, rules tagged goat only)
   ansible.builtin.template:
     src: goat-config.yaml.j2
     dest: "{{ goat_falco_config_dir }}/goat.yaml"
@@ -79,6 +80,28 @@
     owner: root
     group: root
     mode: "0644"
+  notify: goat-falco | restart falco
+
+# Falco's own rules, verbatim at the commit rules-build/sources.yaml pins.
+- name: goat-falco | Falco's own rules
+  ansible.builtin.copy:
+    src: upstream/falco_rules.yaml
+    dest: "{{ goat_falco_vendor_rules_dir }}/falco_rules.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: goat-falco | restart falco
+
+- name: goat-falco | Falco's rules tagged goat and detect-only, and the Sigma rules that map
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ goat_falco_vendor_rules_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - goat-upstream-overlay.yaml
+    - goat-sigma-rules.yaml
   notify: goat-falco | restart falco
 
 - name: goat-falco | rotation of the events file

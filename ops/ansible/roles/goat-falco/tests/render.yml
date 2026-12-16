@@ -1,6 +1,7 @@
 ---
-# goat-falco's configuration and rules render, and every rule is detect-only
-# and names the fields goat-edr's Falco adapter reads.
+# goat-falco's configuration and rules render, and every rule (goat's, Falco's
+# own through the overlay, and the Sigma rules) is detect-only and names the
+# fields goat-edr's Falco adapter reads.
 #   ansible-playbook -i 'localhost,' -c local render.yml
 - name: goat-falco renders
   hosts: localhost
@@ -22,12 +23,15 @@
         src: "../templates/{{ item }}.j2"
         dest: "{{ out_dir }}/{{ item }}"
         mode: "0644"
-      loop: [goat-config.yaml, goat-rules.yaml]
+      loop: [goat-config.yaml, goat-rules.yaml, goat-upstream-overlay.yaml, goat-sigma-rules.yaml]
 
     - name: read
       ansible.builtin.set_fact:
         _config: "{{ lookup('file', out_dir ~ '/goat-config.yaml') | from_yaml }}"
         _items: "{{ lookup('file', out_dir ~ '/goat-rules.yaml') | from_yaml }}"
+        _overlay: "{{ lookup('file', out_dir ~ '/goat-upstream-overlay.yaml') | from_yaml }}"
+        _sigma: "{{ lookup('file', out_dir ~ '/goat-sigma-rules.yaml') | from_yaml }}"
+        _upstream: "{{ lookup('file', '../files/upstream/falco_rules.yaml') | from_yaml }}"
 
     - name: read the rules
       ansible.builtin.set_fact:
@@ -37,8 +41,10 @@
       ansible.builtin.assert:
         that:
           - _config.engine.kind == 'modern_ebpf'
-          - _config.rules_files == [goat_falco_rules_path]
+          - _config.rules_files == goat_falco_rules_files
+          - _config.rules_files[-1] == goat_falco_rules_path
           - "_config.rules == [{'disable': {'rule': '*'}}, {'enable': {'tag': 'goat'}}]"
+          - _config.rule_matching == 'all'
           - _config.json_output
           - _config.file_output.enabled and not _config.file_output.keep_alive
           - _config.file_output.filename == goat_falco_events_path
@@ -58,5 +64,48 @@
         fail_msg: "{{ item.rule }}: {{ item }}"
         quiet: true
       loop: "{{ _rules }}"
+      loop_control:
+        label: "{{ item.rule }}"
+
+    - name: the overlay names every rule of Falco's own file, once
+      ansible.builtin.assert:
+        that:
+          - _overlay | map(attribute='rule') | list == _upstream | selectattr('rule', 'defined') | map(attribute='rule') | list
+        quiet: true
+
+    - name: every rule of Falco's own file is tagged goat and detect-only and names the adapter's fields
+      ansible.builtin.assert:
+        that:
+          - "item.override == {'output': 'append', 'tags': 'append'}"
+          - item.tags is contains('detect-only')
+          - item.tags is contains('goat')
+          - goat_falco_output_fields | reject('in', item.output | regex_findall('%([a-z0-9_.]+)')) | list == []
+        fail_msg: "{{ item.rule }}: {{ item }}"
+        quiet: true
+      loop: "{{ _overlay }}"
+      loop_control:
+        label: "{{ item.rule }}"
+
+    - name: the Sigma rules
+      ansible.builtin.set_fact:
+        _sigma_rules: "{{ _sigma | selectattr('rule', 'defined') | list }}"
+
+    - name: the Sigma rule set holds the rules that map
+      ansible.builtin.assert:
+        that: _sigma_rules | length >= 100
+        fail_msg: "{{ _sigma_rules | length }} Sigma rules rendered"
+
+    - name: every Sigma rule is detect-only, keeps its author in its alert and names the adapter's fields
+      ansible.builtin.assert:
+        that:
+          - item.tags is contains('detect-only')
+          - item.tags is contains('goat')
+          - item.tags is contains('sigma')
+          - "item.output is search('author: ')"
+          - item.desc is search('Detection Rule License 1.1')
+          - goat_falco_output_fields | reject('in', item.output | regex_findall('%([a-z0-9_.]+)')) | list == []
+        fail_msg: "{{ item.rule }}: {{ item }}"
+        quiet: true
+      loop: "{{ _sigma_rules }}"
       loop_control:
         label: "{{ item.rule }}"

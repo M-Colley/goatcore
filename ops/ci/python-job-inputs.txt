@@ -26,6 +26,7 @@ Cargo.lock
 Cargo.toml
 Makefile
 README.md
+THIRD_PARTY_LICENSES.md
 __init__.py
 ansible.cfg
 conftest.py
