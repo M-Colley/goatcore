@@ -1,0 +1,70 @@
+---
+# ops/ansible/roles/goat-aide — install AIDE, goat's rules and the daily check.
+# The database is built by tasks/init.yml, last (host-security-services.yml),
+# which then turns the daily check on.
+
+- name: goat-aide | install AIDE
+  ansible.builtin.apt:
+    name: "{{ goat_aide_packages }}"
+    state: present
+
+- name: goat-aide | read the Docker daemon configuration, if there is one
+  ansible.builtin.slurp:
+    src: "{{ goat_aide_docker_daemon_json }}"
+  register: _goat_aide_daemon_json
+  failed_when: false
+
+- name: goat-aide | the stores this host leaves out
+  ansible.builtin.include_tasks: excludes.yml
+
+- name: goat-aide | goat's rules
+  ansible.builtin.template:
+    src: 99_goat.j2
+    dest: "{{ goat_aide_conf_dir }}/99_goat"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: goat-aide | the configuration parses
+  ansible.builtin.command:
+    cmd: aide --config-check --config /etc/aide/aide.conf
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: goat-aide | Ubuntu's own daily job is off; goat's check replaces it
+  ansible.builtin.systemd:
+    name: "{{ goat_aide_distro_timer }}"
+    enabled: false
+    state: stopped
+
+- name: goat-aide | node-exporter textfile directory
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ goat_aide_textfile_dir }}"
+
+- name: goat-aide | daily check script
+  ansible.builtin.template:
+    src: goat-aide-check.sh.j2
+    dest: "{{ goat_aide_check_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+# Written here; tasks/init.yml turns the timer on once the database exists.
+- name: goat-aide | daily check units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - goat-aide-check.service
+    - goat-aide-check.timer
+  register: _goat_aide_units
+
+- name: goat-aide | systemd reads the units
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _goat_aide_units is changed

@@ -208,7 +208,9 @@ pub fn syscall_name(arch: &str, nr: u32) -> Option<&'static str> {
 pub fn key_action(key: &str) -> Option<&'static str> {
     match key {
         "logins" => Some("login"),
-        "execpriv" | "privilege_modification" | "maintenance" => Some("privilege"),
+        "execpriv" | "privilege_modification" | "maintenance" | "container_cli" => {
+            Some("privilege")
+        }
         k if k.starts_with("privileged-") => Some("privilege"),
         "usergroup_modification"
         | "perm_chng"
@@ -217,7 +219,10 @@ pub fn key_action(key: &str) -> Option<&'static str> {
         | "delete"
         | "modules"
         | "module_chng"
-        | "fdisk" => Some("config_change"),
+        | "fdisk"
+        | "container_engine"
+        | "container_config"
+        | "container_storage" => Some("config_change"),
         _ => None,
     }
 }
@@ -877,6 +882,8 @@ mod tests {
         assert_eq!(key_action("usergroup_modification"), Some("config_change"));
         assert_eq!(key_action("perm_access"), Some("config_change"));
         assert_eq!(key_action("delete"), Some("config_change"));
+        assert_eq!(key_action("container_cli"), Some("privilege"));
+        assert_eq!(key_action("container_storage"), Some("config_change"));
         assert_eq!(key_action("time-change"), None);
         assert_eq!(type_action("USER_CMD"), Some("privilege"));
         assert_eq!(type_action("CONFIG_CHANGE"), Some("audit_config"));

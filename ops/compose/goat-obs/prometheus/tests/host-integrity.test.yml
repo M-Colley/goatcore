@@ -1,0 +1,74 @@
+# promtool unit tests for rules/host-integrity.yml.
+#   promtool test rules ops/compose/goat-obs/prometheus/tests/host-integrity.test.yml
+
+rule_files:
+  - ../rules/host-integrity.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A healthy host, checked every day for two days: nothing fires.
+  # 1m samples: a coarser interval leaves gaps longer than the 5m lookback.
+  - interval: 1m
+    input_series:
+      - series: 'goat_aide_database_present{instance="core-a"}'
+        values: '1x2880'
+      - series: 'goat_aide_check_exit_code{instance="core-a"}'
+        values: '0x2880'
+      - series: 'goat_aide_check_last_run_timestamp_seconds{instance="core-a"}'
+        values: '0x1439 86400x1440'
+    alert_rule_test:
+      - {eval_time: 47h, alertname: HostIntegrityChanged, exp_alerts: []}
+      - {eval_time: 47h, alertname: HostIntegrityCheckFailed, exp_alerts: []}
+      - {eval_time: 47h, alertname: HostIntegrityCheckStale, exp_alerts: []}
+
+  # core-a: a watched file changed (exit 3). obs-a: AIDE error (exit 17).
+  # edge-a: the database is gone, so the check did not run (exit 255).
+  - interval: 1m
+    input_series:
+      - series: 'goat_aide_database_present{instance="core-a"}'
+        values: '1x20'
+      - series: 'goat_aide_check_exit_code{instance="core-a"}'
+        values: '0 0 3x18'
+      - series: 'goat_aide_database_present{instance="obs-a"}'
+        values: '1x20'
+      - series: 'goat_aide_check_exit_code{instance="obs-a"}'
+        values: '17x20'
+      - series: 'goat_aide_database_present{instance="edge-a"}'
+        values: '0x20'
+      - series: 'goat_aide_check_exit_code{instance="edge-a"}'
+        values: '255x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HostIntegrityChanged
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: core-a}
+            exp_annotations:
+              summary: "core-a: AIDE found added, removed or changed files"
+              description: "The daily AIDE check found files that differ from the database built when the host was last reviewed. Read the report (journalctl -u goat-aide-check) and match each change to a known package update or deploy. A change with no such source is treated as an intrusion until explained. Once every change is accounted for, rebuild the database: host-security-services.yml -e target=<host> -e goat_aide_reinit=true."
+      - eval_time: 10m
+        alertname: HostIntegrityCheckFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: obs-a}
+            exp_annotations:
+              summary: "obs-a: the daily AIDE check could not run"
+              description: "AIDE stopped with an error (exit code 14 and up: write, argument, configuration or input/output error), or the database is missing. Until this is fixed, changed files on this host go unseen. Read journalctl -u goat-aide-check and run aide --config-check --config /etc/aide/aide.conf; a missing database is rebuilt with host-security-services.yml -e target=<host>."
+          - exp_labels: {severity: warning, instance: edge-a}
+            exp_annotations:
+              summary: "edge-a: the daily AIDE check could not run"
+              description: "AIDE stopped with an error (exit code 14 and up: write, argument, configuration or input/output error), or the database is missing. Until this is fixed, changed files on this host go unseen. Read journalctl -u goat-aide-check and run aide --config-check --config /etc/aide/aide.conf; a missing database is rebuilt with host-security-services.yml -e target=<host>."
+
+  # The timer stopped: the last result stays on disk, its timestamp ages.
+  - interval: 1m
+    input_series:
+      - series: 'goat_aide_check_last_run_timestamp_seconds{instance="core-a"}'
+        values: '0x2000'
+    alert_rule_test:
+      - {eval_time: 29h, alertname: HostIntegrityCheckStale, exp_alerts: []}
+      - eval_time: 32h
+        alertname: HostIntegrityCheckStale
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: core-a}
+            exp_annotations:
+              summary: "core-a: the daily AIDE check has not run for 30 hours"
+              description: "goat-aide-check.timer stopped or its run did not finish. Check systemctl status goat-aide-check.timer goat-aide-check.service on the host."

@@ -1,0 +1,149 @@
+---
+# goat-host-tmp: the unit name, mount state and drop-in options from findmnt's
+# answer (tasks/options.yml), and the rendered units.
+#   ansible-playbook -i 'localhost,' -c local ops/ansible/roles/goat-host-tmp/tests/render.yml
+- name: goat-host-tmp units render
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_dir: "{{ playbook_dir }}/.."
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-host-tmp-render"
+  tasks:
+    - name: output directory
+      ansible.builtin.file:
+        path: "{{ out_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: defaults
+      ansible.builtin.include_vars:
+        file: "{{ role_dir }}/defaults/main.yml"
+
+    # /var/tmp on the root filesystem: findmnt --mountpoint exits 1.
+    - name: /var/tmp, not a mount
+      vars:
+        _dir: /var/tmp
+        _goat_host_tmp_mnt: {rc: 1, stdout: ""}
+        _goat_host_tmp_unit_file: {failed: true}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/options.yml"
+
+    - name: render the bind unit
+      vars:
+        _dir: /var/tmp
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/bind.mount.j2"
+        dest: "{{ out_dir }}/{{ _goat_host_tmp_unit }}"
+        mode: "0644"
+
+    - name: check the bind unit
+      vars:
+        _u: "{{ lookup('file', out_dir ~ '/var-tmp.mount').splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - _goat_host_tmp_unit == 'var-tmp.mount'
+          - not _goat_host_tmp_is_mount | bool
+          - not _goat_host_tmp_own | bool
+          - "'What=/var/tmp' in _u"
+          - "'Where=/var/tmp' in _u"
+          - "'Options=bind,nodev,nosuid,noexec' in _u"
+          - "'RequiresMountsFor=/var' in _u"
+
+    # /tmp already a tmpfs that allows exec: exec is dropped, noexec added,
+    # nosuid and nodev not repeated, size kept.
+    - name: /tmp, a tmpfs mount
+      vars:
+        _dir: /tmp
+        _goat_host_tmp_mnt: {rc: 0, stdout: "tmpfs rw,nosuid,nodev,exec,size=1048576k,nr_inodes=1048576,inode64"}
+        _goat_host_tmp_unit_file: {failed: true}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/options.yml"
+
+    - name: render the drop-in
+      vars:
+        _dir: /tmp
+        _options: "{{ _goat_host_tmp_mount_options }}"
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/options.conf.j2"
+        dest: "{{ out_dir }}/tmp.conf"
+        mode: "0644"
+
+    - name: check the drop-in
+      vars:
+        _u: "{{ lookup('file', out_dir ~ '/tmp.conf').splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - _goat_host_tmp_unit == 'tmp.mount'
+          - _goat_host_tmp_is_mount | bool
+          - "'Options=rw,nosuid,nodev,size=1048576k,nr_inodes=1048576,inode64,noexec' in _u"
+        fail_msg: "{{ _u }}"
+
+    # A second run: /var/tmp is now this role's own bind mount (findmnt exits
+    # 0) and the unit file is the one rendered above. It must stay the bind
+    # unit: a drop-in would drop `bind` and the unit would fail at next boot.
+    - name: /var/tmp, second run on this role's own bind mount
+      vars:
+        _dir: /var/tmp
+        _goat_host_tmp_mnt: {rc: 0, stdout: "ext4 rw,nosuid,nodev,noexec,relatime"}
+        _goat_host_tmp_unit_file: {content: "{{ lookup('file', out_dir ~ '/var-tmp.mount') | b64encode }}"}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/options.yml"
+
+    - name: check the second run keeps the bind unit
+      ansible.builtin.assert:
+        that:
+          - _goat_host_tmp_own | bool
+          - not _goat_host_tmp_is_mount | bool
+          - _goat_host_tmp_remount_options == ['nodev', 'nosuid', 'noexec']
+
+    # noexec taken out of the list: the live remount clears it with exec.
+    # set_fact: include_vars above outranks task vars.
+    - name: take noexec out of the list
+      ansible.builtin.set_fact:
+        goat_host_tmp_options: [nodev, nosuid]
+
+    - name: /var/tmp, second run with noexec taken out
+      vars:
+        _dir: /var/tmp
+        _goat_host_tmp_mnt: {rc: 0, stdout: "ext4 rw,nosuid,nodev,noexec,relatime"}
+        _goat_host_tmp_unit_file: {content: "{{ lookup('file', out_dir ~ '/var-tmp.mount') | b64encode }}"}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/options.yml"
+
+    - name: check the remount clears the flag taken out
+      ansible.builtin.assert:
+        that:
+          - _goat_host_tmp_remount_options == ['nodev', 'nosuid', 'exec']
+        fail_msg: "{{ _goat_host_tmp_remount_options }}"
+
+    # The same on a mount this role did not write, which an earlier run made
+    # noexec: the drop-in leaves noexec out, as the live remount does.
+    - name: /tmp, foreign mount with noexec taken out
+      vars:
+        _dir: /tmp
+        _goat_host_tmp_mnt: {rc: 0, stdout: "tmpfs rw,nosuid,nodev,size=1048576k,inode64,noexec"}
+        _goat_host_tmp_unit_file: {failed: true}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/options.yml"
+
+    - name: check the drop-in drops the flag taken out
+      ansible.builtin.assert:
+        that:
+          - _goat_host_tmp_is_mount | bool
+          - _goat_host_tmp_mount_options == ['rw', 'nosuid', 'nodev', 'size=1048576k', 'inode64']
+          - _goat_host_tmp_remount_options == ['nodev', 'nosuid', 'exec']
+        fail_msg: "{{ _goat_host_tmp_mount_options }}"
+
+    # A unit at that path that this role did not write is someone else's mount.
+    - name: /tmp, a mount unit this role did not write
+      vars:
+        _dir: /tmp
+        _goat_host_tmp_mnt: {rc: 0, stdout: "tmpfs rw,nosuid,nodev,size=1048576k"}
+        _goat_host_tmp_unit_file: {content: "{{ '[Mount]\nWhat=tmpfs\nWhere=/tmp\nType=tmpfs\n' | b64encode }}"}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/options.yml"
+
+    - name: check a foreign unit gets the drop-in
+      ansible.builtin.assert:
+        that:
+          - not _goat_host_tmp_own | bool
+          - _goat_host_tmp_is_mount | bool
+
+    - name: put the list back
+      ansible.builtin.set_fact:
+        goat_host_tmp_options: [nodev, nosuid, noexec]

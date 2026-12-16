@@ -1,0 +1,5 @@
+# Rendered by ops/ansible/roles/goat-host-tmp. Do not edit on the host.
+# {{ _dir }} is already its own mount; these are its options with
+# {{ goat_host_tmp_options | join(',') }} added.
+[Mount]
+Options={{ _options | join(',') }}

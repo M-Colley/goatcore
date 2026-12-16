@@ -101,6 +101,57 @@ goat_auditd_syscall_rules:
   - {syscalls: [delete_module], human: true, key: module_chng}
   - {syscalls: [mount], human: true, key: privileged-mount}
 
+# -- Container engine ----------------------------------------------------------
+# Off here: the container engine rules ship only through
+# host-security-services.yml, which turns this on for the one host it runs on,
+# after that host's go. goat-auditd-deploy.yml alone renders none of them.
+goat_auditd_container_rules: false
+# The engine's binaries, configuration and storage root, for whichever engine
+# is installed (Docker, containerd, Podman): a path the host does not have is
+# left out at render time, so one list serves both engines. Reviewed with the
+# host security services (docs/design/host-security-services.md).
+#
+# Binaries and configuration: any write or attribute change.
+goat_auditd_container_watches:
+  - {path: /usr/bin/dockerd, perm: wa, key: container_engine}
+  - {path: /usr/bin/docker, perm: wa, key: container_engine}
+  - {path: /usr/bin/docker-proxy, perm: wa, key: container_engine}
+  - {path: /usr/bin/containerd, perm: wa, key: container_engine}
+  - {path: /usr/bin/containerd-shim-runc-v2, perm: wa, key: container_engine}
+  - {path: /usr/bin/runc, perm: wa, key: container_engine}
+  - {path: /usr/libexec/docker/cli-plugins, perm: wa, key: container_engine}
+  - {path: /usr/bin/podman, perm: wa, key: container_engine}
+  - {path: /usr/bin/conmon, perm: wa, key: container_engine}
+  - {path: /usr/bin/crun, perm: wa, key: container_engine}
+  - {path: /usr/lib/podman, perm: wa, key: container_engine}
+  - {path: /etc/docker, perm: wa, key: container_config}
+  - {path: /etc/default/docker, perm: wa, key: container_config}
+  - {path: /etc/containerd, perm: wa, key: container_config}
+  - {path: /etc/containers, perm: wa, key: container_config}
+  - {path: /usr/lib/systemd/system/docker.service, perm: wa, key: container_config}
+  - {path: /usr/lib/systemd/system/docker.socket, perm: wa, key: container_config}
+  - {path: /usr/lib/systemd/system/containerd.service, perm: wa, key: container_config}
+  - {path: /usr/lib/systemd/system/podman.socket, perm: wa, key: container_config}
+  - {path: /etc/systemd/system/docker.service.d, perm: wa, key: container_config}
+  - {path: /etc/systemd/system/containerd.service.d, perm: wa, key: container_config}
+
+# The engine's command line run by a logged-in person (auid set), as for the
+# privileged commands above: a person starting a container is recorded.
+goat_auditd_container_commands:
+  - {path: /usr/bin/docker, key: container_cli}
+  - {path: /usr/bin/podman, key: container_cli}
+
+# Storage roots. A -w watch on a directory is recursive and would record every
+# container write, so each root is a path rule on the directory itself: an entry
+# made, removed or renamed at the top of the root, or the root's own owner or
+# mode changed. The Docker data-root named in /etc/docker/daemon.json on the
+# host is added at deploy time (docker-engine's docker_engine_data_root, F-093).
+goat_auditd_container_storage:
+  - {path: /var/lib/docker, key: container_storage}
+  - {path: /var/lib/containerd, key: container_storage}
+  - {path: /var/lib/containers/storage, key: container_storage}
+goat_auditd_docker_daemon_json: /etc/docker/daemon.json
+
 # -- Health ---------------------------------------------------------------------
 # Written every goat_auditd_health_interval by goat-auditd-health.timer, for the
 # node-exporter textfile collector on this host. Point it where this host's

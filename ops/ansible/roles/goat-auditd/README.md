@@ -34,3 +34,7 @@ It renders the rule set from the syscall tables in `tests/` (x86_64 b64 and b32,
 ## Roll back
 
 Delete `/etc/audit/rules.d/30-goat-stig.rules` and `/etc/audit/rules.d/99-goat-finalize.rules`, run `auditctl -D` and then `augenrules --load` (after a reboot if the set was locked; the deleted rule file carried the `-D` that clears the kernel's rules), and stop and disable `goat-auditd-health.timer`.
+
+## Container engine
+
+`goat_auditd_container_rules` (default `false`; `host-security-services.yml` sets it `true`) turns on the rules that `goat_auditd_container_watches`, `goat_auditd_container_commands` and `goat_auditd_container_storage` add for the container engine's binaries, configuration and storage roots, for Docker and Podman alike; a path the host lacks is left out. The Docker `data-root` in `/etc/docker/daemon.json` is added as a storage root. Each storage root is a path rule on the directory itself, never a recursive `-w` watch. On a host that `host-security-services.yml` has set up, `goat-auditd-deploy.yml` run on its own renders the default and removes those rules; that host keeps them with `goat_auditd_container_rules: true` in its host_vars. List and keys: [host-security-services.md](../../../../docs/design/host-security-services.md#container-engine-audit-rules-goat-auditd).

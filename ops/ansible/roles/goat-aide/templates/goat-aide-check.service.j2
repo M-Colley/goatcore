@@ -1,0 +1,9 @@
+[Unit]
+Description=goat-aide: daily AIDE check, result for node-exporter
+Documentation=file://{{ goat_aide_check_script }}
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart={{ goat_aide_check_script }}

@@ -1,0 +1,111 @@
+---
+# goat-aide: the rules file with the exclude list, the audit tools, and a
+# Docker data-root read from daemon.json (tasks/excludes.yml).
+#   ansible-playbook -i 'localhost,' -c local ops/ansible/roles/goat-aide/tests/render.yml
+- name: goat-aide rules render
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_dir: "{{ playbook_dir }}/.."
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-aide-render"
+  tasks:
+    - name: output directory
+      ansible.builtin.file:
+        path: "{{ out_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: defaults
+      ansible.builtin.include_vars:
+        file: "{{ role_dir }}/defaults/main.yml"
+
+    - name: no daemon.json
+      vars:
+        _goat_aide_daemon_json: {failed: true, msg: "file not found"}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/excludes.yml"
+
+    - name: render without daemon.json
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/99_goat.j2"
+        dest: "{{ out_dir }}/plain"
+        mode: "0644"
+
+    # set_fact: include_vars above outranks task vars.
+    - name: a goatnet adds a store, and repeats one already listed
+      ansible.builtin.set_fact:
+        goat_aide_excludes_extra: [/var/lib/goat-zenoh/rocksdb, /var/log]
+
+    - name: daemon.json moves data-root (F-093)
+      vars:
+        _goat_aide_daemon_json: {content: "{{ '{\"data-root\": \"/mnt/nvme/docker\", \"live-restore\": true}' | b64encode }}"}
+      ansible.builtin.include_tasks: "{{ role_dir }}/tasks/excludes.yml"
+
+    - name: render with daemon.json
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/99_goat.j2"
+        dest: "{{ out_dir }}/nvme"
+        mode: "0644"
+
+    - name: check
+      vars:
+        _p: "{{ lookup('file', out_dir ~ '/plain').splitlines() }}"
+        _n: "{{ lookup('file', out_dir ~ '/nvme').splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'/usr/sbin/auditctl p+i+n+u+g+s+b+acl+xattrs+sha512' in _p"
+          - "'!/var/lib/docker' in _p"
+          - "'!/opt/docker-data' in _p"
+          - "'!/var/log' in _p"
+          - _p | select('search', 'nvme') | list | length == 0
+          - "'!/mnt/nvme/docker' in _n"
+          - "'!/var/lib/goat-zenoh/rocksdb' in _n"
+          - _n | select('equalto', '!/var/log') | list | length == 1
+          - _p | select('match', '^!/etc') | list | length == 0
+        fail_msg: "{{ _n }}"
+
+    # The daily check (goat-aide-check): script and units render with the
+    # defaults; the script feeds the textfile collector that
+    # goat-obs rules/host-integrity.yml reads.
+    - name: render the daily check
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/{{ item }}.j2"
+        dest: "{{ out_dir }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - goat-aide-check.sh
+        - goat-aide-check.service
+        - goat-aide-check.timer
+
+    - name: check the daily check
+      vars:
+        _s: "{{ lookup('file', out_dir ~ '/goat-aide-check.sh') }}"
+        _svc: "{{ lookup('file', out_dir ~ '/goat-aide-check.service').splitlines() }}"
+        _t: "{{ lookup('file', out_dir ~ '/goat-aide-check.timer').splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'out=\"/var/lib/node_exporter/textfile/goat_aide.prom\"' in _s"
+          - "'aide --check --config /etc/aide/aide.conf' in _s"
+          - "'[ -s \"/var/lib/aide/aide.db\" ]' in _s"
+          - "'goat_aide_database_present $db' in _s"
+          - "'goat_aide_check_exit_code $rc' in _s"
+          - "'goat_aide_check_last_run_timestamp_seconds $now' in _s"
+          - "'ExecStart=/usr/local/sbin/goat-aide-check' in _svc"
+          - "'OnCalendar=*-*-* 03:30:00' in _t"
+          - "'Persistent=true' in _t"
+        fail_msg: "{{ _s }}"
+
+    # The timer is turned on only in tasks/init.yml, after the database is
+    # there; tasks/main.yml only writes it and turns Ubuntu's own job off.
+    - name: check where the timer is turned on
+      vars:
+        _main_text: "{{ lookup('file', role_dir ~ '/tasks/main.yml') }}"
+        _last: "{{ (lookup('file', role_dir ~ '/tasks/init.yml') | from_yaml) | last }}"
+        _last_unit: "{{ _last['ansible.builtin.systemd'] | default({}) }}"
+      ansible.builtin.assert:
+        that:
+          - _main_text is not search('enabled:\\s*true')
+          - _last_unit.name | default('') == 'goat-aide-check.timer'
+          - _last_unit.enabled | default(false)
+          - _last.when | default('') == '_goat_aide_db_now.stat.exists'
+        fail_msg: "last task of init.yml: {{ _last }}"

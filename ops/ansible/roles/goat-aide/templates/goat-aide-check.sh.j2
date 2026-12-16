@@ -1,0 +1,34 @@
+#!/bin/sh
+# Rendered by ops/ansible/roles/goat-aide. The daily AIDE check: aide --check,
+# its report to the journal (journalctl -u goat-aide-check), its exit code to
+# the node-exporter textfile collector; read by goat-obs rules/host-integrity.yml.
+set -u
+out="{{ goat_aide_textfile_dir }}/goat_aide.prom"
+
+db=0
+[ -s "{{ goat_aide_db }}" ] && db=1
+# 255: not run, because there is no database.
+rc=255
+if [ "$db" -eq 1 ]; then
+  aide --check --config /etc/aide/aide.conf
+  rc=$?
+fi
+now=$(date +%s)
+
+# mktemp creates the file new, never through an existing name: the directory
+# is writable by the node-exporter group, not only by root.
+tmp=$(mktemp "$out.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" <<EOF
+# HELP goat_aide_database_present 1 when the AIDE database exists.
+# TYPE goat_aide_database_present gauge
+goat_aide_database_present $db
+# HELP goat_aide_check_exit_code Exit code of the last aide --check: 0 no change, 1 to 7 entries added, removed or changed, 14 and up an AIDE error, 255 not run.
+# TYPE goat_aide_check_exit_code gauge
+goat_aide_check_exit_code $rc
+# HELP goat_aide_check_last_run_timestamp_seconds When the daily check last finished.
+# TYPE goat_aide_check_last_run_timestamp_seconds gauge
+goat_aide_check_last_run_timestamp_seconds $now
+EOF
+chmod 0644 "$tmp"
+mv "$tmp" "$out"

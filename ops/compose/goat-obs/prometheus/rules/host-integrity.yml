@@ -1,0 +1,54 @@
+# File integrity with AIDE on every host the host security services run on
+# (docs/design/host-security-services.md, ops/ansible/roles/goat-aide).
+#
+# Series come from goat-aide-check, a node-exporter textfile the daily check
+# writes on each host. Where the role has not run, or its check has not run
+# yet, the series do not exist and every expr is an empty vector: nothing uses
+# absent(), so nothing false-fires. A result stays until the next daily check
+# replaces it, so an alert stays firing until the host is clean or its database
+# is rebuilt after review. Routed by severity like every other rule.
+groups:
+  - name: host-integrity
+    interval: 60s
+    rules:
+      - alert: HostIntegrityChanged
+        expr: goat_aide_check_exit_code >= 1 and goat_aide_check_exit_code <= 7
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: AIDE found added, removed or changed files"
+          description: >-
+            The daily AIDE check found files that differ from the database
+            built when the host was last reviewed. Read the report
+            (journalctl -u goat-aide-check) and match each change to a known
+            package update or deploy. A change with no such source is treated as
+            an intrusion until explained. Once every change is accounted for,
+            rebuild the database: host-security-services.yml -e target=<host>
+            -e goat_aide_reinit=true.
+      - alert: HostIntegrityCheckFailed
+        expr: goat_aide_check_exit_code >= 14 or goat_aide_database_present == 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: the daily AIDE check could not run"
+          description: >-
+            AIDE stopped with an error (exit code 14 and up: write, argument,
+            configuration or input/output error), or the database is missing.
+            Until this is fixed, changed files on this host go unseen. Read
+            journalctl -u goat-aide-check and run aide --config-check --config
+            /etc/aide/aide.conf; a missing database is rebuilt with
+            host-security-services.yml -e target=<host>.
+      # The timer runs once a day, at 03:30 plus up to an hour. A result older
+      # than 30 hours means the timer stopped, and its last result stays on disk
+      # looking current.
+      - alert: HostIntegrityCheckStale
+        expr: (time() - goat_aide_check_last_run_timestamp_seconds) > 30 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: the daily AIDE check has not run for 30 hours"
+          description: >-
+            goat-aide-check.timer stopped or its run did not finish. Check
+            systemctl status goat-aide-check.timer goat-aide-check.service on
+            the host.

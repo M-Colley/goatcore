@@ -1,0 +1,100 @@
+---
+# One directory of goat_host_tmp_dirs. The unit name is systemd's escape of the
+# path (/var/tmp -> var-tmp.mount), so a mount of the same path from fstab or
+# systemd is the same unit and the drop-in reaches it.
+- name: "goat-host-tmp | {{ _dir }} | is it its own mount"
+  ansible.builtin.command:
+    argv: [findmnt, -n, -o, "FSTYPE,OPTIONS", --mountpoint, "{{ _dir }}"]
+  register: _goat_host_tmp_mnt
+  changed_when: false
+  failed_when: _goat_host_tmp_mnt.rc not in [0, 1]
+  check_mode: false
+
+- name: "goat-host-tmp | {{ _dir }} | this role's unit, if a run already wrote it"
+  ansible.builtin.slurp:
+    src: "/etc/systemd/system/{{ (_dir | regex_replace('^/', '') | replace('/', '-')) ~ '.mount' }}"
+  register: _goat_host_tmp_unit_file
+  failed_when: false
+
+- name: "goat-host-tmp | {{ _dir }} | unit name and options"
+  ansible.builtin.include_tasks: options.yml
+
+# Not a mount, or this role's own bind mount: a bind mount of itself, which
+# hides nothing.
+- name: "goat-host-tmp | {{ _dir }} | bind mount unit"
+  ansible.builtin.template:
+    src: bind.mount.j2
+    dest: "/etc/systemd/system/{{ _goat_host_tmp_unit }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _goat_host_tmp_bind
+  when: not _goat_host_tmp_is_mount | bool
+
+# Already a mount: its current options plus ours, through a drop-in.
+- name: "goat-host-tmp | {{ _dir }} | options drop-in"
+  vars:
+    _options: "{{ _goat_host_tmp_mount_options }}"
+  block:
+    - name: "goat-host-tmp | {{ _dir }} | drop-in directory"
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ _goat_host_tmp_unit }}.d"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: "goat-host-tmp | {{ _dir }} | drop-in"
+      ansible.builtin.template:
+        src: options.conf.j2
+        dest: "/etc/systemd/system/{{ _goat_host_tmp_unit }}.d/50-goat-options.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      register: _goat_host_tmp_dropin
+  when: _goat_host_tmp_is_mount | bool
+
+- name: "goat-host-tmp | {{ _dir }} | systemd reads the units"
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: (_goat_host_tmp_bind is changed) or (_goat_host_tmp_dropin is changed)
+
+- name: "goat-host-tmp | {{ _dir }} | bind mount enabled and mounted now"
+  ansible.builtin.systemd:
+    name: "{{ _goat_host_tmp_unit }}"
+    enabled: true
+    state: started
+  when: not _goat_host_tmp_is_mount | bool
+
+- name: "goat-host-tmp | {{ _dir }} | own bind mount, options changed: remount now"
+  # `started` does not remount a mount unit that is already up.
+  ansible.builtin.command:
+    argv: [mount, -o, "remount,bind,{{ _goat_host_tmp_remount_options | join(',') }}", "{{ _dir }}"]
+  when:
+    - _goat_host_tmp_own | bool
+    - _goat_host_tmp_bind is changed
+
+- name: "goat-host-tmp | {{ _dir }} | remount with the options now"
+  # A remount changes flags only; files and open handles stay.
+  ansible.builtin.command:
+    argv: [mount, -o, "remount,{{ _goat_host_tmp_remount_options | join(',') }}", "{{ _dir }}"]
+  when:
+    - _goat_host_tmp_is_mount | bool
+    - _goat_host_tmp_dropin is changed
+
+- name: "goat-host-tmp | {{ _dir }} | read the options it has now"
+  ansible.builtin.command:
+    argv: [findmnt, -n, -o, OPTIONS, --mountpoint, "{{ _dir }}"]
+  register: _goat_host_tmp_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: "goat-host-tmp | {{ _dir }} | mounted with every option"
+  ansible.builtin.assert:
+    that:
+      - _goat_host_tmp_after.rc == 0
+      - goat_host_tmp_options | difference(_goat_host_tmp_after.stdout.split(',')) | length == 0
+    fail_msg: "{{ _dir }} is mounted with '{{ _goat_host_tmp_after.stdout | default('') }}', missing {{ goat_host_tmp_options | difference((_goat_host_tmp_after.stdout | default('')).split(',')) }}"
+  when: not ansible_check_mode

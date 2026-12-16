@@ -1,0 +1,7 @@
+# F-231 — a host that cannot explain its own last reboot cannot be
+# root-caused. Persist the journal, but bound it: root is the eMMC.
+[Journal]
+Storage=persistent
+SystemMaxUse={{ goat_host_journal_system_max_use }}
+SystemKeepFree={{ goat_host_journal_system_keep_free }}
+MaxRetentionSec={{ goat_host_journal_max_retention }}

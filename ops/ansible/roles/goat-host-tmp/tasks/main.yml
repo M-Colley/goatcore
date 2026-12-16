@@ -1,0 +1,27 @@
+---
+# ops/ansible/roles/goat-host-tmp — /tmp and /var/tmp nodev,nosuid,noexec.
+# Before the mounts, so an apt run between them never meets a noexec /tmp
+# without the setting.
+- name: goat-host-tmp | apt's template directory, root only, on the root filesystem
+  ansible.builtin.file:
+    path: "{{ goat_host_tmp_apt_tempdir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: goat-host-tmp | apt unpacks debconf config scripts there, not in /tmp
+  ansible.builtin.copy:
+    dest: "{{ goat_host_tmp_apt_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Rendered by ops/ansible/roles/goat-host-tmp: /tmp is noexec.
+      APT::ExtractTemplates::TempDir "{{ goat_host_tmp_apt_tempdir }}";
+
+- name: goat-host-tmp | each directory
+  ansible.builtin.include_tasks: one.yml
+  loop: "{{ goat_host_tmp_dirs }}"
+  loop_control:
+    loop_var: _dir

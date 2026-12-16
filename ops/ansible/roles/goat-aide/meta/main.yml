@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: goat_aide
+  author: goat-maintainer
+  description: |
+    File integrity with AIDE on every goat host (SI-7); database built last.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions: ["22.04", "24.04"]
+    - name: Debian
+      versions: ["trixie"]
+dependencies: []

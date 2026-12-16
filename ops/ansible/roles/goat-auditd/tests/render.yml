@@ -26,5 +26,7 @@
       loop:
         - {arch: aarch64, tables: [b64]}
         - {arch: x86_64, tables: [b64, b32]}
+        # goat-auditd-deploy.yml alone: goat_auditd_container_rules at its default, off.
+        - {arch: x86_64, tables: [b64, b32], containers: false, name: x86_64-no-containers}
       loop_control:
         loop_var: case

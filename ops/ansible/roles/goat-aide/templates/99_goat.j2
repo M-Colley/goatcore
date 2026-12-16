@@ -1,0 +1,12 @@
+# Rendered by ops/ansible/roles/goat-aide. Do not edit on the host: the next
+# deploy overwrites it. docs/design/host-security-services.md.
+
+# Audit tools (STIG): any change to these is a finding.
+{% for t in goat_aide_audit_tools %}
+{{ t }} {{ goat_aide_audit_tools_rule }}
+{% endfor %}
+
+# Stores whose contents change by design: not watched.
+{% for p in _goat_aide_excludes %}
+!{{ p }}
+{% endfor %}

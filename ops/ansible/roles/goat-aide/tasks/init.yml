@@ -1,0 +1,48 @@
+---
+# ops/ansible/roles/goat-aide — build the AIDE database, then turn the daily
+# check on. Run LAST on a host (host-security-services.yml), so it records the
+# finished host. An existing database is kept unless goat_aide_reinit is true.
+# A run that stops before this file leaves the check off, rather than failing
+# every day on a missing database.
+
+- name: goat-aide | is there a database already
+  ansible.builtin.stat:
+    path: "{{ goat_aide_db }}"
+    get_checksum: false
+  register: _goat_aide_db
+
+- name: goat-aide | build the database
+  when: (not _goat_aide_db.stat.exists) or (goat_aide_reinit | bool)
+  block:
+    - name: goat-aide | aideinit (several minutes on a Pi)
+      ansible.builtin.command:
+        cmd: aideinit --yes --force
+      async: 3600
+      poll: 30
+      changed_when: true
+
+    - name: goat-aide | the database exists
+      ansible.builtin.stat:
+        path: "{{ goat_aide_db }}"
+        get_checksum: false
+      register: _goat_aide_db_after
+
+    - name: goat-aide | the database was written
+      ansible.builtin.assert:
+        that:
+          - _goat_aide_db_after.stat.exists
+        fail_msg: "aideinit finished but {{ goat_aide_db }} is missing"
+      when: not ansible_check_mode
+
+- name: goat-aide | the database is there before the daily check is turned on
+  ansible.builtin.stat:
+    path: "{{ goat_aide_db }}"
+    get_checksum: false
+  register: _goat_aide_db_now
+
+- name: goat-aide | the daily check runs, now that there is a database
+  ansible.builtin.systemd:
+    name: goat-aide-check.timer
+    enabled: true
+    state: started
+  when: _goat_aide_db_now.stat.exists

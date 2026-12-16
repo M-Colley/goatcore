@@ -1,0 +1,10 @@
+[Unit]
+Description=goat-aide: daily AIDE check
+
+[Timer]
+OnCalendar={{ goat_aide_check_calendar }}
+RandomizedDelaySec={{ goat_aide_check_delay }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

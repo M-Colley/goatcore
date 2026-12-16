@@ -1,0 +1,35 @@
+---
+# Pure: from _dir, findmnt's answer (_goat_host_tmp_mnt) and a slurp of
+# /etc/systemd/system/<unit> (_goat_host_tmp_unit_file), decide:
+#   _goat_host_tmp_own: the directory is already this role's bind mount (a
+#     later run): the bind unit is kept, never turned into a drop-in, which
+#     would drop `bind` from the unit and fail it at the next boot;
+#   _goat_host_tmp_is_mount: the directory is someone else's mount (a tmpfs
+#     from systemd or fstab): it gets a drop-in;
+#   _goat_host_tmp_mount_options: that drop-in's options (its current ones,
+#     with dev/suid/exec and any of nodev/nosuid/noexec the list leaves out
+#     dropped, and goat_host_tmp_options added), so the drop-in and the live
+#     remount agree;
+#   _goat_host_tmp_remount_options: the options a live remount passes:
+#     goat_host_tmp_options, plus dev, suid or exec for each of nodev, nosuid,
+#     noexec it leaves out, so a flag taken out of the list is cleared at once,
+#     not only at the next boot.
+# tests/render.yml runs this file against fixtures.
+- name: "goat-host-tmp | {{ _dir }} | unit name, mount state"
+  vars:
+    _unit_text: "{{ (_goat_host_tmp_unit_file.content | b64decode) if (_goat_host_tmp_unit_file.content is defined) else '' }}"
+    _own: "{{ ('Rendered by ops/ansible/roles/goat-host-tmp' in _unit_text) and ('Options=bind,' in _unit_text) }}"
+  ansible.builtin.set_fact:
+    _goat_host_tmp_unit: "{{ (_dir | regex_replace('^/', '') | replace('/', '-')) ~ '.mount' }}"
+    _goat_host_tmp_own: "{{ _own | bool }}"
+    _goat_host_tmp_is_mount: "{{ (_goat_host_tmp_mnt.rc == 0) and not (_own | bool) }}"
+
+- name: "goat-host-tmp | {{ _dir }} | drop-in options"
+  vars:
+    _current: "{{ _goat_host_tmp_mnt.stdout.split()[1].split(',') if _goat_host_tmp_is_mount | bool else [] }}"
+    _drop: "{{ ['dev', 'suid', 'exec'] + (['nodev', 'nosuid', 'noexec'] | reject('in', goat_host_tmp_options) | list) }}"
+  ansible.builtin.set_fact:
+    _goat_host_tmp_mount_options: "{{ (_current | reject('in', _drop) | list) + (goat_host_tmp_options | reject('in', _current) | list) }}"
+    _goat_host_tmp_remount_options: >-
+      {{ goat_host_tmp_options
+         + (['nodev', 'nosuid', 'noexec'] | reject('in', goat_host_tmp_options) | map('regex_replace', '^no', '') | list) }}

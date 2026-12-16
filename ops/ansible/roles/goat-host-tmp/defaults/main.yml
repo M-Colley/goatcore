@@ -1,0 +1,23 @@
+---
+# ops/ansible/roles/goat-host-tmp — /tmp and /var/tmp mounted nodev,nosuid,noexec
+# (STIG/CIS temporary-directory mount options; docs/design/host-security-services.md).
+#
+# Where a directory is not its own mount (stock Ubuntu: both live on root), it
+# becomes a bind mount of itself with the options, so its contents stay where
+# they are and nothing in use is hidden. Where it is already a mount (a tmpfs
+# /tmp from systemd or fstab), its unit gets a drop-in with the options added
+# to the ones it has. Both take effect live, with no reboot.
+goat_host_tmp_dirs:
+  - /tmp
+  - /var/tmp
+
+goat_host_tmp_options:
+  - nodev
+  - nosuid
+  - noexec
+
+# apt-extracttemplates unpacks each package's debconf config script into $TMPDIR
+# (else /tmp) and runs it; with /tmp noexec that fails during apt runs. apt is
+# pointed at a root-only directory on the root filesystem instead.
+goat_host_tmp_apt_tempdir: /var/lib/goat-apt-tmp
+goat_host_tmp_apt_conf: /etc/apt/apt.conf.d/50goat-extracttemplates

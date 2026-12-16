@@ -1,0 +1,66 @@
+---
+# ops/ansible/roles/goat-aide — file integrity with AIDE (SI-7;
+# docs/design/host-security-services.md).
+#
+# tasks/main.yml installs AIDE, goat's rules and the daily check. tasks/init.yml
+# builds the database and only then turns the daily check on;
+# host-security-services.yml runs it as the LAST step, so the database records
+# the finished host, and a run that stops earlier leaves the check off rather
+# than failing every day on a missing database.
+
+goat_aide_packages:
+  - aide
+  - aide-common
+
+goat_aide_conf_dir: /etc/aide/aide.conf.d
+goat_aide_db: /var/lib/aide/aide.db
+goat_aide_db_new: /var/lib/aide/aide.db.new
+
+# Not watched: stores whose contents change by design. Container engine
+# storage, every service's data under /opt/docker-data (observability, minio,
+# goat-logship buffers: the F-093 layout), logs, and the node-exporter text
+# files rewritten every minute. Configuration (/etc, /opt/<service> compose
+# directories) stays watched. The host-hardening reviewer keeps this list.
+goat_aide_excludes:
+  - /var/lib/docker
+  - /var/lib/containerd
+  - /var/lib/containers
+  - /opt/docker-data
+  - /var/log
+  - /var/lib/node_exporter/textfile
+  - /tmp
+  - /var/tmp
+# Per goatnet, on top of the list above (a host's own data stores).
+goat_aide_excludes_extra: []
+
+# Docker's data-root, when daemon.json moves it (F-093), is added at deploy time.
+goat_aide_docker_daemon_json: /etc/docker/daemon.json
+
+# The audit tools, as the STIG asks: permissions, inode, links, owner, group,
+# size, block count, ACLs, extended attributes, SHA-512.
+goat_aide_audit_tools:
+  - /usr/sbin/auditctl
+  - /usr/sbin/auditd
+  - /usr/sbin/ausearch
+  - /usr/sbin/aureport
+  - /usr/sbin/autrace
+  - /usr/sbin/augenrules
+goat_aide_audit_tools_rule: p+i+n+u+g+s+b+acl+xattrs+sha512
+
+# Rebuild the database over an existing one only when a person asks for it
+# (-e goat_aide_reinit=true, after a reviewed change). An automatic rebuild
+# would record a tampered host as the reference.
+goat_aide_reinit: false
+
+# The daily check: goat-aide-check.timer runs aide --check as root, its report
+# to the journal and its exit code to the node-exporter textfile collector
+# (goat_aide.prom), which goat-obs rules/host-integrity.yml alerts on.
+goat_aide_check_script: /usr/local/sbin/goat-aide-check
+goat_aide_check_calendar: "*-*-* 03:30:00"
+goat_aide_check_delay: 1h
+goat_aide_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
+
+# Ubuntu's aide-common ships its own daily job, dailyaidecheck.timer. Its result
+# goes only to the journal and mail, and by default it writes aide.db.new every
+# night. goat's check replaces it, so it is turned off.
+goat_aide_distro_timer: dailyaidecheck.timer

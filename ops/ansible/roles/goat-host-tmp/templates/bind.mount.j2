@@ -1,0 +1,18 @@
+# Rendered by ops/ansible/roles/goat-host-tmp. Do not edit on the host.
+# {{ _dir }} as a bind mount of itself with {{ goat_host_tmp_options | join(',') }}.
+[Unit]
+Description=goat: {{ _dir }} with {{ goat_host_tmp_options | join(',') }}
+DefaultDependencies=no
+Conflicts=umount.target
+Before=local-fs.target umount.target
+After=local-fs-pre.target
+RequiresMountsFor={{ _dir | dirname }}
+
+[Mount]
+What={{ _dir }}
+Where={{ _dir }}
+Type=none
+Options=bind,{{ goat_host_tmp_options | join(',') }}
+
+[Install]
+WantedBy=local-fs.target

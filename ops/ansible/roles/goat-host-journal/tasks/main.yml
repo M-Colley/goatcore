@@ -1,0 +1,59 @@
+---
+# ops/ansible/roles/goat-host-journal — persistent, bounded journal (F-231).
+# The same tasks as mgmt-host-baseline.yml's F-231 block, as a role every
+# host play can carry.
+
+- name: goat-host-journal | journald.conf.d exists
+  # A stock flash has no journald.conf.d, and a template into it fails.
+  ansible.builtin.file:
+    path: "{{ goat_host_journal_dropin | dirname }}"
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+
+- name: goat-host-journal | the journal is persistent and bounded
+  ansible.builtin.template:
+    src: 10-persistent.conf.j2
+    dest: "{{ goat_host_journal_dropin }}"
+    mode: "0644"
+    owner: root
+    group: root
+  register: _goat_host_journal_dropin
+
+- name: goat-host-journal | /var/log/journal exists, so persistence takes effect
+  # systemd creates it on restart with Storage=persistent; the play asserts it
+  # rather than relying on that side effect.
+  ansible.builtin.file:
+    path: /var/log/journal
+    state: directory
+    mode: "2755"
+    owner: root
+    group: systemd-journal
+
+- name: goat-host-journal | restart journald so persistence starts now, not next boot
+  # A brief gap in capture, no service impact. Recording must start before the
+  # next unexplained event, and the next reboot is exactly when it is lost.
+  ansible.builtin.systemd:
+    name: systemd-journald
+    state: restarted
+  when: _goat_host_journal_dropin is changed
+
+- name: goat-host-journal | read where the journal writes
+  ansible.builtin.command:
+    cmd: journalctl --header
+  register: _goat_host_journal_header
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: goat-host-journal | the journal is persistent
+  ansible.builtin.assert:
+    that:
+      - "'/var/log/journal' in (_goat_host_journal_header.stdout | default(''))"
+    fail_msg: >-
+      journald still writes to /run (volatile) after Storage=persistent, so the
+      next reboot erases the record of its cause. Check {{ goat_host_journal_dropin }}
+      and that /var/log/journal exists with group systemd-journal.
+    success_msg: journald is persistent; logs survive a reboot.
+  when: not ansible_check_mode

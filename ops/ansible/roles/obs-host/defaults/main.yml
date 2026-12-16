@@ -244,6 +244,10 @@ obs_rule_files:
   # auditd stopped, rules missing, records lost (ADR 0800, role goat-auditd).
   # Safe where the role has not run: no series, no absent(), silence.
   - host-audit.yml
+  # AIDE found changed files, could not run, or stopped running (role
+  # goat-aide). Safe where the role has not run: no series, no absent(),
+  # silence.
+  - host-integrity.yml
   # Endpoint detection pages: an active rule's high or critical finding, a
   # stalled goat-edr (ADR 1338). Safe where goat-edr has not run: no series,
   # no absent(), silence.

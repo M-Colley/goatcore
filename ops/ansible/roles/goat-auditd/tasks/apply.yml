@@ -21,11 +21,31 @@
   register: _goat_auditd_tables
   changed_when: false
 
+# Docker's data-root moves off the root disk on some hosts (F-093); the root
+# the daemon actually uses is the one in daemon.json, read here.
+- name: goat-auditd | read the Docker daemon configuration, if there is one
+  ansible.builtin.slurp:
+    src: "{{ goat_auditd_docker_daemon_json }}"
+  register: _goat_auditd_daemon_json
+  failed_when: false
+
+- name: goat-auditd | the container storage roots this host may have
+  vars:
+    _daemon: "{{ (_goat_auditd_daemon_json.content | b64decode | from_json) if (_goat_auditd_daemon_json.content is defined) else {} }}"
+    _root: "{{ _daemon['data-root'] | default('') }}"
+  ansible.builtin.set_fact:
+    _goat_auditd_storage_all: >-
+      {{ (goat_auditd_container_storage
+          + ([{'path': _root, 'key': 'container_storage'}] if (_root | length > 0) else []))
+         if (goat_auditd_container_rules | bool) else [] }}
+
 - name: goat-auditd | find which watched and privileged paths exist here
   ansible.builtin.stat:
     path: "{{ item.path }}"
     get_checksum: false
-  loop: "{{ goat_auditd_watches + goat_auditd_privileged_commands }}"
+  loop: "{{ goat_auditd_watches + goat_auditd_privileged_commands + _goat_auditd_container_lists + _goat_auditd_storage_all }}"
+  vars:
+    _goat_auditd_container_lists: "{{ (goat_auditd_container_watches + goat_auditd_container_commands) if (goat_auditd_container_rules | bool) else [] }}"
   register: _goat_auditd_paths
 
 - name: goat-auditd | build the rule set for this host

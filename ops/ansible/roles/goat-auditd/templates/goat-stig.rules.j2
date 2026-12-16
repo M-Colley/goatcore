@@ -20,6 +20,11 @@
 -a always,exit -F path={{ c.path }} -F perm=x -F auid>={{ goat_auditd_min_auid }} -F auid!=unset -k {{ c.key }}
 {% endfor %}
 
+## Container engine storage roots (the directory itself, not its contents)
+{% for r in _goat_auditd_storage %}
+-a always,exit -F path={{ r.path }} -F perm=wa -k {{ r.key }}
+{% endfor %}
+
 ## System calls
 {% for line in _goat_auditd_syscall_lines %}
 {{ line }}

@@ -1,0 +1,13 @@
+---
+# ops/ansible/roles/goat-host-journal — a persistent, bounded systemd journal on
+# every goat host (F-231; AU-11; docs/design/host-security-services.md).
+#
+# The journal lives on the root filesystem (eMMC or SD on a Pi; Docker's
+# data-root is elsewhere, F-093), so it is capped: a journal that fills root
+# wedges the host. The journald_* names are the ones mgmt-host-baseline.yml
+# reads; a goatnet that sets them gets the same values from both.
+goat_host_journal_system_max_use: "{{ journald_system_max_use | default('2G') }}"
+goat_host_journal_system_keep_free: "{{ journald_system_keep_free | default('1G') }}"
+goat_host_journal_max_retention: "{{ journald_max_retention | default('30day') }}"
+
+goat_host_journal_dropin: /etc/systemd/journald.conf.d/10-persistent.conf

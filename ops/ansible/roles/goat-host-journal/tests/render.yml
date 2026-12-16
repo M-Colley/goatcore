@@ -1,0 +1,48 @@
+---
+# Renders the goat-host-journal drop-in with the defaults and with a goatnet's
+# journald_* override, and checks both.
+#   ansible-playbook -i 'localhost,' -c local ops/ansible/roles/goat-host-journal/tests/render.yml
+- name: goat-host-journal drop-in renders
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    role_dir: "{{ playbook_dir }}/.."
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/goat-host-journal-render"
+  tasks:
+    - name: output directory
+      ansible.builtin.file:
+        path: "{{ out_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: defaults
+      ansible.builtin.include_vars:
+        file: "{{ role_dir }}/defaults/main.yml"
+
+    - name: render with the defaults
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/10-persistent.conf.j2"
+        dest: "{{ out_dir }}/default.conf"
+        mode: "0644"
+
+    - name: render with a goatnet's journald_system_max_use
+      vars:
+        journald_system_max_use: 512M
+      ansible.builtin.template:
+        src: "{{ role_dir }}/templates/10-persistent.conf.j2"
+        dest: "{{ out_dir }}/override.conf"
+        mode: "0644"
+
+    - name: check
+      vars:
+        _d: "{{ lookup('file', out_dir ~ '/default.conf').splitlines() }}"
+        _o: "{{ lookup('file', out_dir ~ '/override.conf').splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "'[Journal]' in _d"
+          - "'Storage=persistent' in _d"
+          - "'SystemMaxUse=2G' in _d"
+          - "'SystemKeepFree=1G' in _d"
+          - "'MaxRetentionSec=30day' in _d"
+          - "'SystemMaxUse=512M' in _o"

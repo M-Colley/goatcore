@@ -17,18 +17,34 @@
            'stdout_lines': lookup('file', role_dir ~ '/tests/ausyscall-' ~ case.arch ~ '-' ~ item ~ '.txt').splitlines()}] }}
   loop: "{{ case.tables }}"
 
-# Every path exists except /usr/bin/chacl and /var/log/faillog, which must be left out.
+# A Docker host whose daemon.json moves data-root to the NVMe (F-093): the
+# shape tasks/apply.yml builds from the host.
+# set_fact: include_vars above outranks task vars. Every case but the
+# no-containers one runs as host-security-services.yml does.
+- name: "{{ case.arch }} | container engine rules on or off"
+  ansible.builtin.set_fact:
+    goat_auditd_container_rules: "{{ case.containers | default(true) }}"
+
+- name: "{{ case.arch }} | fixture container storage roots"
+  ansible.builtin.set_fact:
+    _goat_auditd_storage_all: "{{ goat_auditd_container_storage + [{'path': '/mnt/nvme/docker', 'key': 'container_storage'}] }}"
+
+# Every path exists except /usr/bin/chacl and /var/log/faillog, which must be
+# left out, and the Podman paths, which a Docker host does not have.
 - name: "{{ case.arch }} | fixture path checks"
+  vars:
+    _absent: [/usr/bin/chacl, /var/log/faillog, /usr/bin/podman, /usr/bin/conmon, /usr/bin/crun, /usr/lib/podman, /etc/containers, /usr/lib/systemd/system/podman.socket, /var/lib/containers/storage]
   ansible.builtin.set_fact:
     _goat_auditd_paths:
       results: >-
-        {{ (goat_auditd_watches + goat_auditd_privileged_commands)
+        {{ (goat_auditd_watches + goat_auditd_privileged_commands + goat_auditd_container_watches
+            + goat_auditd_container_commands + _goat_auditd_storage_all)
            | map('community.general.dict_kv', 'item')
            | map('combine', {'stat': {'exists': true}}) | list
-           | rejectattr('item.path', 'in', ['/usr/bin/chacl', '/var/log/faillog'])
+           | rejectattr('item.path', 'in', _absent)
            | list
-           + [{'item': {'path': '/usr/bin/chacl'}, 'stat': {'exists': false}},
-              {'item': {'path': '/var/log/faillog'}, 'stat': {'exists': false}}] }}
+           + (_absent | map('community.general.dict_kv', 'path') | map('community.general.dict_kv', 'item')
+              | map('combine', {'stat': {'exists': false}}) | list) }}
 
 - name: "{{ case.arch }} | build the rule set"
   ansible.builtin.include_tasks: "{{ role_dir }}/tasks/rules.yml"
@@ -36,24 +52,25 @@
 - name: "{{ case.arch }} | render"
   ansible.builtin.template:
     src: "{{ role_dir }}/templates/goat-stig.rules.j2"
-    dest: "{{ out_dir }}/{{ case.arch }}.rules"
+    dest: "{{ out_dir }}/{{ case.name | default(case.arch) }}.rules"
     mode: "0644"
 
 - name: "{{ case.arch }} | render the health script"
   ansible.builtin.template:
     src: "{{ role_dir }}/templates/goat-auditd-health.sh.j2"
-    dest: "{{ out_dir }}/{{ case.arch }}-health.sh"
+    dest: "{{ out_dir }}/{{ case.name | default(case.arch) }}-health.sh"
     mode: "0755"
 
 - name: "{{ case.arch }} | read the rendered rules"
   ansible.builtin.set_fact:
-    _rules: "{{ lookup('file', out_dir ~ '/' ~ case.arch ~ '.rules').splitlines() | select('match', '^-[wa] ') | list }}"
+    _rules: "{{ lookup('file', out_dir ~ '/' ~ (case.name | default(case.arch)) ~ '.rules').splitlines() | select('match', '^-[wa] ') | list }}"
     _known: >-
       {{ _goat_auditd_tables.results | map(attribute='stdout_lines') | flatten
          | select('search', '\t') | map('regex_replace', '^[0-9]+\t', '') | list }}
 
 - name: "{{ case.arch }} | check"
   vars:
+    _containers: "{{ case.containers | default(true) }}"
     _syscalls: >-
       {{ _rules | select('search', ' -S ') | map('regex_replace', '^.* -S ([^ ]+) .*$', '\1')
          | map('split', ',') | flatten | unique | list }}
@@ -66,4 +83,13 @@
       - (_rules | select('search', '-S [^ ]*\\bchown\\b') | list | length == 0) if case.arch == 'aarch64' else true
       - _rules | select('search', 'fchownat') | list | length > 0
       - _rules | select('search', '-k execpriv$') | list | length == (case.tables | length) * 2
+      - _rules | select('search', 'podman|conmon|crun|/etc/containers|/var/lib/containers') | list | length == 0
+      - _rules | select('search', '-w /var/lib/docker') | list | length == 0
+      - ('-w /usr/bin/dockerd -p wa -k container_engine' in _rules) if (_containers | bool) else true
+      - ('-w /etc/docker -p wa -k container_config' in _rules) if (_containers | bool) else true
+      - (_rules | select('match', '^-a always,exit -F path=/usr/bin/docker -F perm=x -F auid>=') | select('search', '-k container_cli$') | list | length == 1) if (_containers | bool) else true
+      - ('-a always,exit -F path=/var/lib/docker -F perm=wa -k container_storage' in _rules) if (_containers | bool) else true
+      - ('-a always,exit -F path=/mnt/nvme/docker -F perm=wa -k container_storage' in _rules) if (_containers | bool) else true
+      - (_rules | select('search', 'container_') | list | length == 0) if not (_containers | bool) else true
+      - (_goat_auditd_keys | select('match', '^container_') | list | length == 0) if not (_containers | bool) else true
     fail_msg: "{{ case.arch }}: {{ _rules | length }} rules vs count {{ _goat_auditd_rule_count }}; unknown syscalls {{ _syscalls | difference(_known) }}"

@@ -5,11 +5,17 @@
 - name: goat-auditd | keep the watched and privileged paths this host has
   vars:
     _present: "{{ _goat_auditd_paths.results | selectattr('stat.exists') | map(attribute='item.path') | list }}"
+    # Container engine rules only where host-security-services.yml turns them on.
+    _on: "{{ goat_auditd_container_rules | bool }}"
+    _cw: "{{ goat_auditd_container_watches if _on else [] }}"
+    _cc: "{{ goat_auditd_container_commands if _on else [] }}"
+    _cs: "{{ (_goat_auditd_storage_all | default(goat_auditd_container_storage)) if _on else [] }}"
   ansible.builtin.set_fact:
-    _goat_auditd_watches: "{{ goat_auditd_watches | selectattr('path', 'in', _present) | list }}"
-    _goat_auditd_commands: "{{ goat_auditd_privileged_commands | selectattr('path', 'in', _present) | list }}"
+    _goat_auditd_watches: "{{ (goat_auditd_watches + _cw) | selectattr('path', 'in', _present) | list }}"
+    _goat_auditd_commands: "{{ (goat_auditd_privileged_commands + _cc) | selectattr('path', 'in', _present) | list }}"
+    _goat_auditd_storage: "{{ _cs | selectattr('path', 'in', _present) | unique | list }}"
     _goat_auditd_keys: >-
-      {{ (goat_auditd_watches + goat_auditd_privileged_commands + goat_auditd_syscall_rules)
+      {{ (goat_auditd_watches + goat_auditd_privileged_commands + goat_auditd_syscall_rules + _cw + _cc + _cs)
          | map(attribute='key') | unique | sort | list }}
     _goat_auditd_syscall_lines: []
 
@@ -33,5 +39,5 @@
 
 - name: goat-auditd | count the rules
   ansible.builtin.set_fact:
-    _goat_auditd_rule_count: "{{ (_goat_auditd_watches | length) + (_goat_auditd_commands | length) + (_goat_auditd_syscall_lines | length) }}"
+    _goat_auditd_rule_count: "{{ (_goat_auditd_watches | length) + (_goat_auditd_commands | length) + (_goat_auditd_storage | length) + (_goat_auditd_syscall_lines | length) }}"
 

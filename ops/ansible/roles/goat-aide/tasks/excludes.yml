@@ -1,0 +1,11 @@
+---
+# Pure: the exclude list, plus Docker's data-root when daemon.json
+# (_goat_aide_daemon_json, a slurp result) names one. tests/render.yml runs it.
+- name: goat-aide | the stores this host leaves out
+  vars:
+    _daemon: "{{ (_goat_aide_daemon_json.content | b64decode | from_json) if (_goat_aide_daemon_json.content is defined) else {} }}"
+    _root: "{{ _daemon['data-root'] | default('') }}"
+  ansible.builtin.set_fact:
+    _goat_aide_excludes: >-
+      {{ (goat_aide_excludes + goat_aide_excludes_extra
+          + ([_root] if (_root | length > 0) else [])) | unique | list }}

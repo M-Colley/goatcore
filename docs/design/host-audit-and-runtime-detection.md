@@ -5,7 +5,7 @@
 | Status | Built: auditd with the DISA Ubuntu STIG audit rules on every host, its health metrics and alert rules. Designed, not built: runtime detection of process, file and network behaviour on a host; host state queries. |
 | Canon | [ADR 0800](../adr/0800-open-source-edr.md) |
 | Code | `ops/ansible/roles/goat-auditd/` · `ops/ansible/goat-auditd-deploy.yml` · `ops/compose/goat-obs/prometheus/rules/host-audit.yml` · the auditd source in `ops/ansible/roles/goat-logship/templates/vector.yaml.j2` |
-| Related | [deception-layer.md](deception-layer.md) (decoys page on first touch) · [os-baseline-and-luks.md](os-baseline-and-luks.md) (the `usg-stig` role) · [threat model, section `host`](../security/threat-model.md#host-operating-system) |
+| Related | [host-security-services.md](host-security-services.md) (container engine audit rules, AIDE, journal, /tmp) · [deception-layer.md](deception-layer.md) (decoys page on first touch) · [os-baseline-and-luks.md](os-baseline-and-luks.md) (the `usg-stig` role) · [threat model, section `host`](../security/threat-model.md#host-operating-system) |
 
 ## What it is
 
