@@ -1,0 +1,47 @@
+---
+# mitigate.yml — throw or lift one component's mitigation switch (ADR 1340,
+# docs/design/rapid-vulnerability-response.md section 2).
+#
+#   ansible-playbook ops/ansible/mitigate.yml --tags mitigate-throw \
+#     -e goat_mitigate_component=<component> -e goat_mitigate_hosts=<hosts or group>
+#   ansible-playbook ops/ansible/mitigate.yml --tags mitigate-lift  (same -e values)
+#
+# The switch and its argument come from the component's `mitigation:` stanza in the pin
+# file (goat_mitigate_pins_file), which the controller reads before it changes any host.
+# Without a tag the play reads and checks the stanza and changes nothing. firewall-close and
+# stop are built; route-off, feature-off and credential-revoke are designed, not built.
+
+- name: Read and check the component's mitigation stanza
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: The stanza
+      ansible.builtin.include_role:
+        name: goat-mitigate
+        tasks_from: stanza.yml
+        apply:
+          tags: [always]
+      tags: [always]
+
+- name: Throw or lift the switch
+  hosts: "{{ goat_mitigate_hosts | default('goat-mitigate-hosts-unset') }}"
+  gather_facts: false
+  become: "{{ goat_mitigate_become | default(true) | bool }}"
+  vars:
+    goat_mitigate_stanza: "{{ hostvars['localhost'].goat_mitigate_stanza }}"
+  tasks:
+    - name: Throw the switch
+      ansible.builtin.include_role:
+        name: goat-mitigate
+        tasks_from: throw.yml
+        apply:
+          tags: [mitigate-throw]
+      tags: [mitigate-throw, never]
+
+    - name: Lift the switch
+      ansible.builtin.include_role:
+        name: goat-mitigate
+        tasks_from: lift.yml
+        apply:
+          tags: [mitigate-lift]
+      tags: [mitigate-lift, never]

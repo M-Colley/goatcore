@@ -1,0 +1,16 @@
+---
+# ADR 1340: throw or lift one component's mitigation switch (ops/ansible/mitigate.yml).
+
+# The component, as keyed in the pin file. Required.
+goat_mitigate_component: ""
+
+# The pin file that holds the component's `mitigation:` stanza.
+goat_mitigate_pins_file: "{{ playbook_dir }}/../pins/fleet-pins.yaml"
+
+# firewall-close: where the switch script is installed on the host, and whether the play
+# installs it there (the tests point the play at a stand-in and turn this off).
+goat_mitigate_nft_path: /usr/local/sbin/goat-mitigate-nft
+goat_mitigate_install_nft: true
+
+# stop: the systemctl the switch calls.
+goat_mitigate_systemctl: systemctl

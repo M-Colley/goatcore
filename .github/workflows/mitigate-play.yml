@@ -1,0 +1,32 @@
+name: mitigate-play
+
+# ADR 1340: the firewall-close switch of ops/ansible/mitigate.yml, loaded in network
+# namespaces (docs/design/rapid-vulnerability-response.md section 2). The play's own
+# tests, tests/test_mitigate_play.py, run with the other tests/ suites.
+
+on:
+  pull_request:
+    paths:
+      - ops/ansible/mitigate.yml
+      - ops/ansible/roles/goat-mitigate/**
+      - ops/ansible/roles/goat-host-firewall/tests/probe.py
+      - .github/workflows/mitigate-play.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  netns:
+    name: firewall-close closes, keeps loopback and Docker's bridges, and lifts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the switch in network namespaces
+        timeout-minutes: 5
+        run: bash ops/ansible/roles/goat-mitigate/tests/netns-behavior.sh

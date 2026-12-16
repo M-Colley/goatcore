@@ -1953,6 +1953,9 @@ export GOAT_LOCK_SKIP_REASON=""
 # ops/e2e/rehearsal.sh, ops/goatbuilder/parity-release.sh …
 export GOAT_MESH_PROBE=""
 
+# ops/ansible/roles/goat-mitigate/files/goat-mitigate-nft.sh
+export GOAT_MITIGATE_NFT_BIN=""
+
 # ops/scripts/lib/keep-awake.sh
 export GOAT_NO_CAFFEINATE=""
 

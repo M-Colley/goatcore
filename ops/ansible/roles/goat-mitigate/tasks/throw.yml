@@ -1,0 +1,26 @@
+---
+- name: Install the firewall-close switch
+  ansible.builtin.copy:
+    src: goat-mitigate-nft.sh
+    dest: "{{ goat_mitigate_nft_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - goat_mitigate_stanza.switch == 'firewall-close'
+    - goat_mitigate_install_nft | bool
+
+- name: "Close the ports of {{ goat_mitigate_component }}"
+  ansible.builtin.command:
+    argv: "{{ [goat_mitigate_nft_path, 'throw', goat_mitigate_component] + goat_mitigate_stanza.ports }}"
+  register: _goat_mitigate_nft
+  changed_when: (_goat_mitigate_nft.stdout_lines | last | default('')) == 'changed'
+  when: goat_mitigate_stanza.switch == 'firewall-close'
+
+# mask --runtime --now stops the unit and refuses any start of it (a play, a dependency)
+# until the lift unmasks it or the host reboots; a reboot lifts the switch.
+- name: "Stop and mask {{ goat_mitigate_stanza.service | default('') }} until the lift or a reboot"
+  ansible.builtin.command:
+    argv: ["{{ goat_mitigate_systemctl }}", mask, --runtime, --now, "{{ goat_mitigate_stanza.service }}"]
+  changed_when: true
+  when: goat_mitigate_stanza.switch == 'stop'

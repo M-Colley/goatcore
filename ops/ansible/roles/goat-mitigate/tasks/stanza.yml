@@ -1,0 +1,49 @@
+---
+# Runs on localhost, before the play changes any host: read the component's stanza and refuse
+# what the play cannot throw. Sets goat_mitigate_stanza for the host play.
+
+- name: The run names the component and the hosts, and one action at most
+  ansible.builtin.assert:
+    that:
+      - goat_mitigate_component | default('') | length > 0
+      - goat_mitigate_hosts | default('') | length > 0
+      - not ('mitigate-throw' in ansible_run_tags and 'mitigate-lift' in ansible_run_tags)
+    fail_msg: >-
+      Set goat_mitigate_component (the component's key in ops/pins/fleet-pins.yaml) and
+      goat_mitigate_hosts (the hosts that run it), with -e, and run with one of
+      mitigate-throw or mitigate-lift in --tags.
+    quiet: true
+
+- name: The pin file
+  ansible.builtin.set_fact:
+    _goat_mitigate_pins: "{{ lookup('ansible.builtin.file', goat_mitigate_pins_file) | from_yaml }}"
+
+- name: The component is in the pin file and has a mitigation stanza
+  ansible.builtin.assert:
+    that:
+      - goat_mitigate_component in _goat_mitigate_pins.components
+      - _goat_mitigate_pins.components[goat_mitigate_component].mitigation is defined
+    fail_msg: >-
+      {{ goat_mitigate_component }} is not in {{ goat_mitigate_pins_file }}, or has no
+      mitigation: stanza. Name a component that declares one (ADR 1340 decision 1).
+    quiet: true
+
+- name: The stanza
+  ansible.builtin.set_fact:
+    goat_mitigate_stanza: "{{ _goat_mitigate_pins.components[goat_mitigate_component].mitigation }}"
+
+- name: The stanza has a switch this play throws
+  ansible.builtin.assert:
+    that:
+      - goat_mitigate_stanza.exposure | default('') != 'none'
+      - goat_mitigate_stanza.switch | default('') in ['firewall-close', 'stop']
+      - goat_mitigate_stanza.switch != 'firewall-close' or (goat_mitigate_stanza.ports | default([]) | length > 0)
+      - goat_mitigate_stanza.switch != 'stop' or (goat_mitigate_stanza.service | default('') | length > 0)
+    fail_msg: >-
+      {{ goat_mitigate_component }} declares
+      {{ 'exposure: none, so it has no switch to throw' if goat_mitigate_stanza.exposure | default('') == 'none'
+         else 'switch: ' ~ (goat_mitigate_stanza.switch | default('(none)')) }}.
+      This play throws firewall-close (with ports) and stop (with service); route-off,
+      feature-off and credential-revoke are designed, not built
+      (docs/design/rapid-vulnerability-response.md section 2).
+    quiet: true
