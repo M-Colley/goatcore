@@ -1,0 +1,12 @@
+# Runs goat-deployed-scan.service once a day; a day missed while the machine was off
+# runs at the next boot.
+[Unit]
+Description=Daily scan of the image digests deployed on each goatnet
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

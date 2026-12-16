@@ -7,12 +7,15 @@
 | Repo scope | goat core |
 | Related | `0704-multi-scanner-regime.md`, [`0800-open-source-edr.md`](0800-open-source-edr.md) |
 
-**Implementation status (2026-10-13):** The decision below describes the
+**Implementation status (2026-12-16):** The decision below describes the
 target continuous-scanning design, not the deployed state. A non-blocking
-Trivy advisory workflow currently scans the checkout and a curated set of
-published images on relevant PRs, weekly, and on manual dispatch. Daily scans
-of deployed images, per-image build gates, grype, and osquery config-drift are
-not implemented. See ADR 0704 for CI details.
+Trivy advisory workflow scans the checkout and a curated set of
+published images on relevant PRs, weekly, and on manual dispatch. The daily
+Trivy scan of the digests each goatnet runs is built as a script and a
+systemd timer for the goatbuilder machine, reporting only
+([deployed-digest-scan.md](../operations/deployed-digest-scan.md)). Alert
+routing, per-image build gates, grype, and osquery config-drift are not
+implemented. See ADR 0704 for CI details.
 
 ## TL;DR (for a layperson)
 

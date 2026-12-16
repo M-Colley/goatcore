@@ -1,0 +1,165 @@
+{
+  "schema": "goatbuilder.survey/v1",
+  "generated_at": "2026-12-16T06:00:00Z",
+  "budget_secs": 120,
+  "elapsed_secs": 4.2,
+  "order": [
+    "zagros-dev",
+    "zagros-prod",
+    "zagros-lab"
+  ],
+  "summary": {},
+  "findings": [],
+  "matrix": [],
+  "goatnets": [
+    {
+      "goatnet": "zagros-dev",
+      "rung": "dev",
+      "transport": "direct",
+      "error": null,
+      "rows": [
+        {
+          "component": "portal",
+          "group": "zagros_core",
+          "host": "core-1",
+          "declared": "registry.example.org/goat/portal:v1.4.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "running": "registry.example.org/goat/portal:v1.4.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "state": "same",
+          "row_ts": "2026-12-16T00:00:00Z",
+          "action": "deploy"
+        },
+        {
+          "component": "relay",
+          "group": "zagros_core",
+          "host": "core-1",
+          "declared": "registry.example.org:5000/goat/relay:v2@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "running": "registry.example.org:5000/goat/relay:v2@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "state": "same",
+          "row_ts": "2026-12-16T00:00:00Z",
+          "action": "deploy"
+        },
+        {
+          "component": "goat-get",
+          "group": "zagros_core",
+          "host": "core-1",
+          "declared": "v1.2.3",
+          "running": "v1.2.3",
+          "state": "same",
+          "row_ts": "2026-12-16T00:00:00Z",
+          "action": "deploy"
+        },
+        {
+          "component": "portal",
+          "group": "zagros_core",
+          "host": "core-2",
+          "declared": "",
+          "running": "",
+          "state": "no-ledger",
+          "row_ts": "2026-12-16T00:00:00Z",
+          "action": "deploy"
+        }
+      ],
+      "hosts": {
+        "core-1": {
+          "group": "zagros_core",
+          "goat_cli": null,
+          "served": {},
+          "goat_get": false,
+          "containers": [
+            {
+              "name": "portal",
+              "image": "registry.example.org/goat/portal",
+              "repo_digests": [
+                "registry.example.org/goat/portal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ],
+              "state": "running"
+            },
+            {
+              "name": "relay",
+              "image": "registry.example.org:5000/goat/relay",
+              "repo_digests": [
+                "registry.example.org:5000/goat/relay@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              ],
+              "state": "running"
+            }
+          ]
+        },
+        "core-2": {
+          "group": "zagros_core",
+          "goat_cli": null,
+          "served": {},
+          "goat_get": false,
+          "containers": [
+            {
+              "name": "portal",
+              "image": "registry.example.org/goat/portal",
+              "repo_digests": [
+                "registry.example.org/goat/portal@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              ],
+              "state": "running"
+            },
+            {
+              "name": "old-sidecar",
+              "image": "registry.example.org/goat/sidecar",
+              "repo_digests": [
+                "registry.example.org/goat/sidecar@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+              ],
+              "state": "exited"
+            }
+          ]
+        }
+      },
+      "declared_served": {},
+      "no_play": []
+    },
+    {
+      "goatnet": "zagros-prod",
+      "rung": "prod",
+      "transport": "direct",
+      "error": null,
+      "rows": [
+        {
+          "component": "portal",
+          "group": "zagros_core",
+          "host": "core-1",
+          "declared": "registry.example.org/goat/portal:v1.4.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "running": "registry.example.org/goat/portal:v1.4.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "state": "same",
+          "row_ts": "2026-12-16T00:00:00Z",
+          "action": "deploy"
+        },
+        {
+          "component": "broken",
+          "group": "zagros_core",
+          "host": "core-1",
+          "declared": "registry.example.org/goat/broken@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "running": "registry.example.org/goat/broken@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "state": "same",
+          "row_ts": "2026-12-16T00:00:00Z",
+          "action": "deploy"
+        }
+      ],
+      "hosts": {
+        "core-1": {
+          "group": "zagros_core",
+          "goat_cli": null,
+          "served": {},
+          "goat_get": false,
+          "containers": null
+        }
+      },
+      "declared_served": {},
+      "no_play": []
+    },
+    {
+      "goatnet": "zagros-lab",
+      "rung": null,
+      "transport": "ssm",
+      "error": "transport: the door did not open",
+      "rows": [],
+      "hosts": {},
+      "declared_served": {},
+      "no_play": []
+    }
+  ]
+}

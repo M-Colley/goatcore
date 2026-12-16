@@ -20,6 +20,9 @@ on:
       - 'ops/scripts/trivy-scan.py'
       - 'ops/ci/test_trivy_scan_unpullable.py'
       - 'ops/scripts/trivy-images.txt'
+      - 'ops/scripts/deployed-digest-scan.py'
+      - 'ops/ci/test_deployed_digest_scan.py'
+      - 'ops/ci/fixtures/deployed-digest-scan/**'
       - '.github/workflows/trivy-advisory.yml'
   schedule:
     - cron: '0 4 * * 1'
@@ -67,6 +70,11 @@ jobs:
       # fixtures run before the scan trusts it.
       - name: Unpullable classifier fixtures
         run: python3 ops/ci/test_trivy_scan_unpullable.py
+
+      # The daily deployed-digest scan runs on the goatbuilder machine, not here;
+      # CI runs its fixtures, which use a fake trivy and a synthetic survey.
+      - name: Deployed digest scan fixtures
+        run: python3 ops/ci/test_deployed_digest_scan.py
 
       - name: Scan repository and curated images
         id: scan

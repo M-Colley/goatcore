@@ -1,0 +1,18 @@
+# Daily scan of the image digests each goatnet runs (ops/scripts/deployed-digest-scan.py).
+# A user unit for the machine that runs goatbuilder against the goatnets. Install and
+# configure it as docs/operations/deployed-digest-scan.md describes; it reads hosts and
+# changes nothing on them. Findings exit 0; the unit fails only on a scan error (1) or
+# when no goatnet could be read (2).
+[Unit]
+Description=Scan the image digests deployed on each goatnet
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# GOAT_CHECKOUT: the goatcore checkout goatbuilder runs from.
+# GOAT_SCAN_ARGS: extra arguments, such as --skip-db-update or --out-root DIR.
+EnvironmentFile=%h/.config/goat/deployed-digest-scan.env
+ExecStart=/usr/bin/env python3 ${GOAT_CHECKOUT}/ops/scripts/deployed-digest-scan.py $GOAT_SCAN_ARGS
+UMask=0077
+Nice=10

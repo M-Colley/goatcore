@@ -1119,6 +1119,21 @@ export FABRIC_TOPN=""
 # ops/ansible/roles/topic-decode-health-guard/files/topic-decode-health-guard.sh
 export FAIL_ON=""
 
+# ops/ci/test_deployed_digest_scan.py
+export FAKE_TRIVY_DB=""
+
+# ops/ci/test_deployed_digest_scan.py
+export FAKE_TRIVY_FAIL=""
+
+# ops/ci/test_deployed_digest_scan.py
+export FAKE_TRIVY_LOG=""
+
+# ops/ci/test_deployed_digest_scan.py
+export FAKE_TRIVY_UNAUTHORIZED=""
+
+# ops/ci/test_deployed_digest_scan.py
+export FAKE_TRIVY_UNPULLABLE=""
+
 # ops/federation-e2e/units/nohand.sh, ops/federation-e2e/units/onecmd.sh
 export FE2E_ACC_VALUES=""
 
@@ -4124,6 +4139,9 @@ export WRG_RECOVER_SEGMENTS=""
 
 # ops/rpi-base-image/01-flash.sh
 export WRITE_STARTED=""
+
+# ops/scripts/deployed-digest-scan.py
+export XDG_STATE_HOME=""
 
 # ops/vm-image/zero-saas/laptop-provision.sh
 export YQ_VERSION=""
