@@ -7,14 +7,15 @@ services:
   {{ goat_docs_container_name }}:
     image: "{{ goat_docs_image }}"
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
-    # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+    # neighbour on its bridge. Nothing here uses raw sockets.
     cap_drop:
       - NET_RAW
     container_name: "{{ goat_docs_container_name }}"
     restart: unless-stopped
+    # The front door resolves {{ goat_docs_container_name }}:80 over fd-goat-docs,
+    # which only the two join; the site calls nothing.
     networks:
-      # `mgmt` — Traefik resolves {{ goat_docs_container_name }}:80 over this network.
-      - "{{ goat_docs_traefik_network }}"
+      - fd-goat-docs
     expose:
       - "{{ goat_docs_internal_port }}"
     volumes:
@@ -33,7 +34,11 @@ services:
         max-size: "5m"
         max-file: "3"
 
+# Declared identically in the mgmt-host docker-compose.yml, under traefik.
 networks:
-  "{{ goat_docs_traefik_network }}":
-    external: true
-    name: "{{ goat_docs_traefik_network }}"
+  fd-goat-docs:
+    name: fd-goat-docs
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.192/28

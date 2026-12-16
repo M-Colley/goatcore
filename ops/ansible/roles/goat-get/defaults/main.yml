@@ -227,9 +227,8 @@ goat_get_compose_dir: "/opt/goat-get"
 goat_get_www_dir: "/opt/goat-get/www"
 
 # Traefik wiring — same pattern as brief/panoscope: file-provider
-# config in /etc/traefik/dynamic/, container on the `mgmt` Docker network,
+# config in /etc/traefik/dynamic/, container on fd-goat-get with the front door,
 # `le` cert resolver (Let's Encrypt via Cloudflare DNS-01).
-goat_get_traefik_network: "mgmt"
 goat_get_traefik_dynamic_dir: "/etc/traefik/dynamic"
 goat_get_traefik_dynamic_filename: "goat-get.yml"
 

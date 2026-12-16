@@ -659,6 +659,8 @@ services:
       - fd-hydra
       - fd-selfservice-ui
       - fd-goat-id-console
+      - fd-goat-docs
+      - fd-goat-get
 
   # mgmt-host-bootstrap — Block 21A Go CLI for sovereign netbird account +
   # setup-key creation. Per ADR 0410. A DB-direct seed is not an alternative.
@@ -782,6 +784,18 @@ networks:
     ipam:
       config:
         - subnet: 192.168.224.64/28
+  fd-goat-docs:
+    name: fd-goat-docs
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.192/28
+  fd-goat-get:
+    name: fd-goat-get
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.208/28
   db-kratos:
     name: db-kratos
     internal: true

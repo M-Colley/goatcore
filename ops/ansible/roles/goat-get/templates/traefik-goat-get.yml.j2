@@ -3,7 +3,7 @@
 # Rendered to {{ goat_get_traefik_dynamic_dir }}/{{ goat_get_traefik_dynamic_filename }}.
 #
 # File-provider router: upstream addressed by Docker network alias on the
-# `mgmt` network, Let's Encrypt cert via the `le` resolver, mesh-only
+# `fd-goat-get` network, Let's Encrypt cert via the `le` resolver, mesh-only
 # gating via the shared middleware. Filename is distinct from the
 # neighboring route files so a goat-get redeploy can't stomp them.
 

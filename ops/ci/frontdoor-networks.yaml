@@ -48,6 +48,12 @@ networks:
   fd-selfservice-ui:
     subnet: 192.168.224.64/28
     members: [traefik, selfservice-ui]
+  fd-goat-docs:
+    subnet: 192.168.224.192/28
+    members: [traefik, goat-docs]
+  fd-goat-get:
+    subnet: 192.168.224.208/28
+    members: [traefik, goat-get]
   fd-dashboard:
     subnet: 192.168.224.80/28
     members: [traefik, oauth2-proxy-dashboard, dashboard]
@@ -363,8 +369,6 @@ files_not_yet_moved:
   - ops/ansible/roles/consistency-console/templates/docker-compose.yml.j2
   - ops/ansible/roles/door-admit/templates/docker-compose.yml.j2
   - ops/ansible/roles/fabric-health/templates/docker-compose.yml.j2
-  - ops/ansible/roles/goat-docs/templates/docker-compose.yml.j2
-  - ops/ansible/roles/goat-get/templates/docker-compose.yml.j2
   - ops/ansible/roles/goat-zenoh-portal/templates/docker-compose.yml.j2
   - ops/ansible/roles/grant-keyd/templates/docker-compose.yml.j2
   - ops/ansible/roles/id-admin-console/templates/docker-compose.id-admin-console.yml.j2

@@ -1,4 +1,9 @@
 ---
+# Refuse a host that routes 192.168.224.0/20 before the role changes anything:
+# the site and the front door share fd-goat-get in that range.
+- name: Refuse a host that routes the per-service network range
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-range-guard.yml"
+
 - name: Refuse a goat-cli release known to break onboarding
   ansible.builtin.assert:
     that:
@@ -17,7 +22,7 @@
 # amd64/arm64) from a mesh-internal nginx behind Traefik, so on-mesh
 # vendors can `curl https://get.<site>.<zone>/goat-<os>-<arch>` without
 # reaching the GitHub release page. Mirrors the brief
-# role: file-provider Traefik route, container on `mgmt`, `le` cert
+# role: file-provider Traefik route, container on `fd-goat-get`, `le` cert
 # resolver, mesh-only gating. The hostname is per-goatnet via the
 # site-templated goat_get_hostname.
 #
@@ -599,6 +604,24 @@
     name: "{{ goat_get_image }}"
     source: pull
   become: true
+
+# The front door reaches the site over fd-goat-get. On a host where traefik
+# was created from an older mgmt-host docker-compose.yml it is not on that
+# network yet, so before the site moves onto it Compose creates the network
+# (--no-recreate leaves a running site as it is) and the front door joins it;
+# the site then answers through the front door as soon as it is up.
+- name: goat-get | create fd-goat-get (a running site is left as it is)
+  ansible.builtin.command:
+    cmd: docker compose up --no-start --no-recreate
+    chdir: "{{ goat_get_compose_dir }}"
+  register: _goat_get_network_up
+  changed_when: "'Created' in (_goat_get_network_up.stderr | default(''))"
+  become: true
+
+- name: goat-get | the front door joins fd-goat-get
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/frontdoor-network-join.yml"
+  vars:
+    frontdoor_network: fd-goat-get
 
 - name: goat-get | bring up via docker compose
   community.docker.docker_compose_v2:

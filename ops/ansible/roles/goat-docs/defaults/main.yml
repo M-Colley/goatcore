@@ -62,10 +62,9 @@ goat_docs_www_dir: "/opt/goat-docs/www"
 goat_docs_stage_dir: "/opt/goat-docs/stage"
 
 # Traefik wiring — same pattern as goat-get/brief: file-provider
-# config in /etc/traefik/dynamic/, container on the `mgmt` Docker network,
+# config in /etc/traefik/dynamic/, container on fd-goat-docs with the front door,
 # `le` cert resolver. Distinct filename + router name so a goat-docs
 # redeploy can't stomp the neighboring routes (incl. goat-get).
-goat_docs_traefik_network: "mgmt"
 goat_docs_traefik_dynamic_dir: "/etc/traefik/dynamic"
 goat_docs_traefik_dynamic_filename: "goat-docs.yml"
 
