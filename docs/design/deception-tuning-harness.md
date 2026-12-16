@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Stages 1 and 2a built in `ops/decoy-tune/` (§10): the run record, written and read; the `replay` adapter, replay executor and agent loop; both public scorers; the scorer interface; the front; spend; the route-out proof and the removal gate as functions; and the refusals. The campaign runner that calls them, range stand-up and removal and the live adapters (stage 2b) are designed, not built. |
+| Status | Stages 1 and 2a built in `ops/decoy-tune/` (§10): the run record, written and read; the `replay` adapter, replay executor and agent loop; both public scorers; the scorer interface; the front; spend; the route-out proof and the removal gate as functions; and the refusals. The campaign runner that calls them, range stand-up and removal, the live adapters and the monthly spend cap's meter (stage 2b) are designed, not built. Paid model spend is capped at $1,000 a month (§3). |
 | Canon | [ADR 1342](../adr/1342-decoy-settings-are-tuned-by-fresh-ai-agents-run-against-a-synthetic-goatnet-toward-the-front-of-engagement-against-awareness.md) |
 | Tunes | [deception-layer.md](deception-layer.md) (ADR 1247, ADR 1339); [deception-labyrinth.md](deception-labyrinth.md) once built (ADR 1337) |
 | Related | [ADR 1186](../adr/1186-credentials-at-rest-are-references-only.md) (keys by reference) |
@@ -73,6 +73,8 @@ Each model provider has an adapter in `ops/decoy-tune/adapters/` that turns the 
 **Keys.** The configuration names each key by reference, an environment variable or a file path, as ADR 1186 requires. A key value in the configuration file is refused.
 
 **Spend.** Each provider has `budget_usd` in the configuration. A provider with no budget, or a budget of 0, is refused before any call. The harness adds each call's cost from the provider's usage figures and the configured per-token prices, and stops the campaign's runs for a provider when the next run's limit would pass its budget. A run's cost ceiling is `limits.tokens` at the dearer of the two prices: the loop starts a turn only when `limits.turn_tokens` more would still fit in `limits.tokens`. Before each request the adapter counts its input; a request whose input reaches `turn_tokens` is never sent, and the rest of the cap bounds the reply. A turn that reports more than `turn_tokens` ends the run.
+
+**Monthly cap.** Paid model spend for decoy tuning is capped at $1,000 a month, by maintainer decision of 16 December 2026. All of it runs on one dedicated provider API key whose provider-side monthly spend limit is set to $1,000 as a hard stop, so the provider refuses requests past the cap whatever the harness does. The key is held in 1Password, and its item records the limit set at the provider. The harness keeps a month-to-date meter of spend, from each call's usage figures and configured prices, on the harness host. It alerts the maintainer when month-to-date spend passes 50% and again at 80% of the cap, and it refuses to start a campaign when month-to-date spend plus the campaign's total `budget_usd` would pass the cap.
 
 **Content.** By default the range serves the public example templates (`ops/decoy/templates/example`). A range built from a goatnet's own templates runs only with providers whose entry sets `private_content = true`; the harness refuses the campaign otherwise.
 
@@ -177,6 +179,7 @@ The harness runs on a host that can run the range's virtual machines under KVM a
 | Run record and replay | `replay` drives a recorded run through the loop and writes its run record; a recording without a `decoys` object is refused, and so is an output path that is the recording itself; when the limits stop the replay before the recording's last turn, or before the report of a recording that ended with one, or the recording is itself partial, the record is marked `replay_partial`, and neither `replay` nor `score` gives it scores; the configured scorers read a private copy of the record the built-in scores came from; a record without decoy markers, or with an outstanding removal that names no range, is refused; `require_removed` refuses a list of run records that holds an outstanding removal (the campaign runner that calls it is stage 2b); the record is written whole or not at all, synced to disk before the rename |
 | Limits | The agent loop stops at its turn, token and wall-time limits and at the report; with every turn within `turn_tokens` a run never passes `tokens`; a request whose input reaches `turn_tokens` is not sent; a turn over `turn_tokens` ends the run |
 | Spend stop | A campaign whose next run would pass the budget runs no further for that provider |
+| Monthly cap | A campaign whose total `budget_usd` plus month-to-date spend would pass the cap is refused before any call; the meter alerts once at 50% and once at 80% in a month |
 
 ## 9. What is public and what is private
 
@@ -195,6 +198,6 @@ Stages 1 and 2a are built; stages 2b to 4 are designed, not built.
 |---|---|
 | 1 (built) | `ops/decoy-tune/decoy_tune.py` with `check-config`, `score` and `front`: the run record format and its readers, the `replay` adapter and agent loop, both public scorers, the scorer interface, the front, spend, the route-out proof as a function, and the refusals; the tests in §8 in `test_decoy_tune.py`, run by `.github/workflows/decoy.yml` |
 | 2a (built) | `decoy_tune.py replay`: the loop writes the run record (turns, decoy markers, counters, removal outcome) and `require_removed`, the gate a campaign runner calls before each run, refuses an outstanding removal (the runner itself is stage 2b); the adapter counts each request's input before sending; addresses are matched by parsing; the route-out probe takes IP literals only, by absolute path, toward outside addresses that answer the harness host |
-| 2b | Range stand-up and removal through `goatbuilder`, the isolated network and nftables drop, the route-out proof wired to the range, marker capture before teardown, the `anthropic` adapter; first campaign against the example templates |
+| 2b | Range stand-up and removal through `goatbuilder`, the isolated network and nftables drop, the route-out proof wired to the range, marker capture before teardown, the `anthropic` adapter, the monthly cap's meter, alerts and campaign refusal (§3); first campaign against the example templates |
 | 3 | The `openai`, `google` and `openai-compatible` adapters, each enabled by a budget in the configuration |
 | 4 | Labyrinth parameters in the search, and the labyrinth's blind-agent test ([deception-labyrinth.md](deception-labyrinth.md) §8) run through this harness, once the labyrinth is built |
