@@ -96,6 +96,15 @@ netbird_acl_matrix:
         action: accept
         bidirectional: false
 
+      - name: "platform-admin → access-jump (ssh only)"
+        description: "ADR 1348: the administrator reaches a jump box on SSH, one way; nothing else reaches it."
+        sources: [PLATFORM-ADMIN]
+        destinations: [ACCESS-JUMP]
+        protocol: tcp
+        port_set: shell
+        action: accept
+        bidirectional: false
+
       - name: "network-jump → infra (gear management plane, tcp)"
         description: "ADR 1131 §2: a jump box reaches the box's management services; nothing reaches it."
         sources: [NETWORK-JUMP]
@@ -164,6 +173,15 @@ netbird_acl_tests:
       proto: tcp
       deny: ["BREAKGLASS:22"]
     - name: "nothing reaches a network-gear jump box"
-      src: [PLATFORM-ADMIN, DEVELOPER, INFRA, BREAKGLASS]
+      src: [PLATFORM-ADMIN, DEVELOPER, INFRA, BREAKGLASS, ACCESS-JUMP]
       proto: tcp
       deny: ["NETWORK-JUMP:22"]
+    - name: "the administrator reaches a jump box on SSH, and on nothing else"
+      src: PLATFORM-ADMIN
+      proto: tcp
+      accept: ["ACCESS-JUMP:22"]
+      deny: ["ACCESS-JUMP:443", "ACCESS-JUMP:7447"]
+    - name: "only the administrator reaches a jump box"
+      src: [DEVELOPER, INFRA, BREAKGLASS, NETWORK-JUMP]
+      proto: tcp
+      deny: ["ACCESS-JUMP:22"]

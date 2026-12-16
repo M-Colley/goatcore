@@ -98,6 +98,12 @@ netbird_acl_taxonomy:
         \ (ADR 1113 \xA73), but the peer itself is operator-enrolled. Inbound from INFRA is deliberately\
         \ NOT declared yet \u2014 the connector control port is an ADR 1131 open item, and the intent\
         \ lands with the port rather than a placeholder, so the class is fail-closed until it does."
+    - suffix: ACCESS-JUMP
+      description: "Machine group (ADR 1348): a jump box, the host a platform admin logs in to in order\
+        \ to work on equipment reached from it, such as network gear on its LAN. Reachable by PLATFORM-ADMIN on tcp 22 only (port-set\
+        \ `shell`), one way; nothing else reaches it. A jump box holds this group alone (ADR 1348\
+        \ decision 3), and the group gives its members NO mesh reach. Not NETWORK-JUMP, which nothing reaches\
+        \ (ADR 1131, ADR 1280). Never P2P."
     - suffix: P2P
       description: 'CAPABILITY group, not a role (ratified 2026-07-16/17): graduated lateral reach. Members
         can INITIATE to any peer (one-way rule D); non-members navigate only the restrictive paths. Role

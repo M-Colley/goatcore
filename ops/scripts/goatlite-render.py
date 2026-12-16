@@ -1626,8 +1626,9 @@ def acl_taxonomy_block(f: dict) -> str:
     # goatlite (ADR 1213): the smallest taxonomy a goatnet can carry: the box,
     # its administrator, and every later participant, plus the two rescue
     # classes every site declares (ADR 1183), so join-node can add either
-    # machine later (ADR 1114, ADR 1280). No observer or monitor tiers until
-    # the goatnet grows them.
+    # machine later (ADR 1114, ADR 1280), and the jump box the administrator
+    # reaches on SSH (ADR 1348). No observer or monitor tiers until the
+    # goatnet grows them.
     site_prefix: {up}
     groups:
     - suffix: INFRA
@@ -1639,7 +1640,9 @@ def acl_taxonomy_block(f: dict) -> str:
     - suffix: BREAKGLASS
       description: "A break-glass machine (ADR 1114): reached by the administrator and the box; reaches the box on SSH and mesh DNS only."
     - suffix: NETWORK-JUMP
-      description: "A network-gear jump box (ADR 1131): reached by nothing; reaches the box on the gear management plane only.\""""
+      description: "A network-gear jump box (ADR 1131): reached by nothing; reaches the box on the gear management plane only."
+    - suffix: ACCESS-JUMP
+      description: "A jump box (ADR 1348): the administrator reaches it on SSH only; the group gives its members no reach.\""""
 
 
 def acl_intents_block(f: dict) -> str:
@@ -1738,6 +1741,15 @@ def acl_intents_block(f: dict) -> str:
         action: accept
         bidirectional: false
 
+      - name: "platform-admin → access-jump (ssh only)"
+        description: "ADR 1348: the administrator reaches a jump box on SSH, one way; nothing else reaches it."
+        sources: [PLATFORM-ADMIN]
+        destinations: [ACCESS-JUMP]
+        protocol: tcp
+        port_set: shell
+        action: accept
+        bidirectional: false
+
       - name: "network-jump → infra (gear management plane, tcp)"
         description: "ADR 1131 §2: a jump box reaches the box's management services; nothing reaches it."
         sources: [NETWORK-JUMP]
@@ -1832,9 +1844,18 @@ def acl_tests_block(f: dict) -> str:
       proto: tcp
       deny: ["BREAKGLASS:22"]
     - name: "nothing reaches a network-gear jump box"
-      src: [PLATFORM-ADMIN, DEVELOPER, INFRA, BREAKGLASS]
+      src: [PLATFORM-ADMIN, DEVELOPER, INFRA, BREAKGLASS, ACCESS-JUMP]
       proto: tcp
-      deny: ["NETWORK-JUMP:22"]"""
+      deny: ["NETWORK-JUMP:22"]
+    - name: "the administrator reaches a jump box on SSH, and on nothing else"
+      src: PLATFORM-ADMIN
+      proto: tcp
+      accept: ["ACCESS-JUMP:22"]
+      deny: ["ACCESS-JUMP:443", "ACCESS-JUMP:7447"]
+    - name: "only the administrator reaches a jump box"
+      src: [DEVELOPER, INFRA, BREAKGLASS, NETWORK-JUMP]
+      proto: tcp
+      deny: ["ACCESS-JUMP:22"]"""
 
 
 def ensure_acl_tests_key(path: Path, rep: "Report", check: bool) -> None:

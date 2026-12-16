@@ -57,9 +57,44 @@ class Acl(unittest.TestCase):
         # acceptance row goat-acl-declaration-holds reads that verb. The render
         # writes the assertions with the rules so the row proves something.
         rows = yaml.safe_load(render.acl_tests_block(FACTS))["fixture"]
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 13)
         self.assertTrue(any(r.get("deny") for r in rows),
                         "at least one isolation assertion, or the posture is only existence checks")
+
+    def test_the_administrator_reaches_a_jump_box_on_ssh_only(self):
+        # ADR 1348: every goatnet declares ACCESS-JUMP, and exactly one rule
+        # reaches it: PLATFORM-ADMIN, one way, on the `shell` set. Nothing
+        # else reaches it, and the group grants its members no reach.
+        tax = yaml.safe_load(render.acl_taxonomy_block(FACTS))["fixture"]
+        self.assertIn("ACCESS-JUMP", {g["suffix"] for g in tax["groups"]})
+        rules = yaml.safe_load(render.acl_intents_block(FACTS))["fixture"]["rules"]
+        to_jump = [r for r in rules if "ACCESS-JUMP" in r["destinations"]]
+        self.assertEqual(len(to_jump), 1, [r["name"] for r in to_jump])
+        rule = to_jump[0]
+        self.assertEqual((rule["sources"], rule["destinations"], rule["protocol"], rule["port_set"],
+                          rule["action"], rule["bidirectional"]),
+                         (["PLATFORM-ADMIN"], ["ACCESS-JUMP"], "tcp", "shell", "accept", False))
+        for r in rules:
+            self.assertNotIn("ACCESS-JUMP", r["sources"], r["name"])
+
+    def test_every_required_pair_the_rules_name_is_granted_its_set(self):
+        # ops/warrant/port-sets.yaml `required_by`: where one goatnet's rules
+        # name both groups of a pair, a rule grants that set from one to the
+        # other. The render is such a goatnet, so it must meet every pair it
+        # names, the jump box's included.
+        sets = yaml.safe_load((ROOT / "ops/warrant/port-sets.yaml").read_text())["port_sets"]
+        rules = yaml.safe_load(render.acl_intents_block(FACTS))["fixture"]["rules"]
+        named = {g for r in rules for g in r["sources"] + r["destinations"]}
+        checked = []
+        for entry in sets:
+            for req in entry.get("required_by") or []:
+                if not {req["src"], req["dst"]} <= named:
+                    continue
+                checked.append((entry["name"], req["src"], req["dst"]))
+                self.assertTrue(any(r.get("port_set") == entry["name"] and req["src"] in r["sources"]
+                                    and req["dst"] in r["destinations"] for r in rules),
+                                f"port-set {entry['name']}: no rendered rule grants {req['src']} -> {req['dst']}")
+        self.assertIn(("shell", "PLATFORM-ADMIN", "ACCESS-JUMP"), checked)
 
     def test_every_assertion_names_only_groups_the_taxonomy_declares(self):
         tax = yaml.safe_load(render.acl_taxonomy_block(FACTS))["fixture"]
@@ -116,7 +151,7 @@ class AclInATree(unittest.TestCase):
     def test_the_generated_matrix_carries_the_assertions_and_remove_restores_the_tree(self):
         render.render_acl(FACTS, render.Report(), check=False)
         doc = self.matrix()
-        self.assertEqual(len(doc["netbird_acl_tests"]["fixture"]), 11)
+        self.assertEqual(len(doc["netbird_acl_tests"]["fixture"]), 13)
         self.assertIn("fixture", doc["netbird_acl_matrix"], "the rules stay under the matrix")
         # A second render changes nothing.
         before = {rel: (self.root / rel).read_text() for rel in self.FILES}
@@ -135,8 +170,11 @@ class AclInATree(unittest.TestCase):
         render.render_acl(FACTS, render.Report(), check=False)
         tax = yaml.safe_load((self.root / "ops/ansible/netbird_acl_taxonomy.yml").read_text())
         groups = {g["suffix"] for g in tax["netbird_acl_taxonomy"]["fixture"]["groups"]}
-        self.assertLessEqual({"BREAKGLASS", "NETWORK-JUMP"}, groups)
+        self.assertLessEqual({"BREAKGLASS", "NETWORK-JUMP", "ACCESS-JUMP"}, groups)
         rules = self.matrix()["netbird_acl_matrix"]["fixture"]["rules"]
+        # ADR 1348: the generated rule to a jump box carries tcp 22 alone.
+        self.assertEqual([(r["sources"], r["protocol"], r["ports"]) for r in rules
+                          if "ACCESS-JUMP" in r["destinations"]], [(["PLATFORM-ADMIN"], "tcp", ["22"])])
         self.assertTrue(any(r["action"] == "accept" and r["protocol"] == "all" and "ports" not in r
                             and r.get("bidirectional") is False and "PLATFORM-ADMIN" in r["sources"]
                             and "BREAKGLASS" in r["destinations"] for r in rules))
@@ -159,11 +197,11 @@ class AclInATree(unittest.TestCase):
         doc = self.matrix()
         for name in ("fixture", "second"):
             self.assertIn(name, doc["netbird_acl_matrix"])
-            self.assertEqual(len(doc["netbird_acl_tests"][name]), 11)
+            self.assertEqual(len(doc["netbird_acl_tests"][name]), 13)
         render.remove_acl(FACTS, render.Report(), check=False)
         doc = self.matrix()
         self.assertNotIn("fixture", doc["netbird_acl_tests"])
-        self.assertEqual(len(doc["netbird_acl_tests"]["second"]), 11, "the other goatnet's assertions stay")
+        self.assertEqual(len(doc["netbird_acl_tests"]["second"]), 13, "the other goatnet's assertions stay")
         render.remove_acl(other, render.Report(), check=False)
         for rel in self.FILES:
             self.assertEqual((self.root / rel).read_text(), self.original[rel], rel)
@@ -174,7 +212,7 @@ class AclInATree(unittest.TestCase):
         r = subprocess.run([os.environ["GOAT_BIN"], "acl", "test", "fixture", "--verbose"],
                            cwd=self.root, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # The evaluator adds its own flat-mesh check to the eleven rendered rows.
+        # The evaluator adds its own flat-mesh check to the thirteen rendered rows.
         self.assertRegex(r.stdout, r"fixture: all \d+ assertions hold")
         for row in yaml.safe_load(render.acl_tests_block(FACTS))["fixture"]:
             self.assertIn(f"] {row['name']}", r.stdout)

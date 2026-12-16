@@ -119,6 +119,8 @@ port_sets:
       # ADR 1131 — the gear console's egress. Same port, different day:
       # BREAKGLASS is the rescue path, NETWORK-JUMP is the normal one.
       - { src: NETWORK-JUMP, dst: NETWORK }
+      # ADR 1348 — every goatnet: a platform admin logs in to its jump box.
+      - { src: PLATFORM-ADMIN, dst: ACCESS-JUMP }
 
   - name: fabric
     purpose: >
