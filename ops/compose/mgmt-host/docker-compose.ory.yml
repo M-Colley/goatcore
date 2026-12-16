@@ -66,7 +66,7 @@ services:
       - ./ory/identity-schema.json:/etc/config/identity-schema.json:ro
     restart: "no"
     networks:
-      - mgmt
+      - db-kratos
 
   # Kratos — identity management. Public API for browser flows; admin API
   # for `kratos identity import` and similar.
@@ -134,8 +134,18 @@ services:
       # The `ory` role always creates this dir; it is EMPTY + unreferenced unless
       # icam_federation.enabled, so default-off is a zero-behavior mount.
       - ./ory/claim-maps:/etc/config/claim-maps:ro
+    # mgmt for its callers still on it (the identity console, the portal, the
+    # onboard runner, the relay-health allowlist publisher), and its own
+    # networks (ops/ci/frontdoor-networks.yaml): the front door, Hydra's admin
+    # API, the sign-in pages, its database, and its own way off the machine for
+    # mail and upstream identity providers.
     networks:
       - mgmt
+      - fd-kratos
+      - pair-hydra--kratos
+      - pair-kratos--selfservice-ui
+      - db-kratos
+      - egress-kratos
     # A GET, never --spider: /health/ready answers GET only (ory/x healthx), and
     # GNU wget, the FIPS images' wget, sends HEAD for --spider. Busybox wget
     # (the upstream images) takes the same flags. ops/ory-fips/tests/compose-healthcheck.sh
@@ -164,7 +174,7 @@ services:
       - ./ory/hydra.yaml:/etc/config/hydra.yaml:ro
     restart: "no"
     networks:
-      - mgmt
+      - db-hydra
 
   hydra:
     image: ${ORY_HYDRA_IMAGE:-ghcr.io/usareur-af/goat-ory-hydra-fips:sha-5e257e9@sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9}
@@ -196,11 +206,17 @@ services:
     command: ["serve", "-c", "/etc/config/hydra.yaml", "all"]
     volumes:
       - ./ory/hydra.yaml:/etc/config/hydra.yaml:ro
-    # mgmt for its callers still on it, and pair-hydra--management-a for NetBird
-    # management's discovery read (ops/ci/frontdoor-networks.yaml).
+    # Its own networks only (ops/ci/frontdoor-networks.yaml): the front door,
+    # one per caller (Kratos, NetBird management, the sign-in pages), its
+    # database, and egress-hydra, which carries the loopback ports above
+    # (Docker publishes no port on an internal network).
     networks:
-      - mgmt
+      - fd-hydra
+      - pair-hydra--kratos
       - pair-hydra--management-a
+      - pair-hydra--selfservice-ui
+      - db-hydra
+      - egress-hydra
     # A GET, never --spider: see the kratos healthcheck.
     healthcheck:
       test: ["CMD-SHELL", "wget --quiet --tries=1 -O /dev/null http://localhost:4445/health/ready || exit 1"]
@@ -257,17 +273,21 @@ services:
           memory: "${SELFSERVICE_UI_MEMORY:-256M}"
         reservations:
           memory: "${SELFSERVICE_UI_MEMORY_RESERVATION:-64M}"
-    ports:
-      # Loopback-only — only Traefik routes traffic to this container.
-      - "127.0.0.1:${SELFSERVICE_UI_HOST_PORT:-3001}:3000"
+    # The front door, Kratos and Hydra, each on a network of its own
+    # (ops/ci/frontdoor-networks.yaml). No published port: only the front door
+    # reaches it.
     networks:
-      - mgmt
+      - fd-selfservice-ui
+      - pair-kratos--selfservice-ui
+      - pair-hydra--selfservice-ui
     restart: unless-stopped
     labels:
       - "block=21D.1.b"
 
-# Declared as in docker-compose.yml, so this file comes up on a host whose
-# docker-compose.yml is older.
+# The networks docker-compose.yml also names (the fd- and db- networks and
+# pair-hydra--management-a) are declared as there, so this file comes up on a
+# host whose docker-compose.yml is older. Every network but an egress bridge is
+# internal.
 networks:
   pair-hydra--management-a:
     name: pair-hydra--management-a
@@ -275,3 +295,61 @@ networks:
     ipam:
       config:
         - subnet: 192.168.225.32/28
+  fd-kratos:
+    name: fd-kratos
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.32/28
+  fd-hydra:
+    name: fd-hydra
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.48/28
+  fd-selfservice-ui:
+    name: fd-selfservice-ui
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.64/28
+  pair-hydra--kratos:
+    name: pair-hydra--kratos
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.225.16/28
+  pair-kratos--selfservice-ui:
+    name: pair-kratos--selfservice-ui
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.225.48/28
+  pair-hydra--selfservice-ui:
+    name: pair-hydra--selfservice-ui
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.225.64/28
+  db-kratos:
+    name: db-kratos
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.16/28
+  db-hydra:
+    name: db-hydra
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.32/28
+  egress-kratos:
+    name: egress-kratos
+    ipam:
+      config:
+        - subnet: 192.168.227.64/28
+  egress-hydra:
+    name: egress-hydra
+    ipam:
+      config:
+        - subnet: 192.168.228.64/28

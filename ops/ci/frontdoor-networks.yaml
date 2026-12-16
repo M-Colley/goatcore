@@ -41,15 +41,12 @@ networks:
     members: [traefik, management-a]
   fd-kratos:
     subnet: 192.168.224.32/28
-    state: declared
     members: [traefik, kratos]
   fd-hydra:
     subnet: 192.168.224.48/28
-    state: declared
     members: [traefik, hydra]
   fd-selfservice-ui:
     subnet: 192.168.224.64/28
-    state: declared
     members: [traefik, selfservice-ui]
   fd-dashboard:
     subnet: 192.168.224.80/28
@@ -84,7 +81,6 @@ networks:
     call: signal-a forwards federation traffic to federation-proxy:10001
   pair-hydra--kratos:
     subnet: 192.168.225.16/28
-    state: declared
     members: [kratos, hydra]
     call: kratos reaches Hydra's admin API (hydra:4445) as the OAuth2 login provider
   pair-hydra--management-a:
@@ -93,12 +89,10 @@ networks:
     call: management-a reads the site Hydra's discovery document (hydra:4444)
   pair-kratos--selfservice-ui:
     subnet: 192.168.225.48/28
-    state: declared
     members: [selfservice-ui, kratos]
     call: the sign-in pages call Kratos's public and admin APIs (kratos:4433, kratos:4434)
   pair-hydra--selfservice-ui:
     subnet: 192.168.225.64/28
-    state: declared
     members: [selfservice-ui, hydra]
     call: the sign-in pages accept login and consent on Hydra's admin API (hydra:4445)
   pair-goat-id-console--kratos:
@@ -174,11 +168,9 @@ networks:
     call: NetBird management and its one-shot account tool use the netbird database
   db-kratos:
     subnet: 192.168.226.16/28
-    state: declared
     members: [postgres-a, kratos, kratos-migrate]
   db-hydra:
     subnet: 192.168.226.32/28
-    state: declared
     members: [postgres-a, hydra, hydra-migrate]
   db-goat-id-console:
     subnet: 192.168.226.48/28
@@ -213,7 +205,6 @@ networks:
     call: the sign-in names through the host (host-gateway), and a founder site's Hydra at a joiner
   egress-kratos:
     subnet: 192.168.227.64/28
-    state: declared
     egress: true
     members: [kratos]
     call: mail to the SMTP relay, and upstream identity providers
@@ -276,7 +267,6 @@ networks:
     call: delivery to the receivers a deployment configures
   egress-hydra:
     subnet: 192.168.228.64/28
-    state: declared
     egress: true
     members: [hydra]
     call: carries the loopback admin and public ports host-side tools use (Docker publishes no port on an internal network)
@@ -299,11 +289,8 @@ mgmt:
     - alertmanager
     - aws-sigv4-proxy-compliance
     - federation-proxy
-    - hydra
-    - hydra-migrate
     - isitup
     - kratos
-    - kratos-migrate
     - node-exporter
     - oauth2-proxy-compliance
     - oauth2-proxy-id-console
@@ -311,7 +298,6 @@ mgmt:
     - postgres-b
     - postgres-exporter
     - prometheus
-    - selfservice-ui
     - signal-a
     - signal-b
     - spire-agent
@@ -356,9 +342,6 @@ published:
   management-a:
     - port: "127.0.0.1:${MGMT_CONTAINER_HOST_PORT:-8080}:80"
       why: the relay plays' host-side bridge and checks
-  selfservice-ui:
-    - port: "127.0.0.1:${SELFSERVICE_UI_HOST_PORT:-3001}:3000"
-      why: loopback debugging
   oauth2-proxy-id-console:
     - port: "127.0.0.1:${ID_ADMIN_CONSOLE_OAUTH2_PROXY_HOST_PORT:-4182}:4180"
       why: loopback debugging

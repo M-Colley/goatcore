@@ -153,6 +153,8 @@ services:
     networks:
       - mgmt
       - db-management-a
+      - db-kratos
+      - db-hydra
 
   # postgres-a's server certificate from this site's SPIRE (design row 5).
   # Fetches and renews postgres-a's X509-SVID from the SPIRE agent's Workload
@@ -649,6 +651,9 @@ services:
       - fd-management-a
       - fd-relay-health
       - fd-relay-metrics-ingest
+      - fd-kratos
+      - fd-hydra
+      - fd-selfservice-ui
 
   # mgmt-host-bootstrap — Block 21A Go CLI for sovereign netbird account +
   # setup-key creation. Per ADR 0410. A DB-direct seed is not an alternative.
@@ -751,3 +756,36 @@ networks:
     ipam:
       config:
         - subnet: 192.168.224.144/28
+  # Ory's front-door and database networks. docker-compose.ory.yml declares
+  # them too, for its own members, so that file comes up on a host whose
+  # docker-compose.yml is older.
+  fd-kratos:
+    name: fd-kratos
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.32/28
+  fd-hydra:
+    name: fd-hydra
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.48/28
+  fd-selfservice-ui:
+    name: fd-selfservice-ui
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.224.64/28
+  db-kratos:
+    name: db-kratos
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.16/28
+  db-hydra:
+    name: db-hydra
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.168.226.32/28

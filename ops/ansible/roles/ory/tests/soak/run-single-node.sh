@@ -58,8 +58,12 @@ services:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 2s
       retries: 30
+    # mgmt, and the two database networks docker-compose.ory.yml declares:
+    # the migrations reach postgres-a over those only.
     networks:
       - mgmt
+      - db-kratos
+      - db-hydra
 networks:
   mgmt:
     name: mgmt-orysoak-fixture

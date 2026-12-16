@@ -3519,9 +3519,6 @@ export SEED_FILE=""
 # ops/e2e/vm/founder.sh
 export SELF11=""
 
-# ops/ci/frontdoor-networks.yaml, ops/compose/mgmt-host/docker-compose.ory.yml
-export SELFSERVICE_UI_HOST_PORT=""
-
 # ops/compose/mgmt-host/docker-compose.ory.yml
 export SELFSERVICE_UI_MEMORY=""
 
