@@ -282,6 +282,31 @@ archive cryptographically queryable without reading every blob: an
 operator can ask "is this exact bag of bytes still intact" against the
 ledger.
 
+Each ledger row's `sha256` is the SHA-256 of the object's bytes, read back
+from the archive bucket after the mirror (built). It is never the object's
+ETag: an ETag is an MD5 for a single-part upload, carries a `-<parts>`
+suffix for a multipart one, and changes when the object is copied. To check
+one object, compare `mc cat <alias>/<bucket>/<key> | shasum -a 256` with its
+ledger row; the script prints both commands when it finishes.
+
+The archive holds the current version of each source object (built: the
+offload copies with `mc mirror`). The source counts say what it does not
+hold (built):
+
+| Field | Counts |
+|---|---|
+| `source.object_count` | current objects: keys whose latest version is not a delete marker (`mc ls --recursive`) |
+| `source.version_count` | every stored object version, current and noncurrent (`mc ls --versions --recursive`, delete markers excluded) |
+| `source.delete_marker_count` | delete markers (`mc ls --versions --recursive`) |
+| `archive.object_count`, `archive.total_bytes` | the objects in the ledger and their bytes |
+
+`source.version_count` minus `source.object_count` is the number of
+noncurrent versions left out of the archive; the script prints it, with the
+delete markers, when either is above zero. A re-run without
+`--allow-extend` compares the current source object count with the stored
+`source.object_count`. A manifest written before the source counts existed
+holds the count only as `coverage.object_count`, and the re-run reads that.
+
 ### Offload op — `ops/scripts/offload-to-cold.sh`
 
 Single shell script driving `mc` + a small Python manifest-emit. Idempotent

@@ -438,6 +438,7 @@ tests/netbird-*
 tests/newsite-secrets.bats
 tests/no-ai-commit-credit.bats
 tests/offboard.bats
+tests/offload-to-cold.bats
 tests/one-role-route.bats
 tests/ops-script-self-tests.bats
 tests/ory-group-mirror.bats

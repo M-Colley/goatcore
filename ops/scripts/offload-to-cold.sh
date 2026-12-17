@@ -111,6 +111,34 @@ mc_remote() {
     "sudo docker exec ${MINIO_CONTAINER} mc $*"
 }
 
+# Reads `mc ls --json` lines on stdin. Without --versions: prints the number
+# of current objects. With --versions: prints "<versions> <delete markers>",
+# where versions counts every stored object version, current and noncurrent.
+# A line that is not JSON, or an error line from mc, stops the script.
+count_listing() {
+  python3 -c '
+import json, sys
+versions = markers = 0
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    d = json.loads(line)
+    if d.get("status") == "error":
+        sys.exit("mc listing failed: " + json.dumps(d.get("error", d)))
+    if d.get("type") != "file":
+        continue
+    if d.get("isDeleteMarker"):
+        markers += 1
+    else:
+        versions += 1
+if sys.argv[1] == "--versions":
+    print(versions, markers)
+else:
+    print(versions)
+' "$1"
+}
+
 # Alias output contains credentials: inspect it only inside the child process.
 # Reject HTTP before any bucket read or write. mc performs CA/hostname checks.
 for alias_name in "$SOURCE_ALIAS" "$TARGET_ALIAS"; do
@@ -155,11 +183,20 @@ if mc_remote stat "${TARGET_ALIAS}/${TARGET_BUCKET}/${MANIFEST_KEY}" > /dev/null
   if [ "$ALLOW_EXTEND" = "0" ]; then
     echo
     echo "  --allow-extend not set. Source-bucket drift check:" >&2
-    # Count source vs manifest's recorded source.object_count.
-    PREV_OBJECT_COUNT=$(mc_remote cat "${TARGET_ALIAS}/${TARGET_BUCKET}/${MANIFEST_KEY}" 2>/dev/null \
-      | python3 -c 'import json,sys; print(json.load(sys.stdin)["source"]["object_count"])')
-    CURRENT_OBJECT_COUNT=$(mc_remote ls --recursive --json "${SOURCE_ALIAS}/${SOURCE_BUCKET}" 2>/dev/null \
-      | grep -c '"key"' || echo 0)
+    # Count source vs manifest's recorded source.object_count. A manifest
+    # written before the source counts existed holds the count only as
+    # coverage.object_count (the objects archived from that source).
+    PREV_OBJECT_COUNT=$(mc_remote cat "${TARGET_ALIAS}/${TARGET_BUCKET}/${MANIFEST_KEY}" \
+      | python3 -c '
+import json, sys
+m = json.load(sys.stdin)
+n = m.get("source", {}).get("object_count", m.get("coverage", {}).get("object_count"))
+if not isinstance(n, int):
+    sys.exit("the stored manifest holds no source.object_count")
+print(n)
+')
+    CURRENT_OBJECT_COUNT=$(mc_remote ls --recursive --json "${SOURCE_ALIAS}/${SOURCE_BUCKET}" \
+      | count_listing --current)
     echo "    manifest source.object_count = ${PREV_OBJECT_COUNT}"
     echo "    current source object count  = ${CURRENT_OBJECT_COUNT}"
     if [ "${CURRENT_OBJECT_COUNT}" -gt "${PREV_OBJECT_COUNT}" ]; then
@@ -181,6 +218,21 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
+# ---- source counts ----
+# The mirror copies the current version of each object. The manifest records
+# the source's stored versions and delete markers as well, so a reader can see
+# what the archive does not hold.
+echo
+echo "==> source counts: ${SOURCE_ALIAS}/${SOURCE_BUCKET}"
+SOURCE_OBJECT_COUNT=$(mc_remote ls --recursive --json "${SOURCE_ALIAS}/${SOURCE_BUCKET}" \
+  | count_listing --current)
+SOURCE_VERSION_COUNTS=$(mc_remote ls --versions --recursive --json "${SOURCE_ALIAS}/${SOURCE_BUCKET}" \
+  | count_listing --versions)
+read -r SOURCE_VERSION_COUNT SOURCE_DELETE_MARKER_COUNT <<< "${SOURCE_VERSION_COUNTS}"
+echo "  objects (current): ${SOURCE_OBJECT_COUNT}"
+echo "  versions         : ${SOURCE_VERSION_COUNT}"
+echo "  delete markers   : ${SOURCE_DELETE_MARKER_COUNT}"
+
 # ---- mirror ----
 echo
 echo "==> mirror: ${SOURCE_ALIAS}/${SOURCE_BUCKET} → ${TARGET_ALIAS}/${TARGET_BUCKET}"
@@ -195,34 +247,56 @@ echo "  done."
 # ---- objects-ledger ----
 echo
 echo "==> compute objects ledger (key + sha256 + bytes, sorted by key)"
+# sha256 is the digest of the archived object's bytes, read back from the
+# target bucket. An ETag is not: it is an MD5 for a single-part upload, has a
+# "-<parts>" suffix for a multipart one, and changes when the object is copied.
 OBJECTS_NDJSON_LOCAL="/tmp/${DATASET_ID}.objects.ndjson"
-mc_remote ls --recursive --json "${TARGET_ALIAS}/${TARGET_BUCKET}" \
-  | python3 -c '
-import json, sys
-rows = []
-for line in sys.stdin:
+LISTING_LOCAL="/tmp/${DATASET_ID}.listing.ndjson"
+DIGESTS_LOCAL="/tmp/${DATASET_ID}.digests"
+mc_remote ls --recursive --json "${TARGET_ALIAS}/${TARGET_BUCKET}" > "${LISTING_LOCAL}"
+# One key per line, base64-encoded so any key survives the line format. The
+# manifest folder is skipped so the ledger does not reference itself.
+python3 -c '
+import base64, json, sys
+for line in open(sys.argv[1]):
     line = line.strip()
     if not line:
         continue
-    try:
-        d = json.loads(line)
-    except json.JSONDecodeError:
+    d = json.loads(line)
+    if d.get("status") == "error":
+        sys.exit("mc listing failed: " + json.dumps(d.get("error", d)))
+    if d.get("type") != "file" or d["key"].startswith("manifests/"):
         continue
-    if d.get("type") != "file":
+    print(base64.b64encode(d["key"].encode()).decode())
+' "${LISTING_LOCAL}" \
+  | ssh -o BatchMode=yes "${SSH_HOST}" \
+      "sudo docker exec -i ${MINIO_CONTAINER} sh -c 'set -eu; set -o pipefail; while IFS= read -r k; do key=\$(printf %s \"\$k\" | base64 -d); h=\$(mc cat \"\$1/\$key\" | sha256sum); printf \"%s %s\\n\" \"\$k\" \"\${h%% *}\"; done' sh ${TARGET_ALIAS}/${TARGET_BUCKET}" \
+  > "${DIGESTS_LOCAL}"
+python3 -c '
+import base64, json, sys
+digests = {}
+for line in open(sys.argv[2]):
+    k, h = line.split()
+    digests[base64.b64decode(k).decode()] = h
+rows = []
+for line in open(sys.argv[1]):
+    line = line.strip()
+    if not line:
         continue
-    key = d.get("key", "")
-    # Skip the manifest folder itself so the ledger doesnt self-reference.
-    if key.startswith("manifests/"):
+    d = json.loads(line)
+    if d.get("type") != "file" or d["key"].startswith("manifests/"):
         continue
-    rows.append({
-        "key":   key,
-        "sha256": d.get("etag", "").lower(),
-        "bytes": int(d.get("size", 0)),
-    })
+    h = digests.get(d["key"], "")
+    if len(h) != 64:
+        sys.exit("no sha256 read back for " + json.dumps(d["key"]))
+    rows.append({"key": d["key"], "sha256": h, "bytes": int(d["size"])})
+if len(rows) != len(digests):
+    sys.exit("digest count %d does not match ledger count %d" % (len(digests), len(rows)))
 rows.sort(key=lambda r: r["key"])
 for r in rows:
     print(json.dumps(r, sort_keys=True))
-' > "${OBJECTS_NDJSON_LOCAL}"
+' "${LISTING_LOCAL}" "${DIGESTS_LOCAL}" > "${OBJECTS_NDJSON_LOCAL}"
+rm -f "${LISTING_LOCAL}" "${DIGESTS_LOCAL}"
 
 OBJECT_COUNT=$(wc -l < "${OBJECTS_NDJSON_LOCAL}" | tr -d ' ')
 TOTAL_BYTES=$(python3 -c '
@@ -256,14 +330,15 @@ manifest = {
         "ssh_host": "${SSH_HOST}",
         "alias":    "${SOURCE_ALIAS}",
         "bucket":   "${SOURCE_BUCKET}",
-    },
-    "coverage": {
-        "object_count": ${OBJECT_COUNT},
-        "total_bytes":  ${TOTAL_BYTES},
+        "object_count":        ${SOURCE_OBJECT_COUNT},
+        "version_count":       ${SOURCE_VERSION_COUNT},
+        "delete_marker_count": ${SOURCE_DELETE_MARKER_COUNT},
     },
     "archive": {
         "alias":  "${TARGET_ALIAS}",
         "bucket": "${TARGET_BUCKET}",
+        "object_count": ${OBJECT_COUNT},
+        "total_bytes":  ${TOTAL_BYTES},
         "sha256_of_manifest_of_objects": "${LEDGER_SHA256}",
         "objects_ndjson_key": "${OBJECTS_KEY}",
     },
@@ -321,7 +396,11 @@ ssh "${SSH_HOST}" "rm -rf '${SCRATCH_DIR}'"
 ssh "${SSH_HOST}" "sudo docker exec ${MINIO_CONTAINER} rm -f /tmp/${DATASET_ID}.json /tmp/${DATASET_ID}.objects.ndjson" || true
 
 echo
-echo "==> done. Dataset ${DATASET_ID} cold-archived."
+echo "==> done. Dataset ${DATASET_ID} cold-archived: the current version of each object."
+NOT_ARCHIVED_VERSIONS=$((SOURCE_VERSION_COUNT - SOURCE_OBJECT_COUNT))
+if [ "${NOT_ARCHIVED_VERSIONS}" -gt 0 ] || [ "${SOURCE_DELETE_MARKER_COUNT}" -gt 0 ]; then
+  echo "    not in the archive: ${NOT_ARCHIVED_VERSIONS} noncurrent version(s) and ${SOURCE_DELETE_MARKER_COUNT} delete marker(s) of the source"
+fi
 echo "    manifest:        s3://${TARGET_BUCKET}/${MANIFEST_KEY}"
 echo "    objects ledger:  s3://${TARGET_BUCKET}/${OBJECTS_KEY}"
 echo "    retain until:    ${RETAIN_UNTIL}"
@@ -329,5 +408,6 @@ echo
 echo "Next:"
 echo "  * Commit a copy of the manifest as a measurement artifact:"
 echo "      docs/measurements/cold-archive-${DATASET_ID}-manifest.json"
-echo "  * Verify the archive is queryable by sha256:"
-echo "      ./verify-cold-archive.sh --ssh-host ${SSH_HOST} --dataset-id ${DATASET_ID}"
+echo "  * Check an archived object against its ledger row (same sha256):"
+echo "      ssh ${SSH_HOST} sudo docker exec ${MINIO_CONTAINER} mc cat ${TARGET_ALIAS}/${TARGET_BUCKET}/<key> | shasum -a 256"
+echo "      ssh ${SSH_HOST} sudo docker exec ${MINIO_CONTAINER} mc cat ${TARGET_ALIAS}/${TARGET_BUCKET}/${OBJECTS_KEY} | grep '\"key\": \"<key>\"'"
