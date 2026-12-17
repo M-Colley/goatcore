@@ -182,3 +182,33 @@ test("a new SVID whose key is not written yet is held back: the last matching pa
   assert.match(lines[2], /^client=spiffe:\/\/example\.org\/selfservice-ui-rotated proto/, r.stdout + r.stderr)
   assert.match(r.stderr, /do not match yet/, r.stderr)
 })
+
+test("a bundle or key read mid-write is not adopted: the last complete copy is used", async () => {
+  const s = await server("kratos")
+  const port = s.address().port
+  const code = `
+    const https = require("https"), fs = require("fs")
+    const get = () => new Promise((ok) => https.get({ host: "127.0.0.1", port: ${port}, path: "/" }, (r) => {
+      let b = ""; r.on("data", (c) => (b += c)); r.on("end", () => ok(b))
+    }).on("error", (e) => ok("ERR " + e.message)))
+    // In place, as spiffe-helper's os.WriteFile does: the first half, then the whole file.
+    const half = (f) => { const d = fs.readFileSync(f); fs.writeFileSync(f, d.subarray(0, d.length >> 1)); return d }
+    ;(async () => {
+      console.log(await get())
+      const bundle = half(${JSON.stringify(SVID)} + "/bundle.pem")
+      console.log(await get())
+      fs.writeFileSync(${JSON.stringify(SVID)} + "/bundle.pem", bundle)
+      const key = half(${JSON.stringify(SVID)} + "/svid-key.pem")
+      console.log(await get())
+      fs.writeFileSync(${JSON.stringify(SVID)} + "/svid-key.pem", key)
+      console.log(await get())
+    })()`
+  const r = await run(["--require", path.join(D, "preload.js"), "-e", code], envFor(port))
+  s.close()
+  placeSvid("ui")
+  const lines = r.stdout.trim().split("\n")
+  assert.strictEqual(lines.length, 4, r.stdout + r.stderr)
+  for (const l of lines) assert.match(l, /^client=spiffe:\/\/example\.org\/selfservice-ui proto/, r.stdout + r.stderr)
+  assert.match(r.stderr, /bundle\.pem cannot be used/, r.stderr)
+  assert.match(r.stderr, /svid-key\.pem cannot be used/, r.stderr)
+})

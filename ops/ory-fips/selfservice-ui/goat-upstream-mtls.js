@@ -18,9 +18,10 @@
 //
 // The three files are read again at the next connection after their
 // modification time or size changes, so a rotated SVID or bundle needs no
-// restart. spiffe-helper writes the certificate and the key one after the
-// other, so a new certificate is presented only once the key file holds its
-// key; until then the last certificate and key that match are presented.
+// restart. spiffe-helper rewrites each file in place, one after the other:
+// a read that finds a PEM block cut short keeps the last complete copy, and a
+// new certificate is presented only once the key file holds its key; until
+// then the last certificate and key that match are presented.
 // Every other host keeps Node's default behaviour.
 //
 //   GOAT_TLS_UPSTREAM_SPIFFE_IDS  comma-separated host:port=SPIFFE ID, for example
@@ -31,6 +32,7 @@
 
 "use strict"
 
+const crypto = require("crypto")
 const fs = require("fs")
 const https = require("https")
 const tls = require("tls")
@@ -67,11 +69,32 @@ function parseIds(value) {
   return ids
 }
 
+// Throws unless data is one or more complete PEM certificates, each of which
+// parses: a file read while spiffe-helper rewrites it can end mid-block.
+function completeCerts(data) {
+  const text = data.toString("latin1")
+  const blocks = text.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || []
+  const begins = (text.match(/-----BEGIN /g) || []).length
+  if (blocks.length === 0 || blocks.length !== begins) throw new Error("not complete PEM certificates")
+  for (const b of blocks) new crypto.X509Certificate(b)
+}
+
+// Throws unless data is one complete PEM private key.
+function completeKey(data) {
+  const text = data.toString("latin1")
+  if ((text.match(/-----BEGIN /g) || []).length !== 1 || !/-----END [A-Z ]*PRIVATE KEY-----/.test(text)) {
+    throw new Error("not one complete PEM private key")
+  }
+  crypto.createPrivateKey(data)
+}
+
 // A file read again when its modification time or size changes. A read that
-// fails after a good one keeps the last good contents and says so once.
+// fails, or whose contents do not pass check, keeps the last good contents and
+// says so once; the file is read again at the next call.
 class Watched {
-  constructor(path) {
+  constructor(path, check) {
     this.path = path
+    this.check = check
     this.stamp = ""
     this.data = null
     this.warned = false
@@ -91,6 +114,7 @@ class Watched {
       if (stamp !== this.stamp) {
         const data = fs.readFileSync(fd)
         if (data.length === 0) throw new Error("empty")
+        if (this.check) this.check(data)
         this.data = data
         this.stamp = stamp
         this.warned = false
@@ -105,7 +129,7 @@ class Watched {
   keep(err) {
     if (this.data === null) throw new Error(`${this.path}: ${err.message}`)
     if (!this.warned) {
-      process.stderr.write(`goat upstream mTLS: ${this.path} cannot be read (${err.message}); keeping the last good copy\n`)
+      process.stderr.write(`goat upstream mTLS: ${this.path} cannot be used (${err.message}); keeping the last good copy\n`)
       this.warned = true
     }
     return this.data
@@ -142,9 +166,9 @@ function install(env) {
     refuse(`${VARS.join(", ")} are set together or not at all; missing ${missing.join(", ")}`)
   }
   const ids = parseIds(env.GOAT_TLS_UPSTREAM_SPIFFE_IDS)
-  const cert = new Watched(env.GOAT_TLS_UPSTREAM_CERT_FILE)
-  const key = new Watched(env.GOAT_TLS_UPSTREAM_KEY_FILE)
-  const ca = new Watched(env.GOAT_TLS_UPSTREAM_CA_FILE)
+  const cert = new Watched(env.GOAT_TLS_UPSTREAM_CERT_FILE, completeCerts)
+  const key = new Watched(env.GOAT_TLS_UPSTREAM_KEY_FILE, completeKey)
+  const ca = new Watched(env.GOAT_TLS_UPSTREAM_CA_FILE, completeCerts)
   let pair
   try {
     pair = { cert: cert.get(), key: key.get() }
