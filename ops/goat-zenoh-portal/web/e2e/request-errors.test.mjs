@@ -29,3 +29,20 @@ test('403 accepts a structured detail field', async () => {
   await assert.rejects(readResponse(new Response('{"detail":"permission required"}', {status: 403, headers: {'Content-Type': 'application/json'}})),
     error => error.message === 'permission required' && !isAuthError(error));
 });
+
+test('problem details retain stable identifiers and skip malformed fields', async () => {
+  const field = {field: 'format', code: 'too_long', message: 'Format is too long.'};
+  const recovery = {action: 'correct_fields', message: 'Correct the listed fields.'};
+  await assert.rejects(readResponse(new Response(JSON.stringify({
+    code: 'future_validation',
+    error: {code: 'validate'},
+    recovery,
+    field_errors: [field, {field: 'description', code: 123, message: 'Invalid'}],
+  }), {status: 422, headers: {'Content-Type': 'application/problem+json'}})), error => {
+    assert.equal(error.code, 'future_validation');
+    assert.equal(error.message, 'Request failed (HTTP 422).');
+    assert.deepEqual(error.recovery, recovery);
+    assert.deepEqual(error.fieldErrors, [field]);
+    return true;
+  });
+});

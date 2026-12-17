@@ -5,7 +5,9 @@ package api_test
 // the legacy error object still inside.
 
 import (
+	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -145,5 +147,108 @@ func TestProblem_FieldCapNamesTheFieldNotTheValue(t *testing.T) {
 	d, _ := body["detail"].(string)
 	if !strings.Contains(d, "display_name must be at most 200") || strings.Contains(d, long) {
 		t.Errorf("detail = %q", d)
+	}
+}
+
+func TestProblem_CreateTopicRecovery(t *testing.T) {
+	ts := newTestServer(t)
+	c := &http.Client{}
+	apiKey, _, existingKey := registerVendorAndTopic(t, ts.URL, c)
+	orgURL := ts.URL + "/api/orgs/caracal/topics"
+	topicCount := func() int {
+		t.Helper()
+		resp := doJSON(t, c, "GET", orgURL, apiKey, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list topics: %d body=%s", resp.StatusCode, mustReadBody(t, resp))
+		}
+		return len(mustReadJSON(t, resp)["topics"].([]any))
+	}
+
+	newKey := existingKey + "/next"
+	topic := map[string]any{
+		"key_pattern": newKey,
+		"format":      "protobuf:" + strings.Repeat("é", 24),
+		"description": strings.Repeat("é", 2001),
+	}
+	resp := doJSON(t, c, "POST", orgURL, apiKey, topic)
+	body := assertProblem(t, resp, http.StatusBadRequest, "validate")
+	protoMessage := "The protobuf message name after protobuf: must be at most 23 characters."
+	wantFields := []any{
+		map[string]any{"field": "format", "code": "too_long", "message": protoMessage},
+		map[string]any{"field": "description", "code": "too_long", "message": "description must be at most 2000 characters"},
+	}
+	if !reflect.DeepEqual(body["field_errors"], wantFields) {
+		t.Errorf("field_errors = %#v, want %#v", body["field_errors"], wantFields)
+	}
+	if body["detail"] != protoMessage ||
+		!reflect.DeepEqual(body["recovery"], map[string]any{
+			"action": "correct_fields", "message": "Correct the listed fields and submit again.",
+		}) {
+		t.Errorf("unexpected validation detail or recovery: %v / %v", body["detail"], body["recovery"])
+	}
+	if count := topicCount(); count != 1 {
+		t.Fatalf("topics after validation failure = %d, want the seeded topic", count)
+	}
+
+	topic["format"] = "xml:" + strings.Repeat("é", 29)
+	topic["description"] = ""
+	resp = doJSON(t, c, "POST", orgURL, apiKey, topic)
+	body = assertProblem(t, resp, http.StatusBadRequest, "validate")
+	xmlField := map[string]any{"field": "format", "code": "too_long",
+		"message": "The XML root element name after xml: must be at most 28 characters."}
+	if !reflect.DeepEqual(body["field_errors"], []any{xmlField}) {
+		t.Errorf("unexpected XML field error: %v", body["field_errors"])
+	}
+
+	topic["key_pattern"] = "caracal/sensors"
+	topic["format"] = "json"
+	resp = doJSON(t, c, "POST", orgURL, apiKey, topic)
+	body = assertProblem(t, resp, http.StatusBadRequest, "validate")
+	keyField := map[string]any{"field": "key_pattern", "code": "too_few_segments",
+		"message": `Enter at least three slash-separated segments, starting with "caracal". For example, caracal/sensors/temperature.`}
+	if !reflect.DeepEqual(body["field_errors"], []any{keyField}) {
+		t.Errorf("unexpected key field error: %v", body["field_errors"])
+	}
+
+	topic["key_pattern"] = newKey
+	topic["description"] = "Updated description"
+	resp = doJSON(t, c, "POST", orgURL, apiKey, topic)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("corrected topic: %d body=%s", resp.StatusCode, mustReadBody(t, resp))
+	}
+	newTopicID := int64(mustReadJSON(t, resp)["id"].(float64))
+	resp = doJSON(t, c, "POST", ts.URL+"/api/vendors/caracal/topics", apiKey, topic)
+	body = assertProblem(t, resp, http.StatusConflict, "exists")
+	if !reflect.DeepEqual(body["recovery"], map[string]any{
+		"action": "inspect_existing_topic", "message": "Review the existing topic or choose a different key.",
+	}) || body["field_errors"] != nil {
+		t.Errorf("unexpected conflict recovery or fields: %v / %v", body["recovery"], body["field_errors"])
+	}
+	if count := topicCount(); count != 2 {
+		t.Errorf("topics after duplicate = %d, want the seeded topic and the new topic", count)
+	}
+
+	resp = doRaw(t, c, "DELETE", fmt.Sprintf("%s/%d", orgURL, newTopicID), apiKey, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("retire topic: status = %d, body = %s", resp.StatusCode, mustReadBody(t, resp))
+	}
+	resp.Body.Close()
+	resp = doJSON(t, c, "POST", orgURL, apiKey, topic)
+	body = assertProblem(t, resp, http.StatusConflict, "exists")
+	if body["detail"] != "A retired topic still reserves this key in this org." ||
+		!reflect.DeepEqual(body["recovery"], map[string]any{"action": "review_topic_key", "message": "Choose a different key."}) {
+		t.Errorf("unexpected retired conflict detail or recovery: %v / %v", body["detail"], body["recovery"])
+	}
+	if count := topicCount(); count != 1 {
+		t.Errorf("active topics after retired conflict = %d, want the seeded topic", count)
+	}
+
+	resp = doJSON(t, c, "POST", ts.URL+"/api/orgs/zagros/topics", apiKey, topic)
+	body = assertProblem(t, resp, http.StatusForbidden, "auth")
+	if body["detail"] != `Your current API key cannot access org "zagros" (vendor scope mismatch).` ||
+		!reflect.DeepEqual(body["recovery"], map[string]any{
+			"action": "use_authorized_org", "message": "Use the profile or API key for that org, or ask its owner or custodian for help.",
+		}) {
+		t.Errorf("unexpected org-scope detail or recovery: %v / %v", body["detail"], body["recovery"])
 	}
 }

@@ -962,6 +962,17 @@ func (r *Registry) CreateTopic(ctx context.Context, t *Topic) (int64, error) {
 	return id, nil
 }
 
+// IsTopicActive checks the exact registered key on the writer, so a conflict
+// can distinguish an active row from a retired row despite replica lag. It
+// reads under the registry's read deadline (reader uses the same r.db).
+func (r *Registry) IsTopicActive(ctx context.Context, vendor, key string) (bool, error) {
+	var active bool
+	err := r.reader().GetContext(ctx, &active,
+		`SELECT retired_at IS NULL FROM topics WHERE vendor_prefix = $1 AND key_pattern = $2`,
+		vendor, key)
+	return active, err
+}
+
 // GetTopic returns a topic by id, or ErrNotFound.
 func (r *Registry) GetTopic(ctx context.Context, id int64) (*Topic, error) {
 	var t Topic
@@ -1173,19 +1184,25 @@ func validateTopic(t *Topic) error {
 	}
 	parts := strings.Split(t.KeyPattern, "/")
 	if len(parts) < 3 {
-		return fmt.Errorf("key_pattern %q: must be at least <vendor>/<system>/...; got %d segments", t.KeyPattern, len(parts))
+		return &TopicFieldError{Field: "key_pattern", Code: "too_few_segments", message: fmt.Sprintf(
+			"Enter at least three slash-separated segments, starting with %q. For example, %s/sensors/temperature.",
+			t.VendorPrefix, t.VendorPrefix)}
 	}
 	if parts[0] != t.VendorPrefix {
-		return fmt.Errorf("key_pattern %q: first segment %q must equal org prefix %q", t.KeyPattern, parts[0], t.VendorPrefix)
+		return &TopicFieldError{Field: "key_pattern", Code: "org_mismatch", message: fmt.Sprintf(
+			"Start the topic key with %q, the org you selected. For example, %s/sensors/temperature.",
+			t.VendorPrefix, t.VendorPrefix)}
 	}
 	for i, p := range parts {
 		if p == "" {
-			return fmt.Errorf("key_pattern %q: empty segment", t.KeyPattern)
+			return &TopicFieldError{Field: "key_pattern", Code: "empty_segment", message: fmt.Sprintf(
+				"Segment %d of the topic key is empty. Fill it in or remove the extra slash.", i+1)}
 		}
 		// `**` (multi-segment wildcard) is never registrable: it makes the
 		// pattern's key population unbounded and defeats schema binding.
 		if strings.Contains(p, "**") {
-			return fmt.Errorf("key_pattern %q: segment %q: '**' is not registrable", t.KeyPattern, p)
+			return &TopicFieldError{Field: "key_pattern", Code: "invalid_wildcard", message: fmt.Sprintf(
+				"Replace the double wildcard (**) in segment %d with a name or a single wildcard (*) that fills the segment.", i+1)}
 		}
 		// A single `*` is allowed as a COMPLETE mid-pattern segment (the
 		// bounded-selectable-dim shape of pubsub-best-practices §1b, e.g.
@@ -1193,29 +1210,24 @@ func validateTopic(t *Topic) error {
 		// prefix, the write-ACL anchor) and never embedded in a segment.
 		// Concrete keys published under the pattern resolve to this topic's
 		// schema via keyexpr intersection (GetTopicByVendorKey fallback).
-		if p == "*" {
-			if i == 0 {
-				return fmt.Errorf("key_pattern %q: first segment must be the org prefix, not a wildcard", t.KeyPattern)
-			}
-			continue
-		}
 		// Zenoh key expressions forbid '?' '#' '$' '*' inside segments; a
 		// concrete registered segment may not carry them ('*' only as the
 		// whole segment, handled above).
-		if strings.ContainsAny(p, "?#$*") {
-			return fmt.Errorf("key_pattern %q: segment %q contains reserved char ?#$* ('*' is only valid as a complete segment)", t.KeyPattern, p)
+		if p != "*" && strings.ContainsAny(p, "?#$*") {
+			return &TopicFieldError{Field: "key_pattern", Code: "reserved_character", message: fmt.Sprintf(
+				"Remove reserved characters (?, #, $, *) from segment %d. A single * can fill an entire segment.", i+1)}
 		}
 	}
 	if !allowedFormats[t.Format] &&
 		!strings.HasPrefix(t.Format, "protobuf:") &&
 		!strings.HasPrefix(t.Format, "xml:") {
-		return fmt.Errorf("format %q: must be one of json/cbor/msgpack/text/raw/xml or protobuf:<msg-name> or xml:<root-element>", t.Format)
+		return &TopicFieldError{Field: "format", Code: "unsupported_format", message: "Choose json, cbor, msgpack, text, raw, xml, protobuf:<message-name>, or xml:<root-element>."}
 	}
-	if strings.HasPrefix(t.Format, "protobuf:") && len(t.Format) <= len("protobuf:") {
-		return fmt.Errorf("format %q: protobuf format requires a message name (protobuf:<msg-name>)", t.Format)
+	if t.Format == "protobuf:" {
+		return &TopicFieldError{Field: "format", Code: "missing_message_name", message: "Enter the protobuf message name after protobuf:."}
 	}
-	if strings.HasPrefix(t.Format, "xml:") && len(t.Format) <= len("xml:") {
-		return fmt.Errorf("format %q: xml format requires a root element name (xml:<root-element>)", t.Format)
+	if t.Format == "xml:" {
+		return &TopicFieldError{Field: "format", Code: "missing_root_element", message: "Enter the XML root element name after xml:."}
 	}
 	return nil
 }

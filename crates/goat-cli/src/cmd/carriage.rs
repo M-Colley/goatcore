@@ -1166,6 +1166,7 @@ mod tests {
             message: "refused".into(),
             path: String::new(),
             retry_after: None,
+            details: None,
         };
         map_carriage_err(e, "cr_1")
             .downcast_ref::<GoatError>()

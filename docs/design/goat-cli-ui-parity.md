@@ -236,19 +236,26 @@ release) write their records under the approver's session identity, `kratos-<ide
 ([operator-action-audit.md](operator-action-audit.md) §9); the remaining web actions record only
 surface-local events (console `/audit`, portal `audit_events`), owned by goat#1910.
 
-### Error-semantics parity (goat#1911)
+### Error-semantics parity
 
-When something fails, the CLI translates the server's HTTP response into a named error code
-with a remediation hint (the `E_*` codes in [goat-cli-error-codes.md](goat-cli-error-codes.md),
-mapped in `crates/goat-cli/src/errors.rs`). But that translation lives inside the CLI. The web
-UI shows whatever the server happened to return — sometimes a success page for an action that
-silently did nothing, which is exactly the goat#214 bug (resubmitting a rejected SSH key looked
-like it worked).
+The portal sends versioned RFC 9457 problem details with a server code and the legacy nested
+error. [ADR 1184](../adr/1184-portal-rest-problem-details-and-api-version.md) defines that
+contract.
 
-The durable fix is to move the error contract into the API responses themselves: the server
-returns the code and the remediation text in the body, and both the CLI and the web templates
-render it. Then the two surfaces cannot disagree. Individual symptoms keep being fixed one at a
-time (goat#214 via PR #235, goat#414, goat#408); goat#1911 owns the shared contract.
+**Built for topic creation.** `goat topic create` and the portal's Register topic form consume
+the same server code, recovery action, and ordered field errors. A `400 validate` response
+identifies fields that exceed their limits or fail registry validation. For `409 exists`,
+both clients offer a way to open an active topic and explain that retired topics still
+reserve their keys. An org-scope refusal points operators to the right credentials or to
+the org's owner or custodian. Both clients retain unknown codes, fall back on legacy
+responses, and show a supplied request ID for portal-side faults and `Retry-After` for
+retry guidance. The CLI emits the server code on its own `api-code:`
+line and keeps the [CLI codes and exit statuses](goat-cli-error-codes.md) as a separate
+contract. Field names, field codes, and recovery action identifiers are locale-independent.
+
+[Issue #160](https://github.com/USAREUR-AF/goatcore/issues/160) tracks the rollout to other
+shared operations. Catalog reads and other portal writes still use their existing error
+handlers. The identity console uses its own JSON and HTML renderers.
 
 ## Keeping this matrix honest (CI guard)
 

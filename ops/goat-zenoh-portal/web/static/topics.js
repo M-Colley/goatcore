@@ -42,6 +42,8 @@ async function initTopics() {
     const isXMLBound = formatSel.value === "xml:";
     document.getElementById("t-format-msg-row").classList.toggle("hidden", !isProto);
     document.getElementById("t-format-el-row").classList.toggle("hidden", !isXMLBound);
+    // A field error for the format no longer applies once the format changes.
+    clearTopicFieldErrors(formatSel.form, FORMAT_CONTROLS);
   });
 
   // Bulk export/import wiring.
@@ -161,9 +163,110 @@ async function refreshTopics() {
   }
 }
 
+// The controls a "format" field error can be shown on.
+const FORMAT_CONTROLS = ["t-format", "t-format-msgname", "t-format-elname"];
+
+// Remove the field errors shown on the form, or only those on `controls`.
+function clearTopicFieldErrors(form, controls) {
+  for (const message of form.querySelectorAll(".topic-field-error")) {
+    if (controls && !controls.includes(message.dataset.control)) continue;
+    const input = document.getElementById(message.dataset.control);
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+    message.remove();
+  }
+}
+
+// The controls whose submitted values a field error can refer to.
+const TOPIC_FIELD_CONTROLS = ["t-key", "t-format", "t-format-msgname", "t-format-elname", "t-schema-ref", "t-desc"];
+
+// The value of each of TOPIC_FIELD_CONTROLS, read when the form is submitted.
+function topicFieldValues() {
+  return new Map(TOPIC_FIELD_CONTROLS.map((id) => [id, document.getElementById(id)?.value]));
+}
+
+// `submitted` holds the field values sent (topicFieldValues at submit). An
+// error for a field whose control, or for "format" the selected format, has
+// changed since then is not shown: it refers to a value no longer entered.
+function showTopicCreateError(form, out, error, key, format, submitted) {
+  const changed = (id) => document.getElementById(id)?.value !== submitted.get(id);
+  const fields = new Map([
+    ["key_pattern", "t-key"],
+    ["format", format.startsWith("protobuf:") ? "t-format-msgname"
+      : format.startsWith("xml:") ? "t-format-elname" : "t-format"],
+    ["schema_ref", "t-schema-ref"],
+    ["description", "t-desc"],
+  ]);
+  const legacyScope = error.status === 403 && error.message === "vendor scope mismatch";
+  const legacyScopeMessage = "Your current API key cannot register topics for the selected org.";
+  const summary = legacyScope ? legacyScopeMessage
+    : error.fieldErrors?.length ? "Topic registration failed." : error.message;
+  const lines = [`Error: ${summary}`];
+  if (error.code) lines.push(`API code: ${error.code}`);
+  if (error.recovery) {
+    lines.push(error.recovery.message);
+  } else if (legacyScope) {
+    lines.push("Select the org your key belongs to, or ask the org's owner or custodian for help.");
+  } else if (error.status === 409) {
+    lines.push(error.code === "exists"
+      ? "An active or retired topic can reserve this key. Choose a different key."
+      : "Check whether the topic key already exists before retrying.");
+  } else if (error.status === 400 && error.code === "validate") {
+    lines.push("Correct the topic fields and submit again.");
+  }
+  if (error.retryAfter) {
+    const retryAfter = error.retryAfter.trim();
+    if (/^\d+$/.test(retryAfter)) lines.push(`Retry after ${retryAfter} seconds.`);
+    else if (Number.isFinite(Date.parse(retryAfter))) lines.push(`Retry after ${retryAfter}.`);
+  }
+  if (error.status >= 500 && error.requestId) {
+    lines.push(`Request ID: ${error.requestId}`);
+    lines.push("If the problem persists, share this request ID with a platform admin.");
+  }
+  let firstInvalid;
+  for (const violation of error.fieldErrors || []) {
+    const controlId = fields.get(violation.field);
+    if (violation.field === "format" && changed("t-format")) continue;
+    if (controlId && changed(controlId)) continue;
+    const input = controlId && document.getElementById(controlId);
+    if (!input || input.form !== form) {
+      lines.push(`${violation.field}: ${violation.message}`);
+      continue;
+    }
+    const existing = document.getElementById(`${input.id}-error`);
+    if (existing) {
+      existing.textContent += ` ${violation.message}`;
+      continue;
+    }
+    const message = document.createElement("span");
+    message.id = `${input.id}-error`;
+    message.dataset.control = input.id;
+    message.className = "error topic-field-error";
+    message.textContent = violation.message;
+    input.closest("label").after(message);
+    input.setAttribute("aria-invalid", "true");
+    input.setAttribute("aria-describedby", message.id);
+    firstInvalid ||= input;
+  }
+  out.classList.add("error");
+  out.textContent = lines.join("\n");
+  if (error.status === 409 && error.code === "exists" && error.recovery?.action === "inspect_existing_topic") {
+    const link = document.createElement("a");
+    link.href = `/inspector.html?key=${encodeURIComponent(key)}`;
+    link.textContent = "Open topic in Inspector";
+    out.append("\n", link);
+  }
+  firstInvalid?.focus();
+}
+
 async function createTopic(e) {
   e.preventDefault();
+  const form = e.currentTarget;
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit.disabled) return;
+  clearTopicFieldErrors(form);
   const v = document.getElementById("vendor-select").value;
+  const key = document.getElementById("t-key").value.trim();
   const out = document.getElementById("topic-create-result");
   out.classList.remove("hidden");
 
@@ -173,6 +276,7 @@ async function createTopic(e) {
   // gate, but it isn't deployed everywhere yet, and a bad message name
   // here lands the topic in the F-162 state where panoscope/the viewer
   // can't decode anything.
+  const submitted = topicFieldValues();
   let format = document.getElementById("t-format").value;
   if (format.startsWith("protobuf:")) {
     const msg = document.getElementById("t-format-msgname").value.trim();
@@ -198,11 +302,12 @@ async function createTopic(e) {
   }
   out.classList.remove("error");
   out.textContent = "Registering...";
+  submit.disabled = true;
   try {
     const resp = await api(`/api/orgs/${encodeURIComponent(v)}/topics`, {
       method: "POST",
       body: JSON.stringify({
-        key_pattern: document.getElementById("t-key").value.trim(),
+        key_pattern: key,
         format: format,
         schema_ref: document.getElementById("t-schema-ref").value.trim(),
         description: document.getElementById("t-desc").value.trim(),
@@ -212,7 +317,9 @@ async function createTopic(e) {
     out.textContent = JSON.stringify(resp, null, 2);
     await refreshTopics();
   } catch (err) {
-    out.textContent = "Error: " + err.message;
+    showTopicCreateError(form, out, err, key, format, submitted);
+  } finally {
+    submit.disabled = false;
   }
 }
 

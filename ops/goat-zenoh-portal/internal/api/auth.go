@@ -17,6 +17,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -385,7 +386,14 @@ func (s *Server) requireVendorScope(vendor string, next http.HandlerFunc) http.H
 			return
 		}
 		if p.Vendor != vendor {
-			writeError(w, http.StatusForbidden, "auth", "vendor scope mismatch")
+			// Deployed CLI versions recognize "scope mismatch" in the legacy message.
+			detail := fmt.Sprintf("Your current API key cannot access org %q (vendor scope mismatch).", vendor)
+			problem := newProblem(w, http.StatusForbidden, "auth", detail)
+			problem.Recovery = &problemRecovery{
+				Action:  "use_authorized_org",
+				Message: "Use the profile or API key for that org, or ask its owner or custodian for help.",
+			}
+			writeProblem(w, problem.Status, problem)
 			return
 		}
 		next(w, r)

@@ -668,6 +668,38 @@ components:
           description: Machine-readable error class, for example `auth`, `decode`, `validate`, `notfound`, `exists`, `conflict`, `format_mismatch`, `payload_too_large`, `unsupported_api_version`, `zenoh`, `db`.
           example: auth
           maxLength: 64
+        recovery:
+          type: object
+          description: The next action and its human-readable guidance, when the server can give one.
+          required: [action, message]
+          properties:
+            action:
+              type: string
+              description: Locale-independent recovery action.
+              pattern: '^[a-z0-9_]{1,64}$'
+              example: correct_fields
+            message:
+              type: string
+              example: Correct the listed fields and submit again.
+        field_errors:
+          type: array
+          description: Field violations in validation order. Field names and codes are locale-independent.
+          items:
+            type: object
+            required: [field, code, message]
+            properties:
+              field:
+                type: string
+                description: JSON request member that failed validation.
+                pattern: '^[a-z0-9_]{1,64}$'
+                example: format
+              code:
+                type: string
+                pattern: '^[a-z0-9_]{1,64}$'
+                example: too_long
+              message:
+                type: string
+                example: format must be at most 32 characters
         error:
           type: object
           description: 'The envelope earlier clients parse: the same `code` and the same message as `detail`. Kept for compatibility; read the top-level members instead.'
@@ -2326,13 +2358,54 @@ paths:
             Api-Version:
               $ref: '#/components/headers/ApiVersion'
         "400":
-          $ref: "#/components/responses/BadRequest"
-        "409":
-          description: Topic with this key_pattern already exists (a retired row still occupies the slot).
+          description: Invalid topic request. Length checks return all offending fields. Registry validation identifies the field and explains how to correct it.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+              example:
+                type: urn:goat:portal:problem:validate
+                title: Bad Request
+                status: 400
+                detail: "The protobuf message name after protobuf: must be at most 23 characters."
+                code: validate
+                recovery:
+                  action: correct_fields
+                  message: Correct the listed fields and submit again.
+                field_errors:
+                  - field: format
+                    code: too_long
+                    message: "The protobuf message name after protobuf: must be at most 23 characters."
+                  - field: description
+                    code: too_long
+                    message: description must be at most 2000 characters
+                error:
+                  code: validate
+                  message: "The protobuf message name after protobuf: must be at most 23 characters."
+        "403":
+          description: The current API key lacks access to the org. The `use_authorized_org` recovery action explains where to get the right credentials.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        "409":
+          description: The topic key is reserved. The `inspect_existing_topic` action identifies an active topic. The `review_topic_key` action applies to retired topics or when the portal cannot confirm the state.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: urn:goat:portal:problem:exists
+                title: Conflict
+                status: 409
+                detail: A retired topic still reserves this key in this org.
+                code: exists
+                recovery:
+                  action: review_topic_key
+                  message: Choose a different key.
+                error:
+                  code: exists
+                  message: A retired topic still reserves this key in this org.
         "429":
           $ref: "#/components/responses/RateLimited"
         default:

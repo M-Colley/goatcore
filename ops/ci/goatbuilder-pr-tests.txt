@@ -78,6 +78,7 @@ path ops/enrollment/**
 path ops/errors/**
 path ops/federation/**
 path ops/goat-id-console/web/e2e/**
+path ops/goat-zenoh-portal/web/e2e/fixtures/topic-create-errors.json
 path ops/goatbuilder/**
 path ops/goatnets/cross-env-apply.sh
 path ops/goatnets/cross-env.yaml

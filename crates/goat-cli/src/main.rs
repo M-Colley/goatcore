@@ -556,6 +556,14 @@ async fn run(cli: Cli) -> i32 {
 /// and their stable exit code; everything else falls through to the
 /// generic exit code with `anyhow`'s default Display.
 fn report_anyhow(err: anyhow::Error) -> i32 {
+    let err = match err.downcast::<cmd::topic::TopicCreateError>() {
+        Ok(refusal) => {
+            let exit = report_anyhow(refusal.error);
+            eprint!("{}", refusal.diagnostics);
+            return exit;
+        }
+        Err(err) => err,
+    };
     // `goat federate` has already printed its structured report by the time it
     // bails, and several of its non-zero codes are OUTCOMES rather than faults
     // — a composition refusal is the mechanism working. Adding an `error:` line

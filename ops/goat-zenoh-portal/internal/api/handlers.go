@@ -986,13 +986,8 @@ func (s *Server) createTopic(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	if err := capped(
-		fieldCap{"key_pattern", req.KeyPattern, maxKeyPattern},
-		fieldCap{"format", req.Format, maxFormat},
-		fieldCap{"schema_ref", req.SchemaRef, maxSchemaRef},
-		fieldCap{"description", req.Description, maxDescription},
-	); err != nil {
-		writeError(w, http.StatusBadRequest, "validate", err.Error())
+	if fields := topicLengthErrors(req); len(fields) != 0 {
+		writeTopicFieldErrors(w, fields)
 		return
 	}
 	// A topic belongs to an org; asking for one under an org that does not exist
@@ -1016,8 +1011,14 @@ func (s *Server) createTopic(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.reg.CreateTopic(r.Context(), t)
 	if err != nil {
+		var field *registry.TopicFieldError
+		if errors.As(err, &field) {
+			writeTopicFieldErrors(w, []fieldError{{Field: field.Field, Code: field.Code, Message: field.Error()}})
+			return
+		}
 		if errors.Is(err, registry.ErrTopicExists) {
-			writeError(w, http.StatusConflict, "exists", "topic with this key_pattern already exists for this vendor")
+			active, lookupErr := s.reg.IsTopicActive(r.Context(), vendor, req.KeyPattern)
+			writeTopicConflict(w, active, lookupErr)
 			return
 		}
 		writeRegistryError(w, err)
@@ -1026,6 +1027,29 @@ func (s *Server) createTopic(w http.ResponseWriter, r *http.Request) {
 	t.ID = id
 	_ = s.reg.LogAuditEvent(r.Context(), vendor, "topic-create", req.KeyPattern, "")
 	writeJSON(w, http.StatusCreated, toEntry(t))
+}
+
+func writeTopicFieldErrors(w http.ResponseWriter, fields []fieldError) {
+	problem := newProblem(w, http.StatusBadRequest, "validate", fields[0].Message)
+	problem.Recovery = &problemRecovery{Action: "correct_fields", Message: "Correct the listed fields and submit again."}
+	problem.FieldErrors = fields
+	writeProblem(w, problem.Status, problem)
+}
+
+func writeTopicConflict(w http.ResponseWriter, active bool, lookupErr error) {
+	detail := "An active or retired topic already reserves this key in this org."
+	recovery := problemRecovery{Action: "review_topic_key", Message: "Choose a different key."}
+	if lookupErr == nil {
+		if active {
+			detail = "An active topic already uses this key in this org."
+			recovery = problemRecovery{Action: "inspect_existing_topic", Message: "Review the existing topic or choose a different key."}
+		} else {
+			detail = "A retired topic still reserves this key in this org."
+		}
+	}
+	problem := newProblem(w, http.StatusConflict, "exists", detail)
+	problem.Recovery = &recovery
+	writeProblem(w, problem.Status, problem)
 }
 
 func (s *Server) getTopic(w http.ResponseWriter, r *http.Request) {

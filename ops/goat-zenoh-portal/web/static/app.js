@@ -24,14 +24,26 @@ export async function clearKey() {
 }
 
 export class ApiError extends Error {
-  constructor(message, status = 0, category = "network", retryAfter = null) {
+  constructor(message, status = 0, category = "network", retryAfter = null, problem = {}) {
     super(message);
     this.name = "ApiError";
-    Object.assign(this, { status, category, retryAfter });
+    Object.assign(this, { status, category, retryAfter }, problem);
   }
 }
 
 export function isAuthError(error) { return error?.status === 401; }
+
+function problemIdentifier(value) {
+  return typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value) ? value : null;
+}
+
+function problemText(value) {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function requestIdentifier(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value) ? value : null;
+}
 
 export async function request(path, opts = {}) {
   try { return await fetch(path, opts); }
@@ -52,14 +64,27 @@ export async function readResponse(res) {
     if (text) body = ct.includes("json") ? JSON.parse(text) : text;
   } catch (_) { malformed = true; }
   const status = res.status;
-  if (status === 401) throw new ApiError("Authentication failed. Check your API key.", status, "auth");
-  if (status === 403) {
-    const detail = [body?.error?.message, body?.detail].find(value => typeof value === "string" && value.trim());
-    throw new ApiError(detail || "Permission denied.", status, "permission");
+  if (!res.ok) {
+    const recovery = body?.recovery;
+    const problem = {
+      code: problemIdentifier(body?.code) || problemIdentifier(body?.error?.code),
+      requestId: requestIdentifier(res.headers.get("X-Request-Id")) || requestIdentifier(body?.instance),
+      recovery: problemIdentifier(recovery?.action) && problemText(recovery?.message)
+        ? { action: recovery.action, message: recovery.message } : null,
+      fieldErrors: Array.isArray(body?.field_errors)
+        ? body.field_errors.filter(error =>
+          problemIdentifier(error?.field) && problemIdentifier(error?.code) && problemText(error?.message))
+        : [],
+    };
+    const detail = problemText(body?.error?.message) || problemText(body?.detail);
+    const retryAfter = res.headers.get("Retry-After");
+    const refuse = (message, category) => new ApiError(message, status, category, retryAfter, problem);
+    if (status === 401) throw refuse("Authentication failed. Check your API key.", "auth");
+    if (status === 403) throw refuse(detail || "Permission denied.", "permission");
+    if (status === 429) throw refuse("Too many requests. Wait and retry.", "rate-limit");
+    if (status >= 500) throw refuse("The portal is having trouble. Please retry.", "server");
+    throw refuse(detail || `Request failed (HTTP ${status}).`, "request");
   }
-  if (status === 429) throw new ApiError("Too many requests. Wait and retry.", status, "rate-limit", res.headers.get("Retry-After"));
-  if (status >= 500) throw new ApiError("The portal is having trouble. Please retry.", status, "server");
-  if (!res.ok) throw new ApiError(body?.error?.message || body?.detail || `Request failed (HTTP ${status}).`, status, "request");
   if (malformed) throw new ApiError("The portal returned an invalid response. Please retry.", status, "response");
   return body;
 }

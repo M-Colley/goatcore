@@ -411,6 +411,7 @@ mod tests {
             message: "replay is unavailable pending owner governance".into(),
             path: "/api/replay/presign".into(),
             retry_after: None,
+            details: None,
         })
         .to_string();
         assert!(gated.contains("payload replay is gated"), "{gated}");

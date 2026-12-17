@@ -24,13 +24,26 @@ const (
 // Title, Status, Detail and Instance are the RFC 9457 members; Code is the
 // portal's short machine code, and Error is the legacy envelope.
 type Problem struct {
-	Type     string   `json:"type"`
-	Title    string   `json:"title"`
-	Status   int      `json:"status"`
-	Detail   string   `json:"detail,omitempty"`
-	Instance string   `json:"instance,omitempty"`
-	Code     string   `json:"code"`
-	Error    apiError `json:"error"`
+	Type        string           `json:"type"`
+	Title       string           `json:"title"`
+	Status      int              `json:"status"`
+	Detail      string           `json:"detail,omitempty"`
+	Instance    string           `json:"instance,omitempty"`
+	Code        string           `json:"code"`
+	Error       apiError         `json:"error"`
+	Recovery    *problemRecovery `json:"recovery,omitempty"`
+	FieldErrors []fieldError     `json:"field_errors,omitempty"`
+}
+
+type problemRecovery struct {
+	Action  string `json:"action"`
+	Message string `json:"message"`
+}
+
+type fieldError struct {
+	Field   string `json:"field"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // serverFaultDetail is what a 5xx says on the wire, by code. The message the

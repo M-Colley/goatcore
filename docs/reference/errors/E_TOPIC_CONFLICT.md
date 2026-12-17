@@ -4,20 +4,20 @@ Generated from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --wri
 
 ## What it means
 
-`goat topic create` was asked for a name that is already registered.
+`goat topic create` was asked for a key reserved by an active or retired topic.
 
 ## Why it happens
 
-- someone created it first
-- a re-run of a create that already succeeded
+- another registration already uses the key
+- a retired registration still reserves the key
 
 ## What to do
 
 One line per step or alternative:
 
 ```text
-goat topic show <topic>
-pick a new name, or version the topic (docs/design/pubsub-best-practices.md)
+For an active topic, run goat topic show <topic> to review its registration.
+For a retired topic, choose a different key or version the topic (docs/design/pubsub-best-practices.md).
 ```
 
 ## Read more

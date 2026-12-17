@@ -1,0 +1,230 @@
+[
+  {
+    "name": "active topic conflict",
+    "status": 409,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "type": "urn:goat:portal:problem:exists",
+      "title": "Conflict",
+      "status": 409,
+      "detail": "An active topic already uses this key in this org.",
+      "code": "exists",
+      "error": {"code": "exists", "message": "An active topic already uses this key in this org."},
+      "recovery": {"action": "inspect_existing_topic", "message": "Review the existing topic or choose a different key."}
+    },
+    "apiCode": "exists",
+    "cliCode": "E_TOPIC_CONFLICT",
+    "exit": 1,
+    "guidance": "Review the existing topic or choose a different key."
+  },
+  {
+    "name": "two invalid fields",
+    "status": 400,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "type": "urn:goat:portal:problem:validate",
+      "title": "Bad Request",
+      "status": 400,
+      "detail": "The protobuf message name after protobuf: must be at most 23 characters.",
+      "code": "validate",
+      "error": {"code": "validate", "message": "The protobuf message name after protobuf: must be at most 23 characters."},
+      "recovery": {"action": "correct_fields", "message": "Correct the listed fields and submit again."},
+      "field_errors": [
+        {"field": "format", "code": "too_long", "message": "The protobuf message name after protobuf: must be at most 23 characters."},
+        {"field": "description", "code": "too_long", "message": "description must be at most 2000 characters"}
+      ]
+    },
+    "apiCode": "validate",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "Correct the listed fields and submit again."
+  },
+  {
+    "name": "unknown code without detail",
+    "status": 422,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "type": "urn:goat:portal:problem:future_validation",
+      "title": "Unprocessable Entity",
+      "status": 422,
+      "code": "future_validation"
+    },
+    "apiCode": "future_validation",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "HTTP 422"
+  },
+  {
+    "name": "legacy validation envelope",
+    "status": 400,
+    "headers": {"Content-Type": "application/json"},
+    "body": {"error": {"code": "validate", "message": "description must be at most 2000 characters"}},
+    "apiCode": "validate",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "Correct the topic fields and submit again."
+  },
+  {
+    "name": "service busy with Retry-After",
+    "status": 503,
+    "headers": {"Content-Type": "application/problem+json", "Retry-After": "7"},
+    "body": {
+      "type": "urn:goat:portal:problem:auth_busy",
+      "title": "Service Unavailable",
+      "status": 503,
+      "detail": "the API key could not be checked now; retry after the Retry-After interval",
+      "code": "auth_busy",
+      "instance": "rq-TestBusy01",
+      "error": {"code": "auth_busy", "message": "the API key could not be checked now; retry after the Retry-After interval"}
+    },
+    "apiCode": "auth_busy",
+    "cliCode": "E_PORTAL_SERVER_ERROR",
+    "exit": 9,
+    "guidance": "retry after 7",
+    "requestId": "rq-TestBusy01"
+  },
+  {
+    "name": "retired topic conflict",
+    "status": 409,
+    "headers": {
+      "Content-Type": "application/problem+json"
+    },
+    "body": {
+      "type": "urn:goat:portal:problem:exists",
+      "title": "Conflict",
+      "status": 409,
+      "detail": "A retired topic still reserves this key in this org.",
+      "code": "exists",
+      "error": {
+        "code": "exists",
+        "message": "A retired topic still reserves this key in this org."
+      },
+      "recovery": {
+        "action": "review_topic_key",
+        "message": "Choose a different key."
+      }
+    },
+    "apiCode": "exists",
+    "cliCode": "E_TOPIC_CONFLICT",
+    "exit": 1,
+    "guidance": "Choose a different key."
+  },
+  {
+    "name": "invalid key shape",
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/problem+json"
+    },
+    "body": {
+      "type": "urn:goat:portal:problem:validate",
+      "title": "Bad Request",
+      "status": 400,
+      "detail": "Enter at least three slash-separated segments, starting with \"zagros\". For example, zagros/sensors/temperature.",
+      "code": "validate",
+      "error": {
+        "code": "validate",
+        "message": "Enter at least three slash-separated segments, starting with \"zagros\". For example, zagros/sensors/temperature."
+      },
+      "recovery": {
+        "action": "correct_fields",
+        "message": "Correct the listed fields and submit again."
+      },
+      "field_errors": [
+        {
+          "field": "key_pattern",
+          "code": "too_few_segments",
+          "message": "Enter at least three slash-separated segments, starting with \"zagros\". For example, zagros/sensors/temperature."
+        }
+      ]
+    },
+    "apiCode": "validate",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "Correct the listed fields and submit again.",
+    "inputKey": "zagros/sensors"
+  },
+  {
+    "name": "XML name too long",
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/problem+json"
+    },
+    "body": {
+      "type": "urn:goat:portal:problem:validate",
+      "title": "Bad Request",
+      "status": 400,
+      "detail": "The XML root element name after xml: must be at most 28 characters.",
+      "code": "validate",
+      "error": {
+        "code": "validate",
+        "message": "The XML root element name after xml: must be at most 28 characters."
+      },
+      "recovery": {
+        "action": "correct_fields",
+        "message": "Correct the listed fields and submit again."
+      },
+      "field_errors": [
+        {
+          "field": "format",
+          "code": "too_long",
+          "message": "The XML root element name after xml: must be at most 28 characters."
+        }
+      ]
+    },
+    "apiCode": "validate",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "Correct the listed fields and submit again.",
+    "inputFormat": "xml:aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "name": "API key for another org",
+    "status": 403,
+    "headers": {
+      "Content-Type": "application/problem+json"
+    },
+    "body": {
+      "type": "urn:goat:portal:problem:auth",
+      "title": "Forbidden",
+      "status": 403,
+      "detail": "Your current API key cannot access org \"zagros\" (vendor scope mismatch).",
+      "code": "auth",
+      "error": {
+        "code": "auth",
+        "message": "Your current API key cannot access org \"zagros\" (vendor scope mismatch)."
+      },
+      "recovery": {
+        "action": "use_authorized_org",
+        "message": "Use the profile or API key for that org, or ask its owner or custodian for help."
+      }
+    },
+    "apiCode": "auth",
+    "cliCode": "E_SLOT_SCOPE",
+    "exit": 4,
+    "guidance": "Use the profile or API key for that org, or ask its owner or custodian for help."
+  },
+  {
+    "name": "registry failure with request ID",
+    "status": 500,
+    "headers": {
+      "Content-Type": "application/problem+json",
+      "X-Request-Id": "rq-TestRegistry01"
+    },
+    "body": {
+      "type": "urn:goat:portal:problem:db",
+      "title": "Internal Server Error",
+      "status": 500,
+      "detail": "the registry could not complete the request",
+      "code": "db",
+      "error": {
+        "code": "db",
+        "message": "the registry could not complete the request"
+      }
+    },
+    "apiCode": "db",
+    "cliCode": "E_PORTAL_SERVER_ERROR",
+    "exit": 9,
+    "guidance": "retry",
+    "requestId": "rq-TestRegistry01"
+  }
+]

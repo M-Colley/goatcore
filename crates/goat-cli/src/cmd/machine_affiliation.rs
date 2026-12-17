@@ -228,6 +228,7 @@ mod tests {
                 message: "fixture reason".into(),
                 path: String::new(),
                 retry_after: None,
+                details: None,
             };
             let message = map_repair_error(error).to_string();
             assert!(message.contains(expected), "{message}");

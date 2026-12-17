@@ -293,13 +293,13 @@ entries:
   - code: E_TOPIC_CONFLICT
     tool: goat
     title: the topic already exists
-    what: "`goat topic create` was asked for a name that is already registered."
+    what: "`goat topic create` was asked for a key reserved by an active or retired topic."
     causes:
-      - someone created it first
-      - a re-run of a create that already succeeded
+      - another registration already uses the key
+      - a retired registration still reserves the key
     fixes:
-      - "goat topic show <topic>"
-      - "pick a new name, or version the topic (docs/design/pubsub-best-practices.md)"
+      - "For an active topic, run goat topic show <topic> to review its registration."
+      - "For a retired topic, choose a different key or version the topic (docs/design/pubsub-best-practices.md)."
     read: docs/design/goat-cli-error-codes.md
     exit: 1
 

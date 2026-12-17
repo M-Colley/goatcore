@@ -1296,6 +1296,7 @@ mod tests {
             message: message.into(),
             path: String::new(),
             retry_after: None,
+            details: None,
         }
     }
 
@@ -1319,6 +1320,7 @@ mod tests {
             message: message.into(),
             path: String::new(),
             retry_after: None,
+            details: None,
         }
     }
 

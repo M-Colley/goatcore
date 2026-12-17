@@ -34,6 +34,15 @@ var (
 // unchanged.
 var ErrInvalid = errors.New("invalid input")
 
+// TopicFieldError identifies the topic input that failed registry validation.
+type TopicFieldError struct {
+	Field   string
+	Code    string
+	message string
+}
+
+func (e *TopicFieldError) Error() string { return e.message }
+
 type invalidError struct{ err error }
 
 func (e invalidError) Error() string        { return e.err.Error() }

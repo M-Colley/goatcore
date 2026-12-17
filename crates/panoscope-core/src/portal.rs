@@ -46,6 +46,7 @@ pub enum PortalError {
         status: StatusCode,
         path: String,
         retry_after: Option<String>,
+        request_id: Option<String>,
     },
     /// HTTP 404 on a lookup whose 404 means "the vendor or topic is not
     /// registered". `path` as for `Http`.
@@ -74,14 +75,35 @@ pub enum PortalError {
     /// tells apart refusals that share a status — `operator_only`,
     /// `self_only`, `not_sponsor` are all 403 — where the status alone
     /// cannot.
-    #[error("portal returned {status} for {path}: {message}")]
+    #[error("portal returned {status} for {path}{separator}{message}", separator = if .message.is_empty() { "" } else { ": " })]
     HttpWithBody {
         status: StatusCode,
         code: Option<String>,
         message: String,
         path: String,
         retry_after: Option<String>,
+        details: Option<Box<PortalErrorDetails>>,
     },
+}
+
+#[derive(Debug, Default)]
+pub struct PortalErrorDetails {
+    pub recovery: Option<PortalRecovery>,
+    pub field_errors: Vec<PortalFieldError>,
+    request_id: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct PortalRecovery {
+    pub action: String,
+    pub message: String,
+}
+
+#[derive(Debug)]
+pub struct PortalFieldError {
+    pub field: String,
+    pub code: String,
+    pub message: String,
 }
 
 /// The longest `Retry-After` value carried. The header is a number of seconds
@@ -98,6 +120,19 @@ fn retry_after_of(resp: &reqwest::Response) -> Option<String> {
     (!v.is_empty() && v.len() <= RETRY_AFTER_CAP).then(|| v.to_string())
 }
 
+fn request_id(value: &str) -> Option<String> {
+    (!value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')))
+    .then(|| value.to_owned())
+}
+
+fn request_id_of(resp: &reqwest::Response) -> Option<String> {
+    request_id(resp.headers().get("x-request-id")?.to_str().ok()?)
+}
+
 impl PortalError {
     /// A non-2xx answer with no body worth salvaging, carrying the request
     /// path and any `Retry-After` so the CLI can say which call was refused
@@ -107,6 +142,7 @@ impl PortalError {
             status,
             path: resp.url().path().to_string(),
             retry_after: retry_after_of(resp),
+            request_id: request_id_of(resp),
         }
     }
 
@@ -124,6 +160,7 @@ impl PortalError {
             status,
             path: String::new(),
             retry_after: None,
+            request_id: None,
         }
     }
 
@@ -165,67 +202,123 @@ impl PortalError {
     /// names the instance.
     pub fn server_message(&self) -> Option<&str> {
         match self {
-            PortalError::HttpWithBody { message, .. } => Some(message.as_str()),
+            PortalError::HttpWithBody { message, .. } if !message.is_empty() => {
+                Some(message.as_str())
+            }
             _ => None,
         }
     }
 
-    /// The onboard-API refusal code (`error.code`), when the body carried one.
+    /// The server's refusal code, when the body carried one.
     pub fn error_code(&self) -> Option<&str> {
         match self {
             PortalError::HttpWithBody { code, .. } => code.as_deref(),
             _ => None,
         }
     }
+
+    pub fn details(&self) -> Option<&PortalErrorDetails> {
+        match self {
+            PortalError::HttpWithBody { details, .. } => details.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The response's request identifier, for matching an error to portal logs.
+    pub fn request_id(&self) -> Option<&str> {
+        match self {
+            PortalError::Http { request_id, .. } => request_id.as_deref(),
+            _ => self.details()?.request_id.as_deref(),
+        }
+    }
 }
 
-/// Consume a non-2xx response, salvaging the portal's error message when the
-/// body carries a usable one. Falls back to the bare `Http` variant on an
-/// empty, opaque, or unreadable body, so status-keyed handling still applies.
+/// Consume a non-2xx response, retaining any usable message or problem fields.
+/// Opaque or unreadable bodies still allow status-keyed handling.
 async fn non_2xx(resp: reqwest::Response) -> PortalError {
     let status = resp.status();
     let path = resp.url().path().to_string();
     let retry_after = retry_after_of(&resp);
+    let header_request_id = request_id_of(&resp);
     let body = read_capped(resp, ERROR_BODY_CAP).await;
     let text = body.as_deref().map(String::from_utf8_lossy);
-    match text.as_deref().and_then(salvage_message) {
-        Some(message) => PortalError::HttpWithBody {
+    let json = text
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+    let code = json.as_ref().and_then(salvage_code);
+    let mut details = json.as_ref().and_then(problem_details);
+    let request_id =
+        header_request_id.or_else(|| request_id(json.as_ref()?.get("instance")?.as_str()?));
+    let message = text
+        .as_deref()
+        .and_then(|text| response_message(text, json.as_ref()));
+    if code.is_some() || details.is_some() || message.is_some() {
+        if let Some(request_id) = request_id {
+            details
+                .get_or_insert_with(PortalErrorDetails::default)
+                .request_id = Some(request_id);
+        }
+        PortalError::HttpWithBody {
             status,
-            code: text.as_deref().and_then(salvage_code),
-            message,
+            code,
+            message: message.unwrap_or_default(),
             path,
             retry_after,
-        },
-        None => PortalError::Http {
+            details: details.map(Box::new),
+        }
+    } else {
+        PortalError::Http {
             status,
             path,
             retry_after,
-        },
+            request_id,
+        }
     }
 }
 
-/// The onboard-API envelope's `error.code`, when it is a plain identifier.
-/// A mapper matches on it, so anything else (empty, long, or carrying
-/// characters outside `[a-z0-9_]`) is dropped rather than shown or matched.
-fn salvage_code(body: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(body).ok()?;
-    // The legacy envelope's `error.code`, else the RFC 9457 body's top-level
-    // `code` (the portal sends both today).
-    let code = v
-        .pointer("/error/code")
-        .or_else(|| v.get("code"))?
-        .as_str()?;
-    let plain = !code.is_empty()
-        && code.len() <= 64
-        && code
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    plain.then(|| code.to_string())
+fn problem_identifier(value: Option<&serde_json::Value>) -> Option<String> {
+    let value = value?.as_str()?;
+    let plain = !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_');
+    plain.then(|| value.to_string())
 }
 
-/// How much of a non-2xx body is pulled off the wire. Salvage keeps at most
-/// 400 characters, so nothing past this can reach the operator; a refusal
-/// answered with a huge body is not buffered whole for it.
+fn salvage_code(body: &serde_json::Value) -> Option<String> {
+    problem_identifier(body.get("code")).or_else(|| problem_identifier(body.pointer("/error/code")))
+}
+
+fn problem_details(body: &serde_json::Value) -> Option<PortalErrorDetails> {
+    let recovery = body.get("recovery").and_then(|recovery| {
+        Some(PortalRecovery {
+            action: problem_identifier(recovery.get("action"))?,
+            message: clean_error_text(recovery.get("message")?.as_str()?)?,
+        })
+    });
+    let field_errors: Vec<_> = body
+        .get("field_errors")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|field| {
+            Some(PortalFieldError {
+                field: problem_identifier(field.get("field"))?,
+                code: problem_identifier(field.get("code"))?,
+                message: clean_error_text(field.get("message")?.as_str()?)?,
+            })
+        })
+        .collect();
+    (recovery.is_some() || !field_errors.is_empty()).then_some(PortalErrorDetails {
+        recovery,
+        field_errors,
+        request_id: None,
+    })
+}
+
+/// How much of a non-2xx body is pulled off the wire. Each extracted message
+/// is also capped before display.
 const ERROR_BODY_CAP: usize = 64 * 1024;
 
 /// The first `cap` bytes of the body, or `None` when it could not be read.
@@ -255,25 +348,28 @@ async fn read_capped(mut resp: reqwest::Response, cap: usize) -> Option<Vec<u8>>
 /// characters), anything shaped like an echoed bearer credential or an
 /// `op_`/`vp_` API key is redacted, and the text is capped at 400
 /// characters plus an ellipsis marking the cut.
-fn salvage_message(body: &str) -> Option<String> {
-    let raw = match serde_json::from_str::<serde_json::Value>(body) {
-        Ok(v) => v
+fn response_message(body: &str, json: Option<&serde_json::Value>) -> Option<String> {
+    let raw = match json {
+        Some(v) => v
             .pointer("/error/message")
             .and_then(serde_json::Value::as_str)
             .or_else(|| v.get("error").and_then(serde_json::Value::as_str))
             .or_else(|| v.get("message").and_then(serde_json::Value::as_str))
-            // The portal answers with RFC 7807 problem JSON; its human line is `detail`.
+            // The human detail in a portal problem response.
             .or_else(|| v.get("detail").and_then(serde_json::Value::as_str))
-            .or_else(|| v.as_str())
-            .map(str::to_string)?,
-        Err(_) => {
+            .or_else(|| v.as_str())?,
+        None => {
             let t = body.trim();
             if t.is_empty() || t.starts_with('<') {
                 return None;
             }
-            t.to_string()
+            t
         }
     };
+    clean_error_text(raw)
+}
+
+fn clean_error_text(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .chars()
         .map(|c| {
@@ -5071,6 +5167,11 @@ struct DecodedEnvelope {
 mod tests {
     use super::*;
 
+    fn salvage_message(body: &str) -> Option<String> {
+        let json = serde_json::from_str(body).ok();
+        response_message(body, json.as_ref())
+    }
+
     /// #1309 — reqwest was built with `default-features = false` and no
     /// `gzip` feature, so the client never sent `Accept-Encoding: gzip`
     /// and a gzip-compressing portal response would have been handed to
@@ -5419,6 +5520,7 @@ mod tests {
             message: "custodian mismatch".into(),
             path: "/api/machines/x".into(),
             retry_after: None,
+            details: None,
         };
         assert_eq!(bare.http_status(), body.http_status());
         assert_eq!(bare.server_message(), None);
@@ -5430,6 +5532,12 @@ mod tests {
 
     #[test]
     fn salvage_code_reads_the_onboard_envelope_code() {
+        let salvage_code = |body: &str| {
+            serde_json::from_str(body)
+                .ok()
+                .as_ref()
+                .and_then(salvage_code)
+        };
         let env = r#"{"error":{"code":"operator_only","message":"no"}}"#;
         assert_eq!(salvage_code(env).as_deref(), Some("operator_only"));
         // No envelope, or a code that is not a plain identifier: nothing to match on.
@@ -5443,6 +5551,14 @@ mod tests {
         assert_eq!(
             salvage_code(r#"{"error":{"code":"a[31m","message":"x"}}"#),
             None
+        );
+        assert_eq!(
+            salvage_code(r#"{"code":"exists","error":{"code":"legacy"}}"#).as_deref(),
+            Some("exists")
+        );
+        assert_eq!(
+            salvage_code(r#"{"code":"INVALID","error":{"code":"legacy"}}"#).as_deref(),
+            Some("legacy")
         );
     }
 
