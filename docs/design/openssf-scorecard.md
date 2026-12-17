@@ -33,7 +33,7 @@ Measured on 10 December 2026 at `main` commit `74738efde`, aggregate **6.6**. Th
 | Branch-Protection | 4 | No required approval and no last-push approval, so tier 2 is incomplete (section below). | [#3306](https://github.com/USAREUR-AF/goatcore/issues/3306) (maintainer) | 8 |
 | Contributors | 6 | Recent contributors belong to 2 organizations; 3 score 10. | none | 6 |
 | Pinned-Dependencies | 7 | Base images, `pip` and `npm` installs not pinned by hash. | [#3303](https://github.com/USAREUR-AF/goatcore/issues/3303), [#3299](https://github.com/USAREUR-AF/goatcore/pull/3299) | 10 |
-| SAST | 7 | CodeQL runs on every pull request, and all 30 pull requests behind the newest 30 commits carried a completed CodeQL code-scanning result. Scorecard counted 6: it reads only the first 30 check suites of a head commit (`checkSuites(first: 30)` in its GitHub client), a pull request here runs 27 to 54 workflows, and the code-scanning suite is created last. | `hadolint.yml` ([#3300](https://github.com/USAREUR-AF/goatcore/pull/3300), merged): Scorecard scores SAST 10 when a workflow uses `hadolint/hadolint-action` | 10 |
+| SAST | 7 | CodeQL runs on every pull request, and all 30 pull requests behind the newest 30 commits carried a completed CodeQL code-scanning result. Scorecard counted 6: it reads only the first 30 check suites of a head commit (`checkSuites(first: 30)` in its GitHub client), a pull request here runs 27 to 54 workflows, and the code-scanning suite is created last. | none. Scorecard's SAST check scores 10 when a workflow names `hadolint/hadolint-action` in a `uses:` step. This repository's list of allowed actions does not include that action, so `hadolint.yml` runs the hadolint image, pinned by digest, in a plain step, which the check does not count. | 7 |
 | Signed-Releases | 8 | All 5 latest releases are signed; only the newest (`goatbuilder/v0.18.10`) carries provenance. The score is the mean over the 5. | none needed: each new goatbuilder release carries provenance | 10 after 4 more releases |
 | Token-Permissions | 9 | Some write scopes are wider than Scorecard accepts. | [#3304](https://github.com/USAREUR-AF/goatcore/issues/3304), [#3298](https://github.com/USAREUR-AF/goatcore/pull/3298) | 10 |
 | Binary-Artifacts, CI-Tests, Dangerous-Workflow, Dependency-Update-Tool, Fuzzing, License, Packaging, Security-Policy | 10 | Built. | | 10 |
@@ -43,13 +43,13 @@ Measured on 10 December 2026 at `main` commit `74738efde`, aggregate **6.6**. Th
 | Combination | Aggregate |
 |---|---|
 | Today | 6.6 |
-| Vulnerabilities, Pinned-Dependencies, SAST, Token-Permissions and Signed-Releases at 10, badge passing; before 2027-02-01 | 7.93 |
-| The same, from 2027-02-01 (Maintained 10) | 8.64 |
-| The same, plus Code-Review 10 and Branch-Protection 8; before 2027-02-01 | 8.93 |
-| The same, plus Code-Review 10 and Branch-Protection 8; from 2027-02-01 | **9.64** |
+| Vulnerabilities, Pinned-Dependencies, Token-Permissions and Signed-Releases at 10, badge passing; before 2027-02-01 | 7.79 |
+| The same, from 2027-02-01 (Maintained 10) | 8.50 |
+| The same, plus Code-Review 10 and Branch-Protection 8; before 2027-02-01 | 8.79 |
+| The same, plus Code-Review 10 and Branch-Protection 8; from 2027-02-01 | **9.50** |
 | From 2027-02-01 with only Vulnerabilities 10, Code-Review 10 and Branch-Protection 8 | 9.02 |
 
-The aggregate reaches 9 only from 2027-02-01, and only with Code-Review points. Without approving reviews the ceiling is 8.64.
+The aggregate reaches 9 only from 2027-02-01, and only with Code-Review points. Without approving reviews the ceiling is 8.50.
 
 | Needs the maintainer | Issue |
 |---|---|
@@ -88,7 +88,7 @@ The other checks read GitHub's record of the repository (releases, rulesets, pul
 | Adding a dependency, or a lock file | Follow [Dependency advisories](#dependency-advisories). A new manifest directory (a new Go module, npm package, Python requirements file or Cargo workspace) gets its line in `.github/dependabot.yml` in the same change. | Vulnerabilities, Dependency-Update-Tool |
 | Cutting a release | Follow [Release signatures and provenance](#release-signatures-and-provenance). | Signed-Releases |
 | Opening any pull request | Expect a `codeql` run of about three minutes. It is not a required check. [codeql-coverage.md](codeql-coverage.md) has the detail. | SAST |
-| Adding or editing a Dockerfile | Keep it free of hadolint findings of severity error; `hadolint.yml` refuses them. A Dockerfile whose name has a suffix (`Dockerfile.<name>`) gets its own leg in that workflow's matrix. | SAST |
+| Adding or editing a Dockerfile | Name it `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile`, and keep it free of hadolint findings of severity error. `hadolint.yml` lints every file so named and refuses an error. `ops/ci/check-dockerfiles-linted.sh`, in `ci.yml`, refuses a file whose first instruction is `FROM` under any other name. | none: Scorecard does not count `hadolint.yml` (SAST row above) |
 
 ## Dependency advisories
 
