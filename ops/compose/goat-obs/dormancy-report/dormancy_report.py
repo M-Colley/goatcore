@@ -89,7 +89,7 @@ def fetch_latest_sessions(kratos: str) -> tuple[int, dict[str, float]]:
     may be an expired session). Kratos leaves the identity out of each session
     unless the request says expand=identity. Degrades to check_up=0 on any
     failure (older Kratos without the endpoint, sessions that name no identity,
-    etc.) — the peer axis still reports."""
+    more sessions than the bound reads, etc.) — the peer axis still reports."""
     latest: dict[str, float] = {}
     sessions = 0
     url = kratos.rstrip("/") + "/admin/sessions?page_size=250&expand=identity"
@@ -116,6 +116,8 @@ def fetch_latest_sessions(kratos: str) -> tuple[int, dict[str, float]]:
             # on every run after the first page. Resolve it against the
             # page we just fetched.
             url = urllib.parse.urljoin(url, nxt)
+        else:
+            raise ValueError(f"more sessions remain after the {sessions} read")
         if sessions and not latest:
             raise ValueError(f"none of {sessions} sessions names an identity and a sign-in time")
         return 1, latest

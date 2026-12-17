@@ -135,6 +135,15 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(dr.fetch_latest_sessions(url), (0, {}))
         self.assertIn("none of 3 sessions names an identity", err.getvalue())
 
+    def test_sessions_left_unread_after_the_last_page_fail_the_check(self):
+        err = io.StringIO()
+        ts = "2026-01-01T00:00:00Z"
+        with kratos([("a", ts)] * 80) as url:  # 40 pages of two, all read
+            self.assertEqual(dr.fetch_latest_sessions(url), (1, {"a": dr.parse_ts(ts)}))
+        with kratos([("a", ts)] * 81) as url, unittest.mock.patch("sys.stderr", err):
+            self.assertEqual(dr.fetch_latest_sessions(url), (0, {}))
+        self.assertIn("more sessions remain after the 80 read", err.getvalue())
+
     def test_no_session_at_all_is_not_a_failure(self):
         with kratos([]) as url:
             self.assertEqual(dr.fetch_latest_sessions(url), (1, {}))
