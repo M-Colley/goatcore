@@ -86,6 +86,7 @@ locals {
     security_group = "Cloud-resident relay-health host ${var.name} - egress-only in PHASE 1; :443 opened only when public_enabled (the gated PHASE 2 flip)"
     public_443     = "relay-health public 443 (PHASE 2)"
     public_80      = "relay-health public 80 (PHASE 2)"
+    egress         = "Allow all outbound IPv4 traffic from the relay health host"
   }, var.descriptions)
 }
 
@@ -122,6 +123,7 @@ resource "aws_security_group" "this" {
   }
 
   egress {
+    description = local.descriptions.egress
     from_port   = 0
     to_port     = 0
     protocol    = "-1"

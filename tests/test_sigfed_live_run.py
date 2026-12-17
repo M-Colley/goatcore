@@ -563,7 +563,7 @@ def test_generator_prints_the_aws_vault_error(tmp_path):
     ("goat-relay", {"security_group", "ssh", "websocket", "quic", "wg_cp0", "rathole_ingress", "rathole_control",
                     "coturn_stun_udp", "coturn_stun_tcp", "coturn_turn", "ab_websocket", "ab_quic", "icmp", "egress",
                     "ssh_key_secret", "rathole_secret"}),
-    ("relay-health-host", {"security_group", "public_443", "public_80"}),
+    ("relay-health-host", {"security_group", "public_443", "public_80", "egress"}),
 ])
 def test_module_descriptions_are_inputs(module, keys):
     main = (REPO / "terraform/modules" / module / "main.tf").read_text()

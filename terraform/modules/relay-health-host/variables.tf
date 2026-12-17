@@ -102,7 +102,7 @@ variable "tags" {
 variable "descriptions" {
   description = <<-EOT
     Resource description overrides, by key: security_group, public_443,
-    public_80. A key not given keeps the module default (locals.descriptions
+    public_80, egress. A key not given keeps the module default (locals.descriptions
     in main.tf). Pass a live goatnet's existing text so a plan shows no
     change: a security-group description cannot be edited in place, so a
     different one replaces the group.
@@ -111,7 +111,7 @@ variable "descriptions" {
   default     = {}
 
   validation {
-    condition     = length(setsubtract(keys(var.descriptions), ["security_group", "public_443", "public_80"])) == 0
-    error_message = "descriptions has an unknown key: use security_group, public_443 or public_80."
+    condition     = length(setsubtract(keys(var.descriptions), ["security_group", "public_443", "public_80", "egress"])) == 0
+    error_message = "descriptions has an unknown key: use security_group, public_443, public_80 or egress."
   }
 }
