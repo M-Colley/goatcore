@@ -206,3 +206,17 @@ fn admits_a_window_that_starts_within_the_allowance() {
     let sig = k.sign(&bytes, NAMESPACE);
     admit(&bytes, &sig, &k.allowed(), &k.ledger(), NOW).unwrap();
 }
+
+#[test]
+fn the_start_bound_admits_300_s_ahead_and_refuses_301_s() {
+    assert_eq!(goat_edr::exercise::MAX_START_AHEAD_SECS, 300);
+    let k = Keys::new(STARTER, NAMESPACE);
+    let at = |run: &str, ahead: i64| {
+        let bytes = manifest_from(run, NOW + ahead, NOW + ahead + 600);
+        let sig = k.sign(&bytes, NAMESPACE);
+        admit(&bytes, &sig, &k.allowed(), &k.ledger(), NOW)
+    };
+    let e = err(at("run-301", 301));
+    assert!(e.contains("starts 301 s from now"), "{e}");
+    at("run-300", 300).unwrap();
+}

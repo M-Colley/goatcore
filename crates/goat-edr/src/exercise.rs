@@ -7,7 +7,9 @@
 //! (`ssh-keygen -Y sign -n goat-edr-exercise`). The verifier admits a manifest
 //! only when the signature verifies against a key on the goatnet's starters list
 //! for the principal the manifest names, the window is at most
-//! [`MAX_WINDOW_SECS`] long and has not ended, and the run id is new. The signed
+//! [`MAX_WINDOW_SECS`] long, has not ended and starts at most
+//! [`MAX_START_AHEAD_SECS`] (five minutes) after the verifier's clock, and the
+//! run id is new. The signed
 //! bytes are the manifest exactly as sent. The verifier parses them to learn the
 //! starter, checks the signature over those same bytes for that starter, and acts
 //! on nothing else in the manifest until the signature verifies.
