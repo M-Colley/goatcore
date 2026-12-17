@@ -218,6 +218,20 @@ power, and re-cutting it does not add operator power (§7). Operator power is a
 
 ---
 
+### New human passwords
+
+Built in the Kratos image source. The role sets a minimum of 15 and the
+candidate image checks 15 Unicode code points on registration, settings
+(including recovery) and plaintext admin imports. Sign-in, passkeys and
+existing hashes are unchanged. For prehashed imports verify the source
+policy separately. The role leaves registration disabled.
+
+Database credentials are separate. The Ory process checks Postgres connection
+passwords for the 14-byte SCRAM key minimum in `ops/ory-fips/dsn_password.go`.
+Local peer authentication uses no password. Inventory human database accounts,
+service accounts and any approved exceptions per deployment. This change
+neither rotates database credentials nor verifies the history of imported hashes.
+
 ## 3. Onboarding — the three-stage candidate flow
 
 > **There is exactly one live enrollment path, and it is this one.**

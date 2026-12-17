@@ -95,6 +95,13 @@ WORKDIR /src
 RUN git clone --quiet --depth 1 --branch "${KRATOS_TAG}" https://github.com/ory/kratos.git . \
  && test "$(git rev-parse 'HEAD^{commit}')" = "${KRATOS_COMMIT}" \
  && go mod edit -godebug default=go1.26
+COPY passwordpolicy /src/internal/passwordpolicy
+COPY passwordpolicy.patch /tmp/passwordpolicy.patch
+# Verify both patched files byte for byte, including the insertion sites.
+RUN git apply --unidiff-zero /tmp/passwordpolicy.patch \
+ && test "$(sha256sum identity/handler_import.go)" = "ae914386cb2e5074291579451d3a432a1522922a178835b9897c0cebebb38109  identity/handler_import.go" \
+ && test "$(sha256sum selfservice/strategy/password/validator.go)" = "b3d82cffbb4a19b906828edbbbeee8844a9a6e09d0c3c142a24200e461e42cf6  selfservice/strategy/password/validator.go" \
+ && GODEBUG=fips140=only go test ./internal/passwordpolicy
 COPY tls_groups.go /src/goat_tls_groups.go
 COPY --from=dsn-test /t/dsn_password.go /src/goat_dsn_password.go
 COPY --from=client-auth-test /t/client_auth.go /src/goat_client_auth.go

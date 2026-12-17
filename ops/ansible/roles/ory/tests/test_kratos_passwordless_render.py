@@ -50,6 +50,16 @@ def methods(cfg):
 
 
 class PasswordlessDefaultChangesNothing(unittest.TestCase):
+    def test_password_policy(self):
+        for enabled in (True, False):
+            cfg = render(ory_kratos_password_enabled=enabled)
+            password = methods(cfg)["password"]
+            self.assertIs(password["enabled"], enabled)
+            self.assertEqual(password["config"]["min_password_length"], 15)
+            self.assertIs(password["config"]["haveibeenpwned_enabled"], False)
+            self.assertIs(password["config"]["identifier_similarity_check_enabled"], True)
+            self.assertIs(cfg["selfservice"]["flows"]["registration"]["enabled"], False)
+
     def test_defaults_keep_webauthn_a_second_factor(self):
         cfg = render()
         self.assertIs(methods(cfg)["webauthn"]["config"]["passwordless"], False)
