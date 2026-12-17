@@ -1,0 +1,20 @@
+---
+# Every person on goatnet_rebuild_approvers needs the address they sign in
+# with: the console compares it with the session that approves a recovery code
+# for a privileged person. goatbuilder extract reads the same list and needs
+# only handle and ssh_key, so an entry can be complete there and not here.
+- name: Require a handle and an email in each goatnet_rebuild_approvers entry
+  ansible.builtin.assert:
+    that:
+      - item.handle | default('', true) | trim | length > 0
+      - item.email | default('', true) | trim | length > 0
+    fail_msg: >-
+      goatnet_rebuild_approvers entry {{ idx + 1 }}
+      ({{ item.handle | default('no handle', true) }}) needs a handle and an email.
+      Write it in the goatnet's group_vars as {handle: <name>, ssh_key: "<sk-... public key>",
+      email: <the address they sign in with>}, then run again.
+    quiet: true
+  loop: "{{ goatnet_rebuild_approvers | default([], true) }}"
+  loop_control:
+    index_var: idx
+    label: "{{ item.handle | default('no handle', true) }}"

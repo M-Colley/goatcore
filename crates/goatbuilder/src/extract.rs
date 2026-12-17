@@ -288,7 +288,7 @@ pub(crate) fn approvers_from(
     site_group: &str,
 ) -> Result<Vec<(String, String)>> {
     let Some(serde_yaml::Value::Sequence(list)) = v else {
-        return Err(coded("GB-652", format!("no goatnet_rebuild_approvers list in group_vars/{site_group}/ or group_vars/all: an extract is signed by a person on that list (ADR 1237 D8). Add each approver as {{handle: <name>, ssh_key: \"<sk-... public key>\"}}, then run again")));
+        return Err(coded("GB-652", format!("no goatnet_rebuild_approvers list in group_vars/{site_group}/ or group_vars/all: an extract is signed by a person on that list (ADR 1237 D8). Add each approver as {{handle: <name>, ssh_key: \"<sk-... public key>\", email: <the address they sign in with>}}, then run again")));
     };
     let mut out = Vec::new();
     for e in &list {

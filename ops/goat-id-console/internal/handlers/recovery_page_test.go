@@ -1,9 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/web"
@@ -69,19 +73,47 @@ func TestRecoveryRequestsQueuePage(t *testing.T) {
 	var b strings.Builder
 	rows := []recoveryRequestRow{
 		{Request: onboardstore.RecoveryRequest{ID: "req-1", SubjectEmail: "u@example.org", Requester: "pa@example.org", IdP: "tenant", Privileged: true}, CanApprove: true},
-		{Request: onboardstore.RecoveryRequest{ID: "req-2", SubjectEmail: "v@example.org", Requester: "iam@example.org", IdP: "tenant", Approver: "pa2@example.org"}},
+		{Request: onboardstore.RecoveryRequest{ID: "req-2", SubjectEmail: "v@example.org", Requester: "iam@example.org", IdP: "tenant", Approver: "pa2@example.org"}, ExpiresAt: "2026-01-02T04:04:05Z"},
+		{Request: onboardstore.RecoveryRequest{ID: "req-3", SubjectEmail: "w@example.org", Requester: "iam@example.org", IdP: "tenant", Approver: "pa2@example.org", UsedHere: true}},
 	}
 	if err := tm.ExecuteTemplate(&b, "layout", &pageVars{RecoveryRequestRows: rows}); err != nil {
 		t.Fatal(err)
 	}
 	page := b.String()
-	for _, want := range []string{"/recovery-requests/req-1?idp=tenant", "Review and approve", "a rebuild approver", "approved by pa2@example.org", "an identity administrator", "Recovery requests"} {
+	for _, want := range []string{"/recovery-requests/req-1?idp=tenant", "Review and approve", "a rebuild approver", "approved by pa2@example.org", "an identity administrator", "Recovery requests", "2026-01-02T04:04:05Z", "used for release"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("queue page lacks %q", want)
+		}
+	}
+	// A request is used before its code is minted, so the page cannot say the
+	// code was released, nor when a request expires except from the request.
+	for _, wrong := range []string{"released<", "after a day"} {
+		if strings.Contains(page, wrong) {
+			t.Fatalf("queue page says %q", wrong)
 		}
 	}
 	b.Reset()
 	if err := tm.ExecuteTemplate(&b, "layout", &pageVars{}); err != nil || !strings.Contains(b.String(), "No request is waiting") {
 		t.Fatalf("empty queue: %v", err)
+	}
+}
+
+// With a one-hour RECOVERY_LIFESPAN the queue shows that a request expires in
+// an hour.
+func TestRecoveryRequestsQueueShowsEachRequestsOwnExpiry(t *testing.T) {
+	s, _ := tcServer(t)
+	s.Cfg.RecoveryLifespan = time.Hour
+	asked := time.Now()
+	if _, err := s.Onboard.CreateRecoveryRequest(context.Background(), onboardstore.RecoveryRequest{
+		Subject: tcU, SubjectEmail: "u@example.org", IdP: "tenant", Requester: "iam@example.org", RequesterID: tcIAM, Reason: "r",
+		RequestedAt: asked.Unix(), ExpiresAt: asked.Add(s.recoveryLifespan()).Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/recovery-requests", nil)
+	w := httptest.NewRecorder()
+	s.handleRecoveryRequests(w, r)
+	if want := asked.Add(time.Hour).UTC().Format(time.RFC3339); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+		t.Fatalf("status %d, page lacks %s", w.Code, want)
 	}
 }

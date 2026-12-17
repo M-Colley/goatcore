@@ -9,7 +9,7 @@ causes:
   - "site-extract.yml was run without the values goatbuilder gives it"
   - "no host of the inventory group the extract reads at has router_role A, the host whose stores are read"
 fixes:
-  - "add the approver to goatnet_rebuild_approvers as {handle: <name>, ssh_key: \"<sk-... public key>\"} in the goatnet's group_vars, then run again"
+  - "add the approver to goatnet_rebuild_approvers as {handle: <name>, ssh_key: \"<sk-... public key>\", email: <the address they sign in with>} in the goatnet's group_vars, then run again; the extract reads the handle and key, the identity console the handle and email"
   - "pass --key with the signer's FIDO2 key (its private key handle, or its .pub with the key in ssh-agent) and touch the key when asked"
 read: docs/design/phoenix-site-extract.md
 exit: 2

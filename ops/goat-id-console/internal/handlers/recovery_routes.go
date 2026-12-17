@@ -102,7 +102,7 @@ func (s *Server) handleRecoveryRequest(w http.ResponseWriter, r *http.Request) {
 		Title:             "Recovery code request",
 		RecoveryRequest:   req,
 		RecoveryApproveBy: approveBy,
-		ExpiresAt:         time.Unix(req.ExpiresAt, 0).UTC().Format(time.RFC3339),
+		ExpiresAt:         recoveryRequestExpiry(req),
 		CanApprove:        live && req.Approver == "" && onboardstore.RecoveryApprovalCheck(req, s.recoveryApproverFor(actor)) == nil,
 		CanRelease:        live && req.Approver != "" && !req.UsedHere && onboardstore.IsRecoveryRequester(req, recoveryRequesterOf(actor)),
 	})
@@ -258,9 +258,16 @@ func (s *Server) recoveryReleaseTierRefusal(r *http.Request, cli *kratos.Client,
 	return ""
 }
 
+// recoveryRequestExpiry is when a request stops being usable, as the pages
+// show it.
+func recoveryRequestExpiry(req *onboardstore.RecoveryRequest) string {
+	return time.Unix(req.ExpiresAt, 0).UTC().Format(time.RFC3339)
+}
+
 // recoveryRequestRow is one line of the queue page.
 type recoveryRequestRow struct {
 	Request    onboardstore.RecoveryRequest
+	ExpiresAt  string
 	CanApprove bool
 }
 
@@ -281,6 +288,7 @@ func (s *Server) handleRecoveryRequests(w http.ResponseWriter, r *http.Request) 
 	for i := range reqs {
 		rows = append(rows, recoveryRequestRow{
 			Request:    reqs[i],
+			ExpiresAt:  recoveryRequestExpiry(&reqs[i]),
 			CanApprove: reqs[i].Approver == "" && onboardstore.RecoveryApprovalCheck(&reqs[i], approver) == nil,
 		})
 	}

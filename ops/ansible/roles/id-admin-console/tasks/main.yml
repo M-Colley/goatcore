@@ -68,6 +68,9 @@
           env var (<SITE>_ONBOARD_RUNNER_PORTAL_KEY) is unset in the
           deploying shell. Export it and re-run; never deploy an empty key.
 
+- name: id-admin-console | require an email for each rebuild approver
+  ansible.builtin.include_tasks: require-rebuild-approvers.yml
+
 - name: id-admin-console | require the NetBird service identity (console-enrollwatch)
   ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/require-netbird-service-identity.yml"
   vars:

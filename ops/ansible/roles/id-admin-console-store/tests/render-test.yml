@@ -14,6 +14,9 @@
     # Every character that must not survive raw in a URL userinfo or a compose
     # env file.
     idrt_password: "p@ss/w:rd'#$ %?&="
+    idrt_approvers:
+      - {handle: ana, ssh_key: k, email: ops$admin@example.org}
+      - {handle: ben, ssh_key: k, email: ben@example.org}
   tasks:
     - name: Load the store defaults
       ansible.builtin.include_role:
@@ -185,6 +188,57 @@
           {{ ((idrt_sock.results[1].content | b64decode) | regex_search('(?m)^ORG_DB_DSN=(.*)$', '\1') | first) }}
         idrt_sock_shared: >-
           {{ ((idrt_sock.results[2].content | b64decode) | regex_search('(?m)^ONBOARD_DB_DSN=(.*)$', '\1') | first) }}
+
+    # GOATNET_REBUILD_APPROVERS: handle=email, with each $ doubled because
+    # Compose replaces $NAME in an env_file.
+    - name: Render with two rebuild approvers, one with a $ in the address
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../id-admin-console/templates/id-admin-console.env.j2"
+        dest: "{{ idrt_dir }}/idrt-approvers.env"
+        mode: "0600"
+      vars:
+        id_admin_console_store: sqlite
+        goatnet_rebuild_approvers: "{{ idrt_approvers }}"
+
+    - name: Read the approvers render
+      ansible.builtin.slurp:
+        src: "{{ idrt_dir }}/idrt-approvers.env"
+      register: idrt_appr
+
+    - name: The approvers are handle=email with $ doubled
+      ansible.builtin.assert:
+        that:
+          - (idrt_appr.content | b64decode).splitlines() | select('match', '^GOATNET_REBUILD_APPROVERS=') | list == ['GOATNET_REBUILD_APPROVERS=ana=ops$$admin@example.org,ben=ben@example.org']
+        fail_msg: "{{ (idrt_appr.content | b64decode).splitlines() | select('match', '^GOATNET_REBUILD_APPROVERS=') | list }}"
+
+    - name: The role accepts those approvers, and a goatnet with none
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../../id-admin-console/tasks/require-rebuild-approvers.yml"
+      vars:
+        goatnet_rebuild_approvers: "{{ item }}"
+      loop:
+        - "{{ idrt_approvers }}"
+        - []
+
+    - name: The role refuses an approver without an email, and says what to write
+      block:
+        - name: Check a list whose second entry has no email
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/../../id-admin-console/tasks/require-rebuild-approvers.yml"
+          vars:
+            goatnet_rebuild_approvers: "{{ [idrt_approvers[0], {'handle': 'ben', 'ssh_key': 'k'}] }}"
+        - name: Record that the entry was accepted
+          ansible.builtin.set_fact:
+            idrt_accepted: true
+      rescue:
+        - name: Record the refusal
+          ansible.builtin.set_fact:
+            idrt_refusal: "{{ ansible_failed_result.results | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='msg') | join(' ') }}"
+
+    - name: The refusal names the entry and the missing email
+      ansible.builtin.assert:
+        that:
+          - idrt_accepted is not defined
+          - "'entry 2 (ben) needs a handle and an email' in idrt_refusal"
+        fail_msg: "accepted={{ idrt_accepted | default(false) }} refusal={{ idrt_refusal | default('none') }}"
 
     # The compose overlay: the switch off renders the overlay unchanged; on,
     # goat-id-console runs as the console's uid with postgres-a's socket

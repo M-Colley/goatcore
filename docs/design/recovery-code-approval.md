@@ -241,9 +241,9 @@ What the sweeper reads is Kratos's own session and identity records; it keeps no
 | 2b | The three routes of §3, for an administrator's recovery link (`POST /users/{id}/recovery-link`, `GET /recovery-requests/{id}`, `POST /recovery-requests/{id}/approve`, `POST /recovery-requests/{id}/mint`; `internal/handlers/recovery_routes.go`), and their write classes | built |
 | 2c | The create-then-mint paths (an administrator's create, an invite's accept, the welcome package) asking instead of minting for a new privileged identity | designed, not built |
 | 3a | `GOATNET_REBUILD_APPROVERS` in the console's configuration (`config.ParseRebuildApprovers`) | built |
-| 3b | The console's role renders it from `goatnet_rebuild_approvers`, each entry carrying `email` beside `handle` and `ssh_key`, and `RECOVERY_LIFESPAN` from `ory_recovery_lifespan` (`roles/id-admin-console/templates/id-admin-console.env.j2`) | built |
-| 4 | The queue page (`GET /recovery-requests`, `recovery_requests.html`; "Recovery requests" in the console's menu) | built |
+| 3b | The console's role renders it from `goatnet_rebuild_approvers`, each entry carrying `email` beside `handle` and `ssh_key`, and `RECOVERY_LIFESPAN` from `ory_recovery_lifespan` (`roles/id-admin-console/templates/id-admin-console.env.j2`); it refuses an entry without an email before it writes anything (`tasks/require-rebuild-approvers.yml`) | built |
 | 3c | Every mint sends `expires_in` = `RECOVERY_LIFESPAN` to Kratos (`kratos.Client.MintRecoveryLink`); without it Kratos v1.3.1 gives the code the code method's lifespan | built |
+| 4 | The queue page (`GET /recovery-requests`, `recovery_requests.html`; "Recovery requests" in the console's menu) | built |
 | 4a | The notice of every mint (§4a), to the current address | built; to the previous address for 30 days after a change: designed, not built |
 | 4b1 | The console's hook route and the rule of §4b item 4 (`POST /internal/recovery/passkey-registered`, `RECOVERY_HOOK_TOKEN`, `internal/handlers/recovery_sessions.go`; inventory C52) | built |
 | 4b2 | The Kratos `web_hook`, the two-member network `kratos-console-hook` and `ory_recovery_hook_token` in the `ory` and `id-admin-console` roles | designed, not built |
