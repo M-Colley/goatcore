@@ -52,6 +52,12 @@ on:
       - 'ops/operators/test_gen_roster_orgstore.py'
       - 'ops/operators/test_gen_roster_derive_kind.py'
       - 'ops/operators/test_gen_roster_per_goatnet.py'
+      - 'ops/operators/test_gen_roster_broken_manifest.py'
+      - 'ops/identity/identity-usage.py'
+      - 'ops/identity/peerowner.py'
+      - 'ops/identity/test_identity_usage.py'
+      - 'ops/scripts/sync-onboarded-manifests.py'
+      - 'ops/scripts/test_sync_onboarded_manifests.py'
       - 'ops/ansible/filter_plugins/affiliation_kind.py'
       - 'tests/ansible_filter_plugins/test_affiliation_kind.py'
       - 'ops/identity/orgs/**'
@@ -133,6 +139,12 @@ jobs:
 
       - name: ADR 1172 — a goatnet's roster reads only that goatnet's manifests
         run: python3 ops/operators/test_gen_roster_per_goatnet.py
+      - name: A manifest that cannot be used stops the roster run
+        run: python3 ops/operators/test_gen_roster_broken_manifest.py
+      - name: Identity reports read every page, and an unread part is unknown
+        run: |
+          python3 -W error::ResourceWarning ops/identity/test_identity_usage.py
+          python3 -W error::ResourceWarning ops/scripts/test_sync_onboarded_manifests.py
 
       - name: affiliation.kind enum sync (manifest schema <-> Ory identity-schema)
         run: bash ops/ci/check-affiliation-kind-enum-sync.sh

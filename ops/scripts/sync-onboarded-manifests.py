@@ -38,9 +38,11 @@ Run it after any runner-minted onboarding, and before any roster regen.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -100,19 +102,34 @@ def fetch_live_emails(admin_url: str) -> set[str]:
     every such person stays out of the declared half indefinitely, even with a
     proposal carrying a complete manifest_json, stuck at `enrolled` or
     `offboarded`.
+
+    Reads every page, following the `Link: rel="next"` header, and stops the run
+    when a page cannot be read: a partial list would leave live people out of the
+    roster. Only the query of the next link is used, so a link that names another
+    host is still asked of `admin_url`.
     """
-    req = urllib.request.Request(admin_url.rstrip("/") + "/admin/identities?per_page=1000")
+    url = admin_url.rstrip("/") + "/admin/identities"
     import ssl
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
-        body = json.load(r)
-    out = set()
-    for i in body if isinstance(body, list) else []:
-        em = ((i.get("traits") or {}).get("email") or "").strip().lower()
-        if em:
-            out.add(em)
+    query, seen, out = "page_size=500", set(), set()
+    while query and query not in seen:
+        seen.add(query)
+        try:
+            with urllib.request.urlopen(url + "?" + query, timeout=30, context=ctx) as r:
+                page, link = json.load(r), r.headers.get("Link") or ""
+        except (OSError, ValueError) as e:
+            sys.exit(f"{url}: page {len(seen)} of the identity list could not be read ({e}); nothing written")
+        if not isinstance(page, list):
+            sys.exit(f"{url}: page {len(seen)} of the identity list is not a list; nothing written")
+        for i in page:
+            em = ((i.get("traits") or {}).get("email") or "").strip().lower()
+            if em:
+                out.add(em)
+        # Some versions name a next page after the last one: an empty page ends it.
+        nxt = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', link) if page else None
+        query = urllib.parse.urlparse(nxt.group(1)).query if nxt else ""
     return out
 
 

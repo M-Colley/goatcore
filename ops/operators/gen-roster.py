@@ -55,6 +55,9 @@ Usage:
                          ops/operators/ (e.g. point at another worktree whose
                          gitignored manifests are present). Output paths are
                          unchanged (this script's repo).
+
+A manifest that does not parse, or has no `identity`, stops the run with exit 2
+before anything is written, with or without --check.
 """
 from __future__ import annotations
 
@@ -301,18 +304,29 @@ def _manifest_paths(base: Path, env: str | None = None) -> list[Path]:
     return sorted(paths)
 
 
+class BrokenManifests(Exception):
+    """One line per manifest that cannot be used."""
+
+
 def load_manifests(base: Path, env: str | None = None) -> list[dict]:
-    out = []
+    """Every manifest of the run. Raises BrokenManifests, naming each one that
+    does not parse or has no `identity`: a roster built without it would drop
+    that member."""
+    out, broken = [], []
     for path in _manifest_paths(base, env):
         if path.name.endswith(".example"):
             continue
         try:
             doc = yaml.safe_load(path.read_text()) or {}
-        except yaml.YAMLError as exc:
-            print(f"WARN: skipping unparseable {path.name}: {exc}", file=sys.stderr)
+        except (yaml.YAMLError, UnicodeDecodeError) as exc:
+            broken.append(f"{path}: does not parse: {exc}")
             continue
-        if isinstance(doc, dict) and doc.get("identity"):
+        if isinstance(doc, dict) and isinstance(doc.get("identity"), dict) and doc["identity"]:
             out.append(doc)
+        else:
+            broken.append(f"{path}: has no `identity` block")
+    if broken:
+        raise BrokenManifests("\n".join(broken))
     return out
 
 
@@ -948,7 +962,11 @@ def main() -> int:
                 file=sys.stderr,
             )
 
-    manifests = load_manifests(base, args.env)
+    try:
+        manifests = load_manifests(base, args.env)
+    except BrokenManifests as exc:
+        print(f"ERROR: no roster generated; fix these manifests:\n{exc}", file=sys.stderr)
+        return 2
     reg = build_registry(manifests, operating_sovereign=args.operating_sovereign)
     if args.org_source == "store":
         if args.org_catalog:

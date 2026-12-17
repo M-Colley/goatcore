@@ -42,9 +42,11 @@
 import argparse
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -69,6 +71,29 @@ def _get(url, headers, timeout=30):
     ctx = ssl.create_default_context()
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
         return json.load(r)
+
+
+def kratos_identities(base):
+    """Every identity on this Kratos, following the `Link: rel="next"` header.
+
+    Raises when any page cannot be read: a partial list would report each person
+    on the missing pages as never signed in. Only the query of the next link is
+    used, so a link that names another host is still asked of `base`.
+    """
+    url = base.rstrip("/") + "/admin/identities"
+    query, seen, out = "page_size=500", set(), []
+    while query and query not in seen:
+        seen.add(query)
+        with urllib.request.urlopen(url + "?" + query, timeout=30,
+                                    context=ssl.create_default_context()) as r:
+            page, link = json.load(r), r.headers.get("Link") or ""
+        if not isinstance(page, list):
+            raise ValueError("the identity list is not a list")
+        out.extend(page)
+        # Some versions name a next page after the last one: an empty page ends it.
+        nxt = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', link) if page else None
+        query = urllib.parse.urlparse(nxt.group(1)).query if nxt else ""
+    return out
 
 
 def nb(path, token):
@@ -206,9 +231,13 @@ def main():
     try:
         names = [p["name"] for p in nb("/api/peers", token)]
         res = peerowner.resolve(PORTAL, portal_key, names, timeout=30)
-        if all(r["attribution"] == peerowner.UNREAD for r in res.values()) and res:
+        # The resolver is asked in groups, so some rows can be unread while others
+        # are read. One unread row is enough: its owner could be anybody here.
+        unread = sum(r["attribution"] == peerowner.UNREAD for r in res.values())
+        if unread:
             peers_unknown = True
-            print("WARN resolver unreachable — peer column is UNKNOWN", file=sys.stderr)
+            print("WARN resolver left %d of %d peer(s) unread — peer column is UNKNOWN"
+                  % (unread, len(res)), file=sys.stderr)
         live_handles = {r["handle"] for r in res.values() if r["handle"]}
     except Exception as e:                                     # noqa: BLE001
         peers_unknown = True
@@ -222,8 +251,7 @@ def main():
     # ---- layer 3: did they ever sign in -------------------------------------
     sessions_by_email, sess_unknown = {}, False
     try:
-        ids = _get(KRATOS + "/admin/identities?per_page=1000", {})
-        for ident in ids:
+        for ident in kratos_identities(KRATOS):
             email = ((ident.get("traits") or {}).get("email") or "").lower()
             if not email:
                 continue
