@@ -110,7 +110,8 @@ fw_profile_ports() {
     return 1
   fi
   docker exec "$tgt" cat /etc/goat-host-firewall/ruleset.nft > "$pfx.ruleset.nft" 2>/dev/null || return 1
-  live="$(sha256sum < "$pfx.loaded.nft" | cut -d' ' -f1)"
+  # Without the SSH limit's set elements, as the role hashed it (files/live-table.awk).
+  live="$(awk -f "$REPO/ops/ansible/roles/goat-host-firewall/files/live-table.awk" "$pfx.loaded.nft" | sha256sum | cut -d' ' -f1)"
   want="$(docker exec "$tgt" cat /etc/goat-host-firewall/applied-live.sha256 2>/dev/null | tr -cd 'a-f0-9')"
   iif="$(docker exec "$tgt" ip -o route get "$saddr" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)"
   python3 "$HERE/lib/fwdeclared.py" --ruleset "$pfx.ruleset.nft" --saddr "$saddr" --iif "${iif:-}" > "$pfx.declared.json" || return 1

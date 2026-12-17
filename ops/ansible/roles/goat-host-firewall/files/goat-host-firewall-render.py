@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Render the host firewall baseline of a peering edge or core host, without applying it.
+"""Render the host firewall baseline of a host, without applying it.
+
+Three profiles: `edge` (a peering edge), `core` (the core router host an edge dials) and
+`host` (any other host the deployment runs: observability, a core outside the peering
+plays), applied by ops/ansible/host-firewall.yml.
 
 One renderer for two callers: the goat-host-firewall role (before it loads anything) and
 the federation planner (to report the ruleset before any change). Both get the same text
@@ -27,10 +31,12 @@ Refusals, each with its code from ops/errors/catalog.yaml:
 Input (goat-host-firewall-input/v1):
   {
     "schema": "goat-host-firewall-input/v1",
-    "profile": "edge" | "core",
+    "profile": "edge" | "core" | "host",
     "host": {
       "ssh_port": 22,
       "management_sources": ["198.51.100.10/32"],      # required, non-empty
+      "ssh_rate": {"per_minute": 60, "burst": 30},     # optional; new SSH connections per
+                                                       # source; higher, or 0 (off), loosens
       "mesh_interface": "wt0",
       "mesh_udp_ports": [51820],                       # the mesh's own WireGuard port(s)
       "fabric_tcp_port": 7447,                         # core only
@@ -38,7 +44,7 @@ Input (goat-host-firewall-input/v1):
       "fabric_sources": [],                            # core only; empty = any source
       "mesh_dns_port": 5353,                           # core only; null leaves it out
       "uplink_interfaces": ["eth0"],                   # optional; refused when named br-*
-      "bridge_interfaces": ["docker0"],                # optional; non-docker br-* refused
+      "bridge_interfaces": ["docker0"],                # optional; br-* that is not docker's refused
       "ephemeral_ports": [32768, 60999],               # optional; UDP client sockets skipped
       "management_prefix_floor": {"ipv4": 24, "ipv6": 64},   # broader sources need a reason
       "spire_bundle_port": 8443,                       # core only, optional
@@ -57,6 +63,13 @@ Input (goat-host-firewall-input/v1):
        "peer_addr": "", "tunnel_interface": "ipsec-xab",
        "remote_link_ip": "169.254.11.0", "edge_port": 7448, "extra_tcp_ports": []}
     ],
+    "outbound": {                                      # optional; absent = off
+      "mode": "off" | "log" | "enforce",
+      "allow": [{"name": "dns", "destinations": ["192.0.2.53"], "proto": "udp",
+                 "ports": [53], "interface": ""}],     # destinations or interface required
+      "root_only": [{"name": "apt", "destinations": ["203.0.113.80/32"],
+                     "proto": "tcp", "ports": [443]}]  # admitted for uid 0 only
+    },
     "override": {"<rule name>": {"drop": true} | {"sources": [...]} | {"ports": [...]}
                                 | {"interface": "..."}, "reason": "..."},
     "must_reach": [{"saddr": "198.51.100.10", "proto": "tcp", "dport": 22, "iif": "eth0"}],
@@ -92,7 +105,15 @@ OVERRIDE_KEYS = {"drop", "sources", "ports", "interface", "reason"}
 # and needs the same recorded reason.
 PROFILE_MESH_DNS_PORT = 5353
 PROFILE_MANAGEMENT_PREFIX_FLOOR = {"ipv4": 24, "ipv6": 64}
-DOCKER_BRIDGE = re.compile(r"^(docker0|br-[0-9a-f]{12})$")
+# New SSH connections admitted per source address: a minute's rate and a burst. Sized
+# above what one Ansible run opens to one host (one connection per task at worst, with
+# multiplexing off), so a run never trips it; an address guessing passwords does.
+PROFILE_SSH_RATE = {"per_minute": 60, "burst": 30}
+# Docker's default bridge and its per-network bridges, and Podman's (netavark) bridges.
+CONTAINER_BRIDGE = re.compile(r"^(docker0|br-[0-9a-f]{12}|podman[0-9]+)$")
+OUTBOUND_MODES = ("off", "log", "enforce")
+OUTBOUND_PROTOS = ("tcp", "udp")
+OUTBOUND_LOG_PREFIX = "goat-out-deny "
 PROCESS_NAME = re.compile(r"^[A-Za-z0-9_.@:+-]{1,64}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -115,8 +136,11 @@ class Rule:
     nothing else. A `locked` rule cannot be overridden at all."""
 
     def __init__(self, name, proto=None, ports=None, sources=None, iif=None, expr=None,
-                 locked=False, published=True, note=""):
+                 locked=False, published=True, note="", rate=None):
         self.name = name
+        # (per_minute, burst): new connections per source address, beyond which they
+        # are dropped before the accept. None: no limit.
+        self.rate = rate
         self.proto = proto
         self.ports = sorted(set(int(p) for p in (ports or [])))
         self.sources = sorted(set(sources or []), key=_net_sort_key)
@@ -136,6 +160,8 @@ class Rule:
         else:
             d.update({"proto": self.proto, "ports": self.ports,
                       "sources": self.sources, "interface": self.iif})
+        if self.rate:
+            d["rate"] = {"per_minute": self.rate[0], "burst": self.rate[1]}
         if self.locked:
             d["locked"] = True
         return d
@@ -198,8 +224,35 @@ def _req(d, key, where):
 
 # --------------------------------------------------------------------------- the baseline
 
+def _ssh_rate(raw):
+    """host.ssh_rate -> ((per_minute, burst) or None, [loosenings]). Absent takes the
+    profile's; lower is free; higher, or per_minute 0 (no limit), loosens ssh-management."""
+    if raw in (None, ""):
+        raw = {}
+    if not isinstance(raw, dict) or set(raw) - {"per_minute", "burst"}:
+        raise incomplete("host.ssh_rate must be a mapping with per_minute and burst")
+    vals = {}
+    for k in ("per_minute", "burst"):
+        v = raw.get(k, PROFILE_SSH_RATE[k])
+        try:
+            vals[k] = int(v)
+        except (TypeError, ValueError):
+            raise incomplete(f"host.ssh_rate.{k}: {v!r} is not a whole number")
+        if vals[k] < 0:
+            raise incomplete(f"host.ssh_rate.{k}: {v!r} is negative")
+    if vals["per_minute"] == 0:
+        return None, ["no per-source limit on new SSH connections (the profile limits "
+                      f"them to {PROFILE_SSH_RATE['per_minute']}/minute)"]
+    if vals["burst"] == 0:
+        raise incomplete("host.ssh_rate.burst must be at least 1 (per_minute 0 turns the "
+                         "limit off)")
+    loosens = [f"SSH {k} {vals[k]} above the profile's {PROFILE_SSH_RATE[k]}"
+               for k in ("per_minute", "burst") if vals[k] > PROFILE_SSH_RATE[k]]
+    return (vals["per_minute"], vals["burst"]), loosens
+
+
 def common_rules(host):
-    """Rules both profiles carry, in order."""
+    """Rules every profile carries, in order."""
     mgmt = host.get("management_sources")
     if not isinstance(mgmt, list) or not mgmt:
         raise incomplete("host.management_sources is required and must list at least one "
@@ -225,6 +278,7 @@ def common_rules(host):
         if n.prefixlen < lim:
             broad.append(f"management source {m} broader than /{lim}")
     ssh_port = _port(host.get("ssh_port", 22), "host.ssh_port")
+    rate, rate_loosens = _ssh_rate(host.get("ssh_rate"))
     rules = [
         Rule("loopback", expr='iifname "lo" accept', locked=True,
              note="the host talking to itself"),
@@ -244,13 +298,15 @@ def common_rules(host):
              note="DHCP and DHCPv6 replies, which conntrack cannot match to the multicast or "
                   "broadcast request"),
         Rule("container-bridges", expr=['iifname "docker0" accept', 'iifname "br-l2*" drop',
-                                        'iifname "br-*" accept'],
-             note="the host's own containers (docker0, br-*): to services on the host, and to "
-                  "ports other containers publish; drop it on a host whose containers must not"),
-        Rule("ssh-management", proto="tcp", ports=[ssh_port], sources=mgmt,
-             note="SSH from the declared management sources only"),
+                                        'iifname "br-*" accept', 'iifname "podman*" accept'],
+             note="the host's own containers (docker0, br-*, podman*): to services on the "
+                  "host, and to ports other containers publish; drop it on a host whose "
+                  "containers must not"),
+        Rule("ssh-management", proto="tcp", ports=[ssh_port], sources=mgmt, rate=rate,
+             note="SSH from the declared management sources only, new connections limited "
+                  "per source address"),
     ]
-    rules[-1].input_loosens = broad
+    rules[-1].input_loosens = broad + rate_loosens
     mesh_if = host.get("mesh_interface")
     mesh_ports = _ports(host.get("mesh_udp_ports", []), "host.mesh_udp_ports")
     if mesh_ports:
@@ -413,11 +469,16 @@ def baseline(doc):
         raise incomplete("host is required")
     if profile == "edge":
         return edge_rules(host, doc.get("peerings"))
+    if profile in ("core", "host") and doc.get("peerings"):
+        raise incomplete(f"a {profile} profile takes no peerings; the edge carries them")
     if profile == "core":
-        if doc.get("peerings"):
-            raise incomplete("a core profile takes no peerings; the edge carries them")
         return core_rules(host)
-    raise incomplete(f"profile must be edge or core, got {profile!r}")
+    if profile == "host":
+        # SSH from management, the rules every host needs, and what the deployment
+        # admits by name (other-tcp, other-udp, with a reason). No fabric listener of its
+        # own: a host whose router a peering edge dials takes the core profile.
+        return common_rules(host) + other_rules()
+    raise incomplete(f"profile must be edge, core or host, got {profile!r}")
 
 
 # --------------------------------------------------------------------------- the override
@@ -586,7 +647,7 @@ def check_uplinks(rules, host):
     if not isinstance(uplinks, list):
         raise incomplete("host.uplink_interfaces must be a list of interface names")
     bridges = sorted({u for u in (_ifname(u, "host.uplink_interfaces") for u in uplinks)
-                      if u == "docker0" or u.startswith("br-")})
+                      if u == "docker0" or u.startswith(("br-", "podman"))})
     mesh_if = host.get("mesh_interface")
     if mesh_if and mesh_if in uplinks:
         raise incomplete(f"host.mesh_interface {mesh_if} is the host's uplink, so the rules "
@@ -596,7 +657,7 @@ def check_uplinks(rules, host):
     if not isinstance(present, list):
         raise incomplete("host.bridge_interfaces must be a list of interface names")
     foreign = sorted({b for b in present
-                      if str(b).startswith("br-") and not DOCKER_BRIDGE.match(str(b))})
+                      if str(b).startswith("br-") and not CONTAINER_BRIDGE.match(str(b))})
     cb = next((r for r in rules if r.name == "container-bridges"), None)
     if foreign and cb is not None and not cb.dropped:
         raise incomplete(
@@ -701,6 +762,97 @@ def check_listeners(rules, listening, closed, ephemeral=None):
     return sorted(closing)
 
 
+# --------------------------------------------------------------------------- outbound
+
+def _outbound_entry(e, where):
+    if not isinstance(e, dict):
+        raise incomplete(f"{where}: must be a mapping")
+    unknown = set(e) - {"name", "destinations", "proto", "ports", "interface"}
+    if unknown:
+        raise incomplete(f"{where}: unknown key(s) {sorted(unknown)}")
+    name = str(e.get("name") or "")
+    if not RULE_NAME.match(name):
+        raise incomplete(f"{where}: name {name!r} must be lowercase a-z0-9./- and not empty")
+    dests = e.get("destinations") or []
+    if not isinstance(dests, list):
+        raise incomplete(f"{where} ({name}): destinations must be a list of addresses or CIDRs")
+    dests = sorted({_net(d, f"{where} ({name}).destinations") for d in dests}, key=_net_sort_key)
+    if any(ipaddress.ip_network(d).prefixlen == 0 for d in dests):
+        raise incomplete(f"{where} ({name}): a /0 destination admits everything; name the "
+                         f"destinations, or an interface")
+    proto = e.get("proto") or None
+    if proto is not None and proto not in OUTBOUND_PROTOS:
+        raise incomplete(f"{where} ({name}): proto must be tcp or udp, or absent for any")
+    ports = sorted(set(_ports(e.get("ports") or [], f"{where} ({name}).ports")))
+    if ports and proto is None:
+        raise incomplete(f"{where} ({name}): ports need a proto (tcp or udp)")
+    iface = e.get("interface") or None
+    if iface is not None:
+        iface = _ifname(iface, f"{where} ({name}).interface")
+    if not dests and iface is None:
+        raise incomplete(f"{where} ({name}): names neither destinations nor an interface, "
+                         f"so it would admit every destination")
+    return {"name": name, "destinations": dests, "proto": proto, "ports": ports,
+            "interface": iface}
+
+
+def _covers(entry, proto, port):
+    return (entry["proto"] in (None, proto)) and (not entry["ports"] or port in entry["ports"])
+
+
+def outbound_policy(doc):
+    """The input's outbound section -> None (off) or {"mode", "allow", "root_only"}."""
+    raw = doc.get("outbound")
+    if raw in (None, {}):
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"mode", "allow", "root_only"}:
+        raise incomplete("outbound must be a mapping with mode, allow and root_only")
+    mode = raw.get("mode") or "off"
+    if mode not in OUTBOUND_MODES:
+        raise incomplete(f"outbound.mode must be one of {', '.join(OUTBOUND_MODES)}, got {mode!r}")
+    lists = {}
+    seen = set()
+    for key in ("allow", "root_only"):
+        vs = raw.get(key) or []
+        if not isinstance(vs, list):
+            raise incomplete(f"outbound.{key} must be a list")
+        lists[key] = [_outbound_entry(e, f"outbound.{key}[{i}]") for i, e in enumerate(vs)]
+        for e in lists[key]:
+            if e["name"] in seen:
+                raise incomplete(f"outbound: two destinations are both named {e['name']!r}")
+            seen.add(e["name"])
+    if mode == "off":
+        return None
+    if mode == "enforce":
+        # allow only: the resolver and time daemons (systemd-resolved, chronyd,
+        # systemd-timesyncd) do not run as uid 0, so a root_only entry does not serve them.
+        missing = [what for what, port in (("DNS (udp/53)", 53), ("time (udp/123)", 123))
+                   if not any(_covers(e, "udp", port) for e in lists["allow"])]
+        if missing:
+            raise incomplete(
+                f"outbound.mode is enforce and no allow entry admits {' or '.join(missing)}: "
+                f"the host would stop resolving names or keeping time. List the resolver and "
+                f"the time sources this host uses in outbound.allow (root_only does not count: "
+                f"the resolver and time daemons do not run as root), or stay in log mode")
+        # The mesh client sends to its peers' WireGuard port as root, so a root_only
+        # entry serves it. An entry bound to the mesh interface carries what goes
+        # through the tunnel, not the tunnel itself, and does not count.
+        host = doc.get("host") if isinstance(doc.get("host"), dict) else {}
+        mesh_ports = _ports(host.get("mesh_udp_ports") or [], "host.mesh_udp_ports")
+        mesh_if = host.get("mesh_interface") or None
+        underlay = [e for e in lists["allow"] + lists["root_only"]
+                    if mesh_if is None or e["interface"] != mesh_if]
+        unserved = [p for p in sorted(set(mesh_ports))
+                    if not any(_covers(e, "udp", p) for e in underlay)]
+        if unserved:
+            raise incomplete(
+                f"outbound.mode is enforce and no outbound entry admits the mesh's UDP "
+                f"port(s) {unserved} (host.mesh_udp_ports): the mesh client could not reach "
+                f"its peers. Add an entry for udp to those ports in outbound.allow or "
+                f"outbound.root_only, or stay in log mode")
+    return {"mode": mode, "allow": lists["allow"], "root_only": lists["root_only"]}
+
+
 # --------------------------------------------------------------------------- nftables text
 
 def _src_matches(sources):
@@ -727,6 +879,23 @@ def _rule_lines(r, published):
     iif = f'iifname "{r.iif}" ' if r.iif else ""
     lines = []
     for src in _src_matches(r.sources):
+        if r.rate and not published:
+            # Before the accept, after the source match: only a management source is
+            # counted, so no other address fills the set. A management source opening
+            # new connections faster than the rate is dropped. With no sources (any
+            # source, by an override with a reason) every source is counted, per family.
+            per_minute, burst = r.rate
+            ports = ", ".join(map(str, r.ports))
+            if src:
+                fams = [("ip6", "ssh_rate_v6", src) if src.startswith("ip6 ")
+                        else ("ip", "ssh_rate_v4", src)]
+            else:
+                fams = [("ip", "ssh_rate_v4", "meta nfproto ipv4 "),
+                        ("ip6", "ssh_rate_v6", "meta nfproto ipv6 ")]
+            for fam, set_name, match_src in fams:
+                lines.append(f"{iif}{match_src}{r.proto} dport {{ {ports} }} ct state new "
+                             f"add @{set_name} {{ {fam} saddr limit rate over {per_minute}/minute "
+                             f'burst {burst} packets }} counter drop comment "{r.name}/rate"')
         if r.proto == "esp":
             match = "meta l4proto esp "
         elif published:
@@ -737,13 +906,38 @@ def _rule_lines(r, published):
     return lines
 
 
-def render(profile, rules, tightened, loosened):
+def _outbound_lines(e, root_only):
+    owner = "meta skuid 0 " if root_only else ""
+    oif = f'oifname "{e["interface"]}" ' if e["interface"] else ""
+    if e["proto"] and e["ports"]:
+        match = f"{e['proto']} dport {{ {', '.join(map(str, e['ports']))} }} "
+    elif e["proto"]:
+        match = f"meta l4proto {e['proto']} "
+    else:
+        match = ""
+    tag = f"outbound-root/{e['name']}" if root_only else f"outbound/{e['name']}"
+    dsts = [d for d in e["destinations"]]
+    v4 = [d for d in dsts if ipaddress.ip_network(d).version == 4]
+    v6 = [d for d in dsts if ipaddress.ip_network(d).version == 6]
+    daddr = ([f"ip daddr {{ {', '.join(v4)} }} "] if v4 else []) + \
+            ([f"ip6 daddr {{ {', '.join(v6)} }} "] if v6 else [])
+    return [f'{owner}{oif}{d}{match}accept comment "{tag}"' for d in (daddr or [""])]
+
+
+def render(profile, rules, tightened, loosened, outbound=None):
+    if outbound is None:
+        direction = "# Outbound is unchanged. Other tables are untouched."
+    else:
+        fate = "logged and admitted" if outbound["mode"] == "log" else "logged and refused"
+        direction = (f"# Outbound {outbound['mode']}: a destination outside the list is {fate}.\n"
+                     "# Other tables are untouched.")
     out = [
         "#!/usr/sbin/nft -f",
         f"# goat-host-firewall baseline, profile {profile}. Rendered by",
         "# roles/goat-host-firewall/files/goat-host-firewall-render.py; do not edit by hand.",
-        "# Inbound only: default deny on the input hook, and on connections forwarded to a",
-        "# published container port. Outbound is unchanged. Other tables are untouched.",
+        "# Inbound: default deny on the input hook, and on connections forwarded to a",
+        "# published container port.",
+        direction,
     ]
     for t in tightened:
         out.append(f"# tightened {t['rule']}: {t['change']}")
@@ -753,6 +947,15 @@ def render(profile, rules, tightened, loosened):
         f"table inet {TABLE}",
         f"delete table inet {TABLE}",
         f"table inet {TABLE} {{",
+    ]
+    if any(r.rate and not r.dropped for r in rules):
+        # The per-source SSH limit's state: one entry per source address, forgotten
+        # two minutes after its last new connection.
+        out += [
+            "  set ssh_rate_v4 { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 2m; }",
+            "  set ssh_rate_v6 { type ipv6_addr; size 65535; flags dynamic,timeout; timeout 2m; }",
+        ]
+    out += [
         "  chain input {",
         "    type filter hook input priority filter; policy drop;",
     ]
@@ -776,14 +979,49 @@ def render(profile, rules, tightened, loosened):
         # A VXLAN segment bridge (br-l2*) made after this run stays closed until the next.
         out += ['    iifname "docker0" return comment "container-bridges"',
                 '    iifname "br-l2*" drop comment "container-bridges"',
-                '    iifname "br-*" return comment "container-bridges"']
+                '    iifname "br-*" return comment "container-bridges"',
+                '    iifname "podman*" return comment "container-bridges"']
     for r in rules:
         out += ["    " + line for line in _rule_lines(r, published=True)]
     out += [
         '    counter drop comment "default-deny"',
         "  }",
-        "}",
     ]
+    if outbound is not None:
+        by_name = {r.name: r for r in rules}
+
+        def kept(name):
+            return name in by_name and not by_name[name].dropped
+        out += [
+            "  # What this host's own network namespace sends: its processes and containers",
+            "  # on the host network (network_mode: host). Bridged containers' traffic is",
+            "  # forwarded and does not pass here. root_only matches uid 0, root in a host",
+            "  # network container included. Replies, loopback, IPv6 neighbor discovery and",
+            "  # DHCP requests always pass; the rest is the destination list.",
+            "  chain output {",
+            "    type filter hook output priority filter; policy accept;",
+            '    oifname "lo" accept comment "loopback"',
+            '    ct state established,related accept comment "established"',
+        ]
+        if kept("icmpv6-essential"):
+            out.append('    meta l4proto ipv6-icmp icmpv6 type { nd-neighbor-solicit, '
+                       'nd-neighbor-advert, nd-router-solicit, mld-listener-report, '
+                       'mld2-listener-report } accept comment "icmpv6-essential"')
+        if kept("dhcp-client"):
+            out += ['    udp sport 68 udp dport 67 accept comment "dhcp-client"',
+                    '    udp sport 546 udp dport 547 accept comment "dhcp-client"']
+        for e in outbound["allow"]:
+            out += ["    " + l for l in _outbound_lines(e, root_only=False)]
+        for e in outbound["root_only"]:
+            out += ["    " + l for l in _outbound_lines(e, root_only=True)]
+        verdict = "accept" if outbound["mode"] == "log" else "reject"
+        out += [
+            f'    limit rate 10/minute burst 5 packets log prefix "{OUTBOUND_LOG_PREFIX}" '
+            f'comment "outbound-default"',
+            f'    counter {verdict} comment "outbound-default"',
+            "  }",
+        ]
+    out.append("}")
     return "\n".join(out) + "\n"
 
 
@@ -845,7 +1083,8 @@ def run(doc, override_path=None, peering_only=None):
         listening = parse_ss(doc["listening_ss"])
     closing = check_listeners(rules, listening, doc.get("host", {}).get(
         "closed_listeners", []), doc.get("host", {}).get("ephemeral_ports"))
-    text = render(doc["profile"], rules, tightened, loosened)
+    outbound = outbound_policy(doc)
+    text = render(doc["profile"], rules, tightened, loosened, outbound)
     return {
         "schema": RENDER_SCHEMA,
         "profile": doc["profile"],
@@ -856,6 +1095,7 @@ def run(doc, override_path=None, peering_only=None):
         "tightened": tightened,
         "loosened": loosened,
         "closing": closing,
+        "outbound": outbound["mode"] if outbound else "off",
     }
 
 

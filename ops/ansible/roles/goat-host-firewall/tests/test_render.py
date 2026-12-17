@@ -81,9 +81,10 @@ def test_edge_wireguard_admits_exactly_the_declared_ports():
 def test_edge_wireguard_published_chain_holds_the_same_ports():
     res = render(fixture("edge-wireguard"))
     pub = lines(res, "published_new")
-    assert pub[:3] == ['iifname "docker0" return comment "container-bridges"',
+    assert pub[:4] == ['iifname "docker0" return comment "container-bridges"',
                        'iifname "br-l2*" drop comment "container-bridges"',
-                       'iifname "br-*" return comment "container-bridges"']
+                       'iifname "br-*" return comment "container-bridges"',
+                       'iifname "podman*" return comment "container-bridges"']
     assert pub[-1] == 'counter drop comment "default-deny"'
     assert ('iifname "wg-fed0" ip saddr { 169.254.10.0 } meta l4proto tcp ct original '
             'proto-dst { 7448 } accept comment "wg-fed0/edge-router"') in pub
@@ -92,7 +93,8 @@ def test_edge_wireguard_published_chain_holds_the_same_ports():
     assert rule_line(res, "container-bridges") == [
         'iifname "docker0" accept comment "container-bridges"',
         'iifname "br-l2*" drop comment "container-bridges"',
-        'iifname "br-*" accept comment "container-bridges"']
+        'iifname "br-*" accept comment "container-bridges"',
+        'iifname "podman*" accept comment "container-bridges"']
 
 
 def test_container_bridges_can_be_dropped_from_both_chains():
@@ -791,3 +793,285 @@ def test_an_ephemeral_udp_listener_is_recorded_in_closing():
     doc["host"]["ephemeral_ports"] = [32768, 60999]
     doc["listening"] = [{"proto": "udp", "port": 41234, "addr": "0.0.0.0", "process": "x"}]
     assert render(doc)["closing"] == ["udp/41234"]
+
+
+# --------------------------------------------------------------------------- HOSTH-FW
+# The host profile, the per-source SSH limit, Podman bridges and the outbound policy.
+
+def chain_lines(res, chain):
+    return lines(res, chain) if f"  chain {chain} {{" in res["ruleset"] else None
+
+
+def test_host_profile_is_ssh_and_the_named_rules_only():
+    res = render(fixture("host"))
+    assert res["profile"] == "host"
+    assert [r["name"] for r in res["rules"]] == [
+        "loopback", "established", "invalid", "icmp-echo", "icmpv6-essential", "dhcp-client",
+        "container-bridges", "ssh-management", "other-tcp", "other-udp"]
+    inp = lines(res)
+    assert not any("7447" in l or "5353" in l for l in inp)
+
+
+def test_host_profile_takes_no_peerings():
+    doc = fixture("host")
+    doc["peerings"] = fixture("edge-wireguard")["peerings"]
+    assert "takes no peerings" in str(refused(doc, "GB-210"))
+
+
+def test_host_profile_admits_a_listener_by_name_with_a_reason():
+    doc = fixture("host")
+    doc["listening"] = [{"proto": "tcp", "port": 9100, "addr": "0.0.0.0", "process": "x"}]
+    refused(copy.deepcopy(doc), "GB-215")
+    doc["override"] = {"other-tcp": {"ports": [9100], "reason": "node exporter"}}
+    assert 'tcp dport { 9100 } accept comment "other-tcp"' in lines(render(doc))
+
+
+def test_ssh_rate_drops_a_fast_source_before_the_accept():
+    res = render(fixture("host"))
+    inp = lines(res)
+    rate = [l for l in inp if l.endswith('comment "ssh-management/rate"')]
+    # Matched on the management sources first, so no other address fills the set.
+    assert rate == [
+        'ip saddr { 198.51.100.10/32 } tcp dport { 22 } ct state new add @ssh_rate_v4 '
+        '{ ip saddr limit rate over 60/minute burst 30 packets } counter drop '
+        'comment "ssh-management/rate"']
+    assert inp.index(rate[-1]) < inp.index(rule_line(res, "ssh-management")[0])
+    assert "set ssh_rate_v4 { type ipv4_addr;" in res["ruleset"]
+    # The published chain carries no limit: SSH is the host's own, never published.
+    assert not any("ssh_rate" in l for l in lines(res, "published_new"))
+    assert res["rules"][7]["rate"] == {"per_minute": 60, "burst": 30}
+
+
+def test_ssh_rate_follows_the_ssh_port_and_goes_with_the_rule():
+    doc = fixture("host")
+    doc["host"]["ssh_port"] = 2222
+    assert any("tcp dport { 2222 } ct state new add @ssh_rate_v4" in l
+               for l in lines(render(doc)))
+    doc["override"] = {"ssh-management": {"drop": True}}
+    res = render(doc)
+    assert "ssh_rate" not in res["ruleset"]
+
+
+def test_ssh_rate_tightening_is_free():
+    doc = fixture("host")
+    doc["host"]["ssh_rate"] = {"per_minute": 6, "burst": 6}
+    res = render(doc)
+    assert any("limit rate over 6/minute burst 6 packets" in l for l in lines(res))
+    assert res["loosened"] == []
+
+
+@pytest.mark.parametrize("rate", [{"per_minute": 120}, {"burst": 100}, {"per_minute": 0}])
+def test_ssh_rate_loosening_needs_a_reason(rate):
+    doc = fixture("host")
+    doc["host"]["ssh_rate"] = rate
+    refused(copy.deepcopy(doc), "GB-212")
+    doc["override"] = {"ssh-management": {"reason": "a bastion that fans out"}}
+    res = render(doc)
+    assert res["loosened"][0]["rule"] == "ssh-management"
+    if rate.get("per_minute") == 0:
+        assert "ssh_rate" not in res["ruleset"]
+
+
+@pytest.mark.parametrize("rate", [{"per_minute": -1}, {"burst": 0}, {"per_minute": "x"},
+                                  {"every": 1}, [60]])
+def test_ssh_rate_malformed_is_refused(rate):
+    doc = fixture("host")
+    doc["host"]["ssh_rate"] = rate
+    refused(doc, "GB-210")
+
+
+def test_edge_and_core_carry_the_ssh_rate_too():
+    for name in ("edge-wireguard", "core"):
+        assert rule_line(render(fixture(name)), "ssh-management/rate")
+
+
+def test_podman_bridges_are_container_bridges():
+    doc = fixture("host")
+    doc["host"]["bridge_interfaces"] = ["podman0", "podman1", "br-0123456789ab"]
+    render(doc)
+
+
+def test_an_uplink_named_like_a_podman_bridge_is_refused():
+    doc = fixture("host")
+    doc["host"]["uplink_interfaces"] = ["podman0"]
+    refused(copy.deepcopy(doc), "GB-210")
+    doc["override"] = {"container-bridges": {"drop": True}}
+    render(doc)
+
+
+def test_outbound_off_adds_no_output_chain():
+    doc = fixture("host")
+    for outbound in (None, {"mode": "off", "allow": [{"name": "x", "interface": "wt0"}]}):
+        doc["outbound"] = outbound
+        res = render(doc)
+        assert chain_lines(res, "output") is None
+        assert res["outbound"] == "off"
+        assert "# Outbound is unchanged." in res["ruleset"]
+
+
+def test_outbound_log_admits_everything_and_logs_the_rest():
+    res = render(fixture("host"))
+    out = chain_lines(res, "output")
+    assert out[0] == "type filter hook output priority filter; policy accept;"
+    assert out[1:3] == ['oifname "lo" accept comment "loopback"',
+                        'ct state established,related accept comment "established"']
+    assert 'ip daddr { 192.0.2.53/32 } udp dport { 53 } accept comment "outbound/dns"' in out
+    assert 'oifname "wt0" accept comment "outbound/mesh"' in out
+    assert out[-2:] == [
+        'limit rate 10/minute burst 5 packets log prefix "goat-out-deny " '
+        'comment "outbound-default"',
+        'counter accept comment "outbound-default"']
+    assert res["outbound"] == "log"
+
+
+def test_outbound_enforce_refuses_the_rest():
+    doc = fixture("host")
+    doc["outbound"]["mode"] = "enforce"
+    out = chain_lines(render(doc), "output")
+    assert out[-1] == 'counter reject comment "outbound-default"'
+
+
+def test_outbound_root_only_is_matched_on_uid_zero():
+    out = chain_lines(render(fixture("host")), "output")
+    assert ('meta skuid 0 ip daddr { 203.0.113.80/32 } tcp dport { 443 } accept '
+            'comment "outbound-root/packages"') in out
+    # Root-only entries come after the shared list and before the default.
+    assert out.index('oifname "wt0" accept comment "outbound/mesh"') < \
+        out.index('meta skuid 0 ip daddr { 203.0.113.80/32 } tcp dport { 443 } accept '
+                  'comment "outbound-root/packages"')
+
+
+def test_outbound_keeps_neighbor_discovery_and_dhcp_with_their_inbound_rules():
+    out = chain_lines(render(fixture("host")), "output")
+    assert any(l.endswith('comment "icmpv6-essential"') for l in out)
+    assert 'udp sport 68 udp dport 67 accept comment "dhcp-client"' in out
+    doc = fixture("host")
+    doc["override"] = {"dhcp-client": {"drop": True}, "icmpv6-essential": {"drop": True}}
+    out = chain_lines(render(doc), "output")
+    assert not any("dhcp-client" in l or "icmpv6-essential" in l for l in out)
+
+
+def test_outbound_mixed_families_and_any_proto():
+    doc = fixture("host")
+    doc["outbound"]["allow"] = [
+        {"name": "dns", "destinations": ["192.0.2.53", "2001:db8::53"], "proto": "udp",
+         "ports": [53, 123]},
+        {"name": "collector", "destinations": ["198.51.100.20"], "proto": "tcp"},
+        {"name": "anything-to", "destinations": ["198.51.100.30"]}]
+    doc["outbound"]["mode"] = "enforce"
+    out = chain_lines(render(doc), "output")
+    assert 'ip daddr { 192.0.2.53/32 } udp dport { 53, 123 } accept comment "outbound/dns"' in out
+    assert 'ip6 daddr { 2001:db8::53/128 } udp dport { 53, 123 } accept comment "outbound/dns"' in out
+    assert 'ip daddr { 198.51.100.20/32 } meta l4proto tcp accept comment "outbound/collector"' in out
+    assert 'ip daddr { 198.51.100.30/32 } accept comment "outbound/anything-to"' in out
+
+
+@pytest.mark.parametrize("allow", [
+    [{"name": "dns", "destinations": ["192.0.2.53"], "proto": "udp", "ports": [53]}],
+    [{"name": "ntp", "destinations": ["192.0.2.123"], "proto": "udp", "ports": [123]}],
+    [{"name": "web", "destinations": ["192.0.2.1"], "proto": "tcp", "ports": [53, 123]}],
+])
+def test_outbound_enforce_without_dns_or_time_is_refused(allow):
+    doc = fixture("host")
+    doc["outbound"] = {"mode": "enforce", "allow": allow}
+    assert "enforce" in str(refused(doc, "GB-210"))
+
+
+def test_outbound_enforce_does_not_count_root_only_for_dns_and_time():
+    # systemd-resolved, chronyd and timesyncd do not run as uid 0: a root-only
+    # resolver would leave them refused.
+    doc = fixture("host")
+    doc["outbound"] = {"mode": "enforce", "allow": [], "root_only": [
+        {"name": "resolver", "destinations": ["192.0.2.53"], "proto": "udp"}]}
+    refused(doc, "GB-210")
+
+
+def test_ssh_rate_holds_with_any_source():
+    # An override that opens SSH to any source (with a reason) keeps the limit, one
+    # rule per family, each filling its own set.
+    doc = fixture("host")
+    doc["override"] = {"ssh-management": {"sources": [], "reason": "bastion moves"}}
+    res = render(doc)
+    inp = lines(res)
+    rate = [l for l in inp if l.endswith('comment "ssh-management/rate"')]
+    assert rate == [
+        'meta nfproto ipv4 tcp dport { 22 } ct state new add @ssh_rate_v4 '
+        '{ ip saddr limit rate over 60/minute burst 30 packets } counter drop '
+        'comment "ssh-management/rate"',
+        'meta nfproto ipv6 tcp dport { 22 } ct state new add @ssh_rate_v6 '
+        '{ ip6 saddr limit rate over 60/minute burst 30 packets } counter drop '
+        'comment "ssh-management/rate"']
+    assert inp.index(rate[-1]) < inp.index(rule_line(res, "ssh-management")[0])
+
+
+@pytest.mark.parametrize("entries", [
+    {"allow": []},
+    {"allow": [{"name": "wg", "destinations": ["192.0.2.9"], "proto": "udp", "ports": [51821]}]},
+    {"allow": [{"name": "wg", "destinations": ["192.0.2.9"], "proto": "tcp", "ports": [51820]}]},
+])
+def test_outbound_enforce_without_the_mesh_port_is_refused(entries):
+    doc = fixture("host")
+    doc["host"]["mesh_udp_ports"] = [51820]
+    doc["override"] = {"mesh-wireguard": {"reason": "mesh peers reach this host directly"}}
+    doc["outbound"]["mode"] = "enforce"
+    doc["outbound"]["allow"] = doc["outbound"]["allow"] + entries["allow"]
+    assert "51820" in str(refused(doc, "GB-210"))
+
+
+@pytest.mark.parametrize("key", ["allow", "root_only"])
+def test_outbound_enforce_with_the_mesh_port_is_accepted(key):
+    # The mesh client runs as root, so a root_only entry serves it too.
+    doc = fixture("host")
+    doc["host"]["mesh_udp_ports"] = [51820]
+    doc["override"] = {"mesh-wireguard": {"reason": "mesh peers reach this host directly"}}
+    doc["outbound"]["mode"] = "enforce"
+    doc["outbound"][key] = doc["outbound"][key] + [
+        {"name": "wg-peers", "destinations": ["192.0.2.0/24"], "proto": "udp", "ports": [51820]}]
+    assert render(doc)["outbound"] == "enforce"
+
+
+def test_ssh_rate_v6_sources_fill_the_v6_set_only():
+    doc = fixture("host")
+    doc["host"]["management_sources"] = ["198.51.100.10/32", "2001:db8::10/128"]
+    rate = [l for l in lines(render(doc)) if l.endswith('comment "ssh-management/rate"')]
+    assert len(rate) == 2
+    assert rate[0].startswith("ip saddr { 198.51.100.10/32 }") and "@ssh_rate_v4" in rate[0]
+    assert rate[1].startswith("ip6 saddr { 2001:db8::10/128 }") and "@ssh_rate_v6" in rate[1]
+
+
+@pytest.mark.parametrize("entry", [
+    {"name": "everything", "proto": "tcp"},                                 # no destination
+    {"name": "world", "destinations": ["0.0.0.0/0"]},                        # /0
+    {"name": "ports", "destinations": ["192.0.2.1"], "ports": [443]},        # ports, no proto
+    {"name": "icmp", "destinations": ["192.0.2.1"], "proto": "icmp"},        # unknown proto
+    {"name": "Bad Name", "destinations": ["192.0.2.1"]},
+    {"name": "x", "destinations": ["not-an-address"]},
+    {"name": "x", "destinations": ["192.0.2.1"], "via": "eth0"},             # unknown key
+    {"name": "x", "interface": "this-name-is-too-long"},
+])
+def test_outbound_malformed_entries_are_refused(entry):
+    doc = fixture("host")
+    doc["outbound"]["allow"] = [entry]
+    refused(doc, "GB-210")
+
+
+def test_outbound_names_are_unique_across_both_lists():
+    doc = fixture("host")
+    doc["outbound"]["root_only"] = [{"name": "dns", "destinations": ["192.0.2.9"]}]
+    assert "both named" in str(refused(doc, "GB-210"))
+
+
+def test_outbound_unknown_mode_is_refused():
+    doc = fixture("host")
+    doc["outbound"]["mode"] = "audit"
+    refused(doc, "GB-210")
+
+
+def test_outbound_is_part_of_the_hash():
+    a = render(fixture("host"))
+    doc = fixture("host")
+    doc["outbound"]["mode"] = "enforce"
+    b = render(doc)
+    doc["outbound"] = None
+    c = render(doc)
+    assert len({a["sha256"], b["sha256"], c["sha256"]}) == 3

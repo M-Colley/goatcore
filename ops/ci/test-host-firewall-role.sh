@@ -84,6 +84,9 @@ TGT=$(ip_of tgt); CTL=$(ip_of ctl); OUT=$(ip_of out)
 log "target $TGT, controller $CTL, outsider $OUT"
 
 tgt() { docker exec "$P-tgt" sh -c "$*"; }
+# The loaded table without the SSH limit's set elements, which change with every connection.
+LIVE_AWK="$ROOT/ops/ansible/roles/goat-host-firewall/files/live-table.awk"
+live() { tgt "$1nft -s list table inet goat_host_firewall" | awk -f "$LIVE_AWK" | sha256sum; }
 ctl() { docker exec "$P-ctl" sh -c "$*"; }
 
 ctl 'mkdir -p /t && ssh-keygen -q -t ed25519 -N "" -f /t/id'
@@ -103,10 +106,10 @@ play() { # vars-file
 }
 refused() { # vars-file, the code the refusal must carry
   local before after
-  before=$(tgt 'cat /etc/goat-host-firewall/applied.sha256; nft -s list table inet goat_host_firewall | sha256sum')
+  before=$(live 'cat /etc/goat-host-firewall/applied.sha256; ')
   if play "$1"; then cat "$LOGS/$1.log"; fail "$1 was accepted"; fi
   grep -q "$2" "$LOGS/$1.log" || { cat "$LOGS/$1.log"; fail "$1 refused, but not with $2"; }
-  after=$(tgt 'cat /etc/goat-host-firewall/applied.sha256; nft -s list table inet goat_host_firewall | sha256sum')
+  after=$(live 'cat /etc/goat-host-firewall/applied.sha256; ')
   [ "$before" = "$after" ] || fail "$1 was refused but the loaded table changed"
   log "ok: refused $1 ($2), nothing changed"
 }
@@ -169,11 +172,11 @@ refused timing GB-210
 
 log "4b: check mode renders and loads nothing"
 vars checkmode "{$CORE_BASE, \"goat_host_firewall_management_sources\": [\"$CTL/32\"], \"goat_host_firewall_override\": {\"icmp-echo\": {\"drop\": true}}}"
-before=$(tgt 'cat /etc/goat-host-firewall/applied.sha256; nft -s list table inet goat_host_firewall | sha256sum')
+before=$(live 'cat /etc/goat-host-firewall/applied.sha256; ')
 ctl "cd $TESTS && ansible-playbook -i /t/hosts converge.yml --check -e @/t/checkmode.json" >"$LOGS/checkmode.log" 2>&1 \
   || { cat "$LOGS/checkmode.log"; fail "4b: the check-mode run failed"; }
 grep -q 'check mode: would load ruleset sha256 ' "$LOGS/checkmode.log" || fail "4b: check mode did not report the hash"
-[ "$before" = "$(tgt 'cat /etc/goat-host-firewall/applied.sha256; nft -s list table inet goat_host_firewall | sha256sum')" ] \
+[ "$before" = "$(live 'cat /etc/goat-host-firewall/applied.sha256; ')" ] \
   || fail "4b: check mode changed the loaded table"
 log "ok: 4b check mode changed nothing"
 
@@ -225,7 +228,7 @@ log "ok: 6"
 log "7: rollback"
 # A new SSH connection, never the multiplexed one ansible keeps open.
 fresh_ssh() { ctl "ssh -o ControlPath=none -o ConnectTimeout=3 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i /t/id ops@$TGT true" >/dev/null 2>&1; }
-before=$(tgt 'nft -s list table inet goat_host_firewall | sha256sum')
+before=$(live '')
 # A ruleset that admits SSH from nobody the controller is, loaded with the rollback
 # armed by the same commands tasks/apply.yml runs.
 tgt "python3 /src/ops/ansible/roles/goat-host-firewall/files/goat-host-firewall-render.py --input /src/ops/ansible/roles/goat-host-firewall/tests/fixtures/core.json > /tmp/cut.nft"
@@ -239,7 +242,7 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 fresh_ssh || fail "7: the rollback did not restore SSH"
-[ "$(tgt 'nft -s list table inet goat_host_firewall | sha256sum')" = "$before" ] || fail "7: the restored table is not the previous one"
+[ "$(live '')" = "$before" ] || fail "7: the restored table is not the previous one"
 log "ok: 7 the timer restored the previous table and SSH"
 
 log "9: a host managed with a password, no key"

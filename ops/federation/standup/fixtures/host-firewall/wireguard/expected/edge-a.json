@@ -6,6 +6,10 @@
     "management_sources": [
       "198.51.100.0/24"
     ],
+    "ssh_rate": {
+      "per_minute": 60,
+      "burst": 30
+    },
     "mesh_interface": "wt0",
     "mesh_udp_ports": [],
     "fabric_tcp_port": 7447,
@@ -52,5 +56,10 @@
       "forwarder_addr": ""
     }
   ],
+  "outbound": {
+    "mode": "off",
+    "allow": [],
+    "root_only": []
+  },
   "override": {}
 }

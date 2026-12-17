@@ -17,6 +17,7 @@ ops/ci/job-reads.py
 .github/actions/apt-failover/*
 ops/ci/ansible-collections.sh
 ops/ansible/peering-*.yml
+ops/ansible/host-firewall.yml
 ops/ansible/requirements.yml
 ops/ansible/roles/goat-peering-*
 ops/ansible/roles/goat-zenoh-edge/*

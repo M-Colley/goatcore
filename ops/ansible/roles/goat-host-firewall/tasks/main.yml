@@ -10,11 +10,11 @@
 - name: host-firewall | the play names a profile
   ansible.builtin.assert:
     that:
-      - goat_host_firewall_profile in ['edge', 'core']
+      - goat_host_firewall_profile in ['edge', 'core', 'host']
     fail_msg: >-
       goat-host-firewall refuses (GB-210): goat_host_firewall_profile is
       '{{ goat_host_firewall_profile }}'. The play that includes this role sets it to
-      edge or core; it is not a group_vars value.
+      edge, core or host; it is not a group_vars value.
 
 - name: host-firewall | the management sources are declared
   ansible.builtin.assert:
@@ -61,7 +61,7 @@
     pending=false; systemctl is-active --quiet "$u.timer" 2>/dev/null && pending=true
     # Every link named br-*, not only kernel bridges: the Open vSwitch br-int and br-ex are
     # links of their own type.
-    bridges=$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 | grep '^br-' \
+    bridges=$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 | grep -E '^(br-|podman)' \
               | tr -cd 'A-Za-z0-9_.\n-' | awk 'NF {printf "%s\"%s\"", (n++ ? ", " : ""), $0}')
     eph=$(tr -s ' \t' ',' < /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null | tr -cd '0-9,')
     printf '{"nft_missing": %s, "rollback_pending": %s, "profile": "%s", "applied_sha256": "%s", "applied_live_sha256": "%s", "bridges": [%s], "ephemeral": [%s]}\n' \
@@ -93,9 +93,9 @@
     fail_msg: >-
       goat-host-firewall refuses (GB-210): this host already carries the
       '{{ _hf_state.profile }}' profile, and this play would replace it with
-      '{{ goat_host_firewall_profile }}'. One host running both an edge and the core
-      router is not a shape the baseline supports; the two would replace each other's
-      rules on every run. Nothing was applied.
+      '{{ goat_host_firewall_profile }}'. One host carrying two profiles (an edge and the
+      core router, or either and the host profile) is not a shape the baseline supports;
+      the two would replace each other's rules on every run. Nothing was applied.
 
 - name: host-firewall | the peering services on this host
   ansible.builtin.command:
@@ -191,6 +191,9 @@
       host:
         ssh_port: "{{ goat_host_firewall_ssh_port | int }}"
         management_sources: "{{ goat_host_firewall_management_sources }}"
+        ssh_rate:
+          per_minute: "{{ goat_host_firewall_ssh_rate_per_minute | int }}"
+          burst: "{{ goat_host_firewall_ssh_rate_burst | int }}"
         mesh_interface: "{{ goat_host_firewall_mesh_interface }}"
         mesh_udp_ports: "{{ goat_host_firewall_mesh_udp_ports | map('int') | list }}"
         fabric_tcp_port: "{{ goat_host_firewall_fabric_tcp_port | int }}"
@@ -209,6 +212,11 @@
              | select | unique | list }}
       peerings: "{{ _hf_peerings | default([]) if goat_host_firewall_profile == 'edge' else [] }}"
       override: "{{ goat_host_firewall_override }}"
+      outbound:
+        # An unquoted `off` in YAML is false: read it as off.
+        mode: "{{ 'off' if (goat_host_firewall_outbound is boolean and not goat_host_firewall_outbound) else (goat_host_firewall_outbound | string) }}"
+        allow: "{{ goat_host_firewall_outbound_allow }}"
+        root_only: "{{ goat_host_firewall_root_only_destinations }}"
       must_reach: >-
         {{ [] if (_hf_session is skipped) else
            [{'saddr': _hf_session.stdout.split()[0], 'proto': 'tcp',
@@ -322,6 +330,7 @@
       - "rules: {{ _hf_result.rules | map(attribute='name') | join(', ') }}"
       - "dropped by the override: {{ _hf_result.dropped | join(', ') or 'none' }}"
       - "loosened: {{ _hf_result.loosened | map(attribute='rule') | join(', ') or 'none' }}"
+      - "outbound: {{ _hf_result.outbound }}"
 
 - name: host-firewall | say which listening ports this ruleset closes
   ansible.builtin.debug:

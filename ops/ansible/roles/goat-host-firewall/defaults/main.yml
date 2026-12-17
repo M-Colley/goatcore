@@ -1,23 +1,24 @@
 ---
 # Defaults for `goat-host-firewall` — the baseline host firewall of a peering edge
-# host and of the core router host it dials.
+# host, of the core router host it dials, and of any other host (profile host).
 #
 # Design: docs/design/peering-host-firewall.md
 # ADR:    docs/adr/1219-peering-edge-on-the-mesh-reaches-only-the-core-router.md
 # Plays:  peering-wg.yml and peering-edge.yml (profile edge, phase 11),
-#         peering-republisher.yml (profile core, phase 12)
+#         peering-republisher.yml (profile core, phase 12),
+#         host-firewall.yml -e target=<group> (profile host)
 #
 # Inbound default deny, in one nftables table of its own (inet goat_host_firewall).
 # It adds drops and never removes another table's: the tunnel table of
 # goat-peering-wg, docker's and the mesh client's stay as they are. Outbound is
-# unchanged.
+# unchanged unless goat_host_firewall_outbound says otherwise.
 
 # Off by default. A core host that has not switched it on sees no change at all. A
 # peering edge must switch it on: the edge plays refuse (GB-279, tasks/require.yml)
 # before changing anything while it is not true.
 goat_host_firewall_baseline: false
 
-# edge | core. Set by the play that includes the role, never in group_vars.
+# edge | core | host. Set by the play that includes the role, never in group_vars.
 goat_host_firewall_profile: ""
 
 # --- management --------------------------------------------------------------
@@ -29,6 +30,12 @@ goat_host_firewall_management_sources: []
 # refused outright.
 goat_host_firewall_management_prefix_floor: {ipv4: 24, ipv6: 64}
 goat_host_firewall_ssh_port: "{{ ansible_port | default(22) }}"
+# New SSH connections admitted per source address: per minute, and a burst. A source
+# that opens them faster is dropped until it slows down. The defaults sit above what one
+# Ansible run opens to one host, with multiplexing off. Lower is free; higher, or
+# per_minute 0 (no limit), loosens ssh-management and needs its `reason:`.
+goat_host_firewall_ssh_rate_per_minute: 60
+goat_host_firewall_ssh_rate_burst: 30
 
 # --- the mesh ----------------------------------------------------------------
 # The mesh client's interface, and its own WireGuard UDP port(s). Empty by default:
@@ -71,6 +78,27 @@ goat_host_firewall_spire_bundle_sources: []
 # in goat_host_firewall_dir/peerings/<name>.json, and the edge's ruleset admits
 # every peering stored there, so a second peering's run never cuts the first.
 goat_host_firewall_peering: {}
+
+# --- outbound ----------------------------------------------------------------
+# What this host's own network namespace may send (the output hook): its processes and
+# containers on the host network (network_mode: host). Bridged containers' traffic is
+# forwarded and is not held here. off: no output rules. log: everything passes, and
+# a destination outside the lists is logged with the prefix "goat-out-deny " (at most
+# 10 a minute), so the list can be written from what the host really sends. enforce:
+# a destination outside the lists is logged and refused. Replies, loopback, IPv6
+# neighbor discovery and DHCP requests always pass. enforce is refused unless the
+# allow list admits DNS (udp/53) and time (udp/123); root-only entries do not count.
+# With goat_host_firewall_mesh_udp_ports set, an entry (either list) must admit udp
+# to each of those ports.
+goat_host_firewall_outbound: "off"
+# Destinations any process may reach. Each entry: name, and destinations (addresses
+# or CIDRs) or interface or both; proto (tcp|udp) and ports optional. Example:
+#   - {name: resolver, destinations: [192.0.2.53], proto: udp, ports: [53]}
+#   - {name: mesh, interface: wt0}
+goat_host_firewall_outbound_allow: []
+# Destinations only root (uid 0) may reach, such as the package mirror. Same shape.
+# Root in a host-network container without user namespace remapping is uid 0 too.
+goat_host_firewall_root_only_destinations: []
 
 # --- the per-deployment override --------------------------------------------
 # A mapping of baseline rule name to change. List the names with

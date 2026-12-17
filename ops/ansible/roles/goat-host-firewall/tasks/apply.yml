@@ -37,6 +37,11 @@
     - "{{ goat_host_firewall_dir }}"
     - "{{ goat_host_firewall_dir }}/peerings"
 
+# files/live-table.awk: the listing without the SSH limit's set elements (state).
+- name: host-firewall | the filter that leaves out the SSH limit's set elements
+  ansible.builtin.set_fact:
+    _hf_awk_drop_rate_elements: "{{ lookup('ansible.builtin.file', 'live-table.awk') }}"
+
 # What is loaded now, without counters: a hand edit, or a rollback that fired after
 # the last run, shows as a difference from what that run recorded.
 - name: host-firewall | the loaded table, without counters
@@ -44,7 +49,9 @@
     set -eu
     t=$(mktemp)
     nft -s list table inet goat_host_firewall > "$t" || { rm -f "$t"; exit 3; }
-    sha256sum < "$t" | cut -d' ' -f1
+    # The SSH limit's sets fill as connections arrive (this play's own included):
+    # their elements are state, not ruleset, and are left out of the comparison.
+    awk {{ _hf_awk_drop_rate_elements | quote }} "$t" | sha256sum | cut -d' ' -f1
     rm -f "$t"
   args:
     executable: /bin/sh
@@ -171,7 +178,7 @@
         printf '%s\n' {{ _hf_result.sha256 | quote }} > "$d/applied.sha256"
         t=$(mktemp)
         nft -s list table inet goat_host_firewall > "$t"
-        sha256sum < "$t" | cut -d' ' -f1 > "$d/applied-live.sha256"
+        awk {{ _hf_awk_drop_rate_elements | quote }} "$t" | sha256sum | cut -d' ' -f1 > "$d/applied-live.sha256"
         rm -f "$t"
         printf '%s\n' {{ goat_host_firewall_profile | quote }} > "$d/profile"
         chmod 0600 "$d/applied.sha256" "$d/applied-live.sha256" "$d/profile"

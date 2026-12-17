@@ -1,0 +1,38 @@
+---
+# host-firewall.yml — the host firewall baseline (profile host) on hosts that no
+# peering play covers: observability hosts, a core host that is not a peering's core.
+#
+#   Role:    roles/goat-host-firewall/ (profile host)
+#   Design:  docs/design/peering-host-firewall.md, "The host profile"
+#   Run:     ansible-playbook host-firewall.yml -e target=<group or host>
+#
+# Inbound default deny with SSH from goat_host_firewall_management_sources (limited per
+# source address), the rules every host needs, and what the host's group_vars admit by
+# name in goat_host_firewall_override (other-tcp, other-udp, with a reason). Outbound
+# follows goat_host_firewall_outbound (off by default; log, then enforce).
+#
+# The play loads only where goat_host_firewall_baseline is true for the host; where it
+# is false, it changes nothing and refuses while a host still carries a baseline it
+# would leave loaded (tasks/off.yml). A host that carries a peering's edge or core
+# baseline is refused (one profile per host). Run it with --check first: check mode
+# renders, checks and prints the hash, and loads nothing.
+#
+# Rollback: the role arms one on every load (goat_host_firewall_rollback_seconds); to
+# take the baseline off, see the role's README, "Taking it off a host".
+- name: Host firewall baseline (profile host)
+  hosts: "{{ target | mandatory }}"
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Host firewall baseline
+      ansible.builtin.include_role:
+        name: goat-host-firewall
+      vars:
+        goat_host_firewall_profile: host
+      when: goat_host_firewall_baseline | default(false) | bool
+
+    - name: Host firewall baseline is off; refuse if a host still carries one
+      ansible.builtin.include_role:
+        name: goat-host-firewall
+        tasks_from: off.yml
+      when: not (goat_host_firewall_baseline | default(false) | bool)

@@ -620,6 +620,12 @@ fn host_input(s: &Scope, profile: &str) -> Result<Value, String> {
     Ok(json!({
         "ssh_port": ssh_port,
         "management_sources": to_json(&g("goat_host_firewall_management_sources")?),
+        "ssh_rate": {
+            "per_minute": int_of(&g("goat_host_firewall_ssh_rate_per_minute")?)
+                .ok_or("goat_host_firewall_ssh_rate_per_minute is not a number")?,
+            "burst": int_of(&g("goat_host_firewall_ssh_rate_burst")?)
+                .ok_or("goat_host_firewall_ssh_rate_burst is not a number")?,
+        },
         "mesh_interface": to_json(&g("goat_host_firewall_mesh_interface")?),
         "mesh_udp_ports": ints(&g("goat_host_firewall_mesh_udp_ports")?, "goat_host_firewall_mesh_udp_ports")?,
         "fabric_tcp_port": int_of(&g("goat_host_firewall_fabric_tcp_port")?).ok_or("goat_host_firewall_fabric_tcp_port is not a number")?,
@@ -907,12 +913,28 @@ pub fn input(c: &HostContext, host: &str, profile: &str) -> Result<Value, String
         Some("goat-host-firewall"),
         Y::Mapping(Default::default()),
     )?);
+    // As the role reads it: an unquoted `off` in YAML is false.
+    let fw = Some("goat-host-firewall");
+    let mode = match s.get("goat_host_firewall_outbound", fw, Y::String("off".into()))? {
+        Y::Bool(false) => "off".to_string(),
+        v => scalar(&v).ok_or("goat_host_firewall_outbound is not a single word")?,
+    };
+    let outbound = json!({
+        "mode": mode,
+        "allow": to_json(&s.get("goat_host_firewall_outbound_allow", fw, Y::Sequence(vec![]))?),
+        "root_only": to_json(&s.get(
+            "goat_host_firewall_root_only_destinations",
+            fw,
+            Y::Sequence(vec![]),
+        )?),
+    });
     s.check_parsed()?;
     Ok(json!({
         "schema": "goat-host-firewall-input/v1",
         "profile": profile,
         "host": host_v,
         "peerings": peerings,
+        "outbound": outbound,
         "override": override_v,
     }))
 }
