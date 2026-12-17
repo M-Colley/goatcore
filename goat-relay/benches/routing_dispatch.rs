@@ -29,12 +29,13 @@
                         // doc coverage.
 
 use bytes::Bytes;
-use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use goat_relay::routing::RoutingTable;
 use goat_relay_protocol::messages::payload::{
     rewrite_peer_id, Transport, TRANSPORT_PAYLOAD_OFFSET, TRANSPORT_PEER_ID_OFFSET,
 };
 use goat_relay_protocol::messages::{PeerId, PEER_ID_SIZE};
+use std::hint::black_box;
 use tokio::sync::mpsc;
 
 fn peer(b: u8) -> PeerId {

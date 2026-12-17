@@ -87,7 +87,7 @@ tokio = { version = "1", features = ["test-util", "macros", "rt"] }
 # Microbenchmark harness for the routing-dispatch hot path. Matches
 # upstream's relay/test/benchmark_test.go shape via cargo bench rather
 # than `go test -bench`. Mirrors goat-relay-protocol/benches/wire_format.rs.
-criterion = { version = "0.5", default-features = false, features = ["plotters", "cargo_bench_support"] }
+criterion = { version = "0.8", default-features = false, features = ["plotters", "cargo_bench_support"] }
 
 [lints.rust]
 unsafe_code = "deny"
