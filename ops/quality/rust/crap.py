@@ -30,6 +30,8 @@ With --base, a local check of one branch, an unlisted function counts only when
 its span touches a line changed against REF. The nightly run does not give it:
 a rename or a lost test changes no line of the function.
 `baseline` rewrites the `crap` section of baseline.json from this measurement.
+A row may carry a `reason`, written by hand: why its function has no tests.
+`baseline` keeps it.
 Every command needs rust-code-analysis-cli on PATH (version in baseline.json).
 """
 
@@ -328,8 +330,10 @@ def cmd_baseline(a) -> int:
     fns = measure(Path(a.lcov))
     base["crap"]["measured_at"] = subprocess.run(
         ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    reasons = {(f["file"], f["function"]): {"reason": f["reason"]} for f in base["crap"]["functions"] if "reason" in f}
     base["crap"]["functions"] = [
-        {k: f[k] for k in ("file", "function", "complexity", "coverage", "crap")} for f in fns if f["crap"] > thr]
+        {k: f[k] for k in ("file", "function", "complexity", "coverage", "crap")}
+        | reasons.get((f["file"], f["function"]), {}) for f in fns if f["crap"] > thr]
     path.write_text(json.dumps(base, indent=2) + "\n")
     print(f"{len(base['crap']['functions'])} functions over CRAP {thr} written to {path}")
     return 0

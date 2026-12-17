@@ -84,6 +84,21 @@ class Check(unittest.TestCase):
         self.assertNotIn("FAIL:", out)
         self.assertNotIn("COVERED:", out)
 
+    def test_a_new_baseline_keeps_the_reason_of_a_row(self):
+        m = load_crap()
+        m.measure = lambda lcov: [fn("f", 60.0, 0.0), fn("g", 50.0, 0.0), fn("h", 10.0, 1.0)]
+        with tempfile.TemporaryDirectory() as t:
+            baseline = pathlib.Path(t) / "baseline.json"
+            baseline.write_text(json.dumps({"crap": {"threshold": 30, "functions": [
+                {"file": "a/src/lib.rs", "function": "f", "crap": 40.0, "reason": "needs root"},
+                {"file": "a/src/lib.rs", "function": "g", "crap": 40.0},
+                {"file": "a/src/lib.rs", "function": "h", "crap": 40.0, "reason": "needs root"}]}}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                m.cmd_baseline(argparse.Namespace(lcov="unused", baseline=str(baseline)))
+            rows = json.loads(baseline.read_text())["crap"]["functions"]
+        self.assertEqual([(r["function"], r["crap"], r.get("reason")) for r in rows],
+                         [("f", 60.0, "needs root"), ("g", 50.0, None)])
+
     def test_with_a_base_an_unlisted_function_counts_only_when_its_lines_changed(self):
         unlisted = [fn("f", 90.0, 0.0), fn("g", 90.0, 0.0, start=20)]
         rc, out = self.check(unlisted, base="REF", changed=[3])

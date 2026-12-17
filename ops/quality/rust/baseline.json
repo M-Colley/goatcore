@@ -336,6 +336,14 @@
         "crap": 3422.0
       },
       {
+        "file": "goat-edr-sensor/src/main.rs",
+        "function": "run",
+        "complexity": 58,
+        "coverage": 0.0,
+        "crap": 3422.0,
+        "reason": "Needs root and a running kernel: it loads the eBPF object and serves its events until a signal. Covered by crates/goat-edr-sensor/tests/live.sh, which the coverage run does not start."
+      },
+      {
         "file": "goatbuilder/src/play_rollback.rs",
         "function": "rollback",
         "complexity": 56,
@@ -558,6 +566,14 @@
         "complexity": 46,
         "coverage": 0.2384,
         "crap": 980.75
+      },
+      {
+        "file": "goat-edr-sensor/src/main.rs",
+        "function": "attach",
+        "complexity": 30,
+        "coverage": 0.0,
+        "crap": 930.0,
+        "reason": "Needs root and a running kernel: it loads and attaches the eBPF programs. Covered by crates/goat-edr-sensor/tests/live.sh, which the coverage run does not start."
       },
       {
         "file": "goatbuilder/src/tutor.rs",
@@ -5031,6 +5047,14 @@
         "complexity": 6,
         "coverage": 0.0,
         "crap": 42.0
+      },
+      {
+        "file": "goat-edr-sensor/src/main.rs",
+        "function": "main",
+        "complexity": 6,
+        "coverage": 0.0,
+        "crap": 42.0,
+        "reason": "Needs root and a running kernel: past its arguments, which have a test, it only calls run. Covered by crates/goat-edr-sensor/tests/live.sh, which the coverage run does not start."
       },
       {
         "file": "goatbuilder/src/pins/verify.rs",
