@@ -32,6 +32,19 @@ unlisted() {
   LC_ALL=C comm -13 <(listed | LC_ALL=C sort) <(by_content | LC_ALL=C sort)
 }
 
+# What the workflow at $1 is missing: one line each, nothing when it is whole.
+# Comment lines do not count: a path or a call named only in a comment does nothing.
+workflow_problems() {
+  local glob code
+  code=$(grep -vE '^[[:space:]]*#' "$1")
+  for glob in "'**/Dockerfile'" "'**/Dockerfile.*'" "'**/*.Dockerfile'"; do
+    grep -qF -- "- $glob" <<< "$code" ||
+      echo "check-dockerfiles-linted: the pull_request paths of $1 miss $glob"
+  done
+  grep -qF '<(ops/ci/check-dockerfiles-linted.sh --list)' <<< "$code" ||
+    echo "check-dockerfiles-linted: $1 does not lint the files ops/ci/check-dockerfiles-linted.sh --list names"
+}
+
 self_test() {
   local t
   t=$(mktemp -d)
@@ -55,6 +68,16 @@ self_test() {
     git mv c/Containerfile c/Dockerfile.tool
     got=$(unlisted)
     [ -z "$got" ] || { echo "self-test: expected nothing refused after the rename, got: $got" >&2; exit 1; }
+    # A workflow that names the paths and the --list call only in comments lints nothing.
+    printf '%s\n' "# paths: - '**/Dockerfile' - '**/Dockerfile.*' - '**/*.Dockerfile'" \
+      "# files < <(ops/ci/check-dockerfiles-linted.sh --list)" \
+      'on:' '  pull_request:' '    paths:' "      # - '**/Dockerfile'" \
+      "      # - '**/Dockerfile.*'" "      # - '**/*.Dockerfile'" \
+      'jobs:' '  lint:' '    steps:' '      - run: echo nothing linted' > commented.yml
+    got=$(workflow_problems commented.yml | wc -l | tr -d ' ')
+    [ "$got" = 4 ] || { echo "self-test: expected 4 problems in a workflow that names everything only in comments, got $got" >&2; exit 1; }
+    got=$(workflow_problems "$OLDPWD/$WORKFLOW")
+    [ -z "$got" ] || { echo "self-test: expected $WORKFLOW whole, got: $got" >&2; exit 1; }
   )
   echo "check-dockerfiles-linted --self-test: ok"
 }
@@ -72,15 +95,7 @@ while IFS= read -r f; do
   echo "check-dockerfiles-linted: $f starts with FROM but $WORKFLOW does not lint it: name it Dockerfile, Dockerfile.<name> or <name>.Dockerfile" >&2
   bad=1
 done <<< "$(unlisted)"
-for glob in "'**/Dockerfile'" "'**/Dockerfile.*'" "'**/*.Dockerfile'"; do
-  grep -qF -- "- $glob" "$WORKFLOW" || {
-    echo "check-dockerfiles-linted: the pull_request paths of $WORKFLOW miss $glob" >&2
-    bad=1
-  }
-done
-grep -qF 'ops/ci/check-dockerfiles-linted.sh --list' "$WORKFLOW" || {
-  echo "check-dockerfiles-linted: $WORKFLOW does not lint the files ops/ci/check-dockerfiles-linted.sh --list names" >&2
-  bad=1
-}
+problems=$(workflow_problems "$WORKFLOW")
+[ -z "$problems" ] || { printf '%s\n' "$problems" >&2; bad=1; }
 [ "$bad" = 0 ] && echo "check-dockerfiles-linted: $(listed | wc -l | tr -d ' ') Dockerfiles, all linted by $WORKFLOW"
 exit "$bad"
