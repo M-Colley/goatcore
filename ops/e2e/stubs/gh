@@ -13,9 +13,12 @@ What it answers, and how, so nobody mistakes a hermetic pass for live proof:
   pr list … --head <branch> --json number -q …        -> the stub's PR number for that branch, or nothing
   pr create … --head <branch> …                       -> opens a stub PR; prints its URL
   pr checks <n> …                                     -> one passing check line
-  pr merge <n> … --squash --delete-branch [--admin]   -> a REAL squash merge of that branch
+  pr merge <n> … --squash [--admin]                   -> a REAL squash merge of that branch
                                                          into main of the bare origin at
                                                          $E2E_ORIGIN, then the branch is deleted
+  pr view <n> … --json state,mergeCommit [-q …]       -> the stub PR's state (OPEN, MERGED) and
+                                                         its merge commit: "<STATE> <oid>" with -q,
+                                                         else as JSON
   anything else                                       -> recorded, exit 0, no output
 
 Every call is appended to $E2E_RECORD_DIR/gh-calls.jsonl. State (PR numbers)
@@ -91,7 +94,7 @@ def out(text, rc=0):
 
 
 def squash_merge(branch, number):
-    """Squash <branch> into main of the bare origin, delete the branch: what `gh pr merge --squash --delete-branch` does."""
+    """Squash <branch> into main of the bare origin, delete the branch: what `gh pr merge --squash` does in a repository that deletes merged branches."""
     if not ORIGIN:
         out("gh-stub: E2E_ORIGIN is not set; cannot merge", 1)
     tmp = tempfile.mkdtemp(prefix="gh-stub-merge-")
@@ -112,7 +115,7 @@ def squash_merge(branch, number):
         git("commit", "-q", "-m", f"{title} (#{number})")
     git("push", "-q", "origin", "main")
     git("push", "-q", "origin", "--delete", branch, check=False)
-    sha = git("rev-parse", "--short", "HEAD").stdout.strip()
+    sha = git("rev-parse", "HEAD").stdout.strip()
     return sha
 
 
@@ -178,7 +181,12 @@ def main():
         if sub == "view":
             n = a[2] if len(a) > 2 else ""
             pr = st["prs"].get(str(n), {})
-            out(json.dumps(pr))
+            if not pr:
+                out("", 1)
+            oid = pr.get("merged_sha", "")
+            if opt("-q") or opt("--jq"):
+                out(f"{pr['state'].upper()} {oid}")
+            out(json.dumps({"state": pr["state"].upper(), "mergeCommit": {"oid": oid} if oid else None}))
         out("")
     out("")
 

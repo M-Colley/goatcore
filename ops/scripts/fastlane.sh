@@ -480,6 +480,11 @@ else
   git -C "$REPO" fetch -q origin main
   git -C "$REPO" checkout -q main && GOAT_ALLOW_MASTER_GIT_MUTATE=1 git -C "$REPO" merge -q --ff-only origin/main \
     || die "the pin landed, but $REPO could not return to main at origin/main — fast-forward it, then deploy with ops/scripts/deploy-component.sh $COMPONENT --goatnet <g>"
+  # The deploys below install what this checkout pins, so main has to carry the
+  # ref that was asked for before any of them starts.
+  on_main="$(git -C "$REPO" show origin/main:ops/pins/fleet-pins.yaml | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["components"][sys.argv[1]].get("fleet") or "")' "$COMPONENT")"
+  [ "$on_main" = "$NEW_REF" ] \
+    || die "main pins $COMPONENT at ${on_main:-no fleet value}, not $NEW_REF — nothing was deployed"
 fi
 if [ "$DEPLOY" -eq 1 ]; then
   step "deploying to every goatnet the component belongs on"

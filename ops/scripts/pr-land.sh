@@ -9,10 +9,14 @@
 #
 # The worktree is a linked worktree on <branch> (the git guard refuses bare git
 # on the master tree; every git call here carries -C). --paths defaults to
-# everything modified/added under the worktree. Merge is squash with branch
-# deletion; this repository does not allow auto-merge, so the merge is
-# performed here after the checks report, with --admin as the fallback the
-# repository's protection needs. A failed check stops the leg and names it.
+# everything modified/added under the worktree. Merge is squash, performed here
+# after the checks report, with --admin as the fallback the repository's
+# protection needs. A failed check stops the leg and names it. On a main with a
+# merge queue `gh pr merge` only adds the PR to the queue, so the leg waits until
+# GitHub reports the PR merged and its merge commit is on the fetched
+# origin/main, and only then deletes the branch and prints the commit.
+# Exit 0: merged (or nothing to land). 1: failed or closed unmerged. 3: still
+# not merged after PR_LAND_MERGE_WAIT seconds (default 3600): nothing landed yet.
 set -euo pipefail
 WT=""; BR=""; TITLE=""; BODY=""; DRY=0; PATHS=()
 while [ $# -gt 0 ]; do
@@ -23,7 +27,7 @@ while [ $# -gt 0 ]; do
     --body-file) BODY="$2"; shift 2 ;;
     --paths)    shift; while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do PATHS+=("$1"); shift; done ;;
     --dry-run)  DRY=1; shift ;;
-    -h|--help)  sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "pr-land: unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -73,9 +77,33 @@ if gh pr checks "$N" -R "$REPO_SLUG" 2>/dev/null | awk -F'\t' '{print $2}' | gre
   gh pr checks "$N" -R "$REPO_SLUG" 2>/dev/null | awk -F'\t' '$2=="fail"{print "  " $1 "  " $4}' >&2
   exit 1
 fi
-gh pr merge "$N" -R "$REPO_SLUG" --squash --delete-branch 2>/dev/null \
-  || gh pr merge "$N" -R "$REPO_SLUG" --squash --delete-branch --admin 2>&1 | tail -1 >&2
-git -C "$WT" fetch -q origin main
+# No --delete-branch: gh refuses it on a base with a merge queue, and deleting
+# the branch of a queued PR takes it out of the queue. It is deleted once merged.
+gh pr merge "$N" -R "$REPO_SLUG" --squash 2>/dev/null \
+  || gh pr merge "$N" -R "$REPO_SLUG" --squash --admin 2>&1 | tail -1 >&2
+# `gh pr merge` returns 0 when it has only queued the PR. Merged means GitHub
+# says MERGED and the merge commit is on origin/main as fetched here.
+pr_state() { # prints "<STATE> <merge commit oid>"; nothing when gh cannot say
+  gh pr view "$N" -R "$REPO_SLUG" --json state,mergeCommit -q '.state + " " + (.mergeCommit.oid // "")' 2>/dev/null || true
+}
+DEADLINE=$(( $(date +%s) + ${PR_LAND_MERGE_WAIT:-3600} ))
+while :; do
+  OUT="$(pr_state)"; state="${OUT%% *}"; OID="${OUT#"$state"}"; OID="${OID# }"
+  case "$state" in
+    MERGED)
+      git -C "$WT" fetch -q origin main || true
+      if [ -n "$OID" ] && git -C "$WT" merge-base --is-ancestor "$OID" origin/main 2>/dev/null; then break; fi ;;
+    CLOSED) echo "pr-land: PR #$N was closed without merging — nothing landed" >&2; exit 1 ;;
+  esac
+  if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+    echo "pr-land: PR #$N is not on main after ${PR_LAND_MERGE_WAIT:-3600}s (state: ${state:-unknown}) — nothing landed yet; it may still be in the merge queue" >&2
+    exit 3
+  fi
+  say "PR #$N is ${state:-in an unknown state}, not yet on main — waiting"
+  sleep 20
+done
+# best effort: a repository that deletes merged branches has already done it
+gh api -X DELETE "repos/$REPO_SLUG/git/refs/heads/$BR" >/dev/null 2>&1 || true
 SHA="$(git -C "$WT" rev-parse --short=12 origin/main)"
 say "merged #$N — main is $SHA"
 printf '%s\n' "$SHA"

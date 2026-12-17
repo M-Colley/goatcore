@@ -447,11 +447,13 @@ tests/peerview-lifecycle-sweep-url.bats
 tests/portable-topic-lookups.bats
 tests/portal-cert-sign-fake-bool.bats
 tests/pr-head-checks.bats
+tests/pr-land-merge-queue.bats
 tests/pr-readiness.bats
 tests/probation-forwardauth.bats
 tests/probe-launcher.bats
 tests/project-setting.bats
 tests/rc*
+tests/release-pin-on-main.bats
 tests/reproduce-env.bats
 tests/require-secret.bats
 tests/retro-backfill.bats

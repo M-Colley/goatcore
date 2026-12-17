@@ -51,7 +51,7 @@ It performs the mechanical steps that `graduate.py hotfix` only *prints*:
 | 6 | Re-sign each intent with its own goatnet's CA key |
 | 7 | Write a `hotfix`-class record marking it a fastlane |
 | 8 | **Abandon superseded records**, with machine-readable reasons |
-| 9 | Re-run the gates, land the pin PR (`pr-land.sh`: commit, checks, squash-merge), then deploy every goatnet the component belongs on and verify each host's deploy ledger names the new ref (`deploy-component.sh`) |
+| 9 | Re-run the gates, land the pin PR (`pr-land.sh`: commit, checks, squash-merge, then wait until the merge commit is on `origin/main`, through a merge queue where there is one), stop if `main` does not pin the new ref, then deploy every goatnet the component belongs on and verify each host's deploy ledger names the new ref (`deploy-component.sh`) |
 
 `--dry-run` stops before any mutation. `--no-deploy` stops after the pin lands in main.
 

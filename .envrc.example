@@ -3234,6 +3234,9 @@ export PROVENANCE_RECONCILE_ALLOWLIST=""
 # ops/ci/check-pin-move-link.py
 export PR_BODY=""
 
+# ops/scripts/pr-land.sh
+export PR_LAND_MERGE_WAIT=""
+
 # .github/commit-identity/check.py, .github/workflows/leak-gate.yml
 export PR_NUMBER=""
 

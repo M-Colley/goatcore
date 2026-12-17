@@ -521,6 +521,19 @@ regen_sign_check() {
   run python3 "$WT/ops/release/graduate.py" check
   run python3 "$WT/ops/pins/generate-pins.py" --check
 }
+repo_to_main() { # the checkout the deploy reads, fast-forwarded to the merged pin
+  # The pin PR just merged advanced the trunk. deploy-component.sh (next step)
+  # runs Ansible from THIS checkout ($REPO); ansible-preflight refuses a stale
+  # tree, so fast-forward $REPO to the merge before the deploy — or it is
+  # refused "local main is N behind origin/main" (the pitfall that stalled the
+  # first microscope rc, re-staling it on every re-run). The top-of-script
+  # guard guarantees $REPO is on main/master; ff-only, with the ADR 0013
+  # override the destructive-git hook requires for the master tree.
+  RBR="$(git -C "$REPO" symbolic-ref --quiet --short HEAD 2>/dev/null || echo main)"
+  git -C "$REPO" fetch -q origin "$RBR"
+  GOAT_ALLOW_MASTER_GIT_MUTATE=1 git -C "$REPO" merge --ff-only "origin/$RBR" >/dev/null \
+    || die "could not fast-forward $REPO to origin/$RBR after landing the PR — $RBR has diverged; resolve it, then re-run the same command (re-running is safe — the pin PR already landed and rc.sh resumes)"
+}
 land() { # $1 title, $2 body
   if [ "$ASSEMBLED" = 1 ]; then
     if [ "$DRY" = 1 ]; then
@@ -538,6 +551,8 @@ land() { # $1 title, $2 body
     if [ -z "$CHANGED" ]; then
       git -C "$WT" checkout -q -- . 2>/dev/null || true
       note "pins already current on main; nothing to land"
+      # merged by an earlier run, perhaps after it stopped waiting on the queue
+      repo_to_main
       return 0
     fi
   fi
@@ -546,19 +561,21 @@ land() { # $1 title, $2 body
   # if/fi, not `[ ] &&`: as the last statement a false test would be this
   # function's exit status, and set -e ended every --dry-run here, silently.
   if [ "$DRY" = 0 ]; then
-    # The pin PR just merged advanced the trunk. deploy-component.sh (next step)
-    # runs Ansible from THIS checkout ($REPO); ansible-preflight refuses a stale
-    # tree, so fast-forward $REPO to the merge before the deploy — or it is
-    # refused "local main is N behind origin/main" (the pitfall that stalled the
-    # first microscope rc, re-staling it on every re-run). The top-of-script
-    # guard guarantees $REPO is on main/master; ff-only, with the ADR 0013
-    # override the destructive-git hook requires for the master tree.
-    RBR="$(git -C "$REPO" symbolic-ref --quiet --short HEAD 2>/dev/null || echo main)"
-    git -C "$REPO" fetch -q origin "$RBR"
-    GOAT_ALLOW_MASTER_GIT_MUTATE=1 git -C "$REPO" merge --ff-only "origin/$RBR" >/dev/null \
-      || die "could not fast-forward $REPO to origin/$RBR after landing the PR — $RBR has diverged; resolve it, then re-run the same command (re-running is safe — the pin PR already landed and rc.sh resumes)"
+    repo_to_main
     git -C "$WT" checkout -q -B "chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)" origin/main
   fi
+}
+require_pin() { # $1 goatnet key: refuse to deploy unless the tree the deploy reads pins $REF there
+  [ "$DRY" = 0 ] || return 0   # a dry run has no digest and lands nothing
+  local pinned
+  pinned="$(python3 - "$PINS" "$COMP" "$1" <<'PY'
+import sys, yaml
+comp = yaml.safe_load(open(sys.argv[1]))["components"][sys.argv[2]]
+dev = (comp.get("deviations") or {}).get(sys.argv[3]) or {}
+print(dev.get("value") or comp.get("fleet") or "")
+PY
+)"
+  [ "$pinned" = "$REF" ] || die "main pins $COMP on $1 at ${pinned:-no value}, not $REF — nothing was deployed to $1"
 }
 runner_var() {
   python3 - "$RUNNERS" "$1" "$2" <<'PY'
@@ -656,6 +673,7 @@ What $TAG carries ($CHANGES_LINE):
 $CHANGES"
   # --- 4 dev deploy
   step "deploy $TAG to $DEV"
+  require_pin "$DEV"
   run_with_dry_flag "$DEPLOY_HERE/deploy-component.sh" "$COMP" --goatnet "$DEV"
 fi
 
@@ -786,6 +804,7 @@ fi
 note "record $REC"
 fi
 step "deploy $TAG to $PRE"
+require_pin "$PRE"
 run_with_dry_flag "$DEPLOY_HERE/deploy-component.sh" "$COMP" --goatnet "$PRE"
 step "live rows on $PRE"
 if ! rows_on "$PRE"; then die "a live row FAILED on $PRE after the dev PASS — leave the candidate open, investigate; graduate.py refuses without convergence evidence"; fi
@@ -886,6 +905,7 @@ PY
   regen_sign_check
   land "chore(release): $TAG graduates; fleet runs it and $PROD folds (ADR 1120/1173)" "Candidate record $(basename "$REC") graduated with the operator ack of $ACK after the soak on $PRE. fleet: is now $REF; the $DEV, $PRE and $PROD deviations that carried the candidate (or the hotfix it replaces) are deleted, so every rung reads one value. Pins and intents regenerated and re-signed; graduate.py check and generate-pins --check pass."
   step "deploy $TAG to $PROD"
+  require_pin "$PROD"
   run_with_dry_flag "$DEPLOY_HERE/deploy-component.sh" "$COMP" --goatnet "$PROD"
   step "every rung reads $TAG"
   for g in "$DEV" "$PRE"; do run_with_dry_flag "$DEPLOY_HERE/deploy-component.sh" "$COMP" --goatnet "$g" --verify-only; done
