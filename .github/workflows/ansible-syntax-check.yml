@@ -606,6 +606,9 @@ jobs:
       - name: Audit rule changes survive a report-only run and restart Prometheus once
         run: python3 ops/ansible/tests/observability/test_audit_rules.py
 
+      - name: A rerun restarts a Prometheus that has not loaded the staged rules; the smoke waits for MinIO (localhost only)
+        run: python3 ops/ansible/tests/observability/test_prometheus_activation.py
+
       - name: The front door reaches its mutual-TLS backends over SPIFFE certificates (render, localhost only)
         run: |
           python3 ops/ansible/tests/backend-mtls/test_backend_mtls_render.py

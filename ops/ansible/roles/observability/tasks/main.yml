@@ -285,6 +285,21 @@
     mode: "0644"
   notify: Restart prometheus container
 
+# The copies above notify only when this run changes a file. A run interrupted
+# after a copy and before the handler leaves the new files on disk and the old
+# ones loaded, and the next run copies nothing; compare the running container.
+- name: Restart Prometheus when it has not loaded the staged configuration and rules
+  ansible.builtin.script:
+    cmd: >-
+      {{ (role_path ~ '/../../files/prometheus-rules-stale.sh') | quote }} prometheus
+      {{ (compose_dir ~ '/monitoring/prometheus.yml') | quote }}
+      {{ (compose_dir ~ '/monitoring/rules') | quote }}
+    executable: bash
+  register: _prom_rules_loaded
+  changed_when: "'STALE' in _prom_rules_loaded.stdout"
+  notify: Restart prometheus container
+  when: prometheus_enabled | default(true) | bool
+
 # ---------------------------------------------------------------------------
 # 3. Append observability-specific keys to /opt/mgmt-host/.env.
 # ---------------------------------------------------------------------------

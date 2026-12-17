@@ -43,6 +43,14 @@ the MinIO role deploys by default. Setting `minio_enabled: false` disables the
 scrape. With storage TLS enabled, the scraper verifies the storage service name
 against the configured CA.
 
+Built: a deploy restarts Prometheus when its container started before the
+newest staged configuration or rule file was written, so a rerun after a run
+interrupted between the copy and the restart still loads the rules. A site with
+`prometheus_enabled: false` restarts no Prometheus. On a legacy management host,
+the site-bootstrap smoke test judges the minio-bucket target only once MinIO's
+compose file is in `minio_compose_dir`, or always when storage TLS is on;
+`minio-bootstrap.yml` deploys MinIO as a separate play.
+
 A missing or zero quota produces no ratio. Before relying on the warning, verify
 the minio-bucket target, both byte gauges, a positive quota and loaded rules on
 each covered store. Check the warning receiver with the administrator and

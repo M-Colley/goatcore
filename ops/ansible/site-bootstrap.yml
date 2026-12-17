@@ -1375,6 +1375,21 @@
         - prom_yml_local.stat is defined
         - prom_yml_local.stat.exists | default(false)
 
+    # The observability role scrapes this host's MinIO bucket endpoint wherever
+    # minio_enabled is unset or true (the MinIO role's own default), and
+    # minio-bootstrap.yml, a separate play, deploys MinIO. Until MinIO is on this
+    # host, that one target is down by design: it is judged only once
+    # minio_compose_dir holds MinIO's compose file. With storage TLS the target
+    # is the storage service name and is always judged.
+    - name: Is MinIO deployed on this host? (legacy on-mgmt-host obs only)
+      ansible.builtin.stat:
+        path: "{{ minio_compose_dir | default('/opt/minio') }}/docker-compose.yml"
+      register: smoke_minio_local
+      when:
+        - has_mgmt_api | default(false) | bool
+        - prom_yml_local.stat is defined
+        - prom_yml_local.stat.exists | default(false)
+
     - name: All Prometheus scrape targets must be healthy (legacy on-mgmt-host obs only)
       ansible.builtin.uri:
         url: "http://127.0.0.1:9092/api/v1/targets?state=any"
@@ -1382,9 +1397,15 @@
       register: prom_targets
       retries: 12
       delay: 5
+      vars:
+        _smoke_not_yet_deployed: >-
+          {{ [] if (minio_tls_enabled | default(false) | bool)
+                   or (smoke_minio_local.stat.exists | default(false))
+             else ['minio-bucket'] }}
       until: >-
         (prom_targets.json.data.activeTargets
           | selectattr('health','equalto','down')
+          | rejectattr('scrapePool','in', _smoke_not_yet_deployed)
           | list | length) == 0
       when:
         - has_mgmt_api | default(false) | bool

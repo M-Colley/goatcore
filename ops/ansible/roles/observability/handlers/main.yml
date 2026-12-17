@@ -13,6 +13,9 @@
       - restart
       - prometheus
   changed_when: true
+  # Only where the site runs Prometheus (prometheus_enabled; unset = on): a
+  # container left over after the site turned it off is not restarted.
+  when: prometheus_enabled | default(true) | bool
 
 - name: Restart alertmanager container
   # Same inode-pinning reason as Prometheus: template: rewrites the

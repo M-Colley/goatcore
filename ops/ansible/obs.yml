@@ -338,6 +338,21 @@
         - { suffix: "/audit-subscriber.yml", mode: "0644" }
       when: audit_rule_after.stat.exists
 
+    # The checksum above sees only this run's copy. A run interrupted after the
+    # copy and before the handler leaves the new rules on disk and the old ones
+    # loaded, and the next run copies nothing; compare the running container.
+    - name: Restart Prometheus when it has not loaded the staged audit rules
+      ansible.builtin.script:
+        cmd: >-
+          {{ (playbook_dir ~ '/files/prometheus-rules-stale.sh') | quote }}
+          {{ (obs_prefix ~ '-prometheus') | quote }}
+          {{ (compose_dest_dir ~ '/prometheus/rules/audit-subscriber.yml') | quote }}
+        executable: bash
+      register: audit_rule_loaded
+      changed_when: "'STALE' in audit_rule_loaded.stdout"
+      notify: Restart obs prometheus
+      when: audit_rule_after.stat.exists
+
     - name: Prepare public storage trust directory for observability
       ansible.builtin.file:
         path: "{{ minio_client_ca_path | default('/etc/goat/storage-ca/ca.crt') | dirname }}"
