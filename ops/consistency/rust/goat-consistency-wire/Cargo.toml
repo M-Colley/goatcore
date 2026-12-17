@@ -10,5 +10,5 @@ description = "The ConsistencyV1 wire types (EnvHealthV1 arm 15) shared by the r
 # canonical schema is proto/events/env_health_v1.proto.
 
 [dependencies]
-prost = "0.13"
+prost = "0.14"
 serde = { version = "1", features = ["derive"] }

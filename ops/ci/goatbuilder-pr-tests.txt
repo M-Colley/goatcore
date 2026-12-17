@@ -112,6 +112,7 @@ path ops/time-hygiene/**
 path ops/tutorials/**
 path ops/validation/**
 path ops/warrant/**
+path proto/events/golden/event-wire.tsv
 path rust-toolchain
 path rust-toolchain.toml
 path terraform/modules/goat-relay/**

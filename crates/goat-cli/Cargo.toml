@@ -69,8 +69,8 @@ zenoh = { version = "=1.10.2", default-features = false, features = ["transport_
 # Dynamic protobuf decode for `goat sub --decode` (Phase D.B). Same
 # crate pair panoscope uses for its Decoded stream view; reuses the
 # select-by-declared-format pattern that closed the first-message-fallback class.
-prost-reflect = { version = "0.14", features = ["serde"] }
-prost = "0.13"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost = "0.14"
 # Phase F.2 — `goat services` reads ops/serve/services.yaml (the SoT
 # per CLAUDE.md §Hosted services) and probes each service's
 # `https://<name>.<domain_suffix><health_path or />`. Reqwest config

@@ -176,6 +176,7 @@ jobs:
             ops/tutorials/**
             ops/validation/**
             ops/warrant/**
+            proto/events/golden/event-wire.tsv
             rust-toolchain
             rust-toolchain.toml
             terraform/modules/goat-relay/**

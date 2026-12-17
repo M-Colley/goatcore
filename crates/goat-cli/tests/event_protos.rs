@@ -840,6 +840,127 @@ fn every_prost_source_is_listed() {
     }
 }
 
+// ----------------------------------------------------------------- wire bytes
+
+/// The committed `.proto` files as a descriptor pool, built without protoc.
+fn descriptor_pool(protos: &ProtoFile) -> prost_reflect::DescriptorPool {
+    use prost_reflect::prost_types::{
+        field_descriptor_proto::{Label as L, Type as T},
+        DescriptorProto, EnumDescriptorProto, EnumValueDescriptorProto, FieldDescriptorProto,
+        FileDescriptorProto, FileDescriptorSet, OneofDescriptorProto,
+    };
+    let message = |name: &String, msg: &ProtoMessage| {
+        let mut oneofs: Vec<String> = Vec::new();
+        for f in msg.fields.values() {
+            if let Some(o) = f.oneof.as_ref().filter(|o| !oneofs.contains(o)) {
+                oneofs.push(o.clone());
+            }
+        }
+        // proto3 `optional` is a oneof of one field, declared after the real ones.
+        for f in msg.fields.values().filter(|f| f.label == Label::Optional) {
+            oneofs.push(format!("_{}", f.name));
+        }
+        let field = |(tag, f): (&u32, &ProtoField)| {
+            let ty = match f.ty.as_str() {
+                "string" => T::String,
+                "bool" => T::Bool,
+                "double" => T::Double,
+                "int32" => T::Int32,
+                "int64" => T::Int64,
+                "uint32" => T::Uint32,
+                "uint64" => T::Uint64,
+                t if protos.messages.contains_key(t) => T::Message,
+                t if protos.enums.contains_key(t) => T::Enum,
+                t => panic!("{name}.{}: type {t}", f.name),
+            };
+            let optional = f.label == Label::Optional;
+            let oneof = match &f.oneof {
+                Some(o) => Some(o.clone()),
+                None => optional.then(|| format!("_{}", f.name)),
+            };
+            FieldDescriptorProto {
+                name: Some(f.name.clone()),
+                number: Some(*tag as i32),
+                label: Some(match f.label {
+                    Label::Repeated => L::Repeated as i32,
+                    _ => L::Optional as i32,
+                }),
+                r#type: Some(ty as i32),
+                type_name: matches!(ty, T::Message | T::Enum).then(|| format!(".{}", f.ty)),
+                oneof_index: oneof.map(|o| oneofs.iter().position(|n| *n == o).unwrap() as i32),
+                proto3_optional: optional.then_some(true),
+                ..Default::default()
+            }
+        };
+        DescriptorProto {
+            name: Some(name.clone()),
+            field: msg.fields.iter().map(field).collect(),
+            oneof_decl: oneofs
+                .iter()
+                .map(|n| OneofDescriptorProto {
+                    name: Some(n.clone()),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    };
+    let file = FileDescriptorProto {
+        name: Some("events.proto".into()),
+        syntax: Some("proto3".into()),
+        message_type: protos.messages.iter().map(|(n, m)| message(n, m)).collect(),
+        enum_type: protos
+            .enums
+            .iter()
+            .map(|(name, values)| EnumDescriptorProto {
+                name: Some(name.clone()),
+                value: values
+                    .iter()
+                    .map(|(number, value)| EnumValueDescriptorProto {
+                        name: Some(value.clone()),
+                        number: Some(*number),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    prost_reflect::DescriptorPool::from_file_descriptor_set(FileDescriptorSet { file: vec![file] })
+        .expect("descriptor pool")
+}
+
+/// `goat mock --payload-template` turns JSON into a message of the operator's
+/// schema and sends it. For every message in `proto/events` that gives the
+/// bytes Google's protobuf makes, and those bytes read back as that message.
+#[test]
+fn json_templates_encode_to_the_golden_wire_bytes() {
+    use prost::Message as _;
+    use prost_reflect::DynamicMessage;
+
+    let pool = descriptor_pool(&proto_side());
+    let path = repo_root().join("proto/events/golden/event-wire.tsv");
+    let text = fs::read_to_string(path).unwrap();
+    let mut cases = 0;
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let [case, message, want, json] = cols[..] else {
+            panic!("event-wire.tsv: not four columns: {line}");
+        };
+        let desc = pool.get_message_by_name(message).expect(message);
+        let mut de = serde_json::Deserializer::from_str(json);
+        let sent = DynamicMessage::deserialize(desc.clone(), &mut de).expect(case);
+        let bytes = sent.encode_to_vec();
+        let got: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(got, want, "{case}");
+        let read = DynamicMessage::decode(desc, bytes.as_slice()).unwrap();
+        assert_eq!(read, sent, "{case}");
+        cases += 1;
+    }
+    assert!(cases > 0, "event-wire.tsv holds no case");
+}
+
 // ------------------------------------------------------------------ self-test
 
 /// The comparer refuses each kind of difference and accepts a subset.

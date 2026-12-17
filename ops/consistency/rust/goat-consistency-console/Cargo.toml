@@ -13,7 +13,7 @@ zenoh = { version = "=1.10.2", features = ["unstable"] }
 axum = "0.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync", "net"] }
 clap = { version = "4", features = ["derive", "env"] }
-prost = "0.13"
+prost = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The CF-7 aggregator config is authored by a human (comments carry the

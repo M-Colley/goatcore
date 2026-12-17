@@ -796,6 +796,30 @@ mod tests {
         }
     }
 
+    /// The record `goat` sends has the bytes Google's protobuf makes for it.
+    #[test]
+    fn an_action_encodes_to_the_golden_wire_bytes() {
+        let action = OperatorActionV1 {
+            actor: "actor-0".into(),
+            surface: "surface-0".into(),
+            action: "é3-0".into(),
+            target: "target-0".into(),
+            env: "env-0".into(),
+            outcome: "é6-0".into(),
+            error_msg: "error_msg-0".into(),
+            host: "host-0".into(),
+            src: "é9-0".into(),
+            args_digest: "args_digest-0".into(),
+            ts_unix_ms: 1_766_000_000_011,
+        };
+        let golden = crate::health_wire::golden_wire_bytes;
+        assert_eq!(action.encode_to_vec(), golden("OperatorActionV1"));
+        assert_eq!(
+            OperatorActionV1::default().encode_to_vec(),
+            golden("OperatorActionV1, no field set")
+        );
+    }
+
     #[test]
     fn topic_key_is_per_actor_under_ops_audit() {
         assert_eq!(

@@ -16,7 +16,7 @@ goat-consistency-wire = { path = "../goat-consistency-wire" }
 zenoh = { version = "=1.10.2", features = ["unstable"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
 clap = { version = "4", features = ["derive", "env"] }
-prost = "0.13"
+prost = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

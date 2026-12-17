@@ -637,10 +637,51 @@ pub(crate) fn short_name(fqdn: &str) -> &str {
     fqdn.split('.').next().unwrap_or(fqdn)
 }
 
+/// The bytes of one case in proto/events/golden/event-wire.tsv.
+#[cfg(test)]
+pub(crate) fn golden_wire_bytes(case: &str) -> Vec<u8> {
+    let line = include_str!("../../../proto/events/golden/event-wire.tsv")
+        .lines()
+        .find(|l| l.split('\t').next() == Some(case))
+        .unwrap_or_else(|| panic!("no case {case:?} in event-wire.tsv"));
+    let hex = line.split('\t').nth(2).unwrap();
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use prost::Message as _;
+
+    /// Decoding and encoding a message gives back the bytes Google's protobuf
+    /// makes for it. Where a struct leaves out fields, the case holds only the
+    /// fields it has.
+    #[test]
+    fn structs_keep_the_golden_wire_bytes() {
+        fn holds<M: prost::Message + Default>(case: &str) {
+            let want = golden_wire_bytes(case);
+            let got = M::decode(want.as_slice()).unwrap().encode_to_vec();
+            assert_eq!(got, want, "{case}");
+        }
+        holds::<CryptoPostureV1>("CryptoPostureV1");
+        holds::<FabricHealthV1>("FabricHealthV1");
+        holds::<ProducerFootprintV1>("ProducerFootprintV1");
+        for case in [
+            "EnvHealthV1/fabric",
+            "EnvHealthV1/time",
+            "EnvHealthV1/mesh, goat-cli's fields",
+            "EnvHealthV1/presence",
+            "EnvHealthV1/net",
+            "EnvHealthV1/consistency, goat-cli's fields",
+            "EnvHealthV1/peer",
+            "EnvHealthV1/peer, optional fields set to their defaults",
+        ] {
+            holds::<EnvHealthV1>(case);
+        }
+    }
 
     #[test]
     fn age_formats_by_magnitude() {
