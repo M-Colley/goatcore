@@ -726,7 +726,7 @@ export BASE=""
 # ops/ansible/roles/topic-decode-health-guard/files/topic-decode-health-guard.sh
 export BASELINE_FILE=""
 
-# ops/quality/rust/crap.py, ops/quality/rust/mutants.py
+# ops/quality/rust/mutants.py
 export BASE_REF=""
 
 # ops/ci/check-federated-trust-retirement.sh

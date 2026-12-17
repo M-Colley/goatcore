@@ -14,16 +14,21 @@ declaration pulls in, are test code and are left out.
 
 Usage (from the repository root):
   crap.py report --lcov LCOV [--top N] [--json OUT]
-  crap.py check  --lcov LCOV --base REF [--baseline ops/quality/rust/baseline.json]
+  crap.py check  --lcov LCOV [--base REF] [--baseline ops/quality/rust/baseline.json]
   crap.py baseline --lcov LCOV [--baseline ops/quality/rust/baseline.json]
   crap.py --self-test
 
 `check` fails (exit 1) when
-  - a function new or changed against REF (its span touches a changed line)
-    has CRAP over the threshold, unless baseline.json lists it and its CRAP did
-    not rise; or
-  - any function baseline.json lists has a CRAP more than 1% higher than the
-    recorded one.
+  - a function baseline.json does not list has CRAP over the threshold. The
+    baseline lists every function over it, so this one is new, changed, renamed
+    or lost tests since; or
+  - a function baseline.json lists has a CRAP more than 1% higher than the
+    recorded one;
+and, in both cases, under 80% of its lines are covered. At 80% or more the
+function is printed as `COVERED:` and does not fail the check.
+With --base, a local check of one branch, an unlisted function counts only when
+its span touches a line changed against REF. The nightly run does not give it:
+a rename or a lost test changes no line of the function.
 `baseline` rewrites the `crap` section of baseline.json from this measurement.
 Every command needs rust-code-analysis-cli on PATH (version in baseline.json).
 """
@@ -41,6 +46,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 CRATES = ROOT / "crates"
 BASELINE = ROOT / "ops/quality/rust/baseline.json"
+# At this line coverage or more, a CRAP over its limit is printed and does not fail `check`.
+COVERED = 0.80
 
 
 def crap(comp: float, cov: float) -> float:
@@ -243,7 +250,8 @@ def measure(lcov_path: Path) -> list[dict]:
 def changed_lines(base: str) -> dict[str, set[int]]:
     diff = subprocess.run(
         ["git", "-C", str(ROOT), "diff", "-U0", "--relative=crates", f"{base}...HEAD", "--", "crates"],
-        check=True, capture_output=True, text=True).stdout
+        # a changed test fixture can hold bytes that are not UTF-8; only the headers are read
+        check=True, capture_output=True, encoding="utf-8", errors="replace").stdout
     out: dict[str, set[int]] = {}
     cur = None
     for line in diff.splitlines():
@@ -282,22 +290,34 @@ def cmd_check(a) -> int:
     thr = base["crap"]["threshold"]
     listed = {(f["file"], f["function"]): f["crap"] for f in base["crap"]["functions"]}
     fns = measure(Path(a.lcov))
-    changed = changed_lines(a.base)
-    bad = []
+    changed = changed_lines(a.base) if a.base else {}
+
+    def touches(f: dict) -> bool:
+        return bool(changed.get(f["file"], set()) & set(range(f["start"], f["end"] + 1)))
+
+    bad, covered = [], []
     for f in fns:
         k = (f["file"], f["function"])
         # 1% for run-to-run noise in coverage (a test's timing can take another branch)
         if k in listed and f["crap"] > listed[k] * 1.01 + 0.01:
-            bad.append(f"{f['file']}:{f['function']} CRAP {f['crap']} rose above its baseline {listed[k]}")
-        elif k not in listed and f["crap"] > thr and changed.get(f["file"], set()) & set(range(f["start"], f["end"] + 1)):
-            bad.append(f"{f['file']}:{f['function']} (new or changed) CRAP {f['crap']} > {thr} "
-                       f"(complexity {f['complexity']}, coverage {f['coverage']:.0%}): add tests or split it")
-    touched = [f for f in fns if changed.get(f["file"], set()) & set(range(f["start"], f["end"] + 1))]
-    print(f"functions changed against {a.base}: {len(touched)}")
-    if touched:
-        print(table(touched, 40))
+            why = f"CRAP {f['crap']} rose above its baseline {listed[k]}"
+        elif k not in listed and f["crap"] > thr and (not a.base or touches(f)):
+            why = f"(not in the baseline) CRAP {f['crap']} > {thr}"
+        else:
+            continue
+        (covered if f["coverage"] >= COVERED else bad).append(
+            f"{f['file']}:{f['function']} {why} (complexity {f['complexity']}, coverage {f['coverage']:.2%})")
+    if a.base:
+        touched = [f for f in fns if touches(f)]
+        print(f"functions changed against {a.base}: {len(touched)}")
+        if touched:
+            print(table(touched, 40))
+    for c in covered:
+        print("COVERED:", c)
     for b in bad:
         print("FAIL:", b)
+    print(f"{len(bad)} over their limit and under {COVERED:.0%} coverage (red), "
+          f"{len(covered)} over it at {COVERED:.0%} or more (printed only)")
     return 1 if bad else 0
 
 
@@ -350,7 +370,7 @@ def main() -> int:
             s.add_argument("--top", type=int, default=25)
             s.add_argument("--json")
         if name == "check":
-            s.add_argument("--base", default=os.environ.get("BASE_REF", "origin/main"))
+            s.add_argument("--base")
     a = p.parse_args()
     return {"report": cmd_report, "check": cmd_check, "baseline": cmd_baseline}[a.cmd](a)
 

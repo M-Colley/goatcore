@@ -104,11 +104,11 @@ jobs:
       - name: coverage of the workspace's tests
         working-directory: crates
         run: cargo llvm-cov --workspace --locked --ignore-run-fail --lcov --output-path lcov.info
-      - name: CRAP of every function the baseline lists
+      - name: CRAP of every function, against its baseline or the threshold
         shell: bash  # with pipefail, so tee does not hide the check's exit code
         run: |
           python3 ops/quality/rust/crap.py report --lcov crates/lcov.info --top 40 --json crap.json
-          python3 ops/quality/rust/crap.py check --lcov crates/lcov.info --base HEAD | tee crap-check.txt
+          python3 ops/quality/rust/crap.py check --lcov crates/lcov.info | tee crap-check.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -224,7 +224,7 @@ jobs:
           scopes=$(lines scope-scores.txt)
           body="The nightly Rust quality run is red on main at $SHA: $RUN_URL
 
-          Functions whose CRAP (complexity and coverage) rose above its baseline; the crap job ended $CRAP:
+          Functions under 80% coverage whose CRAP (complexity and coverage) rose above its baseline, or that the baseline does not list and that are over the threshold; the crap job ended $CRAP:
           \`\`\`
           ${functions:-none listed}
           \`\`\`
