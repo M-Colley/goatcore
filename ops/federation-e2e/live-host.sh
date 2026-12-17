@@ -23,7 +23,8 @@
 #   probe      <us> <them> <name> <cert> <key> <rest port> <zid>
 #   responder  <us> <them>        the round-trip responder, beside the core
 #   ansible    <args...>          one play through ansible-preflight, as the driver runs it
-#   collect    <us> <them>        logs and state for the record, on stdout
+#   collect    <us> <them>        logs and state for the record, the driver's step logs
+#                                 included, on stdout
 #   reset                         everything this run made, packages and images kept
 #
 # Environment: FED_ZENOH_IMAGE, FED_SPIRE_IMAGE, FED_REPUBLISHER_IMAGE (digest-pinned).
@@ -366,6 +367,9 @@ collect)
   echo "=== edge router"; docker logs "goat-zenoh-edge-$them" 2>&1 | tail -400 || true
   echo "=== core router"; docker logs "$us-zenoh-router" 2>&1 | tail -200 || true
   echo "=== spire-server"; docker logs spire-server 2>&1 | tail -100 || true
+  # The driver's log of every step, whole: its own output shows a failed task's first
+  # 200 characters and names these files, which stay on the host.
+  for f in /root/.goat/state/runs/*/logs/*.log; do [ -f "$f" ] && { echo "=== $f"; cat "$f"; }; done || true
   echo "=== host"; . /etc/os-release; echo "$PRETTY_NAME $(uname -r)"
   ;;
 

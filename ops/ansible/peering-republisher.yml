@@ -58,7 +58,11 @@
 # recorded the restart it owes on its host. This play restarts every owed stack in
 # one task, on the edge and core hosts at once, so a CA stage stops the flow once
 # rather than twice. A mark is removed only after its stack restarted, so a failed
-# run leaves the restart to the next. Then each edge's check that it dialled our core
+# run leaves the restart to the next. An edge and a core that are the same machine share
+# one directory of marks and run this task at the same moment: the lock lets the first
+# restart the stacks and the second find nothing owed. The second waits at most
+# goat_restart_owed_wait_seconds (300: each stack gets Docker's 10 s to stop, and one
+# peering owes up to three), then fails and restarts nothing. Then each edge's check that it dialled our core
 # runs on the restarted container (the edge play skips it when it defers). Off, this play reads our core alone and
 # restarts only what an earlier run left owed there.
 - name: Restart together what the edge and the republisher owe
@@ -74,6 +78,17 @@
           set -u
           failed=0
           [ -d "$OWED" ] || exit 0
+          exec 9>"$OWED/.lock" || exit 1
+          flock -n -E 75 9; rc=$?
+          if [ "$rc" = 75 ]; then
+            flock -w "$WAIT" -E 75 9; rc=$?
+            [ "$rc" = 0 ] && echo "waited ${SECONDS} s for another restart on this host ($OWED/.lock)"
+          fi
+          if [ "$rc" = 75 ]; then
+            echo "another restart on this host has held $OWED/.lock for $WAIT s; this task restarted nothing." >&2
+            echo "See what holds it (fuser -v $OWED/.lock), usually a 'docker compose ... restart' that has not ended, and what Docker says (journalctl -u docker). The stacks still owed a restart are the files in $OWED; run this phase again once the other restart has ended." >&2
+          fi
+          [ "$rc" = 0 ] || exit 1
           for mark in "$OWED"/*; do
             [ -f "$mark" ] || continue
             case "$mark" in *.tmp) continue ;; esac
@@ -92,8 +107,15 @@
           exit "$failed"
       environment:
         OWED: "{{ goat_restart_owed_dir | default('/var/lib/goat/restart-owed') }}"
+        WAIT: "{{ goat_restart_owed_wait_seconds | default(300) }}"
       register: _restart_together
       changed_when: "'restarted ' in _restart_together.stdout"
+
+    # A shell task that succeeds prints no output, so the wait is said here.
+    - name: this host waited for another restart
+      ansible.builtin.debug:
+        msg: "{{ _restart_together.stdout_lines | select('match', 'waited ') | first }}"
+      when: _restart_together.stdout_lines | default([]) | select('match', 'waited ') | length > 0
 
     # The edge restarted here, so its check that it dialled our core runs now, on the
     # container that runs, with the values the edge play read.

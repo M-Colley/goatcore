@@ -90,6 +90,7 @@
     run puts on a host: the bundle units by any partner's name, the core address unit and its
     interface fed-core0, and the republisher's container.
     clone turns auto gc off in the repository it removes, between its init and its commit.
+    collect prints the driver's step logs whole.
 13. Phase 14 on the host (lib/engine.sh's accept_as, units/solo.sh's accept_solo) runs
     goatbuilder at verbose, where it prints the acceptance-counts line the checks read,
     unless the caller set GOATBUILDER_LEVEL; under env run as under run.sh.
@@ -1573,6 +1574,13 @@ def live_clone_gc_checks():
         return next((i for i, l in enumerate(lines) if text in l), -1)
     init, off, commit, rm = at('git -C "$D/src" init'), at('git -C "$D/src" config gc.auto 0'), at('git -C "$D/src" commit'), max(i for i, l in enumerate(lines) if l == 'rm -rf "$D/src"') if 'rm -rf "$D/src"' in lines else -1
     check(-1 < init < off < commit < rm, f"live clone: auto gc is not off between init and commit in the repository clone removes (init {init}, gc.auto 0 {off}, commit {commit}, rm {rm})")
+
+
+def live_collect_step_logs_checks():
+    """live-host.sh collect prints the driver's step logs whole: the only place a failed task's output is."""
+    src = pathlib.Path(os.path.join(ROOT, "live-host.sh")).read_text(encoding="utf-8")
+    body = src.split("\ncollect)\n", 1)[1].split("\n  ;;\n", 1)[0] if "\ncollect)\n" in src else ""
+    check("/root/.goat/state/runs/*/logs/*.log" in body and 'cat "$f"' in body, "live collect: the driver's step logs are not in the record")
 
 
 def prepare_only_runs_no_docker_checks():
@@ -3183,6 +3191,7 @@ flow_reader_checks()
 live_images_checks()
 live_reset_and_docker_ce_checks()
 live_clone_gc_checks()
+live_collect_step_logs_checks()
 twodriver_end_state_checks()
 rest_relay_checks()
 acceptance_level_checks()
