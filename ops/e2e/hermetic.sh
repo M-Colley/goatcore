@@ -20,7 +20,7 @@
 #                or debian (ops/e2e/host/Dockerfile.debian); the same cases run on either
 #   --throwaway-machine  run with hosts outside CI. With hosts the tier uses sudo to point
 #                ghcr.io at a local registry (/etc/hosts, /etc/docker/certs.d, a registry
-#                on :443), so it refuses to start unless on a GitHub-hosted runner or this is
+#                on 127.0.0.1:443), so it refuses to start unless on a GitHub-hosted runner or this is
 #                given (ops/e2e/system.sh); it undoes the two files on exit
 #
 # Exit 0 when every case passed or failed as expected (xfail); 1 otherwise.
@@ -146,8 +146,13 @@ if [ "$HOSTS" = 1 ]; then
   done
   docker rm -f e2e-registry e2e-dev-01 e2e-preprod-01 e2e-prod-01 >/dev/null 2>&1 || true
   docker network inspect e2e-net >/dev/null 2>&1 || docker network create e2e-net >/dev/null
-  docker run -d --name e2e-registry -p 443:443 -v "$CERTS:/certs:ro" \
+  # Published on loopback only: the runner reaches it as ghcr.io -> 127.0.0.1
+  # (sys_point_ghcr), the host containers by its own address on e2e-net. A wider publish
+  # collides with listeners on other addresses that some runners carry (127.0.0.2:443).
+  docker run -d --name e2e-registry --network e2e-net -p 127.0.0.1:443:443 -v "$CERTS:/certs:ro" \
     -e REGISTRY_HTTP_ADDR=0.0.0.0:443 -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/cert.pem -e REGISTRY_HTTP_TLS_KEY=/certs/key.pem "$REGISTRY_IMAGE" >/dev/null
+  REGISTRY_IP="$(docker inspect -f '{{ (index .NetworkSettings.Networks "e2e-net").IPAddress }}' e2e-registry)"
+  [ -n "$REGISTRY_IP" ] || die "the hermetic registry has no address on e2e-net"
   sys_point_ghcr
   for _i in $(seq 1 30); do curl -s --cacert "$CERTS/cert.pem" https://ghcr.io/v2/ >/dev/null 2>&1 && break; sleep 1; done
   curl -s --cacert "$CERTS/cert.pem" https://ghcr.io/v2/ >/dev/null || die "the hermetic registry did not come up as ghcr.io"
@@ -181,7 +186,7 @@ if [ "$HOSTS" = 1 ]; then
     # A host uses the runner's daemon through its socket. On a real host the docker
     # CLI and the daemon read the same /etc/docker/certs.d, and the deploy's image read
     # (docker manifest inspect) runs in the CLI, so each host gets the runner's, read-only.
-    docker run -d --name "e2e-$h-01" --hostname "e2e-$h-01" --network e2e-net --add-host ghcr.io:host-gateway \
+    docker run -d --name "e2e-$h-01" --hostname "e2e-$h-01" --network e2e-net --add-host "ghcr.io:$REGISTRY_IP" \
       -v /var/run/docker.sock:/var/run/docker.sock -v "$E2E_CERTS_DIR:/etc/docker/certs.d:ro" \
       -v "$SSH_KEY.pub:/pubkey:ro" e2e-host >/dev/null
     ip="$(docker inspect -f '{{ (index .NetworkSettings.Networks "e2e-net").IPAddress }}' "e2e-$h-01")"

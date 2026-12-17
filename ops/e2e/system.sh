@@ -6,7 +6,7 @@
 # With hosts, the tier makes the runner resolve ghcr.io to a local registry:
 #   - it appends "127.0.0.1 ghcr.io" to /etc/hosts (E2E_HOSTS_FILE);
 #   - it trusts a throwaway CA at /etc/docker/certs.d/ghcr.io/ca.crt (E2E_CERTS_DIR);
-#   - it runs a registry container bound to :443.
+#   - it runs a registry container bound to 127.0.0.1:443.
 # On a shared machine, that points every session's ghcr.io at an empty registry. So
 # sys_guard refuses unless the run is in CI or the caller says the machine is
 # throwaway, and sys_arm_undo puts both files back on exit, on failure or on a
@@ -18,7 +18,7 @@ SYS_HOSTS_ADDED=0; SYS_CERTS_MADE=0; SYS_CA_SAVED=""
 sys_changes() {
   echo "  - append '127.0.0.1 ghcr.io' to /etc/hosts"
   echo "  - write a throwaway CA to /etc/docker/certs.d/ghcr.io/ca.crt"
-  echo "  - run a registry container bound to :443"
+  echo "  - run a registry container bound to 127.0.0.1:443"
 }
 
 # sys_guard HOSTS THROWAWAY: 0 when the run may go on; 2, with the reason, otherwise.

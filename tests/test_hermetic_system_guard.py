@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ops/e2e/hermetic.sh with hosts changes the machine it runs on: it appends
 `127.0.0.1 ghcr.io` to /etc/hosts, trusts a throwaway CA under
-/etc/docker/certs.d/ghcr.io, and runs a registry on :443. On a shared machine
+/etc/docker/certs.d/ghcr.io, and runs a registry on 127.0.0.1:443. On a shared machine
 that points every session's ghcr.io at an empty local registry.
 
 So the tier refuses to start with hosts unless it runs in CI (GITHUB_ACTIONS=true)
