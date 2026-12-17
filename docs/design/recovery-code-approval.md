@@ -125,6 +125,18 @@ reason `eviction re-bind`, written only after the out-of-band check is recorded.
 release follow §3. A privileged person's check and approval are by two different people on
 `goatnet_rebuild_approvers`, neither of them the person.
 
+## 4a. The notice of every mint
+
+**Plain.** Whenever a recovery code is made for an account, its owner gets an email saying so, who made
+it and who approved it; the email never carries the code.
+
+**Detail.** After the mint is recorded, `mintRecoveryApproved` (`internal/handlers/recovery_mint.go`)
+sends the notice to the address Kratos holds for the identity, through the console's mailer, and audits
+the send (`recovery_mint_notice`). A notice that cannot be sent (no mailer, no address, a refused send)
+is audited as an error; the mint stands, because its record is already written. ADR 1319 decision 11
+also sends the notice to an identity's previous address for 30 days after its email trait changes; that
+part is designed, not built.
+
 ## 5. Order of work
 
 | Step | What | Status |
@@ -137,4 +149,5 @@ release follow §3. A privileged person's check and approval are by two differen
 | 3a | `GOATNET_REBUILD_APPROVERS` in the console's configuration (`config.ParseRebuildApprovers`) | built |
 | 3b | The console's role renders it from `goatnet_rebuild_approvers`, each entry carrying `email` beside `handle` and `ssh_key`, and `RECOVERY_LIFESPAN` from `ory_recovery_lifespan` (`roles/id-admin-console/templates/id-admin-console.env.j2`) | built |
 | 4 | The queue page (`GET /recovery-requests`, `recovery_requests.html`; "Recovery requests" in the console's menu) | built |
+| 4a | The notice of every mint (§4a), to the current address | built; to the previous address for 30 days after a change: designed, not built |
 | 5 | The import's request for a released person (§4) | designed, not built |

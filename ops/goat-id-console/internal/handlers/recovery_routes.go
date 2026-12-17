@@ -215,7 +215,7 @@ func (s *Server) handleRecoveryRequestMint(w http.ResponseWriter, r *http.Reques
 		s.renderError(w, r, http.StatusForbidden, err.Error())
 		return
 	}
-	rl, err := s.mintRecoveryApproved(r.Context(), cli, req.Subject, actor.Email, req.Reason, req.Approver)
+	rl, err := s.mintRecoveryApproved(r, cli, req.Subject, actor.Email, req.Reason, req.Approver)
 	if err != nil {
 		s.emitAudit(r, actor, "release_recovery_code", target, idp.Key, nil, map[string]interface{}{"request": id}, false, "error", err.Error())
 		s.renderError(w, r, 502, fmt.Sprintf("Kratos recovery-link failed: %v", err))

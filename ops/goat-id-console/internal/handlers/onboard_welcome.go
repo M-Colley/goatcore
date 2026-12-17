@@ -345,7 +345,7 @@ func (s *Server) mintRecoveryForEmail(r *http.Request, email string) *kratos.Rec
 	if minter == "" {
 		minter = "<onboarding-welcome>"
 	}
-	link, err := s.mintRecoveryRecorded(r.Context(), cli, idID, minter, mintReasonWelcome)
+	link, err := s.mintRecoveryRecorded(r, cli, idID, minter, mintReasonWelcome)
 	if err != nil {
 		slog.Warn("welcome: mint recovery failed", "err", err)
 		return nil

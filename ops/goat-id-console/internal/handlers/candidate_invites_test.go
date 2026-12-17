@@ -31,6 +31,9 @@ func testCandidateInvitePage(t *testing.T, mode string) {
 			_, _ = w.Write([]byte(`{"id":"candidate-id","traits":{"email":"candidate@example.invalid"}}`))
 		case "/admin/recovery/code":
 			_, _ = w.Write([]byte(`{"recovery_link":"https://login.example.invalid/recover?flow=test","recovery_code":"123456","expires_at":"2030-01-01T00:00:00Z"}`))
+		case "/admin/identities/candidate-id":
+			// The mint's notice reads the address of record (recovery_mint.go).
+			_, _ = w.Write([]byte(`{"id":"candidate-id","traits":{"email":"candidate@example.invalid"}}`))
 		default:
 			t.Errorf("unexpected identity request: %s", r.URL.Path)
 			http.NotFound(w, r)

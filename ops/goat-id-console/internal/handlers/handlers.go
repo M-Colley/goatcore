@@ -2249,7 +2249,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, 502, fmt.Sprintf("Kratos create failed: %v", err))
 		return
 	}
-	rl, err := s.mintRecoveryRecorded(r.Context(), cli, identity.ID, actor.Email, mintReasonCreated)
+	rl, err := s.mintRecoveryRecorded(r, cli, identity.ID, actor.Email, mintReasonCreated)
 	if err != nil {
 		s.emitAudit(r, actor, "mint_recovery_link", identity, idp.Key, nil, nil, false, "error", err.Error())
 		s.renderError(w, r, 502, fmt.Sprintf("Kratos recovery-link failed: %v", err))
@@ -2329,7 +2329,7 @@ func (s *Server) handleUserMintRecovery(w http.ResponseWriter, r *http.Request) 
 	if s.requestRecoveryIfNeeded(w, r, cli, target, actor, idp.Key, mintReasonAdmin) {
 		return
 	}
-	rl, err := s.mintRecoveryRecorded(r.Context(), cli, id, actor.Email, mintReasonAdmin)
+	rl, err := s.mintRecoveryRecorded(r, cli, id, actor.Email, mintReasonAdmin)
 	if err != nil {
 		s.emitAudit(r, actorFromCtx(r.Context()), "mint_recovery_link", target, idp.Key, nil, nil, false, "error", err.Error())
 		s.renderError(w, r, 502, fmt.Sprintf("Kratos recovery-link failed: %v", err))
