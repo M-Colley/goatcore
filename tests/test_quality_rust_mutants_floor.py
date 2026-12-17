@@ -8,8 +8,10 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -96,10 +98,80 @@ class Record(unittest.TestCase):
         self.assertEqual(b["diff_floor"], 0.5494)
         m = load_mutants()
         m.load = lambda: {"mutants": {"diff_floor": 0.5494, "scopes": {"plan": {"score": 0.66}}}}
+        m.unfinished = lambda scope, outs: None
         m.tally = lambda outs: {"total": 10, "caught": 6, "missed": 4, "timeout": 0, "unviable": 0,
                                 "score": 0.60, "missed_mutants": []}
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(m.cmd_check(argparse.Namespace(diff=False, scope="plan", out=["unused"])), 1)
+        self.assertIn("FAIL: plan: score 60.00% is under the floor 66.00%", out.getvalue())
+
+
+class Shards(unittest.TestCase):
+    """`mutants.py check --scope` scores a scope only when every shard ran to its
+    end: the outcomes a stopped shard leaves read like a whole shard's."""
+
+    def setUp(self):
+        import tempfile
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = pathlib.Path(d.name)
+        self.m = load_mutants()
+        self.m.load = lambda: {"mutants": {"diff_floor": 0.5, "scopes": {
+            "s": {"files": ["pkg/src/s.rs"], "shards": 2, "score": 0.5}}}}
+
+    def shard(self, k, n, caught=8, missed=2, rc=0):
+        """Shard k of n as `mutants.py scope` leaves it: outcomes, then its exit."""
+        out = self.dir / f"mutants-s-{k}"
+
+        def run(a, scopes):
+            (out / "mutants.out").mkdir(parents=True, exist_ok=True)
+            (out / "mutants.out/outcomes.json").write_text(json.dumps(
+                {"total_mutants": caught + missed, "caught": caught, "missed": missed}))
+            return rc
+        self.m.run_scope = run
+        with mock.patch.dict(os.environ, {"MUTANTS_SHARD": f"{k}/{n}"}):
+            self.assertEqual(self.m.cmd_scope(argparse.Namespace(name="s", out=str(out))), rc)
+        return str(out)
+
+    def check(self, *outs):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            rc = self.m.cmd_check(argparse.Namespace(diff=False, scope="s", out=list(outs)))
+        return rc, out.getvalue()
+
+    def test_every_shard_finished_is_scored(self):
+        rc, out = self.check(self.shard(0, 2), self.shard(1, 2))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("NOT SCORED", out)
+        rc, out = self.check(self.shard(0, 2, caught=1, missed=9), self.shard(1, 2, caught=1, missed=9))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL: s: score 10.00%", out)
+
+    def test_a_stopped_or_missing_shard_is_not_scored(self):
+        for other in (self.shard(1, 2, rc=143), str(self.dir / "mutants-s-[0-9]*")):
+            rc, out = self.check(self.shard(0, 2), other)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("NOT SCORED: s: unfinished shards: 1/2", out)
+
+    def test_no_finished_shard_is_not_scored(self):
+        rc, out = self.check(str(self.dir / "mutants-s-[0-9]*"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NOT SCORED: s: no shard finished", out)
+
+    def test_a_shard_stopped_on_a_second_run_loses_its_finish(self):
+        self.shard(0, 1)
+        rc, out = self.check(self.shard(0, 1, rc=143))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no shard finished", out)
+
+    def test_shards_of_two_splits_are_not_scored(self):
+        rc, out = self.check(self.shard(0, 2), self.shard(1, 3))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("different splits", out)
+
+    def test_a_recorded_scope_that_tested_nothing_is_not_scored(self):
+        rc, out = self.check(self.shard(0, 1, caught=0, missed=0))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NOT SCORED: s: no mutant was caught or missed", out)
 
 
 class Ratchet(unittest.TestCase):

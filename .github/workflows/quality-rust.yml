@@ -7,8 +7,9 @@ name: quality-rust
 # (docs/design/ci-discipline.md, "Mutation and CRAP reports"). A run mutates
 # every scope baseline.json names, each split into its shards, against its
 # recorded score, and checks the CRAP of every function baseline.json lists; a
-# score below its baseline or a listed function whose CRAP rose fails the run,
-# and the failed run is the report.
+# score below its baseline, a scope with an unfinished shard or a listed function
+# whose CRAP rose fails the run. A red nightly run opens one issue that names
+# them, or comments on the one already open; a green one closes it.
 
 on:
   schedule:
@@ -104,14 +105,17 @@ jobs:
         working-directory: crates
         run: cargo llvm-cov --workspace --locked --ignore-run-fail --lcov --output-path lcov.info
       - name: CRAP of every function the baseline lists
+        shell: bash  # with pipefail, so tee does not hide the check's exit code
         run: |
           python3 ops/quality/rust/crap.py report --lcov crates/lcov.info --top 40 --json crap.json
-          python3 ops/quality/rust/crap.py check --lcov crates/lcov.info --base HEAD
+          python3 ops/quality/rust/crap.py check --lcov crates/lcov.info --base HEAD | tee crap-check.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: crap
-          path: crap.json
+          path: |
+            crap.json
+            crap-check.txt
           if-no-files-found: ignore
 
   mutants-scope:
@@ -145,10 +149,14 @@ jobs:
           path: |
             mutants-out/**/outcomes.json
             mutants-out/**/*.txt
+            mutants-out/finished.json
           if-no-files-found: ignore
 
+  # Runs when a shard failed or ran into its time limit too: the other scopes
+  # keep their scores, and the scope of that shard reads NOT SCORED, which is red.
   mutants-scope-score:
-    needs: mutants-scope
+    needs: [plan, mutants-scope]
+    if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -158,10 +166,76 @@ jobs:
           pattern: mutants-*
           path: shards
       - name: each scope against its recorded score
+        shell: bash  # with pipefail, so tee does not hide the check's exit code
         run: |
           rc=0
           for scope in $(python3 ops/quality/rust/mutants.py scopes | awk '{print $1}'); do
             echo "== $scope"
-            python3 ops/quality/rust/mutants.py check --scope "$scope" shards/mutants-"$scope"-[0-9]* || rc=1
+            python3 ops/quality/rust/mutants.py check --scope "$scope" shards/mutants-"$scope"-[0-9]* | tee -a scope-scores.txt || rc=1
           done
           exit $rc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: scope-scores
+          path: scope-scores.txt
+          if-no-files-found: ignore
+
+  # A red nightly run is told to the team that owns the Rust tools, in one issue:
+  # opened on red, commented on while red, closed on green (docs/design/ci-discipline.md,
+  # "Mutation and CRAP reports").
+  report:
+    needs: [plan, crap, mutants-scope, mutants-scope-score]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+      CRAP: ${{ needs.crap.result }}
+      SCORES: ${{ needs.mutants-scope-score.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      SHA: ${{ github.sha }}
+      TITLE: 'Nightly Rust quality run is red on main'
+      # Named in the issue's text, as ci.yml's report job does. It assigns no one.
+      OWNERS: '@USAREUR-AF/goat-platform'
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true  # a job that stopped early left no list; the issue still opens
+        with:
+          pattern: '{crap,scope-scores}'
+          path: found
+      - name: open, update or close the issue
+        run: |
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*|*" skipped "*) ;;
+            *)
+              [ -z "$open" ] || gh issue close "$open" --comment "Green again at $SHA: $RUN_URL"
+              exit 0 ;;
+          esac
+          # GitHub takes 65536 characters in a body; the run has the whole list.
+          lines() { grep -rhE '^(FAIL|NOT SCORED): ' found --include="$1" 2>/dev/null | head -n 100 | cut -c1-300; }
+          functions=$(lines crap-check.txt)
+          scopes=$(lines scope-scores.txt)
+          body="The nightly Rust quality run is red on main at $SHA: $RUN_URL
+
+          Functions whose CRAP (complexity and coverage) rose above its baseline; the crap job ended $CRAP:
+          \`\`\`
+          ${functions:-none listed}
+          \`\`\`
+          Mutation scopes under their recorded score, or not scored because a shard did not finish; the score job ended $SCORES:
+          \`\`\`
+          ${scopes:-none listed}
+          \`\`\`
+          The baseline is ops/quality/rust/baseline.json. docs/design/ci-discipline.md, \"Mutation and CRAP reports\", says what each number is.
+          Owners: $OWNERS"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi
