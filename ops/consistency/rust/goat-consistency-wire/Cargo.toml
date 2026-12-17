@@ -2,7 +2,7 @@
 name = "goat-consistency-wire"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.88"
 license = "Apache-2.0"
 description = "The ConsistencyV1 wire types (EnvHealthV1 arm 15) shared by the rollup meter and the CF-6 console — one definition per workspace, so the two readers cannot drift."
 
