@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-12-16, maintainer); amended (Amendment 1) — built: the USAREUR-AF agent App, not yet used by agents; CodeRabbit on the organization's public repositories, set to comment only. Not built: the agent App for the repositories that hold unpublished security fixes, the CI check on commit authorship, and the required approval check of decision 4, which is written but not yet required |
+| Status | Accepted (2026-12-16, maintainer); amended (Amendment 1) — built: the USAREUR-AF agent App, not yet used by agents; CodeRabbit on the organization's public repositories, set to comment only; the CI check on commit authorship (`ops/ci/check-no-ai-commit-credit.sh`, run by `agent-references.yml`), which refuses a commit that names or credits an AI or bot. Not built: the agent App for the repositories that hold unpublished security fixes, and the required approval check of decision 4, which is written but not yet required |
 | Date | 2026-12-12 |
 | Repo scope | Multi: every repository of the organization that takes changes written by agents |
 | Amends | [ADR 1015](1015-code-review-discipline.md) (the review tiers: a change made with agents has four roles), [ADR 1221](1221-outside-contributions-need-a-known-author-or-a-recorded-security-review.md) (its ruleset requires no approving review; a change made with agents requires one from a human code owner), [ADR 1324](1324-supply-chain-compromise-is-met-in-layers-and-base-images-are-bought-with-an-exit.md) (decision 2: a person reviews every change made with agents, not only the listed paths; on the listed paths the approver is an owner other than the person who directed the work) |
