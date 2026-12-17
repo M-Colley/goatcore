@@ -65,17 +65,127 @@ FLOW = []  # line numbers of a services key written in flow style, which this ch
 
 STRAY = []  # line numbers under services holding text that is neither a service key nor in one
 
-TAG = re.compile(r'\{%.*?%\}|\{#.*?#\}', re.S)
-PROFILE_CALL = re.compile(r'^\s*\{\{\s*[\'"][^\'"]+[\'"]\s*\|\s*container_service_profile(_pids)?\b.*\}\}\s*$')
+# A line under services that holds only an expression must be one of these: a profile filter
+# call and nothing else, or a call of a macro this file defines that writes only list entries,
+# placed under ports, with no backslash in its arguments.
+PROFILE_CALL = re.compile(r'^\s*\{\{\s*[\'"][^\'"{}]+[\'"]\s*\|\s*'
+                          r'(container_service_profile(\([^(){}~]*\))?'
+                          r'|container_service_profile_pids\(\s*[a-z0-9_]+_service_profile_pids_limit\s*\))'
+                          r'\s*\}\}\s*$')
+MACRO_CALL = re.compile(r'^\s*\{\{\s*([A-Za-z_]\w*)\([^(){}~\\]*\)\s*(\|\s*trim(\([^(){}]*\))?\s*)?\}\}\s*$')
+MASK = '{{ }}'  # an expression, its text set aside, so a colon inside it is not read as a key
+EXPRESSION_LINE = re.compile(r'^\s*(\{\{ \}\}\s*)+$')
+# The Jinja statements main's compose templates use under services; any other is refused there.
+STATEMENTS = {'if', 'elif', 'else', 'endif', 'for', 'endfor', 'set'}
+LOAD_STATEMENTS = {'include', 'import', 'from', 'extends'}
 
-def without_tags(lines):
-    """Each line with its Jinja statements and comments removed; a tag spanning lines blanks them."""
-    text = TAG.sub(lambda m: '\n' * m.group(0).count('\n'), '\n'.join(lines))
-    return text.split('\n')
+def jinja_spans(text):
+    """(kind, start, end) of each Jinja expression ('{'), statement ('%') and comment ('#').
+    Quotes inside an expression or a statement are honoured, so a marker in a string is text."""
+    out, i, n = [], 0, len(text)
+    while True:
+        j = text.find('{', i)
+        if j < 0 or j + 1 >= n:
+            return out
+        kind = text[j + 1]
+        if kind not in '{%#':
+            i = j + 1
+            continue
+        close, k, q, depth = {'{': '}}', '%': '%}', '#': '#}'}[kind], j + 2, None, 0
+        while k < n:
+            c = text[k]
+            if q:
+                if c == '\\':
+                    k += 1
+                elif c == q:
+                    q = None
+            elif kind != '#' and c in '"\'':
+                q = c
+            elif depth == 0 and text.startswith(close, k):
+                break
+            elif kind != '#' and c in '([{':
+                depth += 1  # brackets balance inside an expression or statement, as in Jinja
+            elif kind != '#' and c in ')]}':
+                depth = max(depth - 1, 0)
+            k += 1
+        out.append((kind, j, min(k + 2, n)))
+        i = min(k + 2, n)
+
+def statement_word(tag):
+    m = re.match(r'\{%[-+]?\s*(\w*)', tag)
+    return m.group(1) if m else ''
+
+def views(lines):
+    """Three readings of the file, line for line: with statements and comments removed (plain);
+    the same with each expression's text masked (masked); and the statements as (line, tag, end
+    line, the text after the tag on its end line)."""
+    text = '\n'.join(lines)
+    plain, masked, statements, last = [], [], [], 0
+    for kind, a, b in jinja_spans(text):
+        gap = text[last:a]
+        plain.append(gap)
+        masked.append(gap)
+        tag, keep = text[a:b], '\n' * text[a:b].count('\n')
+        if kind == '{':
+            plain.append(tag)
+            masked.append(MASK + keep)
+        else:
+            plain.append(keep)
+            masked.append(keep)
+            if kind == '%':
+                rest = text[b:].split('\n', 1)[0]
+                statements.append((text.count('\n', 0, a), tag, text.count('\n', 0, b), rest))
+        last = b
+    plain.append(text[last:])
+    masked.append(text[last:])
+    return ''.join(plain).split('\n'), ''.join(masked).split('\n'), statements
+
+def list_macros(lines, statements):
+    """Names of the macros whose every definition, Jinja tags aside, is only list entries, and
+    which no set or for statement in the file binds again."""
+    ok, text = {}, '\n'.join(lines)
+    for m in re.finditer(r'\{%[-+]?\s*macro\s+(\w+)\s*\(.*?%\}(.*?)\{%[-+]?\s*endmacro', text, re.S):
+        body = [l for l in views(m.group(2).split('\n'))[0] if l.strip()]
+        listed = bool(body) and all(re.match(r'^\s*- ', l) for l in body)
+        ok[m.group(1)] = ok.get(m.group(1), True) and listed
+    for _, tag, _, _ in statements:
+        m = re.match(r'\{%[-+]?\s*(set|for)\s+([\w\s,]+?)\s*(=|\bin\b|%)', tag)
+        if m:
+            for name in re.split(r'[\s,]+', m.group(2).strip()):
+                ok[name] = False
+    return {name for name, listed in ok.items() if listed}
+
+def resumes(statements, masked, i, base):
+    """Lines of the elif, else, endif and endfor statements of each if or for block opened after
+    line i that holds a top-level key, where the first text after the statement is indented under
+    services: there a key that ends services for this check is skipped when the template renders."""
+    out, stack = [], []
+    for n, tag, end, rest in statements:
+        word = statement_word(tag)
+        if n <= i:
+            continue
+        if word in ('if', 'for'):
+            stack.append([n, []])
+        elif stack and word in ('elif', 'else', 'endif', 'endfor'):
+            stack[-1][1].append((n, end, rest))
+            if word in ('endif', 'endfor'):
+                start, marks = stack.pop()
+                last = marks[-1][1]
+                holds = any((k := KEY.match(masked[x])) and len(k.group(1)) <= base
+                            and not EXPRESSION_LINE.match(uncomment(masked[x]))
+                            for x in range(start, last + 1))
+                if holds:
+                    for line, at, after in marks:
+                        text = views([after])[1][0]
+                        if not uncomment(text).strip():
+                            text = next((uncomment(t) for t in masked[at + 1:] if uncomment(t).strip()), '')
+                        if text and len(text) - len(text.lstrip()) > base:
+                            out.append(line + 1)
+    return out
 
 def services(lines):
     """(name, first line number, body lines) for each key under services:."""
-    bare = without_tags(lines)
+    bare, masked, statements = views(lines)
     for n, line in enumerate(lines):
         if re.match(r'^\s*\{[{%#]', line):
             continue  # a Jinja line
@@ -87,32 +197,50 @@ def services(lines):
         if text.startswith('{'):
             FLOW.append(n + 1)  # the whole document is a flow mapping
         break
+    macros = list_macros(lines, statements)
     out, i = [], 0
     while i < len(lines):
-        m = KEY.match(lines[i])
+        m = KEY.match(masked[i])
         if m and m.group(2).strip().strip('"\'') == 'services' \
-                and uncomment(lines[i][m.end() - len(m.group(3)):]).strip():
+                and uncomment(masked[i][m.end() - len(m.group(3)):]).strip():
             FLOW.append(i + 1)
             i += 1
         elif m and m.group(2).strip().strip('"\'') == 'services' and not m.group(3).strip():
             base = len(m.group(1))
-            j, child = i + 1, None
+            j, child, parent = i + 1, None, None
             while j < len(lines):
-                k = KEY.match(lines[j])
+                # Keys are read on the line with Jinja statements and comments removed and each
+                # expression's text masked.
+                k = KEY.match(masked[j])
                 if k:
                     ind = len(k.group(1))
+                    name = k.group(2).strip()
                     if ind <= base:
+                        if MASK in name:
+                            STRAY.append(j + 1)  # a key written by an expression ends services
                         break
                     if child is None:
                         child = ind
                     if ind == child:
-                        out.append([k.group(2).strip().strip('"\''), j + 1, []])
+                        # A service name may hold expressions, but no other text beside them.
+                        if re.search(r'\s', name.replace(MASK, '')):
+                            STRAY.append(j + 1)
+                        out.append([name.strip('"\''), j + 1, []])
+                        parent = None
                         j += 1
                         continue
+                    parent = (name, uncomment(masked[j][k.end() - len(k.group(3)):]).strip())
+                elif EXPRESSION_LINE.match(uncomment(masked[j])):
+                    # A line that is only an expression can write anything into the file.
+                    text = uncomment(bare[j])
+                    call = MACRO_CALL.match(text)
+                    if not (PROFILE_CALL.match(text) or (
+                            call and call.group(1) in macros and parent == ('ports', ''))):
+                        STRAY.append(j + 1)
                 else:
                     # Text at a service's indent that is not a key (after a Jinja tag on its
                     # line, or an expression) can render a service this check never reads.
-                    text = uncomment(bare[j])
+                    text = uncomment(masked[j])
                     ind = len(text) - len(text.lstrip())
                     after_tag = re.match(r'^\s*\{[%#]', lines[j]) is not None
                     if text.strip() and not PROFILE_CALL.match(text) and (
@@ -122,6 +250,27 @@ def services(lines):
                 if out and child is not None:
                     out[-1][2].append(lines[j])
                 j += 1
+            # Under services only the statements main's templates use may stand, each without
+            # whitespace control, and no tag may trim the text around it.
+            for n, tag, _, _ in statements:
+                if i < n < j and (statement_word(tag) not in STATEMENTS
+                                  or (statement_word(tag) == 'set' and '=' not in tag)
+                                  or re.match(r'\{%[-+]', tag) or re.search(r'[-+]%\}$', tag)):
+                    STRAY.append(n + 1)
+            # A top-level key inside an if or for block after one of whose branches services
+            # goes on is refused.
+            STRAY.extend(resumes(statements, masked, i, base))
+            # A statement or comment alone on its line stands at column 0 with nothing after it:
+            # with trim_blocks the line's other spaces would move the next line's text.
+            for n in range(i + 1, j):
+                if lines[n].strip() and masked[n] and not masked[n].strip() \
+                        and re.search(r'\{[%#]|[%#]\}', lines[n]):
+                    STRAY.append(n + 1)
+            text = '\n'.join(lines[i + 1:j])
+            for kind, a, b in jinja_spans(text):
+                tag = text[a:b]
+                if re.match(r'\{[{#][-+]', tag) or re.search(r'[-+][}#]\}$', tag):
+                    STRAY.append(i + 2 + text.count('\n', 0, a))
             i = j
         else:
             i += 1
@@ -178,8 +327,7 @@ def defaults_entry(text, var, svc):
 
 def check_template(rel, svc, body):
     # A call inside a Jinja comment or on a commented-out YAML line renders nothing.
-    text = re.sub(r'\{#.*?#\}', '', '\n'.join(body), flags=re.S)
-    text = '\n'.join(l for l in text.split('\n') if not l.lstrip().startswith('#'))
+    text = '\n'.join(l for l in views(body)[0] if not l.lstrip().startswith('#'))
     p = re.findall(r"""['"]([^'"]+)['"]\s*\|\s*container_service_profile\b(?!_pids)""", text)
     q = re.findall(r"""['"]([^'"]+)['"]\s*\|\s*container_service_profile_pids\(\s*([a-z0-9_]+)_service_profile_pids_limit\s*[,)]""", text)
     if not p and not q:
@@ -279,11 +427,17 @@ for rel in files:
     FLOW.clear()
     STRAY.clear()
     found = services(lines)
+    for n, tag, _, _ in views(lines)[2]:
+        if statement_word(tag) in LOAD_STATEMENTS:
+            # Another template's text is not read here; a compose template stands alone.
+            files_bad.add(rel)
+            fails.append(f'{rel}:{n + 1}: loads another template; write the compose file in this one')
     for n in STRAY:
         # Refused in a listed file too: a service the check cannot see would pass with the file.
         files_bad.add(rel)
-        fails.append(f'{rel}:{n}: text under services that is not a service key; write each '
-                     'service as a key on its own line, with any Jinja tag on a line of its own')
+        fails.append(f'{rel}:{n}: text under services the check cannot read; write each service '
+                     'as a key on its own line and each Jinja tag on a line of its own; an expression '
+                     'on its own line is a profile filter call, or a list-entry macro under ports')
     for n in FLOW:
         # Refused in a listed file too: the check would read no service there.
         files_bad.add(rel)
@@ -428,6 +582,67 @@ EOF
   expect 1 "a second service after a Jinja comment on its line passed" || return 1
   { good; printf '  {{ extra_services }}\n'; } >"$g"
   expect 1 "services rendered from an expression passed" || return 1
+  # Lines under services the check cannot read fail; the cases are numbered. Every service the
+  # check can see carries a profile, so the line it cannot read is each case's only fault.
+  cp "$t/ops/ansible/roles/r/defaults/main.yml" "$t/def2.bak"
+  printf 'r_service_profile: false\nr_service_profile_pids_limit:\n  a: 128\n  f: 128\n' >"$t/ops/ansible/roles/r/defaults/main.yml"
+  svc() { # name [profile-call line]: a profiled service
+    call="${2:-}"
+    [ -n "$call" ] || call="{{ '$1' | container_service_profile }}"
+    printf '  %s:\n    image: x\n%s\n    deploy:\n      resources:\n        limits:\n' "$1" "$call"
+    printf "{{ '%s' | container_service_profile_pids(r_service_profile_pids_limit) }}\n" "$1"
+  }
+  n=0
+  unread() { # pre services-body post: the file is pre, services:, a profiled a, then post
+    n=$((n + 1))
+    { printf '%b' "$1"; printf 'services:\n'; printf '%b' "$2"; printf '%b' "$3"; } >"$g"
+    expect 1 "unread case $n passed" || return 1
+  }
+  a="$(svc a)
+"
+  unread '' "$a" '{{ extra }}\n' || return 1
+  unread '' "$a" "$(svc f)\n    {{ more }}\n" || return 1
+  unread "{% macro s(x) %}\n  {{ x }}:\n    image: x\n{% endmacro %}\n" "$a" "{{ s('f') }}\n" || return 1
+  unread '' "$a" "{{ '' }}  f:\n    image: x\n" || return 1
+  unread '' "$a" "{% include 'svc.j2' %}\n" || return 1
+  unread '' "$a" '{% if on\n%}  f:\n    image: x\n{% endif %}\n' || return 1
+  unread '' "$a" "{# one\nnote: x #}\n{{ {'k': 'f'}['k'] }}:\n    image: x\n" || return 1
+  unread '' "$a" "{{ {'k': 'f'}['k'] }}:\n    image: x\n$(svc g)\n" || return 1
+  unread '' "$(svc a "{{ 'a' | container_service_profile ~ extra }}")\n" '' || return 1
+  unread '' "$a" '{# one\n two #}  f:\n    image: x\n' || return 1
+  unread '' "$(svc a "{{ 'a' | container_service_profile }}{{ extra }}")\n" '' || return 1
+  unread "{% macro p(x) %}\n    cap_add: [\"{{ x }}\"]\n{% endmacro %}\n" "$a" "$(svc f)\n{{ p('ALL') }}\n" || return 1
+  unread "{% macro p(x) %}\n      - {{ x }}\n{% endmacro %}\n" "$a" "$(svc f)\n    cap_add:\n{{ p('ALL') }}\n" || return 1
+  unread '' "$a" "{%\n  include 'svc.j2' %}\n" || return 1
+  unread "{% macro p(x) %}\n      - {{ x }}\n{% endmacro %}\n{% macro p(x) %}\n  g:\n    image: x\n{% endmacro %}\n" "$a" "$(svc f)\n    ports:\n{{ p(80) }}\n" || return 1
+  unread '' "$a" "{%+ include 'svc.j2' %}\n" || return 1
+  unread "{% macro p(x) %}\n      - {{ x }}\n{% endmacro %}\n{%+ macro p(x) %}\n  g:\n    image: x\n{%+ endmacro %}\n" "$a" "$(svc f)\n    ports:\n{{ p(80) }}\n" || return 1
+  sm="{% macro s(x) %}\n  {{ x }}:\n    image: x\n{% endmacro %}\n"
+  pm="{% macro p(x) %}\n      - {{ x }}\n{% endmacro %}\n"
+  unread '' "$a" "    {{ extra | default('a: b') }}\n" || return 1
+  unread '' "$a" "    {{ {'labels': {'k': 'v'}} | to_nice_yaml }}\n" || return 1
+  unread '' "$a" '  {% if on -%}\n      f:\n    image: x\n{% endif %}\n' || return 1
+  unread "$sm$pm{% set p = s %}\n" "$a" "$(svc f)\n    ports:\n{{ p('f') }}\n" || return 1
+  unread "$pm" "$a" "$(svc f)\n    ports:\n{{ p(\"80\\\\n  g:\") }}\n" || return 1
+  unread '' "$a" '{% if off %}\nx-a:\n{% endif %}\n  f:\n    image: x\n' || return 1
+  unread "$sm" "$a" "{% call s('f') %}{% endcall %}\n" || return 1
+  unread '' "$a" '{% print extra %}\n' || return 1
+  unread '' "$a" "{% filter replace('QQ', ':') %}\n      fQQ\n{% endfilter %}\n" || return 1
+  unread '' "$a" "    environment:\n      A: \"{{ '{#' }}\"\n  f:\n    image: x\n    environment:\n      B: \"{{ '#}' }}\"\n" || return 1
+  unread '' "$a" "    environment:\n      A: \"{{ '{%' }}\"\n  f:\n    image: x\n    environment:\n      B: \"{{ '%}' }}\"\n" || return 1
+  unread '' "$a" '{% if off %}\nx-a:\n{% else %}\n  f:\n    image: x\n{% endif %}\n' || return 1
+  unread '' "$a" '{% if off %}\nx-a:\n{% elif on %}\n  f:\n    image: x\n{% endif %}\n' || return 1
+  unread '' "$a" '{% if off %}\nx-a:\n{% endif %}\n{% if off %}\nx-b:\n{% endif %}\n  f:\n    image: x\n' || return 1
+  unread '' "$a" '{% if off %}x-a: 1\n{% endif %}\n  f:\n    image: x\n' || return 1
+  unread '' "$a" '{% if off %}x-a: 1{% endif %}\n  f:\n    image: x\n' || return 1
+  unread '' "$a" '  {% if on %}\nf:\n    image: x\n  {% endif %}\n' || return 1
+  # A load statement written inside a Jinja comment loads nothing.
+  { printf '{# no {%% include "x.j2" %%} here #}\nservices:\n'; svc a; } >"$g"
+  expect 0 "a load statement inside a Jinja comment was refused" || return 1
+  # A macro that writes only list entries under ports stays legal.
+  { printf '{%% macro publish(port) %%}\n      - "{{ port }}:{{ port }}"\n{%% endmacro %%}\nservices:\n'; svc a; svc f; printf '    ports:\n{{ publish(80) | trim("\\n") }}\n'; } >"$g"
+  expect 0 "a macro writing port entries under ports was refused" || return 1
+  cp "$t/def2.bak" "$t/ops/ansible/roles/r/defaults/main.yml"
   rm "$g"
   # A file in which no service is found fails, whatever its shape, unless the check names it.
   none() { # file description: the file alone fails
