@@ -341,7 +341,8 @@ selfservice:
   default_browser_return_url: "http://127.0.0.1:4433/"
   # haveibeenpwned off, as the fleet's kratos.yaml.j2: the check hashes with SHA-1, which the
   # FIPS image (fips140=only) refuses, so every new password would be turned down.
-  methods: { password: { enabled: true, config: { haveibeenpwned_enabled: false } }, link: { enabled: true } }
+  # The code method only, as the fleet's kratos.yaml.j2 turns on; the link method stays off there.
+  methods: { password: { enabled: true, config: { haveibeenpwned_enabled: false } }, code: { enabled: true } }
   flows:
     settings:     { ui_url: "http://127.0.0.1:4433/settings" }
     login:        { ui_url: "http://127.0.0.1:4433/login" }

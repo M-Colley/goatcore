@@ -114,7 +114,7 @@ ory_shared_nid: "fcbfb51d-3774-4d02-8b49-4b6d496a703a"
 # ui_url, never `enabled: true`, so any recovery attempt returned HTTP 400
 # "Recovery is not allowed because it was disabled"). That dead path also
 # broke the goat-id-console "mint recovery link" button (it POSTs to the
-# admin /recovery/link/code/admin endpoint, which requires the flow enabled).
+# admin /recovery/code endpoint, which requires the flow enabled).
 #
 # When true, the template enables the recovery flow with the `code` strategy
 # and the `code` method. The operator path (admin-minted recovery link via

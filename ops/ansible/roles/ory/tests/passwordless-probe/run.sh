@@ -31,6 +31,9 @@ for variant in recovery-address no-recovery-address; do
   mounts=(-v "$HERE/kratos.yaml:/etc/config/kratos.yaml:ro" -v "$HERE/schema-$variant.json:/etc/config/schema.json:ro")
   docker run --rm --network "$tag" "${mounts[@]}" -e "DSN=$dsn" --entrypoint kratos "$IMAGE" \
     migrate sql -e --yes -c /etc/config/kratos.yaml >/dev/null
+  # A database with no identity yet: nobody holds a passwordless passkey, so the check refuses (exit 3).
+  rc=0; bash "$HERE/../../files/ory-passkey-gaps.sh" "$tag-pg" || rc=$?
+  echo "ory-passkey-gaps.sh exit on a database with no identity: $rc (3 = no active identity holds a passwordless passkey)"
   docker run -d --name "$tag" --network "$tag" "${mounts[@]}" -e "DSN=$dsn" --entrypoint kratos "$IMAGE" \
     serve -c /etc/config/kratos.yaml >/dev/null
   echo "== schema with $variant"

@@ -63,7 +63,7 @@ callers:
     count: 1
     check: "a state change, a revocation any site makes, and reads"
   - path: ops/goat-id-console/internal/kratos/client.go
-    count: 17
+    count: 14
     check: "the console's Kratos client; each handler that calls a write method is listed with its own check"
   - path: ops/goat-id-console/scripts/retro-backfill.py
     count: 1

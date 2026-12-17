@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034  # sourced by ../run.sh, which reads EXPECT
-# Rows C42, K3, K10. ADR 1205 D6: an administrator's recovery code or link for
+# Row C42. ADR 1205 D6: an administrator's recovery code or link for
 # a person is made only at the site that owns the identity; the person's own
 # password change is theirs to make at any site.
 #

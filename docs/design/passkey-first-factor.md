@@ -47,6 +47,9 @@ are not a first factor", and the "Passwords off" tasks):
   identity in that site's `kratos` database with no passwordless WebAuthn credential, or cannot read the
   database. It reads named columns (the `is_passwordless` field of each `webauthn` credential, by JSON
   path) and prints Kratos identity ids only, never an email, since the refusal lands in play output.
+- on that run, while no active identity in that database holds a passwordless WebAuthn credential (a
+  site with no active identity at all, say): nobody could sign in, and only the id console mints the
+  recovery code that would let someone in. `ory-passkey-gaps.sh` exits 3 for it.
 
 The check runs once per site, on the run where the overlay says off and the `kratos.yaml` the site runs
 still accepts passwords; later runs do not check, so a person still waiting on a first recovery code after
@@ -103,7 +106,7 @@ sets rules for minting one:
 | Part | State |
 |---|---|
 | `ory_kratos_passwordless`, `ory_kratos_password_enabled`, `ory_self_service_recovery`; the configuration, recovery flow and identity schema they render | built |
-| The refusals before passwords go off, including `files/ory-passkey-gaps.sh` against each site's own `kratos` database | built; the probe of §3 runs it against Kratos's own schema |
+| The refusals before passwords go off, including `files/ory-passkey-gaps.sh` against each site's own `kratos` database | built; the probe of §3 runs it against Kratos's own schema, before its exit 3 (no active identity holds a passwordless passkey) was added |
 | `ops/ci/check-kratos-config-renders.sh` renders every goatnet a second time with passkeys only and passwords off, and Kratos must accept it | built |
 | `tests/test_kratos_passwordless_render.py`: the defaults render today's sign-in and schema; each variable renders its keys | built |
 | `tests/passwordless-probe/`: the probe of §3 | built |

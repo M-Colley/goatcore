@@ -813,18 +813,13 @@ func (i *Identity) OwnerSite() string {
 }
 
 // MintRecoveryLink returns the one-time URL (and code) the user opens to set
-// their credentials.
-//
-// Kratos has routed this admin endpoint under several paths across versions,
-// and the path depends on the recovery strategy. On v1.3.x with the `code`
-// strategy (our default when ory_recovery_enabled is on) the live endpoint is
-// POST /admin/recovery/code, which returns both recovery_link and
-// recovery_code. The older `/admin/recovery/link` (link strategy) and the
-// `/admin/recovery/link/code/admin` alias 404 on v1.3.x ("endpoint disabled" /
-// "not found"). We try the code endpoint first and fall back to the legacy
-// aliases so the console keeps working against older Kratos builds. Recovery
-// must be enabled in kratos.yaml (ory_recovery_enabled) or every path 400s
-// with "Recovery is not allowed because it was disabled".
+// their credentials, through POST /admin/recovery/code, which returns both
+// recovery_link and recovery_code. The ory role turns on the code method only
+// (kratos.yaml.j2); Kratos v1.3.1 answers the link method's
+// /admin/recovery/link with 404 while that method is off, so there is no
+// other endpoint to try. Recovery must be enabled in kratos.yaml
+// (ory_recovery_enabled, or ory_kratos_passwordless) or the call 400s with
+// "Recovery is not allowed because it was disabled".
 //
 // expiresIn is sent as expires_in (ADR 1319 decision 11: ory_recovery_lifespan,
 // 24 hours). Without it Kratos v1.3.1 gives the code the code method's own
@@ -835,27 +830,11 @@ func (c *Client) MintRecoveryLink(ctx context.Context, identityID string, expire
 	if expiresIn > 0 {
 		body["expires_in"] = expiresIn.String()
 	}
-	candidates := []string{
-		"/admin/recovery/code",            // v1.3.x code strategy (current)
-		"/admin/recovery/link/code/admin", // alias on some builds
-		"/admin/recovery/link",            // legacy link strategy
-	}
-	var lastErr error
-	for _, p := range candidates {
-		u := c.AdminURL + p
-		var out RecoveryLink
-		err := c.doJSON(ctx, http.MethodPost, u, body, &out)
-		if err == nil {
-			return &out, nil
-		}
-		var httpErr *HTTPError
-		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
-			lastErr = err
-			continue
-		}
+	var out RecoveryLink
+	if err := c.doJSON(ctx, http.MethodPost, c.AdminURL+"/admin/recovery/code", body, &out); err != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf("no Kratos recovery-link endpoint matched: %w", lastErr)
+	return &out, nil
 }
 
 // HTTPError carries the status code so callers can distinguish 4xx vs 5xx.

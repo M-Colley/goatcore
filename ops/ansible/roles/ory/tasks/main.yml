@@ -138,7 +138,10 @@
 # passwords off there: the overlay says off and the kratos.yaml this site runs
 # still has them on. It reads this site's own kratos database, which holds
 # every person who signs in here; at the hub that is every site's people, as
-# identities replicate to it. Later runs, with passwords already off, do not
+# identities replicate to it. It also refuses when no active identity there
+# holds a passwordless passkey (none at all, say): nobody could sign in, and
+# only the id console mints the recovery code that would let someone in.
+# Later runs, with passwords already off, do not
 # check, so a person still waiting on a first recovery code never blocks the
 # role. A site with no kratos.yaml yet is refused: its bootstrap administrators
 # get passwords, so passwords go off only on a running goatnet, after enrolment.
@@ -179,7 +182,7 @@
     that:
       - ory_passkey_gaps.rc == 0
     fail_msg: |
-      ory_kratos_password_enabled is false, but {{ 'the identities below (Kratos ids) have no passwordless passkey and could not sign in' if ory_passkey_gaps.rc == 1 else 'the kratos database could not be read, so nobody was checked' }}:
+      ory_kratos_password_enabled is false, but {{ 'the identities below (Kratos ids) have no passwordless passkey and could not sign in' if ory_passkey_gaps.rc == 1 else ('no active identity at this site holds a passwordless passkey, so nobody could sign in' if ory_passkey_gaps.rc == 3 else 'the kratos database could not be read, so nobody was checked') }}:
       {{ (ory_passkey_gaps.stdout if ory_passkey_gaps.rc == 1 else ory_passkey_gaps.stderr) | default('') }}
       Give each person a recovery code to register a passkey, or keep passwords
       on. Passwords are turned off on a running goatnet, after enrolment.

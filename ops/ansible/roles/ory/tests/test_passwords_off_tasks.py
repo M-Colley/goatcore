@@ -76,6 +76,14 @@ class PasswordsOffTasks(unittest.TestCase):
         self.assertEqual((rc != 0, ran), (True, True))
         self.assertIn("could not be read", out)
 
+    def test_turning_off_refuses_when_no_one_holds_a_passkey(self):
+        # A running site with no active identity holding one (none at all, say):
+        # with passwords off nobody could sign in, and only the id console mints
+        # the recovery code that would let someone in.
+        rc, ran, out = self.run_play(password_enabled=False, deployed=True, gaps_rc=3)
+        self.assertEqual((rc != 0, ran), (True, True))
+        self.assertIn("no active identity at this site holds a passwordless passkey", out)
+
     def test_turning_off_passes_when_everyone_has_one(self):
         rc, ran, _ = self.run_play(password_enabled=False, deployed=True, gaps_rc=0)
         self.assertEqual((rc, ran), (0, True))
