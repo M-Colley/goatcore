@@ -535,6 +535,22 @@ async fn build_and_open(
     key: &Option<String>,
     root_ca: &Option<String>,
 ) -> Result<zenoh::Session> {
+    let config = session_config(endpoint, cert, key, root_ca)?;
+    zenoh::open(config)
+        .await
+        .map_err(|e| anyhow::anyhow!("zenoh::open failed: {e}"))
+}
+
+/// The configuration of one session: a client of the one configured endpoint.
+/// Scouting is off, as on the edge router of the same peering: the session
+/// connects only to `endpoint`, and on the host network a multicast scouting
+/// socket would sit on the host's interfaces for nothing.
+fn session_config(
+    endpoint: &str,
+    cert: &Option<String>,
+    key: &Option<String>,
+    root_ca: &Option<String>,
+) -> Result<zenoh::Config> {
     let mut config = zenoh::Config::default();
     config
         .insert_json5("mode", "\"client\"")
@@ -545,6 +561,12 @@ async fn build_and_open(
     config
         .insert_json5("connect/exit_on_failure", "false")
         .map_err(|e| anyhow::anyhow!("config connect/exit_on_failure: {e}"))?;
+    config
+        .insert_json5("scouting/multicast/enabled", "false")
+        .map_err(|e| anyhow::anyhow!("config scouting/multicast/enabled: {e}"))?;
+    config
+        .insert_json5("scouting/gossip/enabled", "false")
+        .map_err(|e| anyhow::anyhow!("config scouting/gossip/enabled: {e}"))?;
     if endpoint.starts_with("tls/") {
         let cert = cert
             .as_deref()
@@ -565,9 +587,7 @@ async fn build_and_open(
             .insert_json5("transport/link/tls", &tls)
             .map_err(|e| anyhow::anyhow!("config transport/link/tls: {e}"))?;
     }
-    zenoh::open(config)
-        .await
-        .map_err(|e| anyhow::anyhow!("zenoh::open failed: {e}"))
+    Ok(config)
 }
 
 async fn serve_metrics(metrics: Metrics, bind: SocketAddr) -> Result<()> {
@@ -606,6 +626,21 @@ mod tests {
             .unwrap();
         c.insert_json5("scouting/gossip/enabled", "false").unwrap();
         zenoh::open(c).await.unwrap()
+    }
+
+    #[test]
+    fn a_session_dials_only_its_endpoint_and_does_not_scout() {
+        let c = session_config("tcp/192.0.2.1:7447", &None, &None, &None).unwrap();
+        let get = |key: &str| -> serde_json::Value {
+            serde_json::from_str(&c.get_json(key).unwrap()).unwrap()
+        };
+        assert_eq!(get("mode"), serde_json::json!("client"));
+        assert_eq!(
+            get("connect/endpoints"),
+            serde_json::json!(["tcp/192.0.2.1:7447"])
+        );
+        assert_eq!(get("scouting/multicast/enabled"), serde_json::json!(false));
+        assert_eq!(get("scouting/gossip/enabled"), serde_json::json!(false));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
