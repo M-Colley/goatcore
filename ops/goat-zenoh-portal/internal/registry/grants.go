@@ -105,26 +105,42 @@ func GrantIDForRequest(requestID string) string {
 	return "grant-" + hex.EncodeToString(sum[:8])
 }
 
+// GrantFieldErrors reports independent corrections to a grant before it is written.
+type GrantFieldErrors []GrantFieldError
+
+type GrantFieldError struct {
+	Field   string
+	Code    string
+	Message string
+}
+
+func (e GrantFieldErrors) Error() string { return ErrGrantInvalid.Error() + ": " + e[0].Message }
+func (e GrantFieldErrors) Unwrap() error { return ErrGrantInvalid }
+
 // validateGrant checks the structural invariants before a write. Grantee kind
 // is the closed set; grantee id + producer are required; the effective window
 // must be well-ordered. It does NOT validate that the producer exists (a grant
 // may be minted preemptively for a producer the caller names — existence is the
 // handler's live check against the registry).
 func validateGrant(g *Grant) error {
+	var fields GrantFieldErrors
 	if g.GranteeKind != GranteeOrg && g.GranteeKind != GranteePrincipal {
-		return fmt.Errorf("%w: grantee_kind %q must be %q or %q", ErrGrantInvalid, g.GranteeKind, GranteeOrg, GranteePrincipal)
+		fields = append(fields, GrantFieldError{Field: "grantee_kind", Code: "invalid_choice", Message: "Choose Organization or Person."})
 	}
 	if strings.TrimSpace(g.GranteeID) == "" {
-		return fmt.Errorf("%w: grantee_id is required", ErrGrantInvalid)
+		fields = append(fields, GrantFieldError{Field: "grantee_id", Code: "required", Message: "Enter a grantee."})
 	}
 	if strings.TrimSpace(g.Producer) == "" {
-		return fmt.Errorf("%w: producer is required", ErrGrantInvalid)
+		fields = append(fields, GrantFieldError{Field: "producer", Code: "required", Message: "Enter a producer."})
 	}
 	if g.EffectiveFrom == 0 {
-		return fmt.Errorf("%w: effective_from is required", ErrGrantInvalid)
+		fields = append(fields, GrantFieldError{Field: "effective_from", Code: "required", Message: "Set the time this grant starts."})
 	}
 	if g.EffectiveTo != nil && *g.EffectiveTo <= g.EffectiveFrom {
-		return fmt.Errorf("%w: effective_to must be after effective_from", ErrGrantInvalid)
+		fields = append(fields, GrantFieldError{Field: "effective_to", Code: "invalid_expiry", Message: "Choose an expiry after the grant starts."})
+	}
+	if len(fields) > 0 {
+		return fields
 	}
 	// ADR 1105: action is the closed set; anything else fails closed (never
 	// silently reads as a write). A write (co-publish) grant is only meaningful

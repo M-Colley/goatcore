@@ -105,6 +105,7 @@
     <section id="inbox-section">
       <h2>Requests inbox</h2>
       <p class="hint">Pending requests you can decide (your own producer's, or all as operator). Approving mints a grant.</p>
+      <p id="inbox-error" class="warn hidden"></p>
       <div id="inbox"></div>
     </section>
 
@@ -130,7 +131,7 @@
         <label>Expires (optional) <input id="p-expiry" type="date"></label>
         <button type="submit">Grant</button>
       </form>
-      <p id="preempt-msg" class="hint"></p>
+      <p id="preempt-msg" class="hint portal-error-lines" aria-live="polite"></p>
     </section>
   </main>
 

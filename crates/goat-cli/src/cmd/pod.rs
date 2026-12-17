@@ -15,12 +15,13 @@
 use super::carriage::{
     carriage_refusal, list_of, nonempty_reason, parse_until, rule_id, shown_time, slot,
 };
-use crate::errors::GoatError;
+use crate::errors::{GoatError, PortalRefusal};
 use crate::i18n::LANGUAGE_LOADER;
 use crate::output::with_spinner;
 use crate::profile::Profile;
 use clap::{Args, Subcommand};
 use i18n_embed_fl::fl;
+use panoscope_core::portal::{clean_error_text, plain_problem_identifier};
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -406,64 +407,58 @@ async fn send(http: &reqwest::Client, base: &str, call: &PodCall) -> anyhow::Res
     if status.is_success() {
         return Ok(v);
     }
-    let code = v.pointer("/error/code").and_then(Value::as_str);
-    // The pod's refusal names itself either as `error.message` or as
-    // `error.what` / `error.why` (the shape Gatepost renders).
+    let code = v
+        .pointer("/error/code")
+        .and_then(Value::as_str)
+        .filter(|code| plain_problem_identifier(code));
     let text = |p: &str| {
         v.pointer(p)
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
+            .and_then(clean_error_text)
     };
-    let mut message = match v.get("error") {
-        Some(Value::String(m)) => m.clone(),
-        _ => match text("/error/message") {
-            m if m.is_empty() => text("/error/what"),
-            m => m,
-        },
-    };
-    let why = text("/error/why");
-    if !why.is_empty() && !message.contains(&why) {
-        message = if message.is_empty() {
-            why
+    let mut message = text("/error/what")
+        .or_else(|| text("/error/message"))
+        .or_else(|| text("/error"))
+        .unwrap_or_default();
+    if let Some(why) = text("/error/why").filter(|why| !message.contains(why)) {
+        if message.is_empty() {
+            message = why;
         } else {
-            format!("{message} — {why}")
-        };
+            message.push_str(" — ");
+            message.push_str(&why);
+        }
     }
-    // The pod's own fix rides with its message on every refusal: its words
-    // name this pod's commands (`goat pod rules ls`), where a catalog hint
-    // also serves the portal.
-    let fix = text("/error/fix");
-    let mut server = if message.is_empty() {
+    let server = if message.is_empty() {
         String::new()
     } else {
-        format!("\n  pod: {}", message.chars().take(400).collect::<String>())
+        format!("\n  pod: {message}")
     };
-    if !fix.is_empty() {
-        server += &format!("\n  fix: {}", fix.chars().take(400).collect::<String>());
-    }
-    if let Some(g) = carriage_refusal(code, status.as_u16(), &call.subject, &server) {
-        return Err(g.into());
-    }
-    if code == Some("not_signed_in") || status.as_u16() == 401 {
-        return Err(GoatError::PodNotSignedIn {
+    let mut error = if let Some(error) =
+        carriage_refusal(code, status.as_u16(), &call.subject, &server)
+    {
+        error
+    } else if code == Some("not_signed_in") || status.as_u16() == 401 {
+        GoatError::PodNotSignedIn {
             hint: format!(
-                "the pod signs people in by client certificate. Use a context that holds a \
-                 goat certificate from this goatnet (`goat context ls`), and reach the pod over \
-                 https:// so the certificate is sent.{server}"
+                "Use a context that holds a goat certificate from this goatnet (`goat context ls`), and reach the pod over https:// so the certificate is sent.{server}"
             ),
         }
-        .into());
+    } else {
+        GoatError::PodRefused {
+            status: status.as_u16(),
+            path: call.path.clone(),
+            hint: format!("Review the current pod state before trying again.{server}"),
+        }
+    };
+    // Gatepost and the CLI use the pod's own remedy when it supplied one.
+    if let Some(fix) = text("/error/fix") {
+        error.set_hint(format!("fix: {fix}{server}"));
+    } else if status.as_u16() == 409 && code == Some("conflict") {
+        error.set_hint(format!(
+            "Refresh the pod's rules before trying again.{server}"
+        ));
     }
-    Err(GoatError::PodRefused {
-        status: status.as_u16(),
-        path: call.path.clone(),
-        hint: format!(
-            "the pod is up and refused {} {}; its own words follow.{server}",
-            call.method, call.path
-        ),
-    }
-    .into())
+    Err(PortalRefusal::with_code(error, code))
 }
 
 fn json_output(call: &PodCall, v: &Value) -> Value {
@@ -790,6 +785,13 @@ mod tests {
         assert_eq!(json_output(&c, &v), body);
     }
 
+    fn pod_goat_error(error: &anyhow::Error) -> &GoatError {
+        let error = error
+            .downcast_ref::<PortalRefusal>()
+            .map_or(error, |refusal| &refusal.error);
+        error.downcast_ref().unwrap()
+    }
+
     #[tokio::test]
     async fn allow_posts_and_pod_refusals_map_to_catalog_codes() {
         let server = MockServer::start().await;
@@ -817,7 +819,7 @@ mod tests {
             .mount(&server)
             .await;
         let http = reqwest::Client::new();
-        let code = |e: anyhow::Error| e.downcast_ref::<GoatError>().unwrap().code();
+        let code = |e: anyhow::Error| pod_goat_error(&e).code();
 
         let c = rules(PodRulesCmd::Allow {
             source: SRC.into(),
@@ -826,11 +828,7 @@ mod tests {
             json: false,
         });
         let e = send(&http, &server.uri(), &c).await.unwrap_err();
-        assert!(e
-            .downcast_ref::<GoatError>()
-            .unwrap()
-            .hint()
-            .contains("(7d)"));
+        assert!(pod_goat_error(&e).hint().contains("(7d)"));
         assert_eq!(code(e), "E_CARRIAGE_TOO_LONG");
 
         let c = rules(PodRulesCmd::Extend {
@@ -840,9 +838,7 @@ mod tests {
             json: false,
         });
         let e = send(&http, &server.uri(), &c).await.unwrap_err();
-        assert!(e
-            .downcast_ref::<GoatError>()
-            .unwrap()
+        assert!(pod_goat_error(&e)
             .hint()
             .contains("not a local authority — the rules name another identity"));
         assert_eq!(code(e), "E_CARRIAGE_NOT_AUTHORIZED");
@@ -938,7 +934,7 @@ mod tests {
             .await;
         let http = reqwest::Client::new();
         let g = |e: anyhow::Error| {
-            let g = e.downcast_ref::<GoatError>().unwrap();
+            let g = pod_goat_error(&e);
             (g.code(), g.hint().to_string())
         };
         let (_, c, _) = request_for(PodCmd::Status { json: false }, now()).unwrap();
@@ -1115,7 +1111,7 @@ mod tests {
 
         let base = serve(leaf(SRC, &goatnet));
         let e = send(&client_for(POD), &base, &status).await.unwrap_err();
-        let g = e.downcast_ref::<GoatError>().unwrap();
+        let g = pod_goat_error(&e);
         assert_eq!(g.code(), "E_POD_UNREACHABLE");
         assert!(
             g.hint().contains(&format!("is `{SRC}`, not pod")),
@@ -1135,7 +1131,7 @@ mod tests {
             context: "zagros".into(),
         };
         let e = pod_url(None, &p).unwrap_err();
-        let g = e.downcast_ref::<GoatError>().unwrap();
+        let g = pod_goat_error(&e);
         assert_eq!(g.code(), "E_POD_NOT_NAMED");
         assert!(g.hint().contains("--pod"));
         assert!(pod_url(Some("pod.example:8443"), &p).is_err());

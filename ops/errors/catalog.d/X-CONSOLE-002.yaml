@@ -1,0 +1,16 @@
+code: X-CONSOLE-002
+tool: goat-id-console
+title: the request was updated, but the approval was not recorded
+what: "The identity console refused an admin approval with approval_not_recorded after it had saved the completed request, the person's relationship, or both; the message names which. The approval itself was not recorded, so the person was given no access. The HTTP status is 400, 403, 409, 500 or 503, and for a 500 or 503 the cause is in the console's log only."
+causes:
+  - the organization is not registered, or the request is not attached to it
+  - the request no longer passes the onboard check
+  - another site owns the request, so only that site records its approval
+  - the console's database refused or lost the write
+  - the org registry could not be read, so the console could not check the organization (503)
+fixes:
+  - correct what the message names, then approve the request again; what was saved stays saved
+  - for a 500 or 503, open the request in the onboarding queue and check its current state before approving it again
+read: docs/design/three-stage-candidate-onboarding.md
+matches:
+  - "\\bapproval_not_recorded"

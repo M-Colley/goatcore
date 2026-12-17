@@ -132,8 +132,10 @@ func (s *Server) revokeKeysForProposal(r *http.Request, decidedBy string, p *onb
 		actor = Actor{Email: decidedBy}
 	}
 	if _, err := s.revokeOperatorKeysAtOffboard(r, actor, via, nil, p.Email, p.Handle); err != nil {
-		return &decideError{status: http.StatusInternalServerError,
-			msg: "recorded as offboarded, but the person's operator keys could not all be revoked: " + err.Error()}
+		return &decideError{status: http.StatusInternalServerError, code: codeOffboardKeysOpen, cause: err,
+			saved: "This person is recorded as offboarded, but their operator keys could not all be revoked. Any remaining key may still work.",
+			recovery: &onboardRecovery{Action: "revoke_operator_keys",
+				Message: "Open the Operator keys page (/onboarding/operator-keys) and revoke any remaining keys for this person, or run goat admin operator-key revoke <id> for each one."}}
 	}
 	return nil
 }

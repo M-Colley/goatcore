@@ -10,6 +10,7 @@
 // write-precheck is a separate, probe-based path (PR-C2) that needs no COP
 // access at all.
 
+use crate::errors::{GoatError, PortalRefusal};
 use crate::output::{with_spinner, OutputContext};
 use crate::text::truncate as trunc;
 use clap::Subcommand;
@@ -900,7 +901,7 @@ async fn copublish(
                 Err(e) => {
                     emit_copublish_audit(ctx, "pubsub.write-scope.revoke", &id, "", "", false)
                         .await;
-                    return Err(map_access_err(e));
+                    return Err(map_grant_err(e));
                 }
             }
             if json {
@@ -1006,7 +1007,7 @@ async fn grant(
     };
     let row = with_spinner(out, "creating grant", portal.create_grant(&spec))
         .await
-        .map_err(map_access_err)?;
+        .map_err(map_grant_err)?;
     if json {
         println!("{}", serde_json::to_string(&row).unwrap_or_default());
         return Ok(());
@@ -1052,7 +1053,7 @@ async fn revoke(
 ) -> anyhow::Result<()> {
     with_spinner(out, "revoking grant", portal.revoke_grant(id))
         .await
-        .map_err(map_access_err)?;
+        .map_err(map_grant_err)?;
 
     let Some(rs) = confirm else {
         if json {
@@ -1872,6 +1873,57 @@ fn print_notes(notes: &[String]) {
     for n in notes {
         eprintln!("  • {n}");
     }
+}
+
+fn map_grant_err(error: PortalError) -> anyhow::Error {
+    PortalRefusal::map(error, false, |error| {
+        let recovery = error.recovery_message();
+        let fallback = match error.error_code() {
+            Some("unknown_org") => "Choose a registered organization from the access directory.",
+            _ => "Check the producer, grantee, and expiry before trying again.",
+        };
+        let status = error.http_status().map(|status| status.as_u16());
+        match status {
+            Some(status @ (400 | 413 | 422)) => GoatError::PortalRefused {
+                status,
+                path: error.path().to_string(),
+                detail: error.server_message().map(str::to_owned),
+                hint: recovery.unwrap_or(fallback).to_owned(),
+            }
+            .into(),
+            // Grant writes previously reported a bare 403 with exit 1.
+            Some(403 | 409) => anyhow::anyhow!(
+                "{}\n  help: {}",
+                error.server_message().unwrap_or(if status == Some(403) {
+                    "This profile cannot change access for this producer."
+                } else {
+                    "The grant changed since it was last read."
+                }),
+                recovery.unwrap_or(if status == Some(403) {
+                    "Ask the producer's custodian or a portal operator."
+                } else {
+                    "Refresh the grants before trying again."
+                })
+            ),
+            _ => {
+                let fallback = match status {
+                    Some(404) => {
+                        Some("Check the producer or grant ID in the portal's Data Access page.")
+                    }
+                    Some(500..=599) => Some("Check the grant list before trying again."),
+                    _ => None,
+                };
+                let help = recovery
+                    .or(fallback)
+                    .map(|help| format!("{help}{}", super::vendor::server_line(&error)));
+                let mut mapped = super::vendor::map_portal_err(error);
+                if let Some((help, error)) = help.zip(mapped.downcast_mut::<GoatError>()) {
+                    error.set_hint(help);
+                }
+                mapped
+            }
+        }
+    })
 }
 
 /// Map the portal error to an operator-friendly message. The COP's 403 is

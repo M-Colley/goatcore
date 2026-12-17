@@ -269,9 +269,22 @@ retirement or deletion return `500 db` for a registry lookup failure, with topic
 reserved for a missing topic in that org. The schema viewer uses the same error reader when
 rendering or downloading a version and starts the download only after a successful response.
 
-[Issue #160](https://github.com/USAREUR-AF/goatcore/issues/160) tracks the remaining access,
-carriage, and identity-console workflows. The identity console uses its own JSON and HTML
-renderers.
+**Built for access grants and inbox decisions.** The data access page and
+`goat access grant` and `revoke` show the portal's reason, stable code, and
+recovery. The browser marks fields and keeps the entered values on refusal.
+The browser inbox uses the same format for submitting and deciding requests.
+
+**Built for pending pod changes.** The Portal and `goat carriage` preserve
+the refusal code and remedy. An expired pod change can be let lapse from
+the queue or with `goat carriage lapse`. An unfamiliar conflict asks the
+operator to refresh the current rules. Gatepost and `goat pod` use the
+pod's own refusal explanation and recovery whenever available.
+
+**Built for identity-console queue decisions.** The HTML and JSON responses
+share the decision message and recovery. The CLI distinguishes an ownership
+refusal from a request waiting for sponsor approval. Other console error
+surfaces and Panoscope are tracked under
+[issue #160](https://github.com/USAREUR-AF/goatcore/issues/160).
 
 ## Keeping this matrix honest (CI guard)
 

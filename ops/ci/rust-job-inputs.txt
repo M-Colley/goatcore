@@ -152,6 +152,7 @@ ops/errors/catalog.d/**
 ops/errors/catalog.yaml
 ops/federation/**
 ops/goat-id-console/web/e2e/**
+ops/goat-zenoh-portal/web/e2e/fixtures/access-carriage-errors.json
 ops/goat-zenoh-portal/web/e2e/fixtures/catalog-schema-errors.json
 ops/goat-zenoh-portal/web/e2e/fixtures/topic-create-errors.json
 ops/goatbuilder/**

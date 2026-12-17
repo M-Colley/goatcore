@@ -307,11 +307,23 @@ func TestCreateGrant_RefusesAnOrgTheRosterLacks(t *testing.T) {
 	}
 	rec := grant("unit-alice")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown_org") ||
-		!strings.Contains(rec.Body.String(), "declared under org unit") {
+		!strings.Contains(rec.Body.String(), "This ID belongs to a member of unit.") {
 		t.Fatalf("grant to a member anchor: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := grant("no-such-org"); rec.Code != http.StatusBadRequest {
+	if rec := grant("no-such-org"); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "choose_registered_org") ||
+		!strings.Contains(rec.Body.String(), "The access directory does not list that organization.") {
 		t.Fatalf("grant to an undeclared org: %d %s", rec.Code, rec.Body.String())
+	}
+	invalid := post("/api/access/grants", map[string]any{
+		"producer": "partner-radar", "grantee_kind": "invalid", "grantee_id": "", "effective_to": 1,
+	})
+	if invalid.Code != http.StatusBadRequest ||
+		!strings.Contains(invalid.Body.String(), `"action":"correct_fields"`) ||
+		!strings.Contains(invalid.Body.String(), `"field":"grantee_kind"`) ||
+		!strings.Contains(invalid.Body.String(), `"field":"grantee_id"`) ||
+		!strings.Contains(invalid.Body.String(), `"field":"effective_to"`) {
+		t.Fatalf("grant with independent invalid fields: %d %s", invalid.Code, invalid.Body.String())
 	}
 	if rec := grant("unit"); rec.Code != http.StatusCreated {
 		t.Fatalf("grant to a declared org: %d %s", rec.Code, rec.Body.String())

@@ -63,6 +63,9 @@ func newRequestID() (string, error) {
 	return "dar-" + hex.EncodeToString(b[:]), nil
 }
 
+// ErrRequestGranteeKind indicates an unsupported grantee scope.
+var ErrRequestGranteeKind = errors.New("invalid request grantee kind")
+
 // CreateRequest inserts a new pending request. RequesterID + Producer are
 // required; GranteeKind defaults to principal and GranteeID to the requester
 // (a viewer asking for themselves). Assigns and returns req.ID.
@@ -80,7 +83,7 @@ func (r *Registry) CreateRequest(ctx context.Context, req *DataAccessRequest) er
 	}
 	req.GranteeKind = strings.ToLower(strings.TrimSpace(req.GranteeKind))
 	if req.GranteeKind != GranteeOrg && req.GranteeKind != GranteePrincipal {
-		return fmt.Errorf("grantee_kind %q must be %q or %q", req.GranteeKind, GranteeOrg, GranteePrincipal)
+		return ErrRequestGranteeKind
 	}
 	if strings.TrimSpace(req.GranteeID) == "" {
 		req.GranteeID = req.RequesterID

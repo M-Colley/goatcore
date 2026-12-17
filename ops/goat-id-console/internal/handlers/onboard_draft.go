@@ -247,7 +247,7 @@ func (s *Server) advanceDraft(r *http.Request, p *onboardstore.Proposal) *decide
 		return &decideError{status: http.StatusConflict, msg: err.Error()}
 	}
 	if err != nil {
-		return &decideError{status: http.StatusInternalServerError, msg: "could not complete the draft: " + err.Error()}
+		return &decideError{status: http.StatusInternalServerError, msg: "could not complete the draft: " + err.Error(), cause: err}
 	}
 	switch outcome {
 	case draftCompleted:

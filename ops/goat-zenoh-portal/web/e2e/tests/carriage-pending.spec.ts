@@ -9,11 +9,17 @@
 
 import { test, expect, type Page, type Route } from "@playwright/test";
 
+import { readFileSync } from "node:fs";
+
+const refusals = JSON.parse(readFileSync(
+  new URL("../fixtures/access-carriage-errors.json", import.meta.url), "utf8",
+));
+
 const POD = "9d0c4b7e2a1f4c3d8e6b5a4f3c2d1e0f";
 const LIDAR = "e5d4c3b2a1f04e9d8c7b6a5f4e3d2c1b";
 const CAMERA = "b81e44d0c2a94f6e9a7d3c5b1e0f2a6c";
 
-async function mock(page: Page, refuse: false | "forbidden" | "conflict" = false) {
+async function mock(page: Page, refuse: false | "forbidden" | "conflict" | "expired" = false) {
   const now = Math.floor(Date.now() / 1000);
   const decided: string[] = [];
   let rows = [
@@ -36,7 +42,11 @@ async function mock(page: Page, refuse: false | "forbidden" | "conflict" = false
     }
     const m = url.pathname.match(/^\/api\/carriage\/local-rules\/([^/]+)\/(ratify|lapse)$/);
     if (m && route.request().method() === "POST") {
-      if (refuse) {
+      if (refuse === "expired" && m[2] === "ratify") {
+        return route.fulfill({ status: 409, contentType: "application/problem+json",
+          body: JSON.stringify(refusals.expiredChange) });
+      }
+      if (refuse && refuse !== "expired") {
         const [status, code] = refuse === "conflict" ? [409, "carriage_source_revoked"] : [403, "carriage_not_authorized"];
         return route.fulfill({ status, contentType: "application/problem+json",
           body: JSON.stringify({ type: "about:blank", title: "refused", status, code, detail: code, error: { code, message: code } }) });
@@ -107,3 +117,21 @@ for (const [kind, words] of [
     await expect(page.locator('tr[data-id="lr-2"]')).toHaveCount(1);
   });
 }
+
+test("an expired change shows the lapse recovery and leaves that action available", async ({ page }) => {
+  const decided = await mock(page, "expired");
+  await page.goto("/carriage-pending.html");
+  await page.locator('[data-ratify="lr-1"]').click();
+  const sheet = page.locator("#decide-sheet");
+  await sheet.getByRole("button", { name: "Yes, ratify" }).click();
+  const notice = page.locator("#pending-status");
+  await expect(notice).toContainText(refusals.expiredChange.detail);
+  await expect(notice).toContainText(refusals.expiredChange.recovery.message);
+  await expect(notice).toContainText("API code: local_rule_expired");
+  await expect(notice.getByRole("button")).toHaveCount(0);
+  await expect(page.locator('[data-ratify="lr-1"]')).toBeDisabled();
+  await page.locator('[data-lapse="lr-1"]').click();
+  await sheet.getByRole("button", { name: "Yes, let lapse" }).click();
+  await expect(notice).toContainText("Let lapse: lr-1.");
+  expect(decided).toEqual(["lapse lr-1"]);
+});

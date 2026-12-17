@@ -10,7 +10,7 @@
 // The pod-side verbs (`goat pod …`, the pod's local API §7.4) live in
 // `cmd/pod.rs` and share the `--until` parser and the refusal mapping here.
 
-use crate::errors::GoatError;
+use crate::errors::{GoatError, PortalRefusal};
 use crate::i18n::LANGUAGE_LOADER;
 use crate::output::with_spinner;
 use clap::Subcommand;
@@ -744,8 +744,16 @@ pub(crate) fn carriage_refusal(
         hint: format!("{why}{server}"),
     };
     Some(match (code.unwrap_or(""), status) {
-        ("carriage_rule_expired" | "carriage_rule_archived" | "local_rule_expired", _) => {
+        ("local_rule_expired", _) => GoatError::CarriageExpired {
+            detail: Some("This pod change has expired.".into()),
+            hint: format!(
+                "Let the change lapse. If access is still needed, ask the source's custodian for a new rule.{server}"
+            ),
+            rule: rule.clone(),
+        },
+        ("carriage_rule_expired" | "carriage_rule_archived", _) => {
             GoatError::CarriageExpired {
+                detail: None,
                 hint: format!(
                     "the rule ended or was revoked and is archived; an archived rule is \
                      reactivated, not extended: `goat carriage reactivate {rule}` (or `goat pod \
@@ -850,13 +858,41 @@ pub(crate) fn carriage_refusal(
 }
 
 fn map_carriage_err(e: PortalError, subject: &str) -> anyhow::Error {
-    if let Some(status) = e.http_status() {
-        let server = super::vendor::server_line(&e);
-        if let Some(g) = carriage_refusal(e.error_code(), status.as_u16(), subject, &server) {
-            return g.into();
+    PortalRefusal::map(e, false, |e| {
+        if let Some(status) = e.http_status() {
+            let server = super::vendor::server_line(&e);
+            if let Some(mut error) =
+                carriage_refusal(e.error_code(), status.as_u16(), subject, &server)
+            {
+                if let Some(recovery) = e.recovery_message() {
+                    let recovery = if e.error_code() == Some("local_rule_expired") {
+                        format!("{recovery} Run `goat carriage lapse {subject}`.")
+                    } else {
+                        format!("{recovery}{server}")
+                    };
+                    error.set_hint(recovery);
+                } else if e.error_code() == Some("local_rule_expired") {
+                    error.append_hint(&format!("Run `goat carriage lapse {subject}`."));
+                }
+                return error.into();
+            }
+            if status.as_u16() == 409 {
+                return anyhow::anyhow!(
+                    "{}\n  help: {}",
+                    e.server_message()
+                        .unwrap_or("This change conflicts with the current carriage rules."),
+                    e.recovery_message()
+                        .unwrap_or("Refresh the carriage rules before trying again.")
+                );
+            }
         }
-    }
-    super::vendor::map_portal_err(e)
+        let recovery = e.recovery_message().map(str::to_owned);
+        let mut mapped = super::vendor::map_portal_err(e);
+        if let Some((recovery, error)) = recovery.zip(mapped.downcast_mut::<GoatError>()) {
+            error.set_hint(recovery);
+        }
+        mapped
+    })
 }
 
 #[cfg(test)]
@@ -1168,7 +1204,11 @@ mod tests {
             retry_after: None,
             details: None,
         };
-        map_carriage_err(e, "cr_1")
+        let error = map_carriage_err(e, "cr_1");
+        let mapped = error
+            .downcast_ref::<PortalRefusal>()
+            .map_or(&error, |refusal| &refusal.error);
+        mapped
             .downcast_ref::<GoatError>()
             .expect("a GoatError")
             .code()
@@ -1195,7 +1235,11 @@ mod tests {
         )
         .unwrap();
         let e = map_carriage_err(send(&portal, &c).await.unwrap_err(), c.subject());
-        let g = e.downcast_ref::<GoatError>().unwrap();
+        let refusal = e.downcast_ref::<PortalRefusal>().unwrap();
+        assert!(refusal
+            .diagnostics
+            .contains("api-code: carriage_rule_expired"));
+        let g = refusal.error.downcast_ref::<GoatError>().unwrap();
         assert_eq!(g.code(), "E_CARRIAGE_EXPIRED");
         assert!(
             g.hint().contains("goat carriage reactivate cr_1"),

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
@@ -143,7 +144,8 @@ func writeCarriageError(w http.ResponseWriter, err error) {
 	case errors.Is(err, registry.ErrCarriageLedgerConflict):
 		writeError(w, http.StatusConflict, "ledger_conflict", err.Error())
 	case errors.Is(err, registry.ErrCarriageLocalNotPending):
-		writeError(w, http.StatusConflict, "local_rule_not_pending", err.Error())
+		writeRecoverableError(w, http.StatusConflict, "local_rule_not_pending", "Someone already decided this pod change.",
+			problemRecovery{Action: "refresh_pending", Message: "Refresh the pending changes to see what still needs a decision."})
 	case errors.Is(err, registry.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "invalid", err.Error())
 	default:
@@ -1134,11 +1136,18 @@ func (s *Server) loadLocalForDecision(w http.ResponseWriter, r *http.Request) (*
 		return nil, nil, false
 	}
 	if !s.mayGovernOrg(r, pod.Org) {
-		carriageForbidden(w, "only an org lead of the pod's org ("+pod.Org+") may ratify or lapse its local rules")
+		writeRecoverableError(w, http.StatusForbidden, "carriage_not_authorized",
+			"Only an org lead of the pod's organization can decide this change.",
+			problemRecovery{Action: "ask_org_lead", Message: "Ask an org lead from " + pod.Org + " to review the change."})
 		return nil, nil, false
 	}
 	if err := s.reg.RequireLocalRuleOwner(r.Context(), lr.ID); err != nil {
-		writeCarriageError(w, err)
+		if errors.Is(err, registry.ErrNotOwnerSite) {
+			writeRecoverableError(w, http.StatusConflict, "not_owner_site", "The site that owns this pod change must record its decision.",
+				problemRecovery{Action: "use_owning_site", Message: "Open Pod Rules Waiting at the owning site and decide the change there."})
+		} else {
+			writeCarriageError(w, err)
+		}
 		return nil, nil, false
 	}
 	if lr.State != registry.LocalPending {
@@ -1174,13 +1183,20 @@ func (s *Server) handleRatifyLocalRule(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if why != "" {
-			_, _ = s.reg.DecideLocalRule(ctx, lr.ID, registry.LocalLapsed, why, "portal", "")
-			writeError(w, http.StatusConflict, "carriage_source_revoked", why+"; the local rule has lapsed")
+			_, err := s.reg.DecideLocalRule(ctx, lr.ID, registry.LocalLapsed, why, "portal", "")
+			recovery := "The change has been let lapse. Refresh the pending changes."
+			if err != nil {
+				slog.Error("carriage: a pod change whose source was revoked could not be let lapse", "local_rule", lr.ID, "err", err)
+				recovery = "The change could not be let lapse and may still be waiting. Refresh the pending changes and let it lapse."
+			}
+			writeRecoverableError(w, http.StatusConflict, "carriage_source_revoked", "The source's access was revoked in goat, so this pod change cannot be kept.",
+				problemRecovery{Action: "refresh_pending", Message: recovery})
 			return
 		}
 		until := lr.Until // a ratified grant keeps the end date the pod gave it
 		if until <= now {
-			writeError(w, http.StatusConflict, "local_rule_expired", "the local rule's end date has passed; let it lapse, or grant a new rule")
+			writeRecoverableError(w, http.StatusConflict, "local_rule_expired", "This pod change has expired.",
+				problemRecovery{Action: "lapse_local_change", Message: "Let the change lapse. If access is still needed, ask the source's custodian for a new rule."})
 			return
 		}
 		if lr.Action == carriage.ActionExtend && strings.HasPrefix(lr.PodRuleID, "cr_") {

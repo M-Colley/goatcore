@@ -241,3 +241,15 @@ The full cross-layer picture is **administrator-only** — but a flat admin gate
 - **Scale.** The access graph at full fleet size (thousands of peers, a large slot pool, many topics) may be large; decide what is materialized vs. queried on demand.
 - **Partner-release source of truth.** The release-set registry must be authoritative and consistent across sites; see [ADR 1027](../adr/1027-partner-release-set-governance.md) open items.
 - **Build home — RESOLVED (2026-07-09):** a panoscope page (`/access` + `/access/identity?id=`), not a standalone service — panoscope already carries the oauth2-proxy sidecar, per-viewer scoping, the portal client, and the live feed a standalone COP would duplicate; rationale + gate tiers in [`access-cop-web.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/access-cop-web.md) §2.
+
+
+## Grant and request refusals
+
+The portal includes a stable code and recovery on grant and request refusals.
+Independent grant inputs that fail validation are listed together by field.
+The grant form keeps the entered values and focuses the first marked control.
+`goat access grant` and `goat access revoke` preserve the portal code,
+recovery, and field paths in stderr. On a server fault, the response exposes
+a request ID so an operator can report it without sharing their credentials.
+The page shows a fixed sentence, the recovery and that request ID, never the
+response's detail; the server logs the cause against the request ID.

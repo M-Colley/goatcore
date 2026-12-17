@@ -87,7 +87,9 @@
           err.why || "",
           err.fix || (res.status === 401 || res.status === 403
             ? "Sign in with your goat certificate or card. Only a person named as local authority can change rules."
-            : "Try again. If it fails again, give the code below to your goat operator."),
+            : res.status === 409
+              ? "Refresh the pod's rules before trying again."
+              : "Review the current pod state before trying again."),
           err.code || ("HTTP " + res.status)
         );
       });

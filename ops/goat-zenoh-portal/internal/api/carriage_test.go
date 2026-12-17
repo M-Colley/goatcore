@@ -681,6 +681,22 @@ func TestCarriage_LedgerRatifyLapseAndRevokeWins(t *testing.T) {
 	if got := f.mustCall(http.StatusOK, "GET", "/api/carriage/local-rules", f.alice, nil)["local_rules"].([]any); got[0].(map[string]any)["pod_org"] != "org-a" {
 		t.Fatalf("local rule list lacks pod_org: %v", got)
 	}
+
+	// Let a previously valid entry reach its end while still pending.
+	expiring := f.mustCall(http.StatusOK, "POST", path, podKey,
+		ps.upload(t, carriage.LedgerEntry{Seq: 8, Action: "extend", RuleID: "lr_expiring", SourceSlot: bobDev, Until: tomorrow}))
+	expiredID := expiring["entries"].([]any)[0].(map[string]any)["local_rule_id"].(string)
+	localPath := "/api/carriage/local-rules/" + expiredID
+	t.Cleanup(func() { registry.CarriageClock = time.Now })
+	registry.CarriageClock = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	if code, got, _ := f.call("POST", localPath+"/ratify", f.alice, nil); code != http.StatusConflict ||
+		codeOf(got) != "local_rule_expired" || got["detail"] != "This pod change has expired." ||
+		got["recovery"].(map[string]any)["action"] != "lapse_local_change" {
+		t.Fatalf("ratify expired change: %d %v", code, got)
+	}
+	if got := f.mustCall(http.StatusOK, "POST", localPath+"/lapse", f.alice, nil); got["state"] != "lapsed" {
+		t.Fatalf("lapse after refusal: %v", got)
+	}
 }
 
 // carryOf reads the carry-<slot> CNs from the live router config.

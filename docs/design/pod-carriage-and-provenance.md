@@ -465,3 +465,18 @@ without adapters and adapters or receive on an entry that is not keyless. Single
 | 4 | Core ACL rendering, carriage health, drift check | Built: `carry-<anchor>` subjects in the slot fragment bound to `slot-w-<anchor>` (`zenoh_carriage_core_enabled`, off by default), drift check, pod carriage health in the portal. Proved by `ops/ansible/roles/goat-zenoh/tests/carriage-core-check.py` (the router's decision rules, no live zenohd); not yet proved against a live zenohd |
 | 5 | Local authority: pod API and ledger, `goat pod`, ratification, then Gatepost | Portal built: ledger ingest, pending list, ratify and lapse, revocations win. Fieldkit Gatepost (against a mock pod) and the portal ratification page built ([`fieldkit-and-bleating-edge.md`](fieldkit-and-bleating-edge.md)). Pod API and ledger built (`ops/goat-pod-api`; serves Gatepost at `/`). `goat pod` and `goat carriage pending\|ratify\|lapse` built in the CLI |
 | 6 | Move existing devices: route-only updates, enrollment of identity-less sources, retirement of interim `routed/` prefixes | Designed; per pod, after phase 2 |
+
+
+## Recovery for pod changes
+
+If a pending change passes its end date before review, ratification returns
+`local_rule_expired`. The org lead can let the change lapse from Pod Rules
+Waiting or use `goat carriage lapse <id>`. A refused write in the queue can
+offer to refresh current state. Gatepost and `goat pod` show the pod's own
+recovery from the `what`, `why`, and `fix` refusal envelope. When the pod
+returns a conflict without a remedy, Gatepost asks the operator to refresh
+the pod's rules. For other refusals without a remedy, its fallback asks the
+operator to review the current pod state, with sign-in guidance for 401 and 403.
+
+If a change whose source was revoked cannot be let lapse, the answer says that
+it may still be waiting, and the cause goes to the portal's log.

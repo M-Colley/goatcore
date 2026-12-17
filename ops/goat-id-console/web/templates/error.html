@@ -1,4 +1,8 @@
 {{define "content"}}
 <h1 class="page-title">{{.Title}}</h1>
-<p role="alert">{{.Message}}</p>
+<div role="alert">
+  <p>{{.Message}}</p>
+  {{if .ErrorRecovery}}<p>{{.ErrorRecovery}}</p>{{end}}
+  {{if .ErrorCode}}<p>API code: <code>{{.ErrorCode}}</code></p>{{end}}
+</div>
 {{end}}

@@ -164,6 +164,15 @@ test("a refusal shows what happened, why and what to do", async ({ page }) => {
   await expect(err).toContainText("E_POD_UNTIL_TOO_LONG");
 });
 
+test("a conflict without pod guidance asks the operator to refresh the rules", async ({ page }) => {
+  await open(page);
+  await page.route("**/v1/rules", (route) => route.fulfill({ status: 409, json: {} }));
+  await page.locator("#refresh").click();
+  const err = page.locator("#error");
+  await expect(err).toContainText("Refresh the pod's rules before trying again.");
+  await expect(err).toContainText("HTTP 409");
+});
+
 test("a pod that does not answer is said plainly", async ({ page }) => {
   await open(page);
   await page.route("**/v1/**", (route) => route.abort());

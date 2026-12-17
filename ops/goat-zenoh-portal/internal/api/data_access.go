@@ -146,6 +146,30 @@ type createRequestBody struct {
 	Justification string `json:"justification"`
 }
 
+var (
+	correctAccessFields = problemRecovery{Action: "correct_fields", Message: "Correct the marked fields and try again."}
+	refreshRequests     = problemRecovery{Action: "refresh_requests", Message: "Refresh the access inbox to see the current request status."}
+	refreshGrants       = problemRecovery{Action: "refresh_grants", Message: "Refresh the grant list and check the current status before trying again."}
+	askCustodian        = problemRecovery{Action: "ask_custodian", Message: "Ask the producer's custodian or a portal operator to make this change."}
+	useOwningSite       = problemRecovery{Action: "use_owning_site", Message: "Open the access request at the site that received it and decide it there."}
+)
+
+func writeAccessGrantError(w http.ResponseWriter, err error) {
+	var invalid registry.GrantFieldErrors
+	switch {
+	case errors.As(err, &invalid):
+		fields := make([]fieldError, 0, len(invalid))
+		for _, field := range invalid {
+			fields = append(fields, fieldError{Field: field.Field, Code: field.Code, Message: field.Message})
+		}
+		writeRecoverableError(w, http.StatusBadRequest, "validate", "The access grant needs corrections.", correctAccessFields, fields...)
+	case errors.Is(err, registry.ErrGrantInvalid):
+		writeRecoverableError(w, http.StatusBadRequest, "validate", "The access grant contains an invalid value.", correctAccessFields)
+	default:
+		writeRecoverableError(w, http.StatusInternalServerError, "db", err.Error(), refreshGrants)
+	}
+}
+
 // handleCreateAccessRequest lets any authenticated viewer ask for access to a
 // producer's restricted namespace (ADR 1075 §"The loop"). The grantee scope is
 // the caller's choice — "for my org X" (the coalition default) or "for me"
@@ -158,7 +182,8 @@ func (s *Server) handleCreateAccessRequest(w http.ResponseWriter, r *http.Reques
 	}
 	body.Producer = strings.TrimSpace(body.Producer)
 	if body.Producer == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "producer is required")
+		writeRecoverableError(w, http.StatusBadRequest, "bad_request", "Choose a producer.", correctAccessFields,
+			fieldError{Field: "producer", Code: "required", Message: "Enter a producer."})
 		return
 	}
 	ok, err := s.producerExists(r, body.Producer)
@@ -167,7 +192,9 @@ func (s *Server) handleCreateAccessRequest(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if !ok {
-		writeError(w, http.StatusNotFound, "not_found", "no producer registered under this key")
+		writeRecoverableError(w, http.StatusNotFound, "not_found", "There is no registered producer with that key.",
+			problemRecovery{Action: "choose_producer", Message: "Choose a producer from the catalog."},
+			fieldError{Field: "producer", Code: "not_found", Message: "Check the producer key."})
 		return
 	}
 	reqID, reqLabel := requesterOf(r)
@@ -180,7 +207,12 @@ func (s *Server) handleCreateAccessRequest(w http.ResponseWriter, r *http.Reques
 		Justification:  body.Justification,
 	}
 	if err := s.reg.CreateRequest(r.Context(), req); err != nil {
-		writeError(w, http.StatusBadRequest, "validate", err.Error())
+		if errors.Is(err, registry.ErrRequestGranteeKind) {
+			writeRecoverableError(w, http.StatusBadRequest, "validate", "The access request needs corrections.", correctAccessFields,
+				fieldError{Field: "grantee_kind", Code: "invalid_choice", Message: "Choose Organization or Person."})
+		} else {
+			writeRecoverableError(w, http.StatusInternalServerError, "db", err.Error(), refreshRequests)
+		}
 		return
 	}
 	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "data.access.request", body.Producer,
@@ -223,8 +255,7 @@ func (s *Server) handleApproveAccessRequest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !s.mayGovernProducer(r, req.Producer) {
-		writeError(w, http.StatusForbidden, "not_custodian",
-			"only the producer's custodian or an operator may approve — the producer owns its own grants")
+		writeRecoverableError(w, http.StatusForbidden, "not_custodian", "You do not have permission to approve access for this producer.", askCustodian)
 		return
 	}
 	var body decideRequestBody
@@ -243,7 +274,7 @@ func (s *Server) handleApproveAccessRequest(w http.ResponseWriter, r *http.Reque
 	}
 	if err := s.reg.ApproveRequest(r.Context(), req.ID, actorOf(r), body.Note, grant); err != nil {
 		if !writeDecideError(w, err) {
-			writeError(w, http.StatusBadRequest, "validate", err.Error())
+			writeAccessGrantError(w, err)
 		}
 		return
 	}
@@ -260,14 +291,14 @@ func (s *Server) handleDeclineAccessRequest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !s.mayGovernProducer(r, req.Producer) {
-		writeError(w, http.StatusForbidden, "not_custodian", "only the producer's custodian or an operator may decline")
+		writeRecoverableError(w, http.StatusForbidden, "not_custodian", "You do not have permission to decline access for this producer.", askCustodian)
 		return
 	}
 	var body decideRequestBody
 	_ = readJSON(w, r, &body)
 	if err := s.reg.DecideRequest(r.Context(), req.ID, registry.RequestDeclined, actorOf(r), "", body.Note); err != nil {
 		if !writeDecideError(w, err) {
-			writeError(w, http.StatusInternalServerError, "decide", err.Error())
+			writeRecoverableError(w, http.StatusInternalServerError, "decide", err.Error(), refreshRequests)
 		}
 		return
 	}
@@ -281,10 +312,9 @@ func (s *Server) handleDeclineAccessRequest(w http.ResponseWriter, r *http.Reque
 func writeDecideError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, registry.ErrRequestNotPending):
-		writeError(w, http.StatusConflict, "not_pending", "request was already decided")
+		writeRecoverableError(w, http.StatusConflict, "not_pending", "Someone already decided this access request.", refreshRequests)
 	case errors.Is(err, registry.ErrNotOwnerSite):
-		writeError(w, http.StatusConflict, "not_owner_site",
-			"this request is decided at the site that took it: "+err.Error())
+		writeRecoverableError(w, http.StatusConflict, "not_owner_site", "The site that received this access request must record its decision.", useOwningSite)
 	default:
 		return false
 	}
@@ -297,7 +327,7 @@ func (s *Server) loadPendingRequest(w http.ResponseWriter, r *http.Request) (*re
 	id := r.PathValue("id")
 	req, err := s.reg.GetRequest(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "request not found")
+		writeRecoverableError(w, http.StatusNotFound, "not_found", "This access request could not be found.", refreshRequests)
 		return nil, false
 	}
 	if err != nil {
@@ -305,7 +335,7 @@ func (s *Server) loadPendingRequest(w http.ResponseWriter, r *http.Request) (*re
 		return nil, false
 	}
 	if req.Status != registry.RequestPending {
-		writeError(w, http.StatusConflict, "not_pending", fmt.Sprintf("request is %q, not pending", req.Status))
+		writeDecideError(w, registry.ErrRequestNotPending)
 		return nil, false
 	}
 	return req, true
@@ -330,12 +360,12 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Producer = strings.TrimSpace(body.Producer)
 	if body.Producer == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "producer is required")
+		writeRecoverableError(w, http.StatusBadRequest, "bad_request", "Choose a producer.", correctAccessFields,
+			fieldError{Field: "producer", Code: "required", Message: "Enter a producer."})
 		return
 	}
 	if !s.mayGovernProducer(r, body.Producer) {
-		writeError(w, http.StatusForbidden, "not_custodian",
-			"only the producer's custodian or an operator may grant access to it")
+		writeRecoverableError(w, http.StatusForbidden, "not_custodian", "You do not have permission to grant access for this producer.", askCustodian)
 		return
 	}
 	ok, err := s.producerExists(r, body.Producer)
@@ -344,7 +374,9 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		writeError(w, http.StatusNotFound, "not_found", "no producer registered under this key")
+		writeRecoverableError(w, http.StatusNotFound, "not_found", "There is no registered producer with that key.",
+			problemRecovery{Action: "choose_producer", Message: "Choose a producer from the catalog."},
+			fieldError{Field: "producer", Code: "not_found", Message: "Check the producer key."})
 		return
 	}
 	// An org grant has to name an org the roster declares. Any other string is
@@ -360,11 +392,13 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 		}
 		org := strings.TrimSpace(body.GranteeID)
 		if !dr.KnownOrg(org) {
-			msg := fmt.Sprintf("no org %q in the roster", org)
+			fieldMessage := "Choose a registered organization."
 			if orgs := dr.OrgsOfProducer(org); len(orgs) > 0 {
-				msg += "; that is a member anchor, declared under org " + strings.Join(orgs, ", ")
+				fieldMessage = "This ID belongs to a member of " + strings.Join(orgs, ", ") + ". Use the organization ID."
 			}
-			writeError(w, http.StatusBadRequest, "unknown_org", msg)
+			writeRecoverableError(w, http.StatusBadRequest, "unknown_org", "The access directory does not list that organization.",
+				problemRecovery{Action: "choose_registered_org", Message: "Choose a registered organization from the access directory."},
+				fieldError{Field: "grantee_id", Code: "unknown_org", Message: fieldMessage})
 			return
 		}
 	}
@@ -377,7 +411,7 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 		EffectiveTo:   body.EffectiveTo,
 	}
 	if err := s.reg.CreateGrant(r.Context(), grant); err != nil {
-		writeError(w, http.StatusBadRequest, "validate", err.Error())
+		writeAccessGrantError(w, err)
 		return
 	}
 	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "data.access.grant", body.Producer,
@@ -514,10 +548,10 @@ func multipubTopicView(st *registry.MultipubTopic) map[string]any {
 }
 
 type createCoPublishBody struct {
-	Writer        string `json:"writer"`         // the co-publisher's anchor (grantee X)
+	Writer          string `json:"writer"`            // the co-publisher's anchor (grantee X)
 	MultipubTopicID string `json:"multipub_topic_id"` // the target — a REGISTERED multi-publisher topic id
-	Justification string `json:"justification"`
-	EffectiveTo   *int64 `json:"effective_to"` // optional expiry (unix)
+	Justification   string `json:"justification"`
+	EffectiveTo     *int64 `json:"effective_to"` // optional expiry (unix)
 }
 
 // handleCreateCoPublishGrant adds a publisher to a multi-publisher topic (ADR
@@ -679,7 +713,7 @@ func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	g, err := s.reg.GetGrant(r.Context(), id)
 	if errors.Is(err, registry.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "grant not found")
+		writeRecoverableError(w, http.StatusNotFound, "not_found", "This access grant could not be found.", refreshGrants)
 		return
 	}
 	if err != nil {
@@ -687,14 +721,14 @@ func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.mayGovernProducer(r, g.Producer) {
-		writeError(w, http.StatusForbidden, "not_custodian", "only the producer's custodian or an operator may revoke its grants")
+		writeRecoverableError(w, http.StatusForbidden, "not_custodian", "You do not have permission to revoke access for this producer.", askCustodian)
 		return
 	}
 	// A revoked co-publish grant stops at the router through the slot
 	// fragment's copub-<anchor> subject (GHSA-rr3p r7): re-render it.
 	defer s.syncSlotFragment(r.Context())
 	if err := s.reg.RevokeGrant(r.Context(), id, actorOf(r)); err != nil {
-		writeError(w, http.StatusInternalServerError, "revoke", err.Error())
+		writeRecoverableError(w, http.StatusInternalServerError, "revoke", err.Error(), refreshGrants)
 		return
 	}
 	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "data.access.revoke", g.Producer,

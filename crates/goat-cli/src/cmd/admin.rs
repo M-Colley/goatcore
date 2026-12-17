@@ -15,7 +15,9 @@ mod affiliation;
 
 use clap::Subcommand;
 use panoscope_core::peername;
-use panoscope_core::portal::{NewInvite, NewVendor, OnboardedOrg, PortalError, Proposal};
+use panoscope_core::portal::{
+    NewInvite, NewVendor, OnboardedOrg, PortalClient, PortalError, Proposal,
+};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -2258,16 +2260,10 @@ async fn run_queue(
             Ok(())
         }
         QueueAction::Approve { id, json } => {
-            let res = match portal.decide_proposal(&id, "approve", "").await {
-                Ok(r) => r,
-                Err(PortalError::Http { status, .. }) if status.as_u16() == 409 => {
-                    anyhow::bail!(
-                        "cannot approve {id}: it is not sponsor-approved yet — a sponsor must vouch \
-                         for it first (stage 2). See `goat admin queue ls --status proposed`."
-                    );
-                }
-                Err(e) => return Err(super::vendor::append_onboard_hint(portal, e.into())),
-            };
+            let res = portal
+                .decide_proposal(&id, "approve", "")
+                .await
+                .map_err(|e| map_queue_decision_err(portal, e))?;
             if json {
                 println!(
                     "{}",
@@ -2288,22 +2284,15 @@ async fn run_queue(
             portal
                 .decide_proposal(&id, "reject", note.as_deref().unwrap_or(""))
                 .await
-                .map_err(|e| super::vendor::append_onboard_hint(portal, e.into()))?;
+                .map_err(|e| map_queue_decision_err(portal, e))?;
             println!("rejected {id}");
             Ok(())
         }
         QueueAction::SponsorApprove { id, json } => {
-            match portal.decide_proposal(&id, "sponsor-approve", "").await {
-                Ok(_) => {}
-                Err(PortalError::Http { status, .. }) if status.as_u16() == 409 => {
-                    anyhow::bail!(
-                        "cannot sponsor-approve {id}: it is not a complete, proposed draft — \
-                         the candidate must finish their submission first, or it is already past \
-                         stage 2. See `goat admin queue ls --status proposed`."
-                    );
-                }
-                Err(e) => return Err(super::vendor::append_onboard_hint(portal, e.into())),
-            }
+            portal
+                .decide_proposal(&id, "sponsor-approve", "")
+                .await
+                .map_err(|e| map_queue_decision_err(portal, e))?;
             if json {
                 println!(
                     "{}",
@@ -2319,11 +2308,59 @@ async fn run_queue(
             portal
                 .decide_proposal(&id, "sponsor-reject", note.as_deref().unwrap_or(""))
                 .await
-                .map_err(|e| super::vendor::append_onboard_hint(portal, e.into()))?;
+                .map_err(|e| map_queue_decision_err(portal, e))?;
             println!("sponsor-rejected {id}");
             Ok(())
         }
     }
+}
+
+fn map_queue_decision_err(portal: &PortalClient, error: PortalError) -> anyhow::Error {
+    crate::errors::PortalRefusal::map(error, false, |error| {
+        let Some(status) = error.http_status() else {
+            return super::vendor::append_onboard_hint(portal, error.into());
+        };
+        let (summary, fallback) = match (error.error_code(), status.as_u16()) {
+            (Some("not_owner"), _) => (
+                "The site that owns this request must record its decision.",
+                "Open the request at the owning site and record the decision there.",
+            ),
+            (_, 401) => (
+                "The console did not accept your API key.",
+                "Check the key for the active context.",
+            ),
+            (_, 403) => (
+                "You do not have permission to make this decision.",
+                "Ask an onboarding administrator to review this request.",
+            ),
+            (_, 404) => (
+                "This onboarding request could not be found.",
+                "Run `goat admin queue ls` to check the request ID.",
+            ),
+            (_, 409) => (
+                "This request has changed or is at a different stage.",
+                "Run `goat admin queue ls` to review the current request.",
+            ),
+            (_, 500..=599) => (
+                "The console could not complete this decision.",
+                "Check the queue before attempting the decision again.",
+            ),
+            _ => (
+                "The console refused the decision.",
+                "Review the request before trying again.",
+            ),
+        };
+        let mapped = anyhow::anyhow!(
+            "{}\n  help: {}",
+            error.server_message().unwrap_or(summary),
+            error.recovery_message().unwrap_or(fallback)
+        );
+        if status.as_u16() == 404 {
+            super::vendor::append_onboard_hint(portal, mapped)
+        } else {
+            mapped
+        }
+    })
 }
 
 /// Truncate a string to `n` chars for the queue table.
@@ -7482,6 +7519,20 @@ fn offboard_conflict_note(id: &str, handle: &str, env: &str, status: &str) -> St
     )
 }
 
+/// The warning for an offboard the console did not complete. With
+/// `offboard_keys_open` the row IS offboarded and only operator keys were left
+/// open; a second offboard of it would answer 409.
+fn offboard_failure_note(e: &PortalError, id: &str, handle: &str, env: &str) -> String {
+    if e.error_code() == Some("offboard_keys_open") {
+        return format!(
+            "  warning: proposal {id} (handle {handle} env {env}) is recorded as offboarded, but the console could not revoke all of the person's operator keys, and a remaining key may still work. List them with `goat admin operator-key list --status active` and revoke each one with `goat admin operator-key revoke <id>`."
+        );
+    }
+    format!(
+        "  warning: console offboard for proposal {id} (handle {handle} env {env}) failed: {e} — the onboarding console row is still live; re-run this revoke or offboard the proposal in the identity console before re-inviting."
+    )
+}
+
 /// Offboard EVERY offboard-eligible console proposal row for `handle` in
 /// `env_name`. Returns "offboarded" when every eligible proposal was marked
 /// offboarded as part of this revoke, "none" when no eligible proposal
@@ -7537,13 +7588,16 @@ async fn revoke_console_proposal(
                 any_failed = true;
             }
             // Row vanished between list and decide: already gone, not a failure.
-            Err(PortalError::Http { status, .. }) if status.as_u16() == 404 => {}
+            Err(e) if e.http_status().is_some_and(|s| s.as_u16() == 404) => {}
             // The key was refused: every later row would be refused the same
             // way, so warn once and stop instead of sending N doomed requests.
             // Every remaining row stays uncut, so the leg still reads failed.
-            Err(PortalError::Http { status, .. }) if matches!(status.as_u16(), 401 | 403) => {
+            Err(e)
+                if e.http_status()
+                    .is_some_and(|s| matches!(s.as_u16(), 401 | 403)) =>
+            {
                 eprintln!(
-                    "  warning: console offboard for proposal {} (handle {} env {}) was refused ({status}) — the operator key is not accepted, so the remaining eligible rows were not attempted; fix the key and re-run this revoke.",
+                    "  warning: console offboard for proposal {} (handle {} env {}) was refused ({e}) — the operator key is not accepted, so the remaining eligible rows were not attempted; fix the key and re-run this revoke.",
                     p.id, p.handle, p.env
                 );
                 any_failed = true;
@@ -7553,10 +7607,7 @@ async fn revoke_console_proposal(
             // keep going, so one transient 500 or timeout cannot leave every
             // later eligible row uncut (#578).
             Err(e) => {
-                eprintln!(
-                    "  warning: console offboard for proposal {} (handle {} env {}) failed: {e} — the onboarding console row is still live; re-run this revoke or offboard the proposal in the identity console before re-inviting.",
-                    p.id, p.handle, p.env
-                );
+                eprintln!("{}", offboard_failure_note(&e, &p.id, &p.handle, &p.env));
                 any_failed = true;
             }
         }
@@ -10799,6 +10850,52 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, "failed");
+    }
+
+    // The console recorded the offboard and then could not revoke every operator
+    // key: the leg reads failed, and the warning does not call the row live.
+    #[tokio::test]
+    async fn an_offboard_with_open_operator_keys_is_reported_as_recorded() {
+        let server = MockServer::start().await;
+        let body = serde_json::json!([
+            {
+                "id": "p1",
+                "env": "zagros",
+                "handle": "alice",
+                "email": "alice@example.test",
+                "status": "onboarded",
+                "escalated": false,
+                "complete": true,
+                "petitions": "[]"
+            }
+        ])
+        .to_string();
+        mock_list_proposals(&server, &body).await;
+        Mock::given(method("POST"))
+            .and(path("/api/onboard/proposals/p1/offboard"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(serde_json::json!({
+                "error": {"code": "offboard_keys_open", "message": "This person is recorded as offboarded, but their operator keys could not all be revoked."}
+            })))
+            .mount(&server)
+            .await;
+
+        let portal = panoscope_core::portal::PortalClient::new(server.uri(), "k".into());
+        let outcome = revoke_console_proposal(&portal, "alice", "zagros", false)
+            .await
+            .unwrap();
+        assert_eq!(outcome, "failed");
+
+        let e = portal
+            .decide_proposal("p1", "offboard", "")
+            .await
+            .unwrap_err();
+        let note = offboard_failure_note(&e, "p1", "alice", "zagros");
+        assert!(note.contains("is recorded as offboarded"), "{note}");
+        assert!(
+            note.contains("goat admin operator-key revoke <id>"),
+            "{note}"
+        );
+        assert!(!note.contains("still live"), "{note}");
     }
 
     // The mixed case from #578: an archived row that answers 500, followed by a

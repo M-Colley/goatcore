@@ -1,4 +1,4 @@
-import { portalErrorLines, readResponse, request, showRequestError } from "/app.js";
+import { clearPortalFieldErrors, portalErrorLines, readResponse, request, showPortalFormError, showRequestError } from "/app.js";
 // goat-zenoh-portal — vendor topics screen.
 import { api, escapeHTML, hasAuth, lexicon } from "/app.js";
 
@@ -166,17 +166,6 @@ async function refreshTopics() {
 // The controls a "format" field error can be shown on.
 const FORMAT_CONTROLS = ["t-format", "t-format-msgname", "t-format-elname"];
 
-// Remove the field errors shown on the form, or only those on `controls`.
-function clearPortalFieldErrors(form, controls) {
-  for (const message of form.querySelectorAll(".portal-field-error")) {
-    if (controls && !controls.includes(message.dataset.control)) continue;
-    const input = document.getElementById(message.dataset.control);
-    input.removeAttribute("aria-invalid");
-    input.removeAttribute("aria-describedby");
-    message.remove();
-  }
-}
-
 // The controls whose submitted values a field error can refer to.
 const TOPIC_FIELD_CONTROLS = ["t-key", "t-format", "t-format-msgname", "t-format-elname", "t-schema-ref", "t-desc"];
 
@@ -220,39 +209,6 @@ function showTopicCreateError(form, out, error, key, format, submitted) {
     link.textContent = "Open topic in Inspector";
     out.append("\n", link);
   }
-}
-
-// `skip` names fields whose errors no longer apply and are not shown.
-function showPortalFormError(form, out, error, fields, fallbackRecovery, summary = error.message, skip) {
-  const lines = portalErrorLines(error, { includeFields: false, fallbackRecovery });
-  lines[0] = "Error: " + summary;
-  let firstInvalid;
-  for (const violation of error.fieldErrors || []) {
-    if (skip?.has(violation.field)) continue;
-    const controlId = fields.get(violation.field);
-    const input = controlId && document.getElementById(controlId);
-    if (!input || input.form !== form) {
-      lines.push(`${violation.field}: ${violation.message}`);
-      continue;
-    }
-    const existing = document.getElementById(`${input.id}-error`);
-    if (existing) {
-      existing.textContent += ` ${violation.message}`;
-      continue;
-    }
-    const message = document.createElement("span");
-    message.id = `${input.id}-error`;
-    message.dataset.control = input.id;
-    message.className = "error portal-field-error";
-    message.textContent = violation.message;
-    input.closest("label").after(message);
-    input.setAttribute("aria-invalid", "true");
-    input.setAttribute("aria-describedby", message.id);
-    firstInvalid ||= input;
-  }
-  out.classList.add("error");
-  out.textContent = lines.join("\n");
-  firstInvalid?.focus();
 }
 
 async function createTopic(e) {

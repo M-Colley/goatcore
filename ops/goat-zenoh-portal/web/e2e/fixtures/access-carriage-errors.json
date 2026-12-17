@@ -1,0 +1,25 @@
+{
+  "unknownOrg": {
+    "code": "unknown_org",
+    "detail": "The access directory does not list that organization.",
+    "recovery": {
+      "action": "choose_registered_org",
+      "message": "Choose a registered organization from the access directory."
+    },
+    "field_errors": [
+      {
+        "field": "grantee_id",
+        "code": "unknown_org",
+        "message": "Choose a registered organization."
+      }
+    ]
+  },
+  "expiredChange": {
+    "code": "local_rule_expired",
+    "detail": "This pod change has expired.",
+    "recovery": {
+      "action": "lapse_local_change",
+      "message": "Let the change lapse. If access is still needed, ask the source's custodian for a new rule."
+    }
+  }
+}

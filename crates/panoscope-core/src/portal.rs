@@ -217,6 +217,13 @@ impl PortalError {
         }
     }
 
+    pub fn recovery_message(&self) -> Option<&str> {
+        self.details()?
+            .recovery
+            .as_ref()
+            .map(|recovery| recovery.message.as_str())
+    }
+
     pub fn details(&self) -> Option<&PortalErrorDetails> {
         match self {
             PortalError::HttpWithBody { details, .. } => details.as_deref(),
@@ -281,7 +288,8 @@ fn problem_identifier(value: Option<&serde_json::Value>) -> Option<String> {
     plain_problem_identifier(value).then(|| value.to_string())
 }
 
-fn plain_problem_identifier(value: &str) -> bool {
+/// Checks a server problem code or recovery action before displaying it.
+pub fn plain_problem_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value
@@ -377,7 +385,8 @@ fn response_message(body: &str, json: Option<&serde_json::Value>) -> Option<Stri
     clean_error_text(raw)
 }
 
-fn clean_error_text(raw: &str) -> Option<String> {
+/// Bounds and sanitizes server text for display in a terminal.
+pub fn clean_error_text(raw: &str) -> Option<String> {
     let cleaned: String = raw
         .chars()
         .map(|c| {
@@ -2695,7 +2704,7 @@ impl PortalClient {
                 .map_err(|e| PortalError::Decode(e.to_string())),
             s => {
                 warn!(url = %url, status = %s, "create_grant non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -3029,7 +3038,7 @@ impl PortalClient {
             StatusCode::OK | StatusCode::CREATED => Ok(()),
             s => {
                 warn!(url = %url, status = %s, "revoke_grant non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -3906,7 +3915,7 @@ impl PortalClient {
                 .await
                 .map_err(|e| PortalError::Decode(e.to_string()))
         } else {
-            Err(PortalError::http(status, &resp))
+            Err(non_2xx(resp).await)
         }
     }
 

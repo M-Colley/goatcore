@@ -25,6 +25,17 @@ pub(crate) struct PortalRefusal {
 }
 
 impl PortalRefusal {
+    pub(crate) fn with_code(error: GoatError, code: Option<&str>) -> anyhow::Error {
+        match code {
+            Some(code) => Self {
+                error: error.into(),
+                diagnostics: format!("  api-code: {code}\n"),
+            }
+            .into(),
+            None => error.into(),
+        }
+    }
+
     pub(crate) fn map(
         response: PortalError,
         show_recovery: bool,
@@ -212,7 +223,11 @@ pub enum GoatError {
     /// A carriage rule change was refused because the rule has expired and
     /// been archived (ADR 1251): it can be reactivated, not extended.
     #[error("E_CARRIAGE_EXPIRED")]
-    CarriageExpired { rule: String, hint: String },
+    CarriageExpired {
+        rule: String,
+        detail: Option<String>,
+        hint: String,
+    },
 
     /// A reactivation was refused because the rule expired longer ago than
     /// the goatnet's reactivation window (six months by default).
@@ -497,6 +512,10 @@ impl GoatError {
             Self::AclDeclarationMissing { .. } => {
                 fl!(LANGUAGE_LOADER, "error-acl-declaration-missing-summary")
             }
+            Self::CarriageExpired {
+                detail: Some(detail),
+                ..
+            } => detail.clone(),
             Self::CarriageExpired { rule, .. } => {
                 fl!(
                     LANGUAGE_LOADER,
@@ -598,6 +617,17 @@ impl GoatError {
         if extra.is_empty() {
             return;
         }
+        let hint = self.hint_mut();
+        hint.push('\n');
+        hint.push_str("  hint: ");
+        hint.push_str(extra);
+    }
+
+    pub(crate) fn set_hint(&mut self, message: String) {
+        *self.hint_mut() = message;
+    }
+
+    fn hint_mut(&mut self) -> &mut String {
         match self {
             Self::ProfileMissing { hint, .. }
             | Self::ProfileDenied { hint, .. }
@@ -634,11 +664,7 @@ impl GoatError {
             | Self::PasskeyNeedsPassword { hint }
             | Self::PodUnreachable { hint, .. }
             | Self::PodNotSignedIn { hint }
-            | Self::PodRefused { hint, .. } => {
-                hint.push('\n');
-                hint.push_str("  hint: ");
-                hint.push_str(extra);
-            }
+            | Self::PodRefused { hint, .. } => hint,
         }
     }
 }

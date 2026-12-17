@@ -1,0 +1,14 @@
+code: X-CONSOLE-001
+tool: goat-id-console
+title: the offboard is recorded, but some of the person's operator keys could not be revoked
+what: "The identity console answered HTTP 500 offboard_keys_open: the onboarding request is recorded as offboarded, and at least one of the person's operator keys could not be revoked, so a remaining key may still work. The cause is in the console's log only."
+causes:
+  - the console's database refused or lost the write that revokes a key
+  - the console could not remove a key from its operator key directory
+fixes:
+  - "goat admin operator-key list --status active   (find the person's remaining keys)"
+  - "goat admin operator-key revoke <id>   (once for each one, or use the console's Operator keys page)"
+  - do not offboard the request again; it is already offboarded, and the console answers 409
+read: docs/design/three-stage-candidate-onboarding.md
+matches:
+  - "offboard_keys_open"

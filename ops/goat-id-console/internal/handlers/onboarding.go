@@ -1348,7 +1348,11 @@ func (s *Server) handleOnboardingDecide(w http.ResponseWriter, r *http.Request) 
 				}
 			}
 		}
-		s.renderError(w, r, decideErrStatus(err), fmt.Sprintf("onboarding %s failed: %v", action, err))
+		status, problem, recovery := decisionRefusal(err)
+		s.renderStatus(w, r, "error", &pageVars{
+			Title: http.StatusText(status), Message: problem.Message,
+			ErrorCode: problem.Code, ErrorRecovery: recovery.Message,
+		}, status)
 		return
 	}
 	s.emitAuditWithInviteToken(r, actor, "onboard_"+action, id, "", auditBefore,
@@ -1513,10 +1517,78 @@ type decideError struct {
 	// code is a stable machine token for the cases a caller must branch
 	// on. Branching on msg couples control flow to prose: a copy-edit to
 	// the operator-facing wording would silently change behavior.
-	code string
+	code     string
+	recovery *onboardRecovery
+	// saved is fixed public text for an error returned after a change was
+	// recorded: what is recorded and what is still open. It is shown for
+	// every status, 5xx included, so it never carries a cause.
+	saved string
+	// cause is the error behind a 5xx, for the log only (logDecideFault).
+	cause error
 }
 
-func (e *decideError) Error() string { return e.msg }
+func (e *decideError) Error() string { return strings.TrimSpace(e.saved + " " + e.msg) }
+
+// logDecideFault logs a decision that ended in a server fault. The answer says
+// nothing of the cause, so this line is the only record of it.
+func logDecideFault(id, action string, err error) {
+	if err == nil {
+		return
+	}
+	attrs := []any{slog.String("proposal", id), slog.String("action", action), slog.Any("err", err)}
+	var de *decideError
+	if errors.As(err, &de) {
+		if de.status < http.StatusInternalServerError {
+			return
+		}
+		attrs = append(attrs, slog.String("code", de.code), slog.Any("cause", de.cause))
+	}
+	slog.Error("onboarding decision failed", attrs...)
+}
+
+// Codes for a decision that stopped after part of it was recorded (error
+// catalog X-CONSOLE-001 to X-CONSOLE-003).
+const (
+	codeOffboardKeysOpen           = "offboard_keys_open"
+	codeApprovalNotRecorded        = "approval_not_recorded"
+	codeSponsorApprovalNotRecorded = "sponsor_approval_not_recorded"
+)
+
+var useOwningSite = onboardRecovery{Action: "use_owning_site", Message: "Open the request at the owning site and record the decision there."}
+
+// afterSave marks derr as returned after a change was recorded. With nothing
+// saved it returns derr as it is.
+func afterSave(derr *decideError, code, saved string) *decideError {
+	if saved == "" {
+		return derr
+	}
+	d := *derr
+	if d.recovery == nil {
+		switch {
+		case d.code == codeNotOwner:
+			d.recovery = &useOwningSite
+		case d.status >= http.StatusInternalServerError:
+			d.recovery = &onboardRecovery{Action: "review_request", Message: "Open the request in the onboarding queue and check its current state before approving it again."}
+		}
+	}
+	d.code, d.saved = code, saved
+	return &d
+}
+
+// approvalSaved says what an admin approval recorded before it was refused,
+// or "" when it recorded nothing.
+func approvalSaved(draft, relationship bool) string {
+	const open = " This approval was not recorded and gave no access."
+	switch {
+	case draft && relationship:
+		return "The completed request and the relationship were saved." + open
+	case draft:
+		return "The completed request was saved." + open
+	case relationship:
+		return "The relationship was saved." + open
+	}
+	return ""
+}
 
 // codeNotOwner is the machine token for a write refused because another site
 // owns the record.
@@ -1526,7 +1598,7 @@ const codeNotOwner = "not_owner"
 // not own the proposal.
 func notOwnerDecideError(owner string) *decideError {
 	return &decideError{status: http.StatusConflict, code: codeNotOwner,
-		msg: "another site owns this proposal (" + ownerLabel(owner) + "); decide it there"}
+		msg: "The site that owns this request must record its decision. Owning site: " + ownerLabel(owner) + "."}
 }
 
 // decideStoreError maps a store error from a decision write: a row another
@@ -1534,17 +1606,9 @@ func notOwnerDecideError(owner string) *decideError {
 func decideStoreError(err error, msg string) *decideError {
 	if errors.Is(err, onboardstore.ErrNotOwnerSite) {
 		return &decideError{status: http.StatusConflict, code: codeNotOwner,
-			msg: "another site owns this proposal; decide it there"}
+			msg: "The site that owns this request must record its decision."}
 	}
-	return &decideError{status: http.StatusInternalServerError, msg: msg}
-}
-
-func decideErrStatus(err error) int {
-	var de *decideError
-	if errors.As(err, &de) {
-		return de.status
-	}
-	return 502
+	return &decideError{status: http.StatusInternalServerError, msg: msg, cause: err}
 }
 
 // decideProposal applies one two-gate decision to a proposal on the local store,
@@ -1634,9 +1698,8 @@ func (s *Server) requireAttachedOrg(p *onboardstore.Proposal) *decideError {
 	}
 	resolves, err := s.orgResolves(f.AffID)
 	if err != nil {
-		slog.Error("onboarding approve held: org registry read failed",
-			slog.String("proposal", p.ID), slog.String("org", f.AffID), slog.Any("err", err))
-		return &decideError{status: http.StatusServiceUnavailable,
+		return &decideError{status: http.StatusServiceUnavailable, cause: err,
+			recovery: &onboardRecovery{Action: "review_request", Message: "The org registry could not be read, so the request's organization could not be checked. Try the approval again in a few minutes."},
 			msg: fmt.Sprintf("The org registry could not be read, so this console cannot tell whether %q is a registered "+
 				"organisation the candidate only claimed. The approval was refused; retry.", f.AffID)}
 	}
@@ -1728,7 +1791,7 @@ func (s *Server) approvalCeiling(r *http.Request, p *onboardstore.Proposal, deci
 	// plus-addressing and lookalikes folded (deciderIsApplicant).
 	self, err := s.deciderIsApplicant(r, p, decidedBy)
 	if err != nil {
-		return &decideError{status: http.StatusServiceUnavailable,
+		return &decideError{status: http.StatusServiceUnavailable, cause: err,
 			msg: "could not confirm you are not the applicant (" + err.Error() + ") — refusing rather than risking a self-approval"}
 	}
 	if self {
@@ -1741,8 +1804,9 @@ func (s *Server) approvalCeiling(r *http.Request, p *onboardstore.Proposal, deci
 	if err != nil && tier != "" {
 		// Fail CLOSED. Without the tier table there is no ceiling, and "no
 		// ceiling" is exactly the state this function exists to end.
-		return &decideError{status: http.StatusServiceUnavailable,
-			msg: "onboarding tier definitions unavailable — refusing to decide without a ceiling to check against"}
+		return &decideError{status: http.StatusServiceUnavailable, cause: err,
+			recovery: &onboardRecovery{Action: "review_request", Message: "The onboarding tier definitions could not be read, so the request's tier could not be checked. Try again in a few minutes. If it fails again, ask the person who runs this console to check its log."},
+			msg:      "onboarding tier definitions unavailable — refusing to decide without a ceiling to check against"}
 	}
 	// Admin tier ceiling (GHSA-vr6w), ranked by what approving p would
 	// write to the new identity (grantCeilingVr6w).
@@ -1799,7 +1863,8 @@ func (s *Server) approvalCeiling(r *http.Request, p *onboardstore.Proposal, deci
 // decideProposal applies action to proposal id on behalf of decidedBy.
 // relationship is the ADR 1171 membership relationship the admin declared at
 // the approve gate; blank on every other action and on the machine realm.
-func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, relationship string) (string, error) {
+func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, relationship string) (_ string, err error) {
+	defer func() { logDecideFault(id, action, err) }()
 	// Bound the free-text note before it can reach the store (any realm).
 	note = truncateNote(note)
 	p, err := s.Onboard.GetProposal(r.Context(), id)
@@ -1807,7 +1872,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 		return "", &decideError{status: http.StatusNotFound, msg: "proposal not found"}
 	}
 	if err != nil {
-		return "", &decideError{status: http.StatusInternalServerError, msg: "could not load proposal"}
+		return "", &decideError{status: http.StatusInternalServerError, msg: "could not load proposal", cause: err}
 	}
 	// A decision is written only at the site that owns the proposal (design
 	// island-mode-multi-writer.md §3.1, class 2). Refused here, before a
@@ -1856,7 +1921,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 		}
 		ok, err := s.Onboard.MarkOffboardedFrom(r.Context(), id, decidedBy, note)
 		if err != nil {
-			return "", &decideError{status: http.StatusInternalServerError, msg: "could not record offboard", code: flashOffboardFailed}
+			return "", &decideError{status: http.StatusInternalServerError, msg: "could not record offboard", code: flashOffboardFailed, cause: err}
 		}
 		if ok {
 			// The person's operator keys go with the offboard, in the
@@ -1874,7 +1939,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			return "", &decideError{status: http.StatusNotFound, msg: "proposal not found"}
 		}
 		if gerr != nil {
-			return "", &decideError{status: http.StatusInternalServerError, msg: "could not load proposal"}
+			return "", &decideError{status: http.StatusInternalServerError, msg: "could not load proposal", cause: gerr}
 		}
 		if p2.Status == onboardstore.ProposalOffboarded {
 			return "", &decideError{status: http.StatusConflict, msg: "this enrollee was already marked offboarded — reload the queue to see current state", code: flashOffboardAlready}
@@ -1906,7 +1971,7 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			if errors.Is(err, onboardstore.ErrInvalidManifest) {
 				return "", &decideError{status: http.StatusConflict, msg: err.Error(), code: "invalid_manifest"}
 			}
-			return "", &decideError{status: http.StatusInternalServerError, msg: "could not requeue the proposal for another mint attempt"}
+			return "", &decideError{status: http.StatusInternalServerError, msg: "could not requeue the proposal for another mint attempt", cause: err}
 		}
 		return onboardstore.ProposalApproved, nil
 	case "sponsor-approve":
@@ -1921,11 +1986,16 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 		if derr := s.approvalCeiling(r, p, decidedBy); derr != nil {
 			return "", derr
 		}
+		draft := !p.Complete
 		if derr := s.advanceDraft(r, p); derr != nil {
 			return "", derr
 		}
 		if err := s.Onboard.DecideProposal(r.Context(), id, onboardstore.ProposalSponsorApproved, decidedBy, note); err != nil {
-			return "", decideStoreError(err, "could not record sponsor approval")
+			saved := ""
+			if draft {
+				saved = "The completed request was saved. This sponsor approval was not recorded."
+			}
+			return "", afterSave(decideStoreError(err, "could not record sponsor approval"), codeSponsorApprovalNotRecorded, saved)
 		}
 		// Stage-2 provenance: decided_by gets overwritten by the admin approve,
 		// so persist the sponsor-gate actor separately (best-effort — the
@@ -1948,8 +2018,12 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 		s.notifyCandidateRejected(r, p, note)
 		return onboardstore.ProposalRejected, nil
 	case "approve":
+		if p.Status == onboardstore.ProposalProposed {
+			return "", &decideError{status: http.StatusConflict, msg: "This request is still waiting for sponsor approval.",
+				recovery: &onboardRecovery{Action: "get_sponsor_approval", Message: "Ask a sponsor to approve the request before recording the admin decision."}}
+		}
 		if p.Status != onboardstore.ProposalSponsorApproved {
-			return "", &decideError{status: http.StatusConflict, msg: fmt.Sprintf("proposal is %q, not sponsor-approved — a sponsor must vouch for it first", p.Status)}
+			return "", &decideError{status: http.StatusConflict, msg: "This request is no longer waiting for an admin decision."}
 		}
 		if derr := s.approvalCeiling(r, p, decidedBy); derr != nil {
 			return "", derr
@@ -1968,15 +2042,23 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 		if derr != nil {
 			return "", derr
 		}
+		draft := !p.Complete
 		if derr := s.advanceDraft(r, p); derr != nil {
 			return "", derr
 		}
+		// From here on a refusal leaves the completed draft, and then the
+		// relationship, recorded. stop says so in the answer.
+		saved := approvalSaved(draft, false)
+		stop := func(derr *decideError) (string, error) {
+			return "", afterSave(derr, codeApprovalNotRecorded, saved)
+		}
 		if rel != "" {
 			if err := s.recordRelationship(r, id, rel); err != nil {
-				return "", &decideError{status: http.StatusBadRequest, msg: err.Error()}
+				return stop(decideStoreError(err, "could not record the relationship"))
 			}
+			saved = approvalSaved(draft, true)
 			if p, err = s.Onboard.GetProposal(r.Context(), id); err != nil {
-				return "", &decideError{status: http.StatusInternalServerError, msg: "could not reload proposal after recording the relationship"}
+				return stop(&decideError{status: http.StatusInternalServerError, msg: "could not reload proposal after recording the relationship", cause: err})
 			}
 		}
 		// The ADMIN gate only. A sponsor vouches for the PERSON; whether their
@@ -1984,16 +2066,16 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 		// fix, so refusing it at the sponsor gate would block a stage that cannot
 		// act on the refusal.
 		if derr := s.requireRegisteredOrg(p); derr != nil {
-			return "", derr
+			return stop(derr)
 		}
 		if derr := s.requireAttachedOrg(p); derr != nil {
-			return "", derr
+			return stop(derr)
 		}
 		// Re-validate before approving — guards a schema bump between submit and
 		// approve. A proposal that no longer lints is refused, not silently passed.
 		if lint := onboardLint([]byte(p.ManifestJSON), "json"); !lint.OK {
-			return "", &decideError{status: http.StatusBadRequest,
-				msg: "proposal no longer passes the onboard lint gate: " + lintFindingsSummary(lint.Findings)}
+			return stop(&decideError{status: http.StatusBadRequest,
+				msg: "proposal no longer passes the onboard lint gate: " + lintFindingsSummary(lint.Findings)})
 		}
 		var approveErr error
 		if r.PostForm.Get("advance_invite") == "yes" {
@@ -2004,12 +2086,12 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 		if err := approveErr; err != nil {
 			var de *decideError
 			if errors.As(err, &de) {
-				return "", de
+				return stop(de)
 			}
 			if rq, refused := asRunnerQueueRefusal7788(err); refused {
-				return "", &decideError{status: http.StatusForbidden, msg: rq.Msg}
+				return stop(&decideError{status: http.StatusForbidden, msg: rq.Msg})
 			}
-			return "", decideStoreError(err, "could not record approval")
+			return stop(decideStoreError(err, "could not record approval"))
 		}
 		return onboardstore.ProposalApproved, nil
 	case "reject":

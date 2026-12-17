@@ -202,3 +202,39 @@ func TestPortal_NeverProducesA429(t *testing.T) {
 		}
 	}
 }
+
+// The data-access 5xx answers carry a recovery; the driver's text stays in the
+// log, whatever the code.
+func TestDataAccessFaults_KeepRecoveryWithoutDriverText(t *testing.T) {
+	driver := errors.New(`pq: duplicate key value violates unique constraint "access_grants_pkey" (host=db.example.org user=portal)`)
+	cases := []struct {
+		code     string
+		recovery problemRecovery
+	}{
+		{"db", refreshRequests},
+		{"decide", refreshRequests},
+		{"revoke", refreshGrants},
+		{"grant", refreshGrants}, // writeAccessGrantError's default
+	}
+	for _, c := range cases {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("X-Request-Id", "rq-test")
+		if c.code == "grant" {
+			writeAccessGrantError(rec, driver)
+		} else {
+			writeRecoverableError(rec, http.StatusInternalServerError, c.code, driver.Error(), c.recovery)
+		}
+		body := rec.Body.String()
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: status = %d", c.code, rec.Code)
+		}
+		for _, leak := range []string{"duplicate key", "access_grants_pkey", "db.example.org", "user=portal"} {
+			if strings.Contains(body, leak) {
+				t.Errorf("%s: %q on the wire: %s", c.code, leak, body)
+			}
+		}
+		if !strings.Contains(body, c.recovery.Message) || !strings.Contains(body, `"instance":"rq-test"`) {
+			t.Errorf("%s: recovery or request id missing: %s", c.code, body)
+		}
+	}
+}

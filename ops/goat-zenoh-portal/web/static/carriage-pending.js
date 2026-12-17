@@ -5,7 +5,7 @@
 // POST /api/carriage/local-rules/{id}/ratify or /lapse. The portal decides who
 // may see and decide each rule; this page holds no rule of its own.
 
-import { api, ApiError, escapeHTML, hydrateAuth, readResponse, request, showRequestError } from "/app.js";
+import { api, escapeHTML, hydrateAuth, showRequestError } from "/app.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,31 +21,12 @@ const ACTION_WORDS = {
 const REFUSALS = {
   local_rule_not_pending: "Someone already decided this change. The list now shows what is still waiting.",
   local_rule_expired: "This change has already ended on the pod, so there is nothing to keep. Let it lapse instead.",
-  carriage_source_revoked: "goat has revoked this source. A revoke made in goat always wins, so this change has already been let lapse.",
+  carriage_source_revoked: "goat has revoked this source. A revoke made in goat always wins. Refresh the list to check this change.",
   not_found: "This change is no longer there. The list now shows what is still waiting.",
   ledger_conflict: "The pod's record of this change does not match what goat holds. Ask a goat operator to check the pod's ledger before you decide.",
   carriage_not_authorized: "Only an org lead of the pod's org can decide this change.",
   config: "The portal is not set up for pod rules yet. Ask a goat operator.",
 };
-
-async function post(path) {
-  const res = await request(path, {
-    method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: "{}",
-  });
-  if (!res.ok) {
-    let body = null;
-    try { body = await res.clone().json(); } catch (_) { body = null; }
-    const code = body?.code || body?.error?.code;
-    if (code && REFUSALS[code]) {
-      const e = new ApiError(REFUSALS[code], res.status, "request");
-      e.code = code;
-      throw e;
-    }
-  }
-  return readResponse(res);
-}
 
 // The portal sends times as Unix seconds; an RFC 3339 string is shown as given.
 function when(t) {
@@ -96,9 +77,9 @@ async function load() {
     </tr>`).join("")
   }</tbody></table>`;
   el.querySelectorAll("[data-ratify]").forEach((b) =>
-    b.addEventListener("click", () => decide(rows.find((r) => r.id === b.getAttribute("data-ratify")), "ratify")));
+    b.addEventListener("click", () => decide(rows.find((r) => r.id === b.getAttribute("data-ratify")), "ratify", b)));
   el.querySelectorAll("[data-lapse]").forEach((b) =>
-    b.addEventListener("click", () => decide(rows.find((r) => r.id === b.getAttribute("data-lapse")), "lapse")));
+    b.addEventListener("click", () => decide(rows.find((r) => r.id === b.getAttribute("data-lapse")), "lapse", b)));
 }
 
 // The result is said before it runs, with the command it equals, in an in-page
@@ -135,16 +116,19 @@ function confirmSheet(r, verb) {
   });
 }
 
-async function decide(r, verb) {
+async function decide(r, verb, button) {
   if (!r || !(await confirmSheet(r, verb))) return;
   const status = $("pending-status");
   try {
-    await post(`/api/carriage/local-rules/${encodeURIComponent(r.id)}/${verb}`);
+    await api(`/api/carriage/local-rules/${encodeURIComponent(r.id)}/${verb}`, { method: "POST", body: "{}" });
     await load();
     status.textContent = `${verb === "ratify" ? "Ratified" : "Let lapse"}: ${r.id}. ` + status.textContent;
   } catch (e) {
+    if (!e.recovery && Object.hasOwn(REFUSALS, e.code)) e.message = REFUSALS[e.code];
     if (["local_rule_not_pending", "carriage_source_revoked", "not_found"].includes(e.code)) await load();
-    showRequestError(e, status, () => decide(r, verb));
+    const expired = verb === "ratify" && e.code === "local_rule_expired";
+    if (expired) button.disabled = true;
+    showRequestError(e, status, expired ? null : load, "Refresh list");
   }
 }
 

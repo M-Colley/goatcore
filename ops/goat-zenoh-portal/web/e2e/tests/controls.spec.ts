@@ -156,7 +156,11 @@ test("revoke confirmation cancels without posting; failure is inline and retry s
   expect(posts).toBe(0);
   page.once("dialog", d => d.accept());
   await page.locator("[data-revoke]").click();
-  await expect(page.getByRole("alert")).toHaveText("The portal is having trouble. Please retry.");
+  const refusal = page.getByRole("alert");
+  await expect(refusal).toContainText("The portal could not confirm the revocation.");
+  await refusal.getByRole("button", { name: "Refresh grants" }).click();
+  await expect(refusal).toHaveCount(0);
+  expect(posts).toBe(1);
   await expect(page.locator("[data-revoke]")).toBeEnabled();
   page.once("dialog", d => d.accept());
   await page.locator("[data-revoke]").click();
@@ -240,7 +244,7 @@ for (const theme of ["light", "dark"]) {
     const button = page.locator("[data-revoke]");
     await button.click();
     const alert = page.getByRole("alert");
-    await expect(alert).toHaveText("The portal is having trouble. Please retry.");
+    await expect(alert).toContainText("The portal could not confirm the revocation.");
     await expect(button).toBeEnabled();
     const buttonBox = (await button.boundingBox())!;
     const alertBox = (await alert.boundingBox())!;

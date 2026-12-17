@@ -936,6 +936,10 @@ type pageVars struct {
 	Actor       Actor
 	Flashes     []flash
 	RequestPath string
+
+	ErrorCode     string
+	ErrorRecovery string
+
 	// RunnerQueue is the onboarding queue's runner band: rows the
 	// onboard-runner has left waiting, with what the runner has and has not
 	// done since. Admin sessions only; nil when nothing is late.

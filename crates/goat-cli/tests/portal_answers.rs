@@ -639,3 +639,110 @@ async fn catalog_and_schema_render_shared_error_fixtures() {
         }
     }
 }
+
+#[tokio::test]
+async fn access_carriage_and_queue_render_the_actual_refusal() {
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "../../../ops/goat-zenoh-portal/web/e2e/fixtures/access-carriage-errors.json"
+    ))
+    .unwrap();
+    let wrong_site = json!({
+        "error": {"code": "not_owner", "message": "The site that owns this request must record its decision."},
+        "recovery": {"action": "use_owning_site", "message": "Open the request at the owning site and record the decision there."}
+    });
+    let not_custodian = json!({
+        "code": "forbidden",
+        "detail": "Only the producer's custodian can change this grant.",
+        "recovery": {"action": "ask_custodian", "message": "Ask the producer's custodian to revoke the grant."}
+    });
+    let cases = [
+        (
+            "/api/access/grants",
+            &[
+                "access",
+                "grant",
+                "zagros",
+                "zagros-missing",
+                "--justification",
+                "fixture",
+            ][..],
+            400,
+            4,
+            "E_PORTAL_REFUSED",
+            &fixtures["unknownOrg"],
+        ),
+        (
+            "/api/carriage/local-rules/lr-fixture/ratify",
+            &["carriage", "ratify", "lr-fixture"][..],
+            409,
+            1,
+            "E_CARRIAGE_EXPIRED",
+            &fixtures["expiredChange"],
+        ),
+        (
+            "/api/access/grants/grant-fixture/revoke",
+            &["access", "co-publish", "revoke", "grant-fixture"][..],
+            403,
+            1,
+            "",
+            &not_custodian,
+        ),
+        (
+            "/api/onboard/proposals/fixture/approve",
+            &["admin", "queue", "approve", "fixture"][..],
+            409,
+            1,
+            "",
+            &wrong_site,
+        ),
+    ];
+    for (endpoint, args, status, exit, cli_code, body) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(endpoint))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let output = goat(&server.uri(), args).await;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(exit), "{stderr}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        if !cli_code.is_empty() {
+            assert!(stderr.contains(&format!("code: {cli_code}")), "{stderr}");
+        }
+        let message = body["detail"]
+            .as_str()
+            .or_else(|| body["error"]["message"].as_str())
+            .unwrap();
+        let code = body["code"]
+            .as_str()
+            .or_else(|| body["error"]["code"].as_str())
+            .unwrap();
+        assert!(stderr.contains(message), "{stderr}");
+        assert!(stderr.contains(&format!("api-code: {code}")), "{stderr}");
+        assert!(
+            stderr.contains(body["recovery"]["message"].as_str().unwrap()),
+            "{stderr}"
+        );
+        for misleading in [
+            "goat doctor",
+            "goat carriage reactivate",
+            "sponsor must vouch",
+        ] {
+            assert!(!stderr.contains(misleading), "{stderr}");
+        }
+        if code == "local_rule_expired" {
+            assert!(
+                stderr.contains("goat carriage lapse lr-fixture"),
+                "{stderr}"
+            );
+        }
+        if code == "unknown_org" {
+            assert!(
+                stderr.contains("field: grantee_id (unknown_org)"),
+                "{stderr}"
+            );
+        }
+    }
+}

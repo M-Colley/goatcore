@@ -95,9 +95,19 @@ func TestDecisionAndResultAPIsRefuseNonOwnerSite(t *testing.T) {
 	}
 	for _, action := range []string{"sponsor-approve", "sponsor-reject", "approve", "reject"} {
 		got := postMachine(t, b.Routes(), "/api/onboard/proposals/"+p.ID+"/"+action, map[string]any{})
-		if got.code != http.StatusConflict || !strings.Contains(got.body, `"not_owner"`) {
-			t.Fatalf("%s at site_b = %d %s; want 409 not_owner", action, got.code, got.body)
+		if got.code != http.StatusConflict || !strings.Contains(got.body, `"not_owner"`) ||
+			!strings.Contains(got.body, `"use_owning_site"`) ||
+			!strings.Contains(got.body, "Open the request at the owning site and record the decision there.") {
+			t.Fatalf("%s at site_b = %d %s; want 409 not_owner with recovery", action, got.code, got.body)
 		}
+	}
+	form := url.Values{"csrf": {b.csrfNonce}}
+	web := postForm(t, b, "/onboarding/"+p.ID+"/approve", form)
+	if web.Code != http.StatusConflict ||
+		!strings.Contains(web.Body.String(), "The site that owns this request must record its decision.") ||
+		!strings.Contains(web.Body.String(), "Open the request at the owning site and record the decision there.") ||
+		!strings.Contains(web.Body.String(), "<code>not_owner</code>") {
+		t.Fatalf("browser approve at site_b = %d %s; want the same owner recovery", web.Code, web.Body.String())
 	}
 	if got, err := a.Onboard.GetProposal(ctx, p.ID); err != nil || got.Status != onboardstore.ProposalProposed {
 		t.Fatalf("proposal after the refused decisions = %+v, %v; want still proposed", got, err)

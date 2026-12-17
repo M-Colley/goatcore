@@ -41,6 +41,11 @@ func onboardJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+type onboardRecovery struct {
+	Action  string `json:"action"`
+	Message string `json:"message"`
+}
+
 type onboardAPIError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
