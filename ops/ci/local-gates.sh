@@ -64,55 +64,24 @@ trap cleanup EXIT
 
 plan_args=(--out "$run_dir" --base "$base")
 [ "$queue" = yes ] && plan_args+=(--queue)
+[ -n "$only" ] && plan_args+=(--only "$only")
 python3 -c 'import yaml' 2>/dev/null || { echo "local-gates: python3 needs PyYAML (python3 -m pip install pyyaml)" >&2; exit 2; }
 # PYTHONSAFEPATH: Python 3.11 and later put no script or working directory on the module path.
-if ! PYTHONSAFEPATH=1 python3 ops/ci/local-gates-plan.py "${plan_args[@]}"; then
-  echo "local-gates: planning failed (its error is above)" >&2
+rc=0
+PYTHONSAFEPATH=1 python3 ops/ci/local-gates-plan.py "${plan_args[@]}" || rc=$?
+if [ "$rc" -ne 0 ]; then
+  # 3: --only selects nothing; the planner has said why.
+  [ "$rc" -eq 3 ] || echo "local-gates: planning failed (its error is above)" >&2
   exit 2
 fi
 step_bash="$(cat "$run_dir/bash")"
 nchanged=$(wc -l < "$run_dir/changed.txt" | tr -d ' ')
 
-# A gate matches --only when its name or job is the argument, or starts with it
-# followed by "/" or " (".
-matches_only() {
-  [ -z "$only" ] && return 0
-  case "$1" in "$only"|"$only/"*|"$only ("*) return 0 ;; esac
-  case "$2" in "$only"|"$only/"*) return 0 ;; esac
-  return 1
-}
-
-# An --only that selects nothing is an error: exit 0 would read as a pass.
-if [ -n "$only" ]; then
-  matched=no
-  same=""
-  while IFS="$(printf '\t')" read -r id gate job status speed name why sel; do
-    matches_only "$gate" "$job" || continue
-    if [ "$status" != duplicate ]; then matched=yes; break; fi
-    case ", $same, " in *", $why, "*) ;; *) same="${same:+$same, }$why" ;; esac
-  done < "$run_dir/plan.tsv"
-  if [ "$matched" = no ]; then
-    known=no
-    while IFS= read -r gate; do
-      if matches_only "$gate" "$gate"; then known=yes; break; fi
-    done < "$run_dir/gates.txt"
-    if [ -n "$same" ]; then
-      echo "local-gates: --only $only: its steps are the same as those of $same; pass that name. Nothing ran." >&2
-    elif [ "$known" = yes ]; then
-      echo "local-gates: --only $only: a known gate, but this change does not select it (--list shows what it selects). Nothing ran." >&2
-    else
-      echo "local-gates: --only $only: no gate is named that. A gate name is an unindented line of --list; a step name is not one. Nothing ran." >&2
-    fi
-    exit 2
-  fi
-fi
-
 if [ "$list" = yes ]; then
   echo "change since $(git merge-base "$base" HEAD | cut -c1-12) ($base): $nchanged file(s)"
   echo "Each gate, then its steps: local = runs here, ci-only = runs in CI alone (and why), slow = skipped by --fast."
   last=""
-  while IFS="$(printf '\t')" read -r id gate job status speed name why sel; do
-    matches_only "$gate" "$job" || continue
+  while IFS="$(printf '\t')" read -r id gate _job status speed name why sel; do
     [ "$status" = duplicate ] && continue
     [ "$why" = - ] && why=""
     [ "$sel" = - ] && sel=""
@@ -160,9 +129,8 @@ echo "local-gates: $nchanged changed file(s) since $base; run directory $run_dir
 results="$run_dir/results.tsv"
 : > "$results"
 failed=0
-while IFS="$(printf '\t')" read -r id gate job status speed name why sel; do
+while IFS="$(printf '\t')" read -r id gate _job status speed name why sel; do
   [ "$why" = - ] && why=""
-  matches_only "$gate" "$job" || continue
   case "$status" in
     duplicate) continue ;;
     ci-only) printf '%s\t%s\tci-only\t-\t%s\n' "$gate" "$name" "$why" >> "$results"; continue ;;

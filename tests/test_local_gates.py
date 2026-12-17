@@ -129,7 +129,11 @@ class PathsFilter(unittest.TestCase):
 
 
 class Only(unittest.TestCase):
-    """--only never exits 0 when it ran nothing."""
+    """--only plans every step of the gates it names, and refuses a name that selects no gate.
+
+    A gate it does select may still have nothing to run here: its ci-only steps, and its slow
+    ones with --fast, are listed as such and the exit is 0.
+    """
 
     WORKFLOWS = {
         "docs.yml": ("docs/**", {"check": "echo checked", "again": "echo checked"}),
@@ -185,8 +189,30 @@ class Only(unittest.TestCase):
         for name in ("code.yml/build", "code.yml", "rust-clippy"):
             self.refused(name, "this change does not select")
 
-    def test_a_job_whose_steps_another_gate_runs_names_that_gate(self):
-        self.refused("docs.yml/again", "docs.yml/check")
+    def test_a_step_shared_with_another_gate_runs_under_the_gate_asked_for(self):
+        r = self.gates("--only", "docs.yml/again")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"docs\.yml/again +pass +1 ")
+        self.assertIn("say so", self.gates("--list", "--only", "docs.yml/again").stdout)
+
+    def test_a_step_shared_by_two_gates_of_one_workflow_runs_once(self):
+        r = self.gates("--only", "docs.yml")
+        self.assertEqual(r.stdout.count("say so ... pass"), 1, r.stdout + r.stderr)
+
+    def test_a_ci_only_job_whose_outputs_others_read_is_a_known_gate(self):
+        # The planner lists such a job when a change selects it, so its name is a gate's.
+        known = set()
+        m = load_planner()
+        for fn in os.listdir(m.WORKFLOWS):
+            if fn.endswith(".yml") and not fn.startswith("_"):
+                with open(os.path.join(m.WORKFLOWS, fn)) as fh:
+                    known.update(m.gate_names(fn, m.yaml.safe_load(fh)))
+        for gate in ("postgres-spock.yml/build", "signal-server.yml/build", "netbird-mgmt.yml/merge",
+                     "ory-consent-image.yml/merge", "zenoh-pqc-image.yml/merge", "zenoh-pqc-fips-image.yml/merge"):
+            with self.subTest(gate=gate):
+                self.assertIn(gate, known)
+        self.assertNotIn("ci.yml/changes", known)
+        self.assertNotIn("ci.yml/ci-result", known)
 
     def test_every_local_gate_name_is_known(self):
         g = plan("crates/goat-errors/src/lib.rs", "ops/admit-audit/main.go", "tests/test_local_gates.py",
