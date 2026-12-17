@@ -460,6 +460,27 @@ mod tests {
     }
 
     #[test]
+    fn a_path_that_is_gone_is_passed_over_and_one_that_cannot_be_read_is_named() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("cgroup.procs"), "").unwrap();
+        let mut w = Watch::new(t.path()).unwrap();
+        let mut ch = Vec::new();
+        // Removed between its event and its stat, or not a directory.
+        w.walk("gone".into(), &mut ch);
+        w.walk("cgroup.procs".into(), &mut ch);
+        assert_eq!(w.stats, WatchStats::default());
+        assert!(w.take_errors().is_empty());
+        // Below a file, stat fails with ENOTDIR: not a removal.
+        w.walk("cgroup.procs/a".into(), &mut ch);
+        assert_eq!(w.stats.unreadable, 1);
+        let errors = w.take_errors();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].starts_with("stat "), "{errors:?}");
+        assert!(errors[0].contains("cgroup.procs/a"), "{errors:?}");
+        assert!(ch.is_empty(), "{ch:?}");
+    }
+
+    #[test]
     fn a_watch_recorded_with_a_replaced_directory_reports_the_swap() {
         let t = tempfile::tempdir().unwrap();
         std::fs::create_dir(t.path().join("a")).unwrap();

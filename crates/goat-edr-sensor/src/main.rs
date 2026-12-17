@@ -87,8 +87,32 @@ fn boot_to_unix_ns() -> i128 {
 
 type SpiffeMap = BpfHashMap<MapData, u64, SpiffeId>;
 
-struct Identities {
-    map: SpiffeMap,
+/// What [`Identities`] does with `SPIFFE_BY_CGROUP`. The kernel's map needs
+/// root; the tests keep one in memory.
+trait IdentityMap {
+    /// Inserts an entry, or fails with `EEXIST` when the cgroup has one.
+    fn insert_new(&mut self, id: u64, value: SpiffeId) -> Result<(), MapError>;
+    /// Deletes an entry; false when there was none to delete.
+    fn delete(&mut self, id: u64) -> bool;
+    fn ids(&self) -> Vec<u64>;
+}
+
+impl IdentityMap for SpiffeMap {
+    fn insert_new(&mut self, id: u64, value: SpiffeId) -> Result<(), MapError> {
+        self.insert(id, value, BPF_NOEXIST)
+    }
+
+    fn delete(&mut self, id: u64) -> bool {
+        self.remove(&id).is_ok()
+    }
+
+    fn ids(&self) -> Vec<u64> {
+        self.keys().filter_map(Result::ok).collect()
+    }
+}
+
+struct Identities<M> {
+    map: M,
     source: FileSource,
     counters: Counters,
     /// The cgroup v2 root, to check that a waiting cgroup still exists.
@@ -110,7 +134,7 @@ enum Admitted {
     Waiting,
 }
 
-impl Identities {
+impl<M: IdentityMap> Identities<M> {
     fn add(&mut self, id: u64, cgroup: &str) -> Admitted {
         let Some(spiffe) = self.source.spiffe_id(cgroup) else {
             self.counters.unmapped += 1;
@@ -132,7 +156,7 @@ impl Identities {
         // removed, deleted: the kernel half copies the value out of the
         // element it looked up, and a replaced element goes back to the
         // map's free list, where another write could reuse it mid-copy.
-        match self.map.insert(id, value, BPF_NOEXIST) {
+        match self.map.insert_new(id, value) {
             Ok(()) => {
                 self.counters.map_entries += 1;
                 Admitted::Inserted
@@ -148,7 +172,7 @@ impl Identities {
 
     fn remove(&mut self, id: u64) {
         self.waiting.remove(&id);
-        if self.map.remove(&id).is_ok() {
+        if self.map.delete(id) {
             self.counters.map_entries = self.counters.map_entries.saturating_sub(1);
             self.admit_next_waiting();
         }
@@ -181,9 +205,8 @@ impl Identities {
     /// new cgroups and removed for deleted ones.
     fn reconcile(&mut self, tree: &HashMap<u64, String>) {
         self.waiting.clear();
-        let stale: Vec<u64> = self.map.keys().filter_map(Result::ok).collect();
-        for id in stale {
-            let _ = self.map.remove(&id);
+        for id in self.map.ids() {
+            self.map.delete(id);
         }
         self.counters.map_entries = 0;
         for (id, cg) in tree {
@@ -487,6 +510,116 @@ mod tests {
         assert!(already_present(&err(libc::EEXIST)));
         assert!(!already_present(&err(libc::E2BIG)));
         assert!(!already_present(&err(libc::ENOMEM)));
+    }
+
+    /// `SPIFFE_BY_CGROUP` in memory. `refuse` is the error of every insert.
+    #[derive(Default)]
+    struct InMemory {
+        entries: BTreeMap<u64, SpiffeId>,
+        refuse: Option<i32>,
+    }
+
+    impl IdentityMap for InMemory {
+        fn insert_new(&mut self, id: u64, value: SpiffeId) -> Result<(), MapError> {
+            let exists = self.entries.contains_key(&id).then_some(libc::EEXIST);
+            if let Some(code) = self.refuse.or(exists) {
+                return Err(MapError::SyscallError(SyscallError {
+                    call: "bpf_map_update_elem",
+                    io_error: std::io::Error::from_raw_os_error(code),
+                }));
+            }
+            self.entries.insert(id, value);
+            Ok(())
+        }
+
+        fn delete(&mut self, id: u64) -> bool {
+            self.entries.remove(&id).is_some()
+        }
+
+        fn ids(&self) -> Vec<u64> {
+            self.entries.keys().copied().collect()
+        }
+    }
+
+    /// Identities of the cgroups a, b and c below `root`, each with its own.
+    fn identities(root: &Path) -> Identities<InMemory> {
+        Identities {
+            map: InMemory::default(),
+            source: source("spiffe://zagros.example"),
+            counters: Counters::default(),
+            cgroup_root: root.to_path_buf(),
+            waiting: BTreeMap::new(),
+        }
+    }
+
+    fn source(domain: &str) -> FileSource {
+        let entry = |n| format!(r#"{{"cgroup": "{n}", "spiffe_id": "{domain}/{n}"}}"#);
+        let entries = ["a", "b", "c"].map(entry).join(",");
+        FileSource::parse(&format!(r#"{{"entries": [{entries}]}}"#)).unwrap()
+    }
+
+    fn held(ids: &Identities<InMemory>) -> Vec<(u64, String)> {
+        let text = |v: &SpiffeId| String::from_utf8(v.as_bytes().to_vec()).unwrap();
+        ids.map.entries.iter().map(|(k, v)| (*k, text(v))).collect()
+    }
+
+    #[test]
+    fn a_cgroup_gets_its_identity_once_and_one_without_an_identity_gets_none() {
+        let mut ids = identities(Path::new("/nonexistent"));
+        assert_eq!(ids.add(1, "a"), Admitted::Inserted);
+        assert_eq!(ids.add(9, "system.slice"), Admitted::NotWritten);
+        // The entry is never replaced, so the first identity stays.
+        assert_eq!(ids.add(1, "b"), Admitted::AlreadyPresent);
+        assert_eq!(held(&ids), [(1, "spiffe://zagros.example/a".to_string())]);
+        assert_eq!((ids.counters.map_entries, ids.counters.unmapped), (1, 1));
+        assert!(ids.waiting.is_empty());
+    }
+
+    #[test]
+    fn an_insert_the_kernel_refuses_waits_and_is_counted() {
+        let mut ids = identities(Path::new("/nonexistent"));
+        ids.map.refuse = Some(libc::E2BIG);
+        assert_eq!(ids.add(1, "a"), Admitted::Waiting);
+        assert_eq!(
+            (ids.counters.map_entries, ids.counters.refused_full),
+            (0, 1)
+        );
+        assert_eq!(ids.waiting, BTreeMap::from([(1, "a".to_string())]));
+    }
+
+    #[test]
+    fn a_removal_from_a_full_map_admits_the_next_waiting_cgroup_that_still_exists() {
+        use std::os::unix::fs::MetadataExt;
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("c")).unwrap();
+        let c = std::fs::metadata(t.path().join("c")).unwrap().ino();
+        let mut ids = identities(t.path());
+        assert_eq!(ids.add(u64::MAX, "a"), Admitted::Inserted);
+        ids.counters.map_entries = u64::from(SPIFFE_MAP_ENTRIES);
+        // b's directory does not exist: it was removed while it waited.
+        assert_eq!(ids.add(0, "b"), Admitted::Waiting);
+        assert_eq!(ids.add(c, "c"), Admitted::Waiting);
+        assert_eq!(ids.counters.refused_full, 2);
+        // Nothing is freed by the removal of a cgroup without an entry.
+        ids.remove(u64::MAX - 1);
+        assert_eq!(ids.waiting.len(), 2);
+        ids.remove(u64::MAX);
+        assert_eq!(held(&ids), [(c, "spiffe://zagros.example/c".to_string())]);
+        assert_eq!(ids.counters.map_entries, u64::from(SPIFFE_MAP_ENTRIES));
+        assert!(ids.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_start_rewrites_a_changed_identity_and_drops_the_cgroups_that_are_gone() {
+        let mut ids = identities(Path::new("/nonexistent"));
+        ids.add(1, "a");
+        ids.add(2, "b");
+        ids.waiting.insert(3, "c".to_string());
+        ids.source = source("spiffe://new.example");
+        ids.reconcile(&HashMap::from([(1, "a".to_string())]));
+        assert_eq!(held(&ids), [(1, "spiffe://new.example/a".to_string())]);
+        assert_eq!(ids.counters.map_entries, 1);
+        assert!(ids.waiting.is_empty());
     }
 
     #[test]
