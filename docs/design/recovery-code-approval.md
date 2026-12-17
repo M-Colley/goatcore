@@ -71,6 +71,15 @@ accept, the onboarding welcome package) read the subject too. A new identity mee
 enrolment conditions, so a routine one is minted at once as today; a new privileged identity (an
 administrator created with an admin group) gets a request, as any privileged subject does.
 
+For a goatnet's own accounts, nothing outside the console mints a code, so nothing goes around this
+classification, the record or the notice. The separate operator IdP has its own Kratos and is outside this
+design: `ops/scripts/operator-idp-enroll.sh` mints a code there.
+`goat admin onboard` and `operator-onboard.yml` create an identity and mint no recovery code or
+link: each refuses, before anything is created, a passkey asked for without a password
+(`E_PASSKEY_NEEDS_PASSWORD`; the enroll leg refuses any passkey), and the person adds a passkey on the
+settings page after signing in with the password. An identity the CLI finds already in place is pointed
+at the id console, at its owner site when it records one. Built.
+
 ## 3. Request, approval, release
 
 **Plain.** The administrator who asks for a re-bind code gets a request, not a code. A second person

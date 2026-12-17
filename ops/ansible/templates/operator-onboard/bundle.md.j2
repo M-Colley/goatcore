@@ -193,20 +193,8 @@ already be on the mesh.
 Log in with your email + password. Change your password at: `{{ ory_site_kratos_admin_host_map[site].auth_url | default('https://auth.' + site + '.netbird.' + (ory_site_zone_map[site] | default(site ~ '.net'))) }}/settings`
 {% endif %}
 
-{% if _cred.recovery_link is defined %}
-**Passkey enrollment link (one-time, expires {{ _cred.recovery_link_expires | default('15min') }}):**
-```
-{{ _cred.recovery_link }}
-```
-
-1. Open the link in your browser or iPad.
-2. You'll land in account settings.
-3. Add a passkey under "Security keys" — iCloud Keychain on iPad, Windows Hello, or a hardware FIDO2 token.
-4. Subsequent logins are passwordless (FaceID / TouchID / device biometric).
-{% endif %}
-
-{% if _cred.password is not defined and _cred.recovery_link is not defined %}
-> **Provisioning gap:** identity created but no credential method was selected. Re-run the orchestrator with `ory_site.credentials.password: true` or `passkey: true` in the manifest.
+{% if _cred.password is not defined %}
+> **Provisioning gap:** identity created but no credential method was selected. Re-run the orchestrator with `ory_site.credentials.password: true` in the manifest.
 {% endif %}
 
 **Groups (mesh-ACL-anchored per Q2 resolved decision):**

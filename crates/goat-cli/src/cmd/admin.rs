@@ -149,10 +149,12 @@ pub enum AdminCmd {
     /// puts a key in an operator's hands. Bring people on with
     /// `goat admin invite --env <goatnet>` and the three-stage candidate flow,
     /// then reconcile the roster with ops/scripts/sync-onboarded-manifests.py.
-    /// The refusal names the override if you genuinely need it. Under that
-    /// override, a person whose identity already exists and records an owner
-    /// site gets no recovery link from this command, at the owner site too:
-    /// mint it from the owner site's id console (ADR 1286).
+    /// The refusal names the override if you genuinely need it. This command
+    /// mints no recovery code: only the id console does (ADR 1319 decision 11).
+    /// A passkey is asked for with a password, and the person adds it on the
+    /// settings page after the first sign-in. An identity that already exists is
+    /// pointed at the id console for its sign-in code, at its owner site when
+    /// it records one (ADR 1286).
     ///
     /// Two implementations underneath, both fenced for enroll and both live for
     /// revoke: a native fast path (portal + NetBird API + Ory over SSH, seconds)
@@ -6704,14 +6706,19 @@ pub(crate) fn native_ory_config_for(
 }
 
 /// Result of the native Ory leg: the login pointer + whatever credential was
-/// minted. `password` XOR `recovery_link` is Some on a fresh create (per the
-/// requested method); both None when the identity already existed (idempotent
-/// skip). Rendered into the bundle so the operator shares the login OOB.
+/// minted. `password` is Some on a fresh create. No recovery code is ever
+/// minted here (ADR 1319 decision 11): a person who asked for a passkey signs
+/// in with the password and registers it on the settings page. Rendered into
+/// the bundle so the operator shares the login OOB.
 struct OryProvision {
     auth_url: String,
     email: String,
     password: Option<String>,
-    recovery_link: Option<String>,
+    /// A passkey was asked for (always with a password: passkey_needs_password).
+    passkey_requested: bool,
+    /// For an identity that already existed and a passkey was asked for: the id
+    /// console its one-time sign-in code comes from, if it holds no credential.
+    passkey_code_from: Option<String>,
     already_existed: bool,
     /// The Kratos identity UUID, carried out of the Ory leg so the caller can
     /// record the person->slot linkage (slots.identity_id, ADR 1051 / the
@@ -6990,55 +6997,44 @@ fn build_identity_body(
     serde_json::Value::Object(body).to_string()
 }
 
-/// Why the CLI mints no recovery link for an identity that already exists, or
-/// `None` when it may. An identity that records an owner site
-/// (`metadata_admin.owner_site`) belongs to that site, and only its
-/// administrators hand out a way in (ADR 1205 D6, ADR 1286); the CLI does not
-/// know which site it is talking to, so it leaves the link to the owner's id
-/// console. With no owner recorded (a single-site goatnet) it mints as before.
-fn existing_identity_mint_refusal(found: &serde_json::Value) -> Option<String> {
+/// Refuse a passkey asked for without a password, before anything is created.
+/// This command mints no recovery code (ADR 1319 decision 11; only the id
+/// console does), so a person given only a passkey would have no way to sign
+/// in the first time. With a password they sign in and register the passkey on
+/// the settings page.
+fn passkey_needs_password(ory: &MfSurface) -> Result<(), crate::errors::GoatError> {
+    let c = &ory.credentials;
+    if ory.enabled && c.passkey == Some(true) && c.password == Some(false) {
+        return Err(crate::errors::GoatError::PasskeyNeedsPassword {
+            hint: "set ory_site.credentials.password: true as well; the person signs in with the \
+                   password and adds the passkey on the settings page after the first sign-in"
+                .to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Where a person who asked for a passkey gets their one-time sign-in code.
+/// This command mints no recovery code: only the id console does, since it
+/// records every mint and applies ADR 1319 decision 11's approvals. An identity
+/// that records an owner site (`metadata_admin.owner_site`) belongs to that
+/// site, and only its console mints for it (ADR 1205 D6, ADR 1286).
+fn passkey_code_source(found: Option<&serde_json::Value>) -> String {
     let owner = found
-        .get("metadata_admin")
+        .and_then(|f| f.get("metadata_admin"))
         .and_then(|m| m.get("owner_site"))
         .and_then(|s| s.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    Some(format!(
-        "site {owner} owns this identity: mint its recovery link from the id console at {owner} \
-         (Users, the person, Recovery link); no link was minted here"
-    ))
-}
-
-/// Mint a one-shot (15-min) Kratos recovery link so the operator can enrol a
-/// WebAuthn passkey. `POST /admin/recovery/link` over the same SSH hop.
-async fn mint_recovery_link(cfg: &OryEnvConfig, identity_id: &str) -> anyhow::Result<String> {
-    use serde_json::json;
-    let body = json!({ "identity_id": identity_id, "expires_in": "15m" }).to_string();
-    let remote = format!(
-        "curl -sS --max-time 30 -X POST -H 'Content-Type: application/json' --data-binary @- \
-         -w '\\n%{{http_code}}' '{}/admin/recovery/link'",
-        cfg.kratos_admin_url
-    );
-    let (code, resp) = run_ssh_curl(cfg, &remote, Some(&body)).await?;
-    if code != 200 && code != 201 {
-        anyhow::bail!(
-            "Ory Kratos POST /admin/recovery/link returned HTTP {code} — body: {}",
-            resp.chars().take(300).collect::<String>()
-        );
+        .filter(|s| !s.is_empty());
+    match owner {
+        Some(owner) => format!(
+            "the id console at site {owner}, which owns this identity (Users, the person, \
+             Recovery link)"
+        ),
+        None => {
+            "the id console (the welcome package, or Users, the person, Recovery link)".to_string()
+        }
     }
-    serde_json::from_str::<serde_json::Value>(&resp)
-        .ok()
-        .and_then(|v| {
-            v.get("recovery_link")
-                .and_then(|x| x.as_str())
-                .map(String::from)
-        })
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "recovery/link response had no recovery_link: {}",
-                resp.chars().take(200).collect::<String>()
-            )
-        })
 }
 
 /// The refusal for a reused slot (#1576) whose recorded person linkage names a
@@ -7262,15 +7258,10 @@ async fn provision_ory_native(
                 }
             }
         }
-        let refusal = existing.as_ref().and_then(existing_identity_mint_refusal);
-        let recovery_link = match (want_passkey, refusal) {
-            (true, Some(why)) => {
-                eprintln!("note: Ory identity {id}: {why}");
-                None
-            }
-            (true, None) => Some(mint_recovery_link(&cfg, &id).await?),
-            (false, _) => None,
-        };
+        let passkey_code_from = want_passkey.then(|| passkey_code_source(existing.as_ref()));
+        if let Some(from) = &passkey_code_from {
+            eprintln!("note: Ory identity {id}: its passkey sign-in code comes from {from}");
+        }
         eprintln!(
             "note: Ory identity for {email} already exists on `{envname}` (id {id}) — create \
              skipped (idempotent)."
@@ -7279,7 +7270,8 @@ async fn provision_ory_native(
             auth_url: cfg.auth_url.into(),
             email: email.into(),
             password: None,
-            recovery_link,
+            passkey_requested: want_passkey,
+            passkey_code_from,
             already_existed: true,
             identity_id: Some(id),
         }));
@@ -7336,27 +7328,12 @@ async fn provision_ory_native(
         .ok()
         .and_then(|v| v.get("id").and_then(|id| id.as_str()).map(String::from));
 
-    // 3. Passkey recovery link (when requested).
-    let recovery_link = if want_passkey {
-        match &new_id {
-            Some(id) => Some(mint_recovery_link(&cfg, id).await?),
-            None => {
-                eprintln!(
-                    "warning: Ory identity created but the response carried no id — cannot mint a \
-                     passkey recovery link; the password credential still works."
-                );
-                None
-            }
-        }
-    } else {
-        None
-    };
-
     Ok(Some(OryProvision {
         auth_url: cfg.auth_url.into(),
         email: email.into(),
         password,
-        recovery_link,
+        passkey_requested: want_passkey,
+        passkey_code_from: None,
         already_existed: false,
         identity_id: new_id,
     }))
@@ -7370,21 +7347,24 @@ fn render_ory_section(o: Option<&OryProvision>) -> String {
     if let Some(pw) = &o.password {
         cred.push_str(&format!("| Temporary password | `{pw}` |\n"));
     }
-    if let Some(link) = &o.recovery_link {
-        cred.push_str(&format!(
-            "| Passkey-enrolment link (one-time, 15 min) | {link} |\n"
-        ));
-    }
     if o.already_existed && cred.is_empty() {
         cred.push_str("| Status | identity already existed — use your current credential |\n");
     }
-    let note = if o.recovery_link.is_some() {
-        "Open the passkey-enrolment link within 15 minutes to register a WebAuthn passkey. Share it OOB."
-    } else if o.password.is_some() {
+    if let Some(from) = &o.passkey_code_from {
+        cred.push_str(&format!(
+            "| No credential yet? | if an earlier run stopped after creating this identity, its \
+             one-time sign-in code comes from {from}; this bundle carries no code |\n"
+        ));
+    }
+    let mut note = if o.password.is_some() {
         "Change the temporary password at first login. Share it OOB, separately from this bundle."
+            .to_string()
     } else {
-        "The identity was already provisioned — use your existing credential."
+        "The identity was already provisioned — use your existing credential.".to_string()
     };
+    if o.passkey_requested {
+        note.push_str(" Then register a passkey on the settings page.");
+    }
     format!(
         "\n## Ory login (OIDC identity)\n\
          \n\
@@ -9260,6 +9240,7 @@ async fn onboard_native(
             .map_err(|e| anyhow::anyhow!("read {}: {e}", manifest_path.display()))?,
     )
     .map_err(|e| anyhow::anyhow!("parse {}: {e}", manifest_path.display()))?;
+    passkey_needs_password(&manifest.ory_site)?;
 
     // Resolve local affiliation inputs before any credential is minted, including
     // dry-run. Ory's existing feature and site gates still control emission.
@@ -9828,10 +9809,11 @@ async fn onboard_native(
     if let Some(ory) = &ory_prov {
         if let Some(pw) = &ory.password {
             println!("  ory login:    {}  (password `{}`)", ory.email, pw);
-        } else if let Some(link) = &ory.recovery_link {
+        } else if let Some(from) = &ory.passkey_code_from {
             println!(
-                "  ory login:    {}  (passkey link, 15 min: {})",
-                ory.email, link
+                "  ory login:    {}  (identity already existed; with no credential yet, its \
+                 sign-in code comes from {})",
+                ory.email, from
             );
         } else {
             println!("  ory login:    {}  (identity already existed)", ory.email);
@@ -13056,24 +13038,51 @@ collab: { enabled: false }\n",
         }
     }
 
-    // ADR 1205 D6, ADR 1286: an identity that already exists and records an
-    // owner site gets no recovery link from the CLI, which cannot tell which
-    // site it is talking to; the owner's id console mints it. None recorded
-    // (a single-site goatnet) mints as before.
+    // ADR 1319 decision 11: the CLI mints no recovery code. A person who asked
+    // for a passkey is pointed at the id console; at the owner site's console
+    // when the identity records one (ADR 1205 D6, ADR 1286).
+    // A passkey without a password is refused before anything is created: the
+    // CLI mints no code, so the person would have no first sign-in.
     #[test]
-    fn existing_identity_with_an_owner_site_gets_no_link_from_the_cli() {
+    fn a_passkey_without_a_password_is_refused() {
+        let surface = |enabled, password, passkey| MfSurface {
+            enabled,
+            credentials: MfOryCredentials { password, passkey },
+            ..Default::default()
+        };
+        let e = passkey_needs_password(&surface(true, Some(false), Some(true))).unwrap_err();
+        assert_eq!(e.code(), "E_PASSKEY_NEEDS_PASSWORD");
+        for ok in [
+            surface(true, Some(true), Some(true)),
+            surface(true, None, Some(true)),
+            surface(true, Some(true), None),
+            surface(true, Some(false), Some(false)),
+            surface(false, Some(false), Some(true)),
+        ] {
+            assert!(passkey_needs_password(&ok).is_ok(), "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn a_passkey_code_comes_from_the_id_console_never_from_the_cli() {
         let owned = serde_json::json!({"id": "i-1", "metadata_admin": {"owner_site": "zagros_a"}});
-        let why = existing_identity_mint_refusal(&owned).expect("refused");
-        assert!(why.contains("zagros_a"), "{why}");
-        assert!(why.contains("id console"), "{why}");
+        let from = passkey_code_source(Some(&owned));
+        assert!(from.contains("site zagros_a"), "{from}");
+        assert!(from.contains("id console"), "{from}");
         for none in [
             serde_json::json!({"id": "i-1"}),
             serde_json::json!({"id": "i-1", "metadata_admin": null}),
             serde_json::json!({"id": "i-1", "metadata_admin": {}}),
             serde_json::json!({"id": "i-1", "metadata_admin": {"owner_site": "  "}}),
         ] {
-            assert_eq!(existing_identity_mint_refusal(&none), None, "{none}");
+            let from = passkey_code_source(Some(&none));
+            assert!(from.contains("id console"), "{none}: {from}");
+            assert!(!from.contains("site "), "{none}: {from}");
         }
+        assert_eq!(
+            passkey_code_source(None),
+            passkey_code_source(Some(&serde_json::json!({})))
+        );
     }
 
     #[test]
@@ -13915,7 +13924,8 @@ ory_ssh_user = "operator"
             auth_url: "https://auth.zagros.example".into(),
             email: "person-55@example.org".into(),
             password: Some("secretpw".into()),
-            recovery_link: None,
+            passkey_requested: false,
+            passkey_code_from: None,
             already_existed: false,
             identity_id: None,
         };
@@ -13926,23 +13936,50 @@ ory_ssh_user = "operator"
         assert!(md.contains("secretpw"));
         assert!(md.contains("Change the temporary password"));
 
-        let link = OryProvision {
-            password: None,
-            recovery_link: Some("https://auth.zagros.example/recovery?token=abc".into()),
+        // A passkey on a new identity comes with its password: sign in, then
+        // register the passkey. No code and no link.
+        let passkey = OryProvision {
+            auth_url: "https://auth.zagros.example".into(),
+            email: "person-55@example.org".into(),
+            password: Some("secretpw".into()),
+            passkey_requested: true,
+            passkey_code_from: None,
             already_existed: false,
             identity_id: None,
-            ..pw
         };
-        let md = render_ory_section(Some(&link));
-        assert!(md.contains("Passkey-enrolment link"));
-        assert!(md.contains("token=abc"));
-        assert!(md.contains("within 15 minutes"));
+        let md = render_ory_section(Some(&passkey));
+        assert!(md.contains("secretpw"), "{md}");
+        assert!(
+            md.contains("register a passkey on the settings page"),
+            "{md}"
+        );
+        assert!(!md.contains("recovery"), "{md}");
+
+        // An identity left behind by an earlier run that stopped after creating
+        // it: the re-run finishes and names the console its code comes from.
+        let left = OryProvision {
+            auth_url: "https://auth.zagros.example".into(),
+            email: "person-55@example.org".into(),
+            password: None,
+            passkey_requested: true,
+            passkey_code_from: Some(passkey_code_source(None)),
+            already_existed: true,
+            identity_id: None,
+        };
+        let md = render_ory_section(Some(&left));
+        assert!(md.contains("already existed"), "{md}");
+        assert!(
+            md.contains("one-time sign-in code comes from the id console"),
+            "{md}"
+        );
+        assert!(md.contains("this bundle carries no code"), "{md}");
 
         let existed = OryProvision {
             auth_url: "https://auth.zagros.example".into(),
             email: "person-55@example.org".into(),
             password: None,
-            recovery_link: None,
+            passkey_requested: false,
+            passkey_code_from: None,
             already_existed: true,
             identity_id: None,
         };
@@ -13957,7 +13994,8 @@ ory_ssh_user = "operator"
             auth_url: "https://auth.zagros.netbird.zagros.example".into(),
             email: "person-43@example.org".into(),
             password: Some("temp-pw-xyz".into()),
-            recovery_link: None,
+            passkey_requested: false,
+            passkey_code_from: None,
             already_existed: false,
             identity_id: None,
         };
@@ -13996,7 +14034,8 @@ ory_ssh_user = "operator"
             auth_url: "https://auth.zagros.netbird.zagros.example".into(),
             email: "person-25@example.org".into(),
             password: Some("pw-browse".into()),
-            recovery_link: None,
+            passkey_requested: false,
+            passkey_code_from: None,
             already_existed: false,
             identity_id: None,
         };

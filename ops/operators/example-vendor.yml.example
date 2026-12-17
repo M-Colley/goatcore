@@ -132,7 +132,7 @@ ory_site:
   groups: []                            # vendor — no admin claims
   credentials:
     password: true
-    passkey: false                      # flip when Kratos recovery-link flow is verified end-to-end on the target site
+    passkey: false                      # true needs password: true too; the person adds the passkey in settings after the first sign-in
   netbird_mgmt_admin: false             # vendors are never netbird-mgmt admins
 
 # Ory operator-IdP (Orin-C obs+utility). Vendors don't need

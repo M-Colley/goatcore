@@ -37,5 +37,5 @@ jobs:
         run: python3 ops/ci/check-kratos-admin-callers.py
       - name: The check refuses a caller it does not list
         run: python3 -m pytest -q ops/ci/test_check_kratos_admin_callers.py
-      - name: operator-onboard.yml mints a recovery link only at the owner
+      - name: the owner filter, and operator-onboard.yml mints no recovery code
         run: python3 tests/ansible_filter_plugins/test_kratos_owner.py

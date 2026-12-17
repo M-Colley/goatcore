@@ -459,7 +459,7 @@
             },
             "passkey": {
               "type": "boolean",
-              "description": "Generate a one-shot Kratos recovery link (15 min TTL), include in the OOB bundle. Vendor clicks the link, lands in account-settings, enrolls a WebAuthn passkey (iCloud Keychain / FIDO2 token / Windows Hello). Subsequent logins are passwordless. More secure than shipping a password over the wire."
+              "description": "Ask for a WebAuthn passkey (iCloud Keychain / FIDO2 token / Windows Hello). Needs password: true as well: the person signs in with the password once and registers the passkey on the account settings page. goat admin onboard and operator-onboard.yml refuse passkey: true with password: false (E_PASSKEY_NEEDS_PASSWORD). No recovery link or code is generated here; only the id console mints a recovery code."
             }
           }
         },

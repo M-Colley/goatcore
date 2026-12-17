@@ -255,6 +255,12 @@ pub enum GoatError {
     #[error("E_DECOY_SEED_MISSING")]
     DecoySeedMissing { hint: String },
 
+    /// `goat admin onboard` was asked for a passkey without a password. The
+    /// command mints no recovery code (only the id console does, ADR 1319
+    /// decision 11), so the person would have no first sign-in.
+    #[error("E_PASSKEY_NEEDS_PASSWORD")]
+    PasskeyNeedsPassword { hint: String },
+
     /// The pod's API could not be reached, or its certificate was refused
     /// (not chaining to the context's CA, or naming another slot).
     #[error("E_POD_UNREACHABLE")]
@@ -321,6 +327,7 @@ impl GoatError {
             Self::CarriageUnknown { .. } => "E_CARRIAGE_UNKNOWN",
             Self::PodNotNamed { .. } => "E_POD_NOT_NAMED",
             Self::DecoySeedMissing { .. } => "E_DECOY_SEED_MISSING",
+            Self::PasskeyNeedsPassword { .. } => "E_PASSKEY_NEEDS_PASSWORD",
             Self::PodUnreachable { .. } => "E_POD_UNREACHABLE",
             Self::PodNotSignedIn { .. } => "E_POD_NOT_SIGNED_IN",
             Self::PodRefused { .. } => "E_POD_REFUSED",
@@ -362,6 +369,7 @@ impl GoatError {
             | Self::CarriageUnknown { .. } => exit_codes::EXIT_GENERIC,
             Self::PodNotNamed { .. } => exit_codes::EXIT_USAGE,
             Self::DecoySeedMissing { .. } => exit_codes::EXIT_USAGE,
+            Self::PasskeyNeedsPassword { .. } => exit_codes::EXIT_USAGE,
             Self::PodUnreachable { .. } | Self::PodNotSignedIn { .. } | Self::PodRefused { .. } => {
                 exit_codes::EXIT_GENERIC
             }
@@ -522,6 +530,9 @@ impl GoatError {
             Self::DecoySeedMissing { .. } => {
                 fl!(LANGUAGE_LOADER, "error-decoy-seed-missing-summary")
             }
+            Self::PasskeyNeedsPassword { .. } => {
+                fl!(LANGUAGE_LOADER, "error-passkey-needs-password-summary")
+            }
             Self::PodUnreachable { pod, .. } => {
                 fl!(
                     LANGUAGE_LOADER,
@@ -573,6 +584,7 @@ impl GoatError {
             | Self::CarriageUnknown { hint }
             | Self::PodNotNamed { hint }
             | Self::DecoySeedMissing { hint }
+            | Self::PasskeyNeedsPassword { hint }
             | Self::PodUnreachable { hint, .. }
             | Self::PodNotSignedIn { hint }
             | Self::PodRefused { hint, .. } => hint,
@@ -619,6 +631,7 @@ impl GoatError {
             | Self::CarriageUnknown { hint }
             | Self::PodNotNamed { hint }
             | Self::DecoySeedMissing { hint }
+            | Self::PasskeyNeedsPassword { hint }
             | Self::PodUnreachable { hint, .. }
             | Self::PodNotSignedIn { hint }
             | Self::PodRefused { hint, .. } => {

@@ -223,7 +223,10 @@ JSON body **piped via stdin**, so the email/password never touch an argv or proc
 mirrors the playbook's Phase 2: idempotent `GET /admin/identities?credentials_identifier=<email>`
 (skip-create if present), `POST /admin/identities` (built with `serde_json`, which emits non-ASCII
 as literal UTF-8 — the SQLSTATE-22P05 gotcha the Ansible path hand-serialized around is handled
-for free), and an optional passkey `POST /admin/recovery/link` (one-shot 15-min). The password is
+for free). It mints no recovery code or link: only goat-id-console mints one, where every mint is
+recorded and approved (ADR 1319 decision 11), so a passkey asked for without a password is refused
+before anything is created (`E_PASSKEY_NEEDS_PASSWORD`), and a person who asked for a passkey adds it
+on the settings page after signing in with the password. The password is
 cleartext-in-the-body (Kratos hashes it; acceptable over SSH+localhost, avoids a bcrypt dep) and
 renders into the bundle for OOB sharing. `aff` is **never** set (default-off; the ZAGROS schema
 rejects it). Per-goatnet config (Thor SSH endpoint / Kratos admin URL / public `auth_url`) mirrors

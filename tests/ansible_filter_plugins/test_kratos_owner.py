@@ -1,8 +1,9 @@
-"""kratos_owner.py: operator-onboard.yml mints an administrator's recovery link
-for an identity only at the site that owns it (ADR 1205 D6).
+"""kratos_owner.py: whether this site may make an administrator's credential
+change to a Kratos identity (ADR 1205 D6), and operator-onboard.yml's enroll
+leg, which mints no recovery code or link (ADR 1319 decision 11).
 
 The owner is the identity's metadata_admin.owner_site; none recorded means the
-hub. A goatnet that names no hub is a single site, and every mint is made.
+hub. A goatnet that names no hub is a single site, where every change is made.
 Run directly: `python3 tests/ansible_filter_plugins/test_kratos_owner.py`.
 """
 
@@ -61,7 +62,7 @@ class OwnerRefusalTest(unittest.TestCase):
 
 
 PLAY = FILTERS.parent / "operator-onboard.yml"
-MINT = "Ory site: mint passkey-enrollment recovery link (when requested)"
+REFUSE = "refuse a passkey (E_PASSKEY_NEEDS_PASSWORD)"
 
 
 def play_tasks():
@@ -75,51 +76,42 @@ def runs(task, env, vars_):
 
 
 class PlaybookTest(unittest.TestCase):
-    """operator-onboard.yml stops before the mint at a site that does not own
-    an identity that already exists, and reaches it at the owner."""
+    """operator-onboard.yml mints no recovery code or link, and refuses a
+    passkey before it mints any surface."""
 
     def setUp(self):
-        tasks = play_tasks()
-        names = [t.get("name", "") for t in tasks]
-        self.mint_at = names.index(MINT)
-        guards = [i for i, t in enumerate(tasks)
-                  if "ansible.builtin.fail" in t and "kratos_owner_refusal" in str(t.get("when", ""))]
-        self.assertTrue(guards, "no fail task in operator-onboard.yml checks kratos_owner_refusal")
-        self.guard_at = guards[-1]
-        self.guard = tasks[self.guard_at]
-        self.mint = tasks[self.mint_at]
+        self.tasks = play_tasks()
+        self.names = [t.get("name", "") for t in self.tasks]
         self.env = jinja2.Environment()
-        self.env.filters["kratos_owner_refusal"] = refusal
+        # Ansible's `bool` filter, as the play's conditions use it.
+        self.env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on", "y")
 
-    def vars_(self, owner_site, site, hub, existing=True):
-        return {
-            "item": "site-b",
-            "manifest": {"ory_site": {"enabled": True}},
-            "onboard_action": "enroll",
-            "onboard_hub_site": hub,
-            "ory_site_kratos_admin_host_map": {"site-b": {"site": site}},
-            "ory_site_decisions": {"site-b": {
-                "existing": ident(owner_site) if existing else {},
-                "credentials_requested": {"passkey": True},
-            }},
-        }
+    def test_no_task_calls_a_recovery_endpoint(self):
+        for t in self.tasks:
+            with self.subTest(task=t.get("name")):
+                self.assertNotIn("/admin/recovery/", str(t))
 
-    def test_guard_comes_before_the_mint(self):
-        self.assertLess(self.guard_at, self.mint_at)
-        self.assertEqual(self.guard.get("loop"), self.mint.get("loop"))
+    def test_the_refusal_comes_before_every_mint(self):
+        at = self.names.index(REFUSE)
+        mints = [i for i, t in enumerate(self.tasks)
+                 if "ansible.builtin.uri" in t and str(t["ansible.builtin.uri"].get("method", "GET")).upper() != "GET"]
+        self.assertTrue(mints, "no minting call found in operator-onboard.yml")
+        self.assertLess(at, min(mints))
 
-    def test_non_owner_stops(self):
-        self.assertTrue(runs(self.guard, self.env, self.vars_("zagros_a", "zagros_b", "zagros_a")))
-        self.assertTrue(runs(self.guard, self.env, self.vars_(None, "zagros_b", "zagros_a")))
+    def vars_(self, ory_site):
+        return {"onboard_action": "enroll", "manifest": {"ory_site": ory_site},
+                "ory_site_credentials_default": {"password": True, "passkey": False}}
 
-    def test_owner_reaches_the_mint(self):
-        for v in (self.vars_("zagros_b", "zagros_b", "zagros_a"),
-                  self.vars_(None, "zagros_a", "zagros_a"),
-                  self.vars_("zagros_a", "", ""),
-                  self.vars_(None, "zagros_b", "zagros_a", existing=False)):
-            with self.subTest(v=v["ory_site_decisions"]):
-                self.assertFalse(runs(self.guard, self.env, v))
-                self.assertTrue(runs(self.mint, self.env, v))
+    def test_a_passkey_is_refused(self):
+        refuse = self.tasks[self.names.index(REFUSE)]
+        for creds in ({"passkey": True}, {"passkey": True, "password": True},
+                      {"passkey": True, "password": False}):
+            with self.subTest(creds=creds):
+                self.assertTrue(runs(refuse, self.env, self.vars_({"enabled": True, "credentials": creds})))
+        for ory_site in ({"enabled": True}, {"enabled": True, "credentials": {"password": True}},
+                         {"enabled": False, "credentials": {"passkey": True}}, {}):
+            with self.subTest(ory_site=ory_site):
+                self.assertFalse(runs(refuse, self.env, self.vars_(ory_site)))
 
 
 if __name__ == "__main__":

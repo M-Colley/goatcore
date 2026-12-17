@@ -6,8 +6,8 @@
 # keeps to the owner, then set the count.
 callers:
   - path: crates/goat-cli/src/cmd/admin.rs
-    count: 17
-    check: "create then recovery link: the store stamps the creating site as the new identity's owner (goat_owner_stamp); for an identity that already exists and records an owner site it mints no link and names the owner (existing_identity_mint_refusal), leaving the link to the owner's id console. Its PATCH is an org and name resync, and its edits of traits, metadata and groups are refused at a non-owner by the store (goat_owner_only in ops/postgres/spock/hub-authority/kratos.sql); deleting and session revocation are revocations, which any site makes"
+    count: 14
+    check: "a create, and no recovery code or link (only the id console mints one, ADR 1319 decision 11): the store stamps the creating site as the new identity's owner (goat_owner_stamp); for an identity that already exists and records an owner site it names that site's id console (passkey_code_source). Its PATCH is an org and name resync, and its edits of traits, metadata and groups are refused at a non-owner by the store (goat_owner_only in ops/postgres/spock/hub-authority/kratos.sql); deleting and session revocation are revocations, which any site makes"
   - path: crates/goat-cli/src/cmd/members.rs
     count: 3
     check: "reads, and a group PATCH: its edits of traits, metadata and groups are refused at a non-owner by the store (goat_owner_only in ops/postgres/spock/hub-authority/kratos.sql); removing a group, deactivating and deleting are revocations, which any site makes"
@@ -21,8 +21,8 @@ callers:
     count: 1
     check: "reads only"
   - path: ops/ansible/operator-onboard.yml
-    count: 10
-    check: "create, then a passkey recovery link: for an identity that already exists the play stops before the mint unless this site owns it (kratos_owner_refusal, ops/ansible/filter_plugins/kratos_owner.py); a new identity is owned by the creating site (goat_owner_stamp). Deactivate and delete are revocations, which any site makes"
+    count: 8
+    check: "a create, and no recovery code or link (only the id console mints one, ADR 1319 decision 11; a passkey is refused before anything is created): a new identity is owned by the creating site (goat_owner_stamp). Deactivate and delete are revocations, which any site makes"
   - path: ops/ansible/operator-tier-onboard.yml
     count: 2
     check: "a group PATCH: its edits of traits, metadata and groups are refused at a non-owner by the store (goat_owner_only in ops/postgres/spock/hub-authority/kratos.sql); removing a group, deactivating and deleting are revocations, which any site makes"

@@ -160,9 +160,8 @@
 
     # The goatnet's hub (its Spock node name, ADR 1205 D8). With a hub named,
     # each site's entry above also carries `site`, that site's own Spock node
-    # name (its goatnet_site): a recovery link for an identity that already
-    # exists is minted only at the site that owns it (ADR 1205 D6). Unset is
-    # a single-site goatnet.
+    # name (its goatnet_site), which says which site owns an identity
+    # (ADR 1205 D6). Unset is a single-site goatnet.
     onboard_hub_site: "{{ goatnet_hub_site | default('') }}"
 
     # ADR 1117 env doors — onboard into a goatnet WITHOUT flipping the laptop's
@@ -201,8 +200,8 @@
 
     # Defaults for ory_site.credentials when the manifest doesn't override.
     # password=true (immediate-use credential vendor can log in with day 1).
-    # passkey=false (opt-in until the site's Kratos webauthn flow is
-    # verified end-to-end and it serves the recovery link UI).
+    # passkey=false: this leg refuses a passkey, since it mints no recovery
+    # code; the person adds one on the settings page after the first sign-in.
     ory_site_credentials_default:
       password: true
       passkey: false
@@ -534,6 +533,25 @@
                 recursive=True
               )
           }}
+
+    # This leg mints no recovery code or link: only goat-id-console mints one,
+    # where every mint is recorded and approved (ADR 1319 decision 11), and the
+    # leg runs only on a goatnet with no console yet. A person given only a
+    # passkey would have no first sign-in, so a passkey is refused here, before
+    # any surface is minted. The password signs them in; they add the passkey
+    # on the settings page.
+    - name: "refuse a passkey (E_PASSKEY_NEEDS_PASSWORD)"
+      ansible.builtin.fail:
+        msg: >-
+          E_PASSKEY_NEEDS_PASSWORD: {{ manifest_path }} asks for
+          ory_site.credentials.passkey: true. This leg mints no recovery code,
+          so set passkey: false and password: true; the person signs in with the
+          password and adds the passkey on the settings page after the first
+          sign-in. Nothing was created.
+      when:
+        - onboard_action == 'enroll'
+        - (manifest.ory_site | default({})).enabled | default(false) | bool
+        - ((manifest.ory_site | default({})).credentials | default(ory_site_credentials_default)).passkey | default(false) | bool
 
     - name: "Display manifest summary"
       ansible.builtin.debug:
@@ -1046,10 +1064,11 @@
     #      24-char password via lookup('password', ...), bcrypt-hash via
     #      Ansible's password_hash filter (passlib), POST /admin/identities
     #      with structured body — bcrypt hash never touches a shell string.
-    #   4. If missing AND credentials.passkey=true: POST /admin/recovery/link
-    #      to mint a one-shot recovery link (15min TTL). Vendor clicks it,
-    #      lands in account-settings, enrolls a WebAuthn passkey.
-    #   5. Set ory_site_provisioned[site] fact for bundle template.
+    #   4. Set ory_site_provisioned[site] fact for bundle template.
+    #
+    # No recovery code or link is minted here: only goat-id-console mints one,
+    # where every mint is recorded and approved (ADR 1319 decision 11). A
+    # passkey is refused before anything is created (see "refuse a passkey").
     #
     # Closes F-131 (bcrypt-via-shell footgun) by using Ansible uri-module
     # with structured body throughout. No shell pipeline anywhere.
@@ -1130,15 +1149,16 @@
         - manifest.ory_site.enabled
         - onboard_action == 'enroll'
 
-    - name: "Ory site: assert at least one credential method requested per site needing create"
+    - name: "Ory site: assert a password is requested per site needing create"
       ansible.builtin.assert:
         that:
-          - ory_site_decisions[item].credentials_requested.password | default(false) or ory_site_decisions[item].credentials_requested.passkey | default(false)
+          - ory_site_decisions[item].credentials_requested.password | default(false)
         fail_msg: |
           Site '{{ item }}' has manifest.ory_site.enabled=true and identity
-          needs provisioning but neither credentials.password nor
-          credentials.passkey is true. Set at least one in the manifest
-          or omit the credentials block to accept the default
+          needs provisioning but credentials.password is not true. The
+          password is this leg's only first credential (it refuses a passkey,
+          E_PASSKEY_NEEDS_PASSWORD). Set credentials.password: true in the
+          manifest or omit the credentials block to accept the default
           ({{ ory_site_credentials_default }}).
       loop: "{{ manifest.ory_site.sites }}"
       loop_control:
@@ -1302,42 +1322,6 @@
         - not ansible_check_mode
       no_log: true   # body contains bcrypt-hashed password
 
-    - name: "Ory site: a recovery link only at the identity's owner site (ADR 1205 D6)"
-      ansible.builtin.fail:
-        msg: >-
-          Site '{{ item }}': {{ ory_site_decisions[item].existing
-          | kratos_owner_refusal(ory_site_kratos_admin_host_map[item].site | default(''), onboard_hub_site) }}
-      loop: "{{ manifest.ory_site.sites }}"
-      loop_control:
-        label: "{{ item }}"
-      when:
-        - manifest.ory_site.enabled
-        - onboard_action == 'enroll'
-        - ory_site_decisions[item].credentials_requested.passkey | default(false)
-        - (ory_site_decisions[item].existing
-           | kratos_owner_refusal(ory_site_kratos_admin_host_map[item].site | default(''), onboard_hub_site)) != ''
-
-    - name: "Ory site: mint passkey-enrollment recovery link (when requested)"
-      ansible.builtin.uri:
-        url: "{{ ory_site_kratos_admin_host_map[item].kratos_admin_url }}/admin/recovery/link"
-        method: POST
-        body_format: json
-        body:
-          identity_id: "{{ ory_site_decisions[item].existing_id or (ory_create_results.results | selectattr('item', 'equalto', item) | map(attribute='json.id') | first | default('')) }}"
-          expires_in: 15m
-        status_code: [200, 201]
-        return_content: true
-      delegate_to: "{{ ory_site_kratos_admin_host_map[item].delegate_host_name }}"
-      register: ory_recovery_results
-      loop: "{{ manifest.ory_site.sites }}"
-      loop_control:
-        label: "{{ item }}"
-      when:
-        - manifest.ory_site.enabled
-        - onboard_action == 'enroll'
-        - ory_site_decisions[item].credentials_requested.passkey | default(false)
-        - not ansible_check_mode
-
     - name: "Ory site: assemble ory_site_provisioned fact for bundle template"
       ansible.builtin.set_fact:
         ory_site_provisioned: >-
@@ -1345,8 +1329,6 @@
             ory_site_provisioned | default({}) | combine({
               item: {
                 'password': (ory_site_generated_passwords | default({}))[item] | default(omit),
-                'recovery_link': ((ory_recovery_results.results | default([]) | selectattr('item', 'equalto', item) | map(attribute='json.recovery_link') | first) | default(omit) if ory_site_decisions[item].credentials_requested.passkey | default(false) else omit),
-                'recovery_link_expires': '15min' if ory_site_decisions[item].credentials_requested.passkey | default(false) else omit,
                 'already_provisioned': not ory_site_decisions[item].needs_create,
               }
             })
