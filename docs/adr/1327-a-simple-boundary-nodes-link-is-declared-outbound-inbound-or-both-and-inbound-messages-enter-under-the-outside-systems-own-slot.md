@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-12-10). Built: the outbound direction (ADR 1253, ADR 1263). Designed, not built: the `direction` field and the inbound direction (decisions 3 to 8) |
+| Status | Accepted (2026-12-10). Built: the outbound direction (ADR 1253, ADR 1263), and the `direction` field and the inbound direction, run on synthetic data only so far: the role's inbound tasks (`ops/ansible/roles/simple-bn/tasks/inbound.yml`, tested in `ops/simple-bn/tests/test_inbound_role.py`), the adapter's sender, format and rate checks (`ops/provenance/goat-ingress/`, tested in `ops/provenance/goat-ingress/tests/adapter.rs`) and the monitor's inbound feeds (`ops/simple-bn/tests/test_monitor_inbound.py`). Designed, not built: the outside-origin line in `goat sub --provenance` and Fieldkit Feeds (decision 4) and a CoT adapter (decision 5) |
 | Date | 2026-12-10 |
 | Deciders | operator |
 | Repo scope | goat core: `ops/simple-bn/` (status document, monitor), `ops/provenance/goat-ingress/` (the inbound adapter), `ops/ansible/roles/simple-bn/` (declaration, tunnel and firewall), design [`simple-boundary-node.md`](../design/simple-boundary-node.md) §1, §2a, §6, §7 |
@@ -76,8 +76,7 @@ traffic in that existing design.
      declares `sac` or `sic`, only blocks from that source (I010 of the block's first record), as the egress relay
      checks. A format with no built adapter is refused by the role: ASTERIX over UDP is built, CoT is designed (ADR 1251).
    - **Rate.** A per-link ceiling in datagrams and bytes per second, taken from the interconnection agreement and
-     required by the role for `inbound` and `both`. Excess is dropped and counted (`rate_dropped`). Designed, owner
-     `goat-owners`.
+     required by the role for `inbound` and `both`. Excess is dropped and counted (`rate_dropped`), as built.
 
 6. **The boundary host writes only what it attests.** The adapter uses the boundary host's own goat identity. The core
    router admits its writes to exactly the declared keyless slots through the carriage subject ADR 1251 renders
@@ -121,8 +120,9 @@ traffic in that existing design.
 
 **Negative.**
 - Each inbound link costs one keyless enrollment and one carriage subject in addition to the declaration.
-- `goat-ingress` owes a status writer for the boundary monitor, a rate ceiling and the SAC/SIC check, and the role owes
-  the `direction` field, the listener on the tunnel address and the firewall rule.
+- `goat-ingress` carries a status writer for the boundary monitor, a rate ceiling and the SAC/SIC check, and the role
+  carries the `direction` field, the listener on the tunnel address and the firewall rule: built, and run on synthetic
+  data only so far.
 - The boundary host now holds a write grant on the fabric, limited to the slots it attests.
 
 ## Assessor view (SCA-R)
