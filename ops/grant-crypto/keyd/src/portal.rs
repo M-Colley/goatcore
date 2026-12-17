@@ -569,7 +569,6 @@ mod tests {
 
     // --- PortalSyncedRecipientKeys (U7 publish-my-key distribution) ---
 
-    use crate::directory::AudienceClient;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -609,8 +608,11 @@ mod tests {
         let leaf = portal_leaf(&ca, "acme");
         let (base, handle) = cert_stub("200 OK", leaf.clone());
         let dir = empty_dir();
-        let keys =
-            PortalSyncedRecipientKeys::new(AudienceClient::new(base, "tok"), &dir, validator(&ca));
+        let keys = PortalSyncedRecipientKeys::new(
+            crate::directory::test_audience_client(base, "tok"),
+            &dir,
+            validator(&ca),
+        );
         use crate::recipient::RecipientKeys;
         keys.key("acme")
             .expect("freshly-minted member resolves with zero hand-staging");
@@ -629,7 +631,7 @@ mod tests {
         std::fs::write(dir.join("acme.pem"), portal_leaf(&ca, "acme")).unwrap();
         // A closed port: connection refused on fetch.
         let keys = PortalSyncedRecipientKeys::new(
-            AudienceClient::new("http://127.0.0.1:1", "tok"),
+            crate::directory::test_audience_client("http://127.0.0.1:1", "tok"),
             &dir,
             validator(&ca),
         );
@@ -643,7 +645,7 @@ mod tests {
         let ca = root();
         let (base, handle) = cert_stub("404 Not Found", "no cert".into());
         let keys = PortalSyncedRecipientKeys::new(
-            AudienceClient::new(base, "tok"),
+            crate::directory::test_audience_client(base, "tok"),
             empty_dir(),
             validator(&ca),
         );
@@ -662,7 +664,7 @@ mod tests {
         let ca = root();
         let (base, handle) = cert_stub("200 OK", portal_leaf(&ca, "elsewhere"));
         let keys = PortalSyncedRecipientKeys::new(
-            AudienceClient::new(base, "tok"),
+            crate::directory::test_audience_client(base, "tok"),
             empty_dir(),
             validator(&ca),
         );

@@ -154,7 +154,6 @@ mod tests {
 
     // --- GrantRowAudienceResolver (Piece B): member list from the portal ---
 
-    use crate::directory::AudienceClient;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -185,7 +184,7 @@ mod tests {
         let (base, handle) =
             audience_stub(r#"{"release_set":"rs","members":["a","b"],"notes":[]}"#);
         let resolver = GrantRowAudienceResolver::new(
-            AudienceClient::new(base, "tok"),
+            crate::directory::test_audience_client(base, "tok"),
             CertDirRecipientKeys::new(&dir),
         );
 
@@ -205,7 +204,7 @@ mod tests {
         let (base, handle) =
             audience_stub(r#"{"release_set":"rs","members":["a","b"],"notes":[]}"#);
         let resolver = GrantRowAudienceResolver::new(
-            AudienceClient::new(base, "tok"),
+            crate::directory::test_audience_client(base, "tok"),
             CertDirRecipientKeys::new(&dir),
         );
         assert!(

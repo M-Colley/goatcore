@@ -217,8 +217,11 @@ ops/grant-crypto/keyd/src/svid.rs
 ops/grant-crypto/keyd/tests/data_path.rs
 ops/grant-crypto/keyd/tests/e2e.rs
 ops/grant-crypto/keyd/tests/fips.rs
+ops/grant-crypto/keyd/tests/fips_http.rs
+ops/grant-crypto/keyd/tests/fips_http_refusals.rs
 ops/grant-crypto/keyd/tests/fips_tls.rs
 ops/grant-crypto/keyd/tests/fips_tls_refusals.rs
+ops/grant-crypto/keyd/tests/portal_http_proxy.rs
 ops/grant-crypto/keyd/tests/transport.rs
 ops/grant-crypto/sdk/**
 ops/grant-crypto/transport-proof/harness.py

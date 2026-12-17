@@ -16,6 +16,8 @@
 //! sent as `Authorization: Bearer <token>` — matched in-handler by the portal
 //! (`whoami.go` `lookupAuthorized`). Internal consumers only; fails closed.
 
+use std::time::Duration;
+
 use serde::Deserialize;
 
 use grant_crypto::service::ServiceError;
@@ -68,6 +70,46 @@ pub struct DataRoles {
     pub notes: Vec<String>,
 }
 
+/// The HTTP agent every portal client uses. The TLS provider is chosen by the caller: a
+/// `fips` build hands ureq the process provider, which must be the AWS-LC FIPS one
+/// ([`crate::install_fips_tls_provider`] installs it at start), and refuses to build a
+/// client otherwise; a build without `fips` uses the process provider, or ring when
+/// none is set. Proxy variables in the environment are ignored, so the bearer token
+/// goes only to the configured portal.
+pub fn http_agent() -> Result<ureq::Agent, ServiceError> {
+    Ok(ureq::Agent::config_builder()
+        .tls_config(tls_config()?)
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .build()
+        .into())
+}
+
+#[cfg(feature = "fips")]
+fn tls_config() -> Result<ureq::tls::TlsConfig, ServiceError> {
+    let refuse = |why: &str| {
+        ServiceError::Resolve(format!(
+            "grant-keyd: {why}; refusing to build the portal HTTP client"
+        ))
+    };
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .ok_or_else(|| refuse("no process TLS provider is installed"))?;
+    if !provider.fips() {
+        return Err(refuse("the process TLS provider is not the FIPS one"));
+    }
+    Ok(ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(provider.clone())
+        .build())
+}
+
+#[cfg(not(feature = "fips"))]
+fn tls_config() -> Result<ureq::tls::TlsConfig, ServiceError> {
+    Ok(ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .build())
+}
+
 /// A client for the portal data-roles resolver.
 pub struct DataRolesClient {
     base_url: String,
@@ -77,13 +119,16 @@ pub struct DataRolesClient {
 
 impl DataRolesClient {
     /// `base_url` is the portal origin (e.g. `https://portal.zagros.…`), no trailing
-    /// slash; `token` is the bearer credential.
-    pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
-        Self {
+    /// slash; `token` is the bearer credential. `Err` when [`http_agent`] refuses.
+    pub fn new(
+        base_url: impl Into<String>,
+        token: impl Into<String>,
+    ) -> Result<Self, ServiceError> {
+        Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into(),
-            agent: ureq::agent(),
-        }
+            agent: http_agent()?,
+        })
     }
 
     /// Resolve one principal's data-roles. Maps every failure — transport, non-2xx,
@@ -95,16 +140,17 @@ impl DataRolesClient {
         let resp = self
             .agent
             .get(&url)
-            .set("Authorization", &format!("Bearer {}", self.token))
+            .header("Authorization", &format!("Bearer {}", self.token))
             .query(k, v)
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(code, _) => {
+                ureq::Error::StatusCode(code) => {
                     ServiceError::Resolve(format!("data-roles {k}={v}: HTTP {code}"))
                 }
                 other => ServiceError::Resolve(format!("data-roles {k}={v}: {other}")),
             })?;
-        resp.into_json::<DataRoles>()
+        resp.into_body()
+            .read_json::<DataRoles>()
             .map_err(|e| ServiceError::Resolve(format!("data-roles {k}={v}: bad body: {e}")))
     }
 }
@@ -132,12 +178,15 @@ pub struct AudienceClient {
 }
 
 impl AudienceClient {
-    pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
-        Self {
+    pub fn new(
+        base_url: impl Into<String>,
+        token: impl Into<String>,
+    ) -> Result<Self, ServiceError> {
+        Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into(),
-            agent: ureq::agent(),
-        }
+            agent: http_agent()?,
+        })
     }
 
     /// Resolve a release-set's member anchors. Every failure — transport, non-2xx,
@@ -148,16 +197,17 @@ impl AudienceClient {
         let resp = self
             .agent
             .get(&url)
-            .set("Authorization", &format!("Bearer {}", self.token))
+            .header("Authorization", &format!("Bearer {}", self.token))
             .query("release_set", release_set)
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(code, _) => {
+                ureq::Error::StatusCode(code) => {
                     ServiceError::Resolve(format!("audience {release_set}: HTTP {code}"))
                 }
                 other => ServiceError::Resolve(format!("audience {release_set}: {other}")),
             })?;
-        resp.into_json::<Audience>()
+        resp.into_body()
+            .read_json::<Audience>()
             .map_err(|e| ServiceError::Resolve(format!("audience {release_set}: bad body: {e}")))
     }
 
@@ -172,16 +222,17 @@ impl AudienceClient {
         let resp = self
             .agent
             .get(&url)
-            .set("Authorization", &format!("Bearer {}", self.token))
+            .header("Authorization", &format!("Bearer {}", self.token))
             .query("anchor", anchor)
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(code, _) => {
+                ureq::Error::StatusCode(code) => {
                     ServiceError::Resolve(format!("recipient-cert {anchor}: HTTP {code}"))
                 }
                 other => ServiceError::Resolve(format!("recipient-cert {anchor}: {other}")),
             })?;
-        resp.into_string()
+        resp.into_body()
+            .read_to_string()
             .map_err(|e| ServiceError::Resolve(format!("recipient-cert {anchor}: bad body: {e}")))
     }
 
@@ -194,15 +245,16 @@ impl AudienceClient {
         let resp = self
             .agent
             .get(&url)
-            .set("Authorization", &format!("Bearer {}", self.token))
+            .header("Authorization", &format!("Bearer {}", self.token))
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(code, _) => {
+                ureq::Error::StatusCode(code) => {
                     ServiceError::Resolve(format!("release-sets: HTTP {code}"))
                 }
                 other => ServiceError::Resolve(format!("release-sets: {other}")),
             })?;
-        resp.into_json::<ReleaseSets>()
+        resp.into_body()
+            .read_json::<ReleaseSets>()
             .map(|r| r.release_sets)
             .map_err(|e| ServiceError::Resolve(format!("release-sets: bad body: {e}")))
     }
@@ -214,6 +266,21 @@ impl AudienceClient {
 pub struct ReleaseSets {
     #[serde(default)]
     pub release_sets: Vec<String>,
+}
+
+/// Unit tests build portal clients: in a `fips` test binary the FIPS provider is
+/// installed first, as `main` does at start. A second install refuses and the first
+/// stays, so every test may call it.
+#[cfg(test)]
+pub(crate) fn test_audience_client(base_url: impl Into<String>, token: &str) -> AudienceClient {
+    test_tls();
+    AudienceClient::new(base_url, token).expect("portal client")
+}
+
+#[cfg(test)]
+pub(crate) fn test_tls() {
+    #[cfg(feature = "fips")]
+    let _ = crate::install_fips_tls_provider();
 }
 
 #[cfg(test)]
@@ -257,7 +324,8 @@ mod tests {
             "notes": ["heads up"]
         }"#;
         let (base, handle) = stub("200 OK", body);
-        let client = DataRolesClient::new(base, "sekret");
+        test_tls();
+        let client = DataRolesClient::new(base, "sekret").expect("portal client");
 
         let dr = client
             .data_roles(&Selector::Identity(
@@ -280,7 +348,8 @@ mod tests {
             req.lines().next().unwrap_or("")
         );
         assert!(
-            req.contains("Authorization: Bearer sekret"),
+            req.to_ascii_lowercase()
+                .contains("authorization: bearer sekret"),
             "missing auth header"
         );
     }
@@ -288,7 +357,8 @@ mod tests {
     #[test]
     fn non_2xx_is_a_resolve_error() {
         let (base, handle) = stub("401 Unauthorized", "unauthorized");
-        let client = DataRolesClient::new(base, "");
+        test_tls();
+        let client = DataRolesClient::new(base, "").expect("portal client");
         let err = client
             .data_roles(&Selector::Email("person-3@example.org".into()))
             .expect_err("should fail closed");
@@ -303,7 +373,7 @@ mod tests {
     fn parses_the_release_sets_sweep_list_and_sends_auth() {
         let body = r#"{"release_sets":["prod-a","prod-b"],"derived_at":"2026-07-30T00:00:00Z"}"#;
         let (base, handle) = stub("200 OK", body);
-        let client = AudienceClient::new(base, "sekret");
+        let client = test_audience_client(base, "sekret");
         let sets = client.release_sets().expect("parse release-sets");
         assert_eq!(sets, vec!["prod-a".to_string(), "prod-b".to_string()]);
         let req = handle.join().unwrap();
@@ -312,7 +382,8 @@ mod tests {
             "wrong path: {req}"
         );
         assert!(
-            req.contains("Authorization: Bearer sekret"),
+            req.to_ascii_lowercase()
+                .contains("authorization: bearer sekret"),
             "missing auth: {req}"
         );
     }
@@ -320,7 +391,7 @@ mod tests {
     #[test]
     fn release_sets_non_2xx_is_a_resolve_error() {
         let (base, handle) = stub("503 Service Unavailable", "down");
-        let err = AudienceClient::new(base, "")
+        let err = test_audience_client(base, "")
             .release_sets()
             .expect_err("should fail closed");
         assert!(matches!(err, ServiceError::Resolve(_)));

@@ -193,7 +193,7 @@ fn main() -> Result<(), BoxErr> {
             let token = cfg.portal_token.clone().unwrap_or_default();
             eprintln!("grant-keyd: grant-row audience from portal {url:?}");
             Box::new(GrantRowAudienceResolver::new(
-                AudienceClient::new(url.clone(), token),
+                AudienceClient::new(url.clone(), token)?,
                 key_source,
             ))
         }
@@ -221,7 +221,8 @@ fn main() -> Result<(), BoxErr> {
     let sweep_client = cfg
         .portal_url
         .as_ref()
-        .map(|url| AudienceClient::new(url.clone(), cfg.portal_token.clone().unwrap_or_default()));
+        .map(|url| AudienceClient::new(url.clone(), cfg.portal_token.clone().unwrap_or_default()))
+        .transpose()?;
     let configured_sets: Vec<String> = cfg.release_sets.keys().cloned().collect();
     eprintln!(
         "grant-keyd: signer {:?}, {}, {}",
@@ -521,7 +522,7 @@ fn recipient_key_source(cfg: &Config) -> Result<Box<dyn RecipientKeys>, BoxErr> 
                     "grant-keyd: portal-CA-validated key source, portal-synced from {url:?} (identity prefix {prefix:?})"
                 );
                 sources.push(Box::new(PortalSyncedRecipientKeys::new(
-                    AudienceClient::new(url.clone(), token),
+                    AudienceClient::new(url.clone(), token)?,
                     &cfg.cert_dir,
                     validator,
                 )));
