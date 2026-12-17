@@ -50,3 +50,38 @@ func TestRecoveryRequestPage(t *testing.T) {
 		t.Fatal("a view with no action offers one")
 	}
 }
+
+// The queue lists each waiting request, links it in its own identity
+// provider, and says when this session may approve it.
+func TestRecoveryRequestsQueuePage(t *testing.T) {
+	base, err := loadTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := fs.ReadFile(web.FS, "templates/recovery_requests.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm, _ := base.Clone()
+	if _, err := tm.New("recovery_requests").Parse(string(data)); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	rows := []recoveryRequestRow{
+		{Request: onboardstore.RecoveryRequest{ID: "req-1", SubjectEmail: "u@example.org", Requester: "pa@example.org", IdP: "tenant", Privileged: true}, CanApprove: true},
+		{Request: onboardstore.RecoveryRequest{ID: "req-2", SubjectEmail: "v@example.org", Requester: "iam@example.org", IdP: "tenant", Approver: "pa2@example.org"}},
+	}
+	if err := tm.ExecuteTemplate(&b, "layout", &pageVars{RecoveryRequestRows: rows}); err != nil {
+		t.Fatal(err)
+	}
+	page := b.String()
+	for _, want := range []string{"/recovery-requests/req-1?idp=tenant", "Review and approve", "a rebuild approver", "approved by pa2@example.org", "an identity administrator", "Recovery requests"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("queue page lacks %q", want)
+		}
+	}
+	b.Reset()
+	if err := tm.ExecuteTemplate(&b, "layout", &pageVars{}); err != nil || !strings.Contains(b.String(), "No request is waiting") {
+		t.Fatalf("empty queue: %v", err)
+	}
+}

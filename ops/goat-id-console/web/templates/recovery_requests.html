@@ -1,0 +1,22 @@
+{{define "content"}}
+<h1 class="page-title">Recovery code requests</h1>
+<p>A recovery code for a person who has signed in before, or for a privileged person, is released only after a second person approves it (ADR 1319 decision 11). Requests waiting here expire after a day.</p>
+{{if .RecoveryRequestRows}}
+<table>
+  <thead><tr><th>For</th><th>Asked by</th><th>Needs</th><th>State</th><th></th></tr></thead>
+  <tbody>
+  {{range .RecoveryRequestRows}}
+  <tr>
+    <td>{{.Request.SubjectEmail}}</td>
+    <td>{{.Request.Requester}}</td>
+    <td>{{if .Request.Privileged}}a rebuild approver{{else}}an identity administrator{{end}}</td>
+    <td>{{if .Request.UsedHere}}released{{else if .Request.Approver}}approved by {{.Request.Approver}}{{else}}waiting{{end}}</td>
+    <td><a href="/recovery-requests/{{.Request.ID}}?idp={{.Request.IdP}}">{{if .CanApprove}}Review and approve{{else}}Open{{end}}</a></td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">No request is waiting.</p>
+{{end}}
+{{end}}

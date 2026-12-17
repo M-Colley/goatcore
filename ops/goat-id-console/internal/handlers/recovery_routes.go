@@ -257,3 +257,32 @@ func (s *Server) recoveryReleaseTierRefusal(r *http.Request, cli *kratos.Client,
 	}
 	return ""
 }
+
+// recoveryRequestRow is one line of the queue page.
+type recoveryRequestRow struct {
+	Request    onboardstore.RecoveryRequest
+	CanApprove bool
+}
+
+// handleRecoveryRequests lists the requests not yet expired, newest first,
+// marking those this session may approve (RecoveryApprovalCheck).
+func (s *Server) handleRecoveryRequests(w http.ResponseWriter, r *http.Request) {
+	if s.Onboard == nil {
+		s.renderError(w, r, 503, errNoMintRecord.Error())
+		return
+	}
+	reqs, err := s.Onboard.PendingRecoveryRequests(r.Context(), time.Now().Unix())
+	if err != nil {
+		s.renderError(w, r, 500, err.Error())
+		return
+	}
+	approver := s.recoveryApproverFor(actorFromCtx(r.Context()))
+	rows := make([]recoveryRequestRow, 0, len(reqs))
+	for i := range reqs {
+		rows = append(rows, recoveryRequestRow{
+			Request:    reqs[i],
+			CanApprove: reqs[i].Approver == "" && onboardstore.RecoveryApprovalCheck(&reqs[i], approver) == nil,
+		})
+	}
+	s.render(w, r, "recovery_requests", &pageVars{Title: "Recovery code requests", RecoveryRequestRows: rows})
+}

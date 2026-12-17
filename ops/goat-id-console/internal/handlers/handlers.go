@@ -542,6 +542,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /users/{id}/rotate-credential", admin(s.handleUserRotateCredential))
 	mux.HandleFunc("POST /users/{id}/delete", admin(s.adminTargetGate("delete_identity", false, s.handleUserDelete)))
 	mux.HandleFunc("POST /users/{id}/recovery-link", admin(s.adminTargetGate("mint_recovery_link", true, s.handleUserMintRecovery)))
+	mux.HandleFunc("GET /recovery-requests", admin(s.handleRecoveryRequests))
 	mux.HandleFunc("GET /recovery-requests/{id}", admin(s.handleRecoveryRequest))
 	mux.HandleFunc("POST /recovery-requests/{id}/approve", admin(s.handleRecoveryRequestApprove))
 	mux.HandleFunc("POST /recovery-requests/{id}/mint", admin(s.handleRecoveryRequestMint))
@@ -1080,6 +1081,8 @@ type pageVars struct {
 	RecoveryApproveBy string
 	CanApprove        bool
 	CanRelease        bool
+	// recovery request queue (recovery_routes.go)
+	RecoveryRequestRows []recoveryRequestRow
 	// new-user form
 	SuggestedGroups string
 	// GroupOptions is the valid login-group vocabulary (group-permissions.yml)

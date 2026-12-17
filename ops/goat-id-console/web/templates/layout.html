@@ -31,6 +31,7 @@
       <a href="/?idp={{.IdP.Key}}">Users</a>
       <a href="/holds?idp={{.IdP.Key}}">Mesh holds</a>
       <a href="/reactivation-requests?idp={{.IdP.Key}}">Reactivation</a>
+      <a href="/recovery-requests?idp={{.IdP.Key}}">Recovery requests</a>
       {{if .OnboardEnabled}}<a href="/onboarding">Onboarding</a>{{else}}<a href="/invites?idp={{.IdP.Key}}">Invites</a>{{end}}
       <a href="/operator-key">Operator key</a>
       {{if .GuideURL}}<a href="{{.GuideURL}}?topic=identity-admin{{if .GuideRole}}&amp;role={{.GuideRole}}{{end}}">Guide</a>{{end}}

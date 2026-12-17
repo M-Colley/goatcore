@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part**: the classification and the facts it reads (§5 steps 1a, 1b), the store and its decision check (2a), the administrator's request, approval and release routes (2b) and the approver list's configuration and its rendering by the role (3a, 3b). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
+| Status | **Built in part**: the classification and the facts it reads (§5 steps 1a, 1b), the store and its decision check (2a), the administrator's request, approval and release routes (2b) the approver list's configuration and its rendering by the role (3a, 3b), and the queue page (4). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
 | Decides | how goat-id-console applies ADR 1319 decision 11's second approval |
 | Companions | [`phoenix-import.md`](phoenix-import.md) (§4 tiers, §7 approvals), [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (§4.3a) |
 
@@ -136,5 +136,5 @@ release follow §3. A privileged person's check and approval are by two differen
 | 2c | The create-then-mint paths (an administrator's create, an invite's accept, the welcome package) asking instead of minting for a new privileged identity | designed, not built |
 | 3a | `GOATNET_REBUILD_APPROVERS` in the console's configuration (`config.ParseRebuildApprovers`) | built |
 | 3b | The console's role renders it from `goatnet_rebuild_approvers`, each entry carrying `email` beside `handle` and `ssh_key`, and `RECOVERY_LIFESPAN` from `ory_recovery_lifespan` (`roles/id-admin-console/templates/id-admin-console.env.j2`) | built |
-| 4 | The queue page | designed, not built |
+| 4 | The queue page (`GET /recovery-requests`, `recovery_requests.html`; "Recovery requests" in the console's menu) | built |
 | 5 | The import's request for a released person (§4) | designed, not built |
