@@ -16,9 +16,9 @@
 - name: postgres-spock-plan | the pin is a digest
   ansible.builtin.assert:
     that:
-      - postgres_spock_image is match('^[a-z0-9.-]+/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$')
+      - postgres_spock_image is match('^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?@sha256:[0-9a-f]{64}$')
     fail_msg: >-
-      postgres_spock_image must be a digest-pinned reference (registry/repo@sha256:...);
+      postgres_spock_image must be a digest-pinned reference (registry[:port]/repo[:tag]@sha256:...);
       got '{{ postgres_spock_image }}'.
 
 - name: postgres-spock-plan | read this host
