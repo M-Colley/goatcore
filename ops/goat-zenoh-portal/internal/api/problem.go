@@ -128,6 +128,13 @@ func writeNotOwnerSite(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+func writeRecoverableError(w http.ResponseWriter, status int, code, msg string, recovery problemRecovery, fields ...fieldError) {
+	problem := newProblem(w, status, code, msg)
+	problem.Recovery = &recovery
+	problem.FieldErrors = fields
+	writeProblem(w, status, problem)
+}
+
 // writeDecodeError answers a request body readJSON refused: 413 when the body
 // passed the size cap, 400 for anything else.
 func writeDecodeError(w http.ResponseWriter, err error) {

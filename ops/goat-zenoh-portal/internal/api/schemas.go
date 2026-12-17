@@ -33,6 +33,35 @@ import (
 
 // --- Upload ----------------------------------------------------------
 
+var (
+	matchSchemaFormat   = problemRecovery{"match_topic_format", "Upload a schema that defines the expected name. If the topic format is wrong, update it before retrying."}
+	correctSchemaFile   = problemRecovery{"correct_schema_file", "Fix the reported error, then upload the corrected file."}
+	reviewSchemaVersion = problemRecovery{"review_schema_version", "View the existing version, or choose a new version number for this file."}
+	selectSchemaVersion = problemRecovery{"select_schema_version", "Choose an available version, or upload the schema you need."}
+	checkTopicKey       = problemRecovery{"review_topic_key", "Check the topic key and confirm you selected the right organization."}
+)
+
+const topicNotFoundInOrg = "The selected organization has no topic with that key."
+
+func writeInvalidSchemaFile(w http.ResponseWriter, code, summary string, err error) {
+	writeRecoverableError(w, http.StatusBadRequest, code, summary+" "+err.Error(), correctSchemaFile,
+		fieldError{Field: "file", Code: code, Message: "Choose a corrected schema file."})
+}
+
+func writeSchemaFormatMismatch(w http.ResponseWriter, kind, name string, found []string) {
+	detail := fmt.Sprintf("This topic expects a %s named %q. The uploaded file does not define it.", kind, name)
+	if len(found) > 0 {
+		shown := min(5, len(found))
+		detail += " The file defines " + strings.Join(found[:shown], ", ")
+		if shown < len(found) {
+			detail += fmt.Sprintf(" and %d more", len(found)-shown)
+		}
+		detail += "."
+	}
+	writeRecoverableError(w, http.StatusUnprocessableEntity, "format_mismatch", detail, matchSchemaFormat,
+		fieldError{Field: "file", Code: "format_mismatch", Message: fmt.Sprintf("Choose a file that defines %q.", name)})
+}
+
 // schemaEntry is the JSON shape returned for any topic_schemas row.
 type schemaEntry struct {
 	ID            int64  `json:"id"`
@@ -108,16 +137,22 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 	if compatibility == "" {
 		compatibility = "none"
 	}
-	if err := registry.ValidSchemaVersion(version); err != nil {
-		writeError(w, http.StatusBadRequest, "validate", err.Error())
-		return
+	var fields []fieldError
+	for _, field := range []struct {
+		name string
+		err  error
+	}{
+		{"version", registry.ValidSchemaVersion(version)},
+		{"format", registry.ValidSchemaFormat(format)},
+		{"compatibility", registry.ValidCompatibility(compatibility)},
+	} {
+		if field.err != nil {
+			fields = append(fields, fieldError{Field: field.name, Code: "invalid_value", Message: field.err.Error()})
+		}
 	}
-	if err := registry.ValidSchemaFormat(format); err != nil {
-		writeError(w, http.StatusBadRequest, "validate", err.Error())
-		return
-	}
-	if err := registry.ValidCompatibility(compatibility); err != nil {
-		writeError(w, http.StatusBadRequest, "validate", err.Error())
+	if len(fields) != 0 {
+		writeRecoverableError(w, http.StatusBadRequest, "validate", "Some upload settings are invalid.",
+			problemRecovery{"correct_fields", "Fix the marked settings, then upload the schema again."}, fields...)
 		return
 	}
 
@@ -154,7 +189,7 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 	if format == "protobuf-source" {
 		compiled, cerr := protocompile.CompileSingleProto(r.Context(), fileHdr.Filename, bodyBytes)
 		if cerr != nil {
-			writeError(w, http.StatusBadRequest, "compile", cerr.Error())
+			writeInvalidSchemaFile(w, "compile", "The .proto file could not be compiled.", cerr)
 			return
 		}
 		if int64(len(compiled)) > schemastore.MaxFileSize {
@@ -171,14 +206,14 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 	t, err := s.reg.GetTopic(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "notfound", "topic not found")
+			writeRecoverableError(w, http.StatusNotFound, "notfound", topicNotFoundInOrg, checkTopicKey)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
 	if t.VendorPrefix != vendor {
-		writeError(w, http.StatusNotFound, "notfound", "topic not found under this vendor")
+		writeRecoverableError(w, http.StatusNotFound, "notfound", topicNotFoundInOrg, checkTopicKey)
 		return
 	}
 
@@ -196,14 +231,10 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		if verr := decoder.ValidateFormatAgainstFDS(t.Format, bodyBytes); verr != nil {
 			var fme *decoder.FormatFDSMismatchError
 			if errors.As(verr, &fme) {
-				detail := verr.Error()
-				if sugg := fme.Suggestion(); sugg != "" {
-					detail += fmt.Sprintf(" — most likely correct: PATCH topic format to %q, or rebuild the .fds with %q at top-level.", sugg, fme.DeclaredName)
-				}
-				writeError(w, http.StatusUnprocessableEntity, "format_mismatch", detail)
+				writeSchemaFormatMismatch(w, "Protobuf message", fme.DeclaredName, fme.FoundNames)
 				return
 			}
-			writeError(w, http.StatusBadRequest, "fds_decode", verr.Error())
+			writeInvalidSchemaFile(w, "fds_decode", "The .fds file could not be read as a Protobuf descriptor.", verr)
 			return
 		}
 	case "xsd":
@@ -211,20 +242,16 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		// (parity with proto.Unmarshal implicitly gating .fds bodies),
 		// and an "xml:<Root>" topic must declare that top-level element.
 		if verr := decoder.ValidateXSDWellFormed(bodyBytes); verr != nil {
-			writeError(w, http.StatusBadRequest, "xsd_decode", verr.Error())
+			writeInvalidSchemaFile(w, "xsd_decode", "The .xsd file is not valid XML Schema.", verr)
 			return
 		}
 		if verr := decoder.ValidateFormatAgainstXSD(t.Format, bodyBytes); verr != nil {
 			var xme *decoder.FormatXSDMismatchError
 			if errors.As(verr, &xme) {
-				detail := verr.Error()
-				if sugg := xme.Suggestion(); sugg != "" {
-					detail += fmt.Sprintf(" — most likely correct: PATCH topic format to %q, or add <xs:element name=%q ...> at top-level in the .xsd.", sugg, xme.DeclaredName)
-				}
-				writeError(w, http.StatusUnprocessableEntity, "format_mismatch", detail)
+				writeSchemaFormatMismatch(w, "top-level XML element", xme.DeclaredName, xme.FoundNames)
 				return
 			}
-			writeError(w, http.StatusBadRequest, "xsd_decode", verr.Error())
+			writeInvalidSchemaFile(w, "xsd_decode", "The .xsd file is not valid XML Schema.", verr)
 			return
 		}
 	}
@@ -232,7 +259,7 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 	// Pre-check for collision so we don't write the file then fail. The
 	// db UNIQUE constraint is still the authoritative dedup gate.
 	if existing, err := s.reg.GetSchemaByTopicVersion(r.Context(), id, version); err == nil && existing != nil {
-		writeError(w, http.StatusConflict, "exists", "schema with this version already exists for this topic")
+		writeRecoverableError(w, http.StatusConflict, "exists", fmt.Sprintf("This topic already has a schema at version %q.", version), reviewSchemaVersion)
 		return
 	} else if err != nil && !errors.Is(err, registry.ErrNotFound) {
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -274,7 +301,7 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		// caller resolves by removing the row.
 		_ = removeStoreFile(s.schemas, relPath)
 		if errors.Is(err, registry.ErrSchemaExists) {
-			writeError(w, http.StatusConflict, "exists", err.Error())
+			writeRecoverableError(w, http.StatusConflict, "exists", fmt.Sprintf("This topic already has a schema at version %q.", version), reviewSchemaVersion)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -313,8 +340,12 @@ func (s *Server) listSchemas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.reg.GetTopic(r.Context(), id)
+	if err != nil && !errors.Is(err, registry.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
 	if err != nil || t.VendorPrefix != vendor {
-		writeError(w, http.StatusNotFound, "notfound", "topic not found under this vendor")
+		writeRecoverableError(w, http.StatusNotFound, "notfound", topicNotFoundInOrg, checkTopicKey)
 		return
 	}
 	rows, err := s.reg.ListSchemasByTopic(r.Context(), id)
@@ -372,7 +403,7 @@ func (s *Server) fetchSchemaByKey(w http.ResponseWriter, r *http.Request) {
 	t, err := s.reg.GetTopicByVendorKey(r.Context(), vendor, key)
 	if err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "notfound", "topic not found")
+			writeRecoverableError(w, http.StatusNotFound, "notfound", topicNotFoundInOrg, checkTopicKey)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -392,7 +423,7 @@ func (s *Server) fetchSchemaByKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "notfound", "no schema uploaded for this topic"+optVersionMsg(version))
+			writeRecoverableError(w, http.StatusNotFound, "notfound", missingSchemaMessage(version), selectSchemaVersion)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -426,11 +457,11 @@ func schemaFetchURL(keyPattern, version string) string {
 	return "/api/schemas/" + keyPattern + "?version=" + version
 }
 
-func optVersionMsg(version string) string {
+func missingSchemaMessage(version string) string {
 	if version == "" {
-		return ""
+		return "No schema has been uploaded for this topic."
 	}
-	return " (version " + version + ")"
+	return fmt.Sprintf("This topic has no schema at version %q.", version)
 }
 
 // attachmentFor names the download after the topic key and schema version,

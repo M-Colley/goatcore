@@ -219,7 +219,7 @@ test.describe("a format field error follows the selected format", () => {
     await expect(xmlName).toHaveAttribute("aria-invalid", "true");
     await expect(form.getByText(xmlMessage)).toBeVisible();
     await form.locator("#t-format").selectOption("json");
-    await expect(form.locator(".topic-field-error")).toHaveCount(0);
+    await expect(form.locator(".portal-field-error")).toHaveCount(0);
     await expect(xmlName).not.toHaveAttribute("aria-invalid");
     await expect(xmlName).not.toHaveAttribute("aria-describedby");
   });

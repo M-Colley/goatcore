@@ -690,8 +690,9 @@ components:
             properties:
               field:
                 type: string
-                description: JSON request member that failed validation.
-                pattern: '^[a-z0-9_]{1,64}$'
+                description: Request field that failed validation. Bulk import uses dotted paths with zero-based row indices.
+                pattern: '^[a-z0-9_]+(\.[a-z0-9_]+)*$'
+                maxLength: 64
                 example: format
               code:
                 type: string
@@ -2650,7 +2651,13 @@ paths:
             Api-Version:
               $ref: '#/components/headers/ApiVersion'
         "400":
-          description: Invalid format, unparseable `.fds`, `.proto` compile error (protoc-style `file:line:col` message), or malformed multipart. A body that overruns the cap before the multipart parse completes is also reported here as `decode`.
+          description: |
+            Invalid upload fields, a schema parse failure, or malformed multipart.
+            Parse failures include a `file` field error and the `correct_schema_file`
+            recovery action. Codes are `compile` for rejected `.proto` source,
+            `fds_decode` for an unreadable descriptor set, and `xsd_decode` for
+            malformed XSD. The diagnostic remains in `detail`. A body that exceeds
+            the cap before the multipart parse completes is reported as `decode`.
           content:
             application/problem+json:
               schema:
@@ -2670,7 +2677,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         "422":
-          description: The `.xsd` does not declare the root element the topic's `format` names (`error.code` is `format_mismatch`).
+          description: The uploaded schema lacks the message or root element named by the topic format. The `format_mismatch` problem includes a `file` field error and a `match_topic_format` recovery action.
           content:
             application/problem+json:
               schema:

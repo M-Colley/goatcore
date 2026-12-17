@@ -155,3 +155,31 @@ func TestImportTopics_vendorMismatchRejected(t *testing.T) {
 		t.Fatalf("expected 400 on vendor mismatch, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestImportTopicsReturnsIndexedFieldErrors(t *testing.T) {
+	srv, op := bulkTestServer(t, "vendor-d")
+	body := `{"org":"vendor-d","topics":[{"key_pattern":"vendor-d/x/y/v1","format":"` +
+		strings.Repeat("x", 33) + `","description":"` + strings.Repeat("x", 2001) + `"}]}`
+	w := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(w, bulkRequest("POST", "/api/orgs/vendor-d/topics/import?dry_run=true",
+		"application/json", op, strings.NewReader(body)))
+	var problem Problem
+	if w.Code != http.StatusBadRequest || w.Header().Get("Content-Type") != problemContentType {
+		t.Fatalf("want 400 problem, got %d: %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Code != "validate" || problem.Error.Code != problem.Code || problem.Error.Message != problem.Detail {
+		t.Fatalf("expected validation code and legacy detail: %+v", problem)
+	}
+	if problem.Recovery == nil || problem.Recovery.Action != "correct_import_file" || len(problem.FieldErrors) != 2 {
+		t.Fatalf("expected two field errors and import recovery: %+v", problem)
+	}
+	for i, want := range []string{"topics.0.format", "topics.0.description"} {
+		field := problem.FieldErrors[i]
+		if field.Field != want || field.Code != "too_long" {
+			t.Errorf("field %d = %v, want %s/too_long", i, field, want)
+		}
+	}
+}

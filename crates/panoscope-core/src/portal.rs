@@ -278,12 +278,20 @@ async fn non_2xx(resp: reqwest::Response) -> PortalError {
 
 fn problem_identifier(value: Option<&serde_json::Value>) -> Option<String> {
     let value = value?.as_str()?;
-    let plain = !value.is_empty()
+    plain_problem_identifier(value).then(|| value.to_string())
+}
+
+fn plain_problem_identifier(value: &str) -> bool {
+    !value.is_empty()
         && value.len() <= 64
         && value
             .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_');
-    plain.then(|| value.to_string())
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+}
+
+fn problem_field(value: Option<&serde_json::Value>) -> Option<String> {
+    let value = value?.as_str()?;
+    (value.len() <= 64 && value.split('.').all(plain_problem_identifier)).then(|| value.to_string())
 }
 
 fn salvage_code(body: &serde_json::Value) -> Option<String> {
@@ -304,7 +312,7 @@ fn problem_details(body: &serde_json::Value) -> Option<PortalErrorDetails> {
         .flatten()
         .filter_map(|field| {
             Some(PortalFieldError {
-                field: problem_identifier(field.get("field"))?,
+                field: problem_field(field.get("field"))?,
                 code: problem_identifier(field.get("code"))?,
                 message: clean_error_text(field.get("message")?.as_str()?)?,
             })
@@ -2174,7 +2182,7 @@ impl PortalClient {
             }
             s => {
                 warn!(url = %url, status = %s, "list_vendors non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -2331,7 +2339,7 @@ impl PortalClient {
             StatusCode::NOT_FOUND => Err(PortalError::not_found(&resp)),
             s => {
                 warn!(vendor, url = %url, status = %s, "list_topics non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -4223,10 +4231,9 @@ impl PortalClient {
             .map_err(|e| PortalError::Transient(e.to_string()))?;
         match resp.status() {
             StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
-            StatusCode::NOT_FOUND => Err(PortalError::not_found(&resp)),
             s => {
                 warn!(vendor, id, url = %url, status = %s, "delete_topic non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -4259,10 +4266,9 @@ impl PortalClient {
                 .text()
                 .await
                 .map_err(|e| PortalError::Transient(format!("read body: {e}"))),
-            StatusCode::NOT_FOUND => Err(PortalError::not_found(&resp)),
             s => {
                 warn!(vendor, url = %url, status = %s, "export_topics non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -4483,10 +4489,9 @@ impl PortalClient {
                 .json::<ImportDiff>()
                 .await
                 .map_err(|e| PortalError::Decode(e.to_string())),
-            StatusCode::NOT_FOUND => Err(PortalError::not_found(&resp)),
             s => {
                 warn!(vendor, url = %url, status = %s, "import_topics non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -4494,8 +4499,7 @@ impl PortalClient {
     /// `GET /api/vendors/{vendor}/topics/{id}/schemas` → all schema
     /// rows for the topic. Empty vec means "no schema body uploaded
     /// yet" (the row is parented to a vendor + topic but topic_schemas
-    /// has no entries); `Err(NotFound)` means the topic itself doesn't
-    /// exist.
+    /// has no entries); HTTP 404 means the topic itself does not exist.
     pub async fn list_schemas(
         &self,
         vendor: &str,
@@ -4520,8 +4524,7 @@ impl PortalClient {
                     .map_err(|e| PortalError::Decode(e.to_string()))?;
                 Ok(env.schemas)
             }
-            StatusCode::NOT_FOUND => Err(PortalError::not_found(&resp)),
-            s => Err(PortalError::http(s, &resp)),
+            _ => Err(non_2xx(resp).await),
         }
     }
 
@@ -4532,8 +4535,7 @@ impl PortalClient {
     /// client-side protoc). `req.version` must match `^v\d+$`;
     /// `req.compatibility` is one of backward | forward | none. Returns
     /// the created schema row. The portal's 409 "version already exists"
-    /// surfaces as `Err(Http { status: 409 })`; an unknown vendor/topic
-    /// as `Err(NotFound)`.
+    /// is returned as HTTP 409; an unknown vendor/topic is HTTP 404.
     pub async fn upload_schema(
         &self,
         vendor: &str,
@@ -4563,10 +4565,9 @@ impl PortalClient {
                 .json()
                 .await
                 .map_err(|e| PortalError::Decode(e.to_string())),
-            StatusCode::NOT_FOUND => Err(PortalError::not_found(&resp)),
             s => {
                 warn!(vendor, topic_id, url = %url, status = %s, "upload_schema non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }
@@ -4574,9 +4575,8 @@ impl PortalClient {
     /// `GET /api/schemas/render/{key}[?version=v2]` → the structured
     /// message + enum tree for a topic's schema body. `version = None`
     /// selects the latest. Used by `goat schema show` (render one) and
-    /// `goat schema diff` (render two and compare). `Err(NotFound)` when
-    /// the topic exists but has no schema body uploaded (or no such
-    /// version).
+    /// `goat schema diff` (render two and compare). HTTP 404 means the topic
+    /// or requested schema version is absent.
     pub async fn render_schema(
         &self,
         key_pattern: &str,
@@ -4600,10 +4600,9 @@ impl PortalClient {
                 .json()
                 .await
                 .map_err(|e| PortalError::Decode(e.to_string())),
-            StatusCode::NOT_FOUND => Err(PortalError::not_found(&resp)),
             s => {
                 warn!(key = %key_pattern, url = %url, status = %s, "render_schema non-2xx");
-                Err(PortalError::http(s, &resp))
+                Err(non_2xx(resp).await)
             }
         }
     }

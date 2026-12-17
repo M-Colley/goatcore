@@ -134,7 +134,8 @@ func (s *Server) exportTopics(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(out)
 		_ = enc.Close()
 	default:
-		writeError(w, http.StatusBadRequest, "format", "format must be 'yaml' or 'json'")
+		writeRecoverableError(w, http.StatusBadRequest, "format", "The requested export format is unsupported.",
+			problemRecovery{"select_export_format", "Choose YAML or JSON and export again."})
 	}
 }
 
@@ -159,7 +160,8 @@ func (s *Server) importTopics(w http.ResponseWriter, r *http.Request) {
 	}
 	parsed, err := parseBulk(r.Header.Get("Content-Type"), body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "parse", err.Error())
+		writeRecoverableError(w, http.StatusBadRequest, "parse", "The portal could not read the import file. "+err.Error(),
+			problemRecovery{"correct_import_file", "Fix the YAML or JSON file, then preview the import again."})
 		return
 	}
 	if len(parsed.Topics) > maxImportTopics {
@@ -169,13 +171,18 @@ func (s *Server) importTopics(w http.ResponseWriter, r *http.Request) {
 	}
 	// The same caps the single-topic write routes enforce.
 	for i, t := range parsed.Topics {
-		if err := capped(
-			fieldCap{"key_pattern", t.KeyPattern, maxKeyPattern},
-			fieldCap{"format", t.Format, maxFormat},
-			fieldCap{"schema_ref", t.SchemaRef, maxSchemaRef},
-			fieldCap{"description", t.Description, maxDescription},
-		); err != nil {
-			writeError(w, http.StatusBadRequest, "validate", fmt.Sprintf("topics[%d]: %v", i, err))
+		fields := topicLengthErrors(createTopicRequest{
+			KeyPattern:  t.KeyPattern,
+			Format:      t.Format,
+			SchemaRef:   t.SchemaRef,
+			Description: t.Description,
+		})
+		if len(fields) != 0 {
+			for j := range fields {
+				fields[j].Field = fmt.Sprintf("topics.%d.%s", i, fields[j].Field)
+			}
+			writeRecoverableError(w, http.StatusBadRequest, "validate", fmt.Sprintf("Topic %d in the import file has invalid fields.", i+1),
+				problemRecovery{"correct_import_file", "Fix the listed fields, then preview the import again."}, fields...)
 			return
 		}
 	}
@@ -187,8 +194,9 @@ func (s *Server) importTopics(w http.ResponseWriter, r *http.Request) {
 		s.legacyVendorHits.Add(1)
 	}
 	if fileOrg != "" && fileOrg != vendor {
-		writeError(w, http.StatusBadRequest, "org_mismatch",
-			fmt.Sprintf("file org %q does not match URL org %q", fileOrg, vendor))
+		writeRecoverableError(w, http.StatusBadRequest, "org_mismatch",
+			fmt.Sprintf("The file is for organization %q, but you selected %q.", fileOrg, vendor),
+			problemRecovery{"select_import_org", "Switch to the organization named in the file, or choose a file for the current organization."})
 		return
 	}
 

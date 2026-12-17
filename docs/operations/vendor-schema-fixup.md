@@ -75,7 +75,7 @@ curl -sS -X PATCH \
   "https://portal.nova.netbird.nova.example/api/vendors/<prefix>/topics/<topic_id>"
 ```
 
-The write-time validator (PR #599) is live on nova-a (see the note at the top of this runbook), so the PATCH checks the new format against the existing `.fds` and refuses with `422 format_mismatch` if you got it wrong, with the suggested correction in the response body. Still verify the result in Step 5 — a green PATCH means the name matches the descriptor, not that the wire bytes decode (that's the decode-roundtrip check's job).
+The write-time validator (PR #599) is live on nova-a (see the note at the top of this runbook), so the PATCH checks the new format against the existing `.fds` and refuses with `422 format_mismatch` if you got it wrong; the response's detail lists up to five message names the file defines. Still verify the result in Step 5 — a green PATCH means the name matches the descriptor, not that the wire bytes decode (that's the decode-roundtrip check's job).
 
 ## Step 4b — Repair by re-uploading `.fds`
 
@@ -97,7 +97,7 @@ curl -sS -X POST \
   "https://portal.nova.netbird.nova.example/api/vendors/<prefix>/topics/<topic_id>/schemas"
 ```
 
-If your declared format references a name that's not in `out.fds`, the upload returns 422 with the suggestion baked into the error. Iterate from there.
+If your declared format references a name that's not in `out.fds`, the upload returns `422 format_mismatch`, and its detail lists up to five message names the file defines. Update the topic's format to one of them, or upload a file that defines the declared name.
 
 ## Step 5 — Verify
 
@@ -176,6 +176,6 @@ it will not diagnose an XML topic in this state.
 
 ## Why this happens — design background
 
-The schema-body check on stethoscope is read-side validation (`crates/stethoscope-checks/src/checks/schema_body.rs`). The portal accepted any `(format, fds)` pair at write-time; the inconsistency only surfaced when stethoscope (or a decoded-view subscriber) tried to render. The write-time validator (merged PR #599) mirrors the read-side check at `POST /api/vendors/<v>/topics/<id>/schemas` and `PATCH /api/vendors/<v>/topics/<id>`, returning HTTP 422 with the suggested correction — once it is deployed to nova-a, future vendors hit the gate at upload and never land in this failure state.
+The schema-body check on stethoscope is read-side validation (`crates/stethoscope-checks/src/checks/schema_body.rs`). The portal accepted any `(format, fds)` pair at write-time; the inconsistency only surfaced when stethoscope (or a decoded-view subscriber) tried to render. The write-time validator (merged PR #599) mirrors the read-side check at `POST /api/vendors/<v>/topics/<id>/schemas` and `PATCH /api/vendors/<v>/topics/<id>`, returning HTTP 422 `format_mismatch` with the message names the file defines — once it is deployed to nova-a, future vendors hit the gate at upload and never land in this failure state.
 
 Note the panoscope path is its own decode site — distinct from stethoscope's read-side check and the portal's write-side validator. F-162 documents the panoscope decoder bug (decoded the first message in the `.fds` instead of the one named by `format`), fixed and deployed. Stethoscope's `decode-roundtrip` check (track `vendor-decode-rca`) samples recent payloads via `/api/topics/decoded` and reports the decode success ratio (Pass ≥95% / Warn 50-95% / Fail <50%), so a "descriptor parses but bytes don't decode" state trips read-side instead of being spotted by eye in panoscope.

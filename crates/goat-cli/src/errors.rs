@@ -13,7 +13,58 @@
 // documented exit codes via `exit_code()`.
 
 use crate::exit_codes;
+use panoscope_core::portal::PortalError;
 use std::fmt;
+use std::fmt::Write as _;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub(crate) struct PortalRefusal {
+    pub(crate) error: anyhow::Error,
+    pub(crate) diagnostics: String,
+}
+
+impl PortalRefusal {
+    pub(crate) fn map(
+        response: PortalError,
+        show_recovery: bool,
+        mapper: impl FnOnce(PortalError) -> anyhow::Error,
+    ) -> anyhow::Error {
+        let mut diagnostics = String::new();
+        if let Some(code) = response.error_code() {
+            let _ = writeln!(diagnostics, "  api-code: {code}");
+        }
+        if let Some(details) = response.details() {
+            if let Some(recovery) = &details.recovery {
+                let _ = writeln!(diagnostics, "  recovery-action: {}", recovery.action);
+                if show_recovery {
+                    let _ = writeln!(diagnostics, "  recovery: {}", recovery.message);
+                }
+            }
+            for field in &details.field_errors {
+                let _ = writeln!(
+                    diagnostics,
+                    "  field: {} ({}): {}",
+                    field.field, field.code, field.message
+                );
+            }
+        }
+        if response
+            .http_status()
+            .is_some_and(|status| status.is_server_error())
+        {
+            if let Some(request_id) = response.request_id() {
+                let _ = writeln!(diagnostics, "  request-id: {request_id}");
+            }
+        }
+        let error = mapper(response);
+        if diagnostics.is_empty() {
+            error
+        } else {
+            Self { error, diagnostics }.into()
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 #[allow(dead_code)] // Variants land as each subcommand wires them; Phase B-E sweep.
@@ -93,6 +144,7 @@ pub enum GoatError {
     PortalRefused {
         status: u16,
         path: String,
+        detail: Option<String>,
         hint: String,
     },
 
@@ -395,6 +447,10 @@ impl GoatError {
                     path = shown_path(path)
                 )
             }
+            Self::PortalRefused {
+                detail: Some(detail),
+                ..
+            } => detail.clone(),
             Self::PortalRefused { status, path, .. } => {
                 fl!(
                     LANGUAGE_LOADER,
@@ -636,6 +692,7 @@ pub fn portal_answer(
         _ => GoatError::PortalRefused {
             status,
             path,
+            detail: None,
             hint: format!(
                 "the portal is up and refused this request (HTTP {status}). A request this goat \
                  build sends that the portal does not accept is usually a version skew — `goat \

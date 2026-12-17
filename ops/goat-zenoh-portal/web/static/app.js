@@ -37,6 +37,10 @@ function problemIdentifier(value) {
   return typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value) ? value : null;
 }
 
+function problemField(value) {
+  return typeof value === "string" && value.length <= 64 && /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/.test(value);
+}
+
 function problemText(value) {
   return typeof value === "string" && value.trim() ? value : null;
 }
@@ -73,7 +77,7 @@ export async function readResponse(res) {
         ? { action: recovery.action, message: recovery.message } : null,
       fieldErrors: Array.isArray(body?.field_errors)
         ? body.field_errors.filter(error =>
-          problemIdentifier(error?.field) && problemIdentifier(error?.code) && problemText(error?.message))
+          problemField(error?.field) && problemIdentifier(error?.code) && problemText(error?.message))
         : [],
     };
     const detail = problemText(body?.error?.message) || problemText(body?.detail);
@@ -96,6 +100,28 @@ export async function api(path, opts = {}) {
   return readResponse(await request(path, { ...opts, headers }));
 }
 
+export function portalErrorLines(error, { includeFields = true, includeFieldPaths = true, fallbackRecovery } = {}) {
+  const lines = [error.message];
+  const recovery = error.recovery?.message || fallbackRecovery;
+  if (recovery) lines.push(recovery);
+  if (error.retryAfter) {
+    const retryAfter = error.retryAfter.trim();
+    if (/^\d+$/.test(retryAfter)) lines.push(`Retry after ${retryAfter} seconds.`);
+    else if (Number.isFinite(Date.parse(retryAfter))) lines.push(`Retry after ${retryAfter}.`);
+  }
+  if (includeFields) {
+    for (const field of error.fieldErrors || []) {
+      lines.push(includeFieldPaths ? `${field.field}: ${field.message}` : field.message);
+    }
+  }
+  if (error.code) lines.push(`API code: ${error.code}`);
+  if (error.status >= 500 && error.requestId) {
+    lines.push(`Request ID: ${error.requestId}`);
+    lines.push("If the problem persists, share this request ID with a platform admin.");
+  }
+  return lines;
+}
+
 export function showRequestError(error, target = null, retry = () => location.reload()) {
   if (isAuthError(error)) document.getElementById("auth-banner")?.classList.remove("hidden");
   let notice = target || document.getElementById("request-error");
@@ -106,7 +132,10 @@ export function showRequestError(error, target = null, retry = () => location.re
   }
   notice.classList.remove("hidden");
   notice.setAttribute("role", "alert");
-  notice.replaceChildren(document.createTextNode(error.message + " "));
+  const message = document.createElement("span");
+  message.className = "portal-error-lines";
+  message.textContent = portalErrorLines(error).join("\n");
+  notice.replaceChildren(message, document.createTextNode(" "));
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "Retry";

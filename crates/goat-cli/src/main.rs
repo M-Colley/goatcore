@@ -556,7 +556,7 @@ async fn run(cli: Cli) -> i32 {
 /// and their stable exit code; everything else falls through to the
 /// generic exit code with `anyhow`'s default Display.
 fn report_anyhow(err: anyhow::Error) -> i32 {
-    let err = match err.downcast::<cmd::topic::TopicCreateError>() {
+    let err = match err.downcast::<errors::PortalRefusal>() {
         Ok(refusal) => {
             let exit = report_anyhow(refusal.error);
             eprint!("{}", refusal.diagnostics);

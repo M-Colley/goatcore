@@ -1455,8 +1455,12 @@ func (s *Server) deleteOrRetireTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.reg.GetTopic(r.Context(), id)
+	if err != nil && !errors.Is(err, registry.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
 	if err != nil || t.VendorPrefix != vendor {
-		writeError(w, http.StatusNotFound, "notfound", "topic not found under this vendor")
+		writeRecoverableError(w, http.StatusNotFound, "notfound", topicNotFoundInOrg, checkTopicKey)
 		return
 	}
 	purge := r.URL.Query().Get("purge") == "true"

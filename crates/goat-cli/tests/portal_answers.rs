@@ -438,3 +438,204 @@ async fn topic_create_renders_shared_error_fixtures() {
         }
     }
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogFixture {
+    operation: String,
+    status: u16,
+    headers: BTreeMap<String, String>,
+    body: Value,
+    api_code: String,
+    cli_code: Option<String>,
+    exit: i32,
+    guidance: String,
+}
+
+#[tokio::test]
+async fn catalog_and_schema_render_shared_error_fixtures() {
+    const KEY: &str = "zagros/weather/observations";
+    let fixtures: Vec<CatalogFixture> = serde_json::from_str(include_str!(
+        "../../../ops/goat-zenoh-portal/web/e2e/fixtures/catalog-schema-errors.json"
+    ))
+    .unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let schema = files.path().join("mismatch.proto");
+    let malformed = files.path().join("broken.proto");
+    let import = files.path().join("topics.json");
+    std::fs::write(&schema, "syntax = \"proto3\"; message Status {}").unwrap();
+    std::fs::write(&malformed, "syntax = \"proto3\"; message Observation {").unwrap();
+    std::fs::write(&import, json!({
+        "org": "zagros",
+        "topics": [{"key_pattern": KEY, "format": "x".repeat(33), "description": "x".repeat(2001)}],
+    }).to_string()).unwrap();
+
+    for mut fixture in fixtures {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/orgs"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET")).and(path("/api/orgs/zagros/topics"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "topics": [{"id": 17, "org_prefix": "zagros", "key_pattern": KEY, "format": "protobuf:Observation"}]
+            })))
+            .mount(&server).await;
+
+        let (verb, endpoint, args): (&str, &str, &[&str]) = match fixture.operation.as_str() {
+            "schema_upload" | "schema_compile" => (
+                "POST",
+                "/api/orgs/zagros/topics/17/schemas",
+                &[
+                    "schema",
+                    "upload",
+                    KEY,
+                    if fixture.operation == "schema_compile" {
+                        malformed.to_str().unwrap()
+                    } else {
+                        schema.to_str().unwrap()
+                    },
+                    "--version",
+                    "v1",
+                ],
+            ),
+            "topic_import" | "topic_import_scope" => (
+                "POST",
+                "/api/orgs/zagros/topics/import",
+                &[
+                    "topic",
+                    "import",
+                    "zagros",
+                    "--file",
+                    import.to_str().unwrap(),
+                    "--format",
+                    "json",
+                    "--dry-run",
+                ],
+            ),
+            "schema_show" => (
+                "GET",
+                "/api/schemas/render/zagros/weather/observations",
+                &["schema", "show", KEY],
+            ),
+            "catalog" => ("GET", "/api/catalog", &["topic", "ls"]),
+            "topic_export" => (
+                "GET",
+                "/api/orgs/zagros/topics/export",
+                &["topic", "export", "zagros"],
+            ),
+            "topic_retire" => (
+                "DELETE",
+                "/api/orgs/zagros/topics/17",
+                &["topic", "delete", KEY, "--yes"],
+            ),
+            other => panic!("unknown fixture operation {other}"),
+        };
+        let request_id = fixture.headers.get("X-Request-Id").cloned();
+        let content_type = fixture.headers.remove("Content-Type").unwrap();
+        let mut response = ResponseTemplate::new(fixture.status)
+            .set_body_raw(fixture.body.to_string(), &content_type);
+        for (name, value) in fixture.headers {
+            response = response.insert_header(name.as_str(), value.as_str());
+        }
+        let compare_locales = fixture.operation == "schema_upload";
+        Mock::given(method(verb))
+            .and(path(endpoint))
+            .respond_with(response)
+            .expect(if compare_locales { 2 } else { 1 })
+            .mount(&server)
+            .await;
+
+        let out = goat(&server.uri(), args).await;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if let Some(request_id) = request_id {
+            assert!(
+                stderr
+                    .lines()
+                    .any(|line| line.trim() == format!("request-id: {request_id}")),
+                "{stderr}"
+            );
+        }
+        if matches!(fixture.status, 400 | 422) {
+            let detail = fixture.body["detail"].as_str().unwrap();
+            assert!(
+                stderr.starts_with(&format!("error: {detail}\n")),
+                "{stderr}"
+            );
+        }
+        if compare_locales {
+            let spanish_args: Vec<_> = ["--lang", "es"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .collect();
+            let spanish = goat(&server.uri(), &spanish_args).await;
+            let stable_lines = |output: &str| {
+                output
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| {
+                        ["api-code:", "code:", "recovery-action:", "field:"]
+                            .iter()
+                            .any(|prefix| line.starts_with(prefix))
+                    })
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(spanish.status.code(), out.status.code());
+            assert_eq!(
+                stable_lines(&String::from_utf8_lossy(&spanish.stderr)),
+                stable_lines(&stderr)
+            );
+        }
+        assert_eq!(
+            out.status.code(),
+            Some(fixture.exit),
+            "{}: {stderr}",
+            fixture.operation
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "{} reported success",
+            fixture.operation
+        );
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.trim() == format!("api-code: {}", fixture.api_code)),
+            "{stderr}"
+        );
+        if let Some(code) = fixture.cli_code {
+            assert!(
+                stderr
+                    .lines()
+                    .any(|line| line.trim() == format!("code: {code}")),
+                "{stderr}"
+            );
+        }
+        assert!(
+            stderr
+                .to_lowercase()
+                .contains(&fixture.guidance.to_lowercase()),
+            "{stderr}"
+        );
+        if let Some(action) = fixture.body["recovery"]["action"].as_str() {
+            assert!(
+                stderr.contains(&format!("recovery-action: {action}")),
+                "{stderr}"
+            );
+        }
+        for field in fixture.body["field_errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let expected = format!(
+                "field: {} ({}):",
+                field["field"].as_str().unwrap(),
+                field["code"].as_str().unwrap(),
+            );
+            assert!(stderr.contains(&expected), "{stderr}");
+        }
+    }
+}

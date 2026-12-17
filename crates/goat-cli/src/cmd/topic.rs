@@ -1,4 +1,4 @@
-use crate::errors::GoatError;
+use crate::errors::{GoatError, PortalRefusal};
 use crate::narrator::{
     derive_stethoscope_from_portal, observe_stethoscope_check, Consequence, Narrator,
 };
@@ -282,7 +282,7 @@ async fn ls(
         None => portal
             .catalog()
             .await
-            .map_err(super::vendor::map_portal_err)?,
+            .map_err(super::vendor::map_catalog_err)?,
         Some(_) => None,
     };
     let mut all: Vec<Topic> = match catalog {
@@ -291,7 +291,7 @@ async fn ls(
             let vendors = portal
                 .list_vendors()
                 .await
-                .map_err(super::vendor::map_portal_err)?;
+                .map_err(super::vendor::map_catalog_err)?;
             let target_vendors: Vec<String> = match prefix {
                 Some(p) => {
                     let v = p.split('/').next().unwrap_or("").to_string();
@@ -307,7 +307,7 @@ async fn ls(
                 match portal.list_topics(v).await {
                     Ok(t) => all.extend(t),
                     Err(panoscope_core::portal::PortalError::NotFound { .. }) => continue,
-                    Err(e) => return Err(super::vendor::map_portal_err(e)),
+                    Err(e) => return Err(super::vendor::map_catalog_err(e)),
                 }
             }
             all
@@ -406,7 +406,7 @@ async fn show(
     let topic = portal
         .find_topic_by_key(key)
         .await
-        .map_err(super::vendor::map_portal_err)?
+        .map_err(super::vendor::map_catalog_err)?
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "topic `{key}` not registered — `goat topic ls {}` lists this org's topics",
@@ -489,13 +489,6 @@ async fn create(
     Ok(())
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{error}")]
-pub(crate) struct TopicCreateError {
-    pub(crate) error: anyhow::Error,
-    pub(crate) diagnostics: String,
-}
-
 /// `error` as the CLI reports it. A conflict's suggested `topic show` names
 /// the profile directory and context this command used, so it asks the
 /// portal that answered, whatever the default context is.
@@ -506,93 +499,62 @@ fn map_topic_create_err(
 ) -> anyhow::Error {
     let status = error.http_status().map(|status| status.as_u16());
     let code = error.error_code();
-    let details = error.details();
-    let recovery = details.and_then(|details| details.recovery.as_ref());
-    let fields = details.map_or(&[][..], |details| details.field_errors.as_slice());
-    let mut diagnostics = String::new();
-    if let Some(code) = code {
-        let _ = writeln!(diagnostics, "  api-code: {code}");
-    }
-    if let Some(recovery) = recovery {
-        let _ = writeln!(diagnostics, "  recovery-action: {}", recovery.action);
-    }
-    for field in fields {
-        let _ = writeln!(
-            diagnostics,
-            "  field: {} ({}): {}",
-            field.field, field.code, field.message
-        );
-    }
-    if error
-        .http_status()
-        .is_some_and(|status| status.is_server_error())
-    {
-        if let Some(request_id) = error.request_id() {
-            let _ = writeln!(diagnostics, "  request-id: {request_id}");
-        }
-    }
-    let action = recovery.map(|recovery| recovery.action.as_str());
-    let recovery = recovery.map(|recovery| recovery.message.as_str());
-    let server = super::vendor::server_line(&error);
-    let mapped = match (status, code) {
-        (Some(409), Some("exists")) => {
-            let next = recovery.unwrap_or(
-                "An active or retired topic can reserve this key. Choose a different key.",
-            );
-            let mut hint = format!("{next}{server}");
-            if action == Some("inspect_existing_topic") {
-                let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-                let _ = write!(
-                    hint,
-                    "\n  command: goat --profile-dir={} --context={} topic show -- {}",
-                    sq(&profile.dir.to_string_lossy()),
-                    sq(&profile.context),
-                    sq(key)
-                );
-            }
-            GoatError::TopicConflict {
-                topic: key.to_string(),
-                hint,
-            }
-            .into()
-        }
-        (Some(400), Some("validate")) => GoatError::PortalRefused {
-            status: 400,
-            path: error.path().to_string(),
-            hint: format!(
-                "{}{}",
-                recovery.unwrap_or("Correct the topic fields and submit again."),
-                if fields.is_empty() { &server } else { "" }
-            ),
-        }
-        .into(),
-        (Some(403), _) if super::vendor::is_org_scope_refusal(&error) => GoatError::SlotScope {
-            hint: format!(
-                "{} Run `goat context ls` to check which context is active.{server}",
-                recovery.unwrap_or("Use the profile for the org named at the start of the topic key, or ask its owner or custodian for help.")
-            ),
-        }
-        .into(),
-        (Some(409), _) => anyhow::anyhow!(
-            "the portal refused topic creation (HTTP 409). {}{server}",
-            recovery.unwrap_or("Check whether the topic key already exists before retrying.")
-        ),
-        _ => {
-            if let Some(recovery) = recovery {
-                let _ = writeln!(diagnostics, "  recovery: {recovery}");
-            }
-            super::vendor::map_portal_err(error)
-        }
+    let show_recovery = match (status, code) {
+        (Some(409), _) | (Some(400), Some("validate")) => false,
+        (Some(403), _) => !super::vendor::is_org_scope_refusal(&error),
+        _ => true,
     };
-    if diagnostics.is_empty() {
-        mapped
-    } else {
-        TopicCreateError {
-            error: mapped,
-            diagnostics,
+    PortalRefusal::map(error, show_recovery, |error| {
+        let code = error.error_code();
+        let details = error.details();
+        let recovery = details.and_then(|details| details.recovery.as_ref());
+        let fields = details.map_or(&[][..], |details| details.field_errors.as_slice());
+        let action = recovery.map(|recovery| recovery.action.as_str());
+        let recovery = recovery.map(|recovery| recovery.message.as_str());
+        let server = super::vendor::server_line(&error);
+        match (status, code) {
+            (Some(409), Some("exists")) => {
+                let next = recovery.unwrap_or(
+                    "An active or retired topic can reserve this key. Choose a different key.",
+                );
+                let mut hint = format!("{next}{server}");
+                if action == Some("inspect_existing_topic") {
+                    let sq = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+                    let _ = write!(
+                        hint,
+                        "\n  command: goat --profile-dir={} --context={} topic show -- {}",
+                        sq(&profile.dir.to_string_lossy()),
+                        sq(&profile.context),
+                        sq(key)
+                    );
+                }
+                GoatError::TopicConflict {
+                    topic: key.to_string(),
+                    hint,
+                }
+                .into()
+            }
+            (Some(400), Some("validate")) => GoatError::PortalRefused {
+                status: 400,
+                path: error.path().to_string(),
+                detail: None,
+                hint: format!(
+                    "{}{}",
+                    recovery.unwrap_or("Correct the topic fields and submit again."),
+                    if fields.is_empty() { &server } else { "" }
+                ),
+            }
+            .into(),
+            (Some(403), _) if super::vendor::is_org_scope_refusal(&error) => {
+                super::vendor::map_org_scope_refusal(&error)
+            }
+            (Some(409), _) => anyhow::anyhow!(
+                "the portal refused topic creation (HTTP 409). {}{server}",
+                recovery.unwrap_or("Check whether the topic key already exists before retrying.")
+            ),
+            _ => super::vendor::map_portal_err(error),
         }
-        .into()
-    }
+    })
 }
 
 async fn delete(
@@ -607,7 +569,7 @@ async fn delete(
     let topic = portal
         .find_topic_by_key(key)
         .await
-        .map_err(super::vendor::map_portal_err)?
+        .map_err(super::vendor::map_catalog_err)?
         .ok_or_else(|| anyhow::anyhow!("topic `{key}` not registered — nothing to delete"))?;
     if dry_run {
         eprintln!(
@@ -636,7 +598,7 @@ async fn delete(
     portal
         .delete_topic(&topic.vendor_prefix, topic.id, hard)
         .await
-        .map_err(super::vendor::map_portal_err)?;
+        .map_err(super::vendor::map_catalog_err)?;
     println!(
         "deleted topic `{key}` (id={}, org={}, mode={})",
         topic.id,
@@ -675,7 +637,7 @@ async fn export(portal: &PortalClient, vendor: &str, format: &str) -> anyhow::Re
     let body = portal
         .export_topics(vendor, format)
         .await
-        .map_err(super::vendor::map_portal_err)?;
+        .map_err(super::vendor::map_catalog_err)?;
     // Print verbatim (no trailing newline injection — the portal's
     // encoder already terminates the document). stdout so it pipes to
     // a file cleanly: `goat topic export acme > acme-topics.yaml`.
@@ -701,7 +663,7 @@ async fn import(
     let diff = portal
         .import_topics(vendor, body, content_type_for_format(format), mode, dry_run)
         .await
-        .map_err(super::vendor::map_portal_err)?;
+        .map_err(super::vendor::map_catalog_err)?;
     print!("{}", format_import_summary(&diff));
     Ok(())
 }

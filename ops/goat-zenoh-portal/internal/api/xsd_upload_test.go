@@ -59,14 +59,15 @@ func TestSchema_UploadXSDRejectsRootMismatch(t *testing.T) {
 	body, ctype := uploadSchemaForm(t, []byte(cotXSD), "v1", "none", "xsd")
 	url := ts.URL + "/api/vendors/caracal/topics/" + itoa(topicID) + "/schemas"
 	resp := doUpload(t, c, url, apiKey, body, ctype)
-	if resp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 format_mismatch, got %d body=%s", resp.StatusCode, mustReadBody(t, resp))
+	problem := assertProblem(t, resp, http.StatusUnprocessableEntity, "format_mismatch")
+	detail, _ := problem["detail"].(string)
+	if !strings.Contains(detail, `expects a top-level XML element named "track"`) || !strings.Contains(detail, "The file defines event.") {
+		t.Errorf("expected the required and uploaded elements in %q", detail)
 	}
-	b := mustReadBody(t, resp)
-	for _, want := range []string{"format_mismatch", "xml:track", "event", "most likely correct"} {
-		if !strings.Contains(b, want) {
-			t.Errorf("body should contain %q: %s", want, b)
-		}
+	recovery, _ := problem["recovery"].(map[string]any)
+	message, _ := recovery["message"].(string)
+	if recovery["action"] != "match_topic_format" || !strings.Contains(message, "Upload a schema that defines the expected name.") {
+		t.Errorf("unexpected recovery: %v", recovery)
 	}
 }
 

@@ -50,22 +50,33 @@ func TestSchema_UploadRejectsFormatFDSMismatch(t *testing.T) {
 		"v1", "none", "protobuf-fds")
 	url := ts.URL + "/api/vendors/caracal/topics/" + itoa(topicID) + "/schemas"
 	resp := doUpload(t, c, url, apiKey, body, ctype)
-	if resp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 format_mismatch, got %d body=%s", resp.StatusCode, mustReadBody(t, resp))
+	problem := assertProblem(t, resp, http.StatusUnprocessableEntity, "format_mismatch")
+	detail, _ := problem["detail"].(string)
+	if !strings.Contains(detail, `expects a Protobuf message named "Track"`) {
+		t.Errorf("body should name the expected Protobuf message: %s", detail)
 	}
-	body2 := mustReadBody(t, resp)
-	if !strings.Contains(body2, "format_mismatch") {
-		t.Errorf("expected error code 'format_mismatch' in body, got: %s", body2)
+	if !strings.Contains(detail, "The file defines Status, SoftwareVersion.") {
+		t.Errorf("body should preview the messages in the upload: %s", detail)
 	}
-	if !strings.Contains(body2, "protobuf:Track") {
-		t.Errorf("body should name the declared format 'protobuf:Track': %s", body2)
+	recovery, _ := problem["recovery"].(map[string]any)
+	fields, _ := problem["field_errors"].([]any)
+	if recovery["action"] != "match_topic_format" || len(fields) != 1 {
+		t.Fatalf("expected one field error and schema recovery: %v", problem)
 	}
-	if !strings.Contains(body2, "Status") {
-		t.Errorf("body should preview the messages actually present in the .fds: %s", body2)
+	field, _ := fields[0].(map[string]any)
+	if field["field"] != "file" || field["code"] != "format_mismatch" {
+		t.Errorf("unexpected field error: %v", field)
 	}
-	if !strings.Contains(body2, "most likely correct") {
-		t.Errorf("body should suggest a correction: %s", body2)
+	list := doJSON(t, c, "GET", url, apiKey, nil)
+	if list.StatusCode != http.StatusOK || len(mustReadJSON(t, list)["schemas"].([]any)) != 0 {
+		t.Fatal("refusal must leave the schema list empty")
 	}
+	corrected, contentType := uploadSchemaForm(t, validTrackFDSBytes(t, ""), "v1", "none", "protobuf-fds")
+	resp = doUpload(t, c, url, apiKey, corrected, contentType)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("corrected version: %d body=%s", resp.StatusCode, mustReadBody(t, resp))
+	}
+	resp.Body.Close()
 }
 
 // TestUpdateTopic_RejectsFormatChangeBreakingExistingFDS exercises the

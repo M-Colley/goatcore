@@ -1,0 +1,112 @@
+[
+  {
+    "operation": "schema_upload",
+    "status": 422,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "code": "format_mismatch",
+      "detail": "This topic expects a Protobuf message named \"Observation\". The uploaded file does not define it. The file defines Status.",
+      "recovery": {"action": "match_topic_format", "message": "Upload a schema that defines the expected name. If the topic format is wrong, update it before retrying."},
+      "field_errors": [{"field": "file", "code": "format_mismatch", "message": "Choose a file that defines \"Observation\"."}]
+    },
+    "apiCode": "format_mismatch",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "Upload a schema that defines the expected name."
+  },
+  {
+    "operation": "schema_compile",
+    "status": 400,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "code": "compile",
+      "detail": "The .proto file could not be compiled. broken.proto:1:33: syntax error",
+      "recovery": {"action": "correct_schema_file", "message": "Fix the reported error, then upload the corrected file."},
+      "field_errors": [{"field": "file", "code": "compile", "message": "Choose a corrected schema file."}]
+    },
+    "apiCode": "compile",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "Fix the reported error, then upload the corrected file."
+  },
+  {
+    "operation": "topic_import",
+    "status": 400,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "code": "validate",
+      "detail": "Topic 1 in the import file has invalid fields.",
+      "recovery": {"action": "correct_import_file", "message": "Fix the listed fields, then preview the import again."},
+      "field_errors": [
+        {"field": "topics.0.format", "code": "too_long", "message": "format must be at most 32 characters"},
+        {"field": "topics.0.description", "code": "too_long", "message": "description must be at most 2000 characters"}
+      ]
+    },
+    "apiCode": "validate",
+    "cliCode": "E_PORTAL_REFUSED",
+    "exit": 4,
+    "guidance": "Fix the listed fields, then preview the import again."
+  },
+  {
+    "operation": "topic_import_scope",
+    "status": 403,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "code": "auth",
+      "detail": "Your current API key cannot access org \"zagros\" (vendor scope mismatch).",
+      "recovery": {"action": "use_authorized_org", "message": "Use the profile or API key for that org, or ask its owner or custodian for help."}
+    },
+    "apiCode": "auth",
+    "cliCode": "E_SLOT_SCOPE",
+    "exit": 4,
+    "guidance": "Use the profile or API key for that org, or ask its owner or custodian for help."
+  },
+  {
+    "operation": "schema_show",
+    "status": 404,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "code": "notfound",
+      "detail": "Aún no se ha subido un esquema para este tema.",
+      "recovery": {"action": "select_schema_version", "message": "Choose an available version, or upload the schema you need."}
+    },
+    "apiCode": "notfound",
+    "cliCode": null,
+    "exit": 1,
+    "guidance": "Choose an available version, or upload the schema you need."
+  },
+  {
+    "operation": "catalog",
+    "status": 503,
+    "headers": {"Content-Type": "application/problem+json", "Retry-After": "7", "X-Request-Id": "rq-ZagrosCatalog"},
+    "body": {"code": "future_busy"},
+    "apiCode": "future_busy",
+    "cliCode": "E_PORTAL_SERVER_ERROR",
+    "exit": 9,
+    "guidance": "retry after 7"
+  },
+  {
+    "operation": "topic_export",
+    "status": 403,
+    "headers": {"Content-Type": "application/json"},
+    "body": {"error": {"code": "operator_only", "message": "Export requires operator access."}},
+    "apiCode": "operator_only",
+    "cliCode": "E_NOT_ADMIN",
+    "exit": 4,
+    "guidance": "Export requires operator access."
+  },
+  {
+    "operation": "topic_retire",
+    "status": 404,
+    "headers": {"Content-Type": "application/problem+json"},
+    "body": {
+      "code": "notfound",
+      "detail": "The selected organization has no topic with that key.",
+      "recovery": {"action": "review_topic_key", "message": "Check the topic key and confirm you selected the right organization."}
+    },
+    "apiCode": "notfound",
+    "cliCode": "E_PORTAL_NOT_FOUND",
+    "exit": 7,
+    "guidance": "Check the topic key and confirm you selected the right organization."
+  }
+]

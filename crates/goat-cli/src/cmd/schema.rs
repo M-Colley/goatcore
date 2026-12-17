@@ -187,7 +187,7 @@ async fn upload(
             },
         )
         .await
-        .map_err(super::vendor::map_portal_err)?;
+        .map_err(super::vendor::map_catalog_err)?;
 
     println!(
         "uploaded schema `{key}` {} ({}, {} bytes, sha256={})",
@@ -251,7 +251,7 @@ async fn ls(portal: &PortalClient, key: &str, json: bool) -> anyhow::Result<()> 
     let mut rows = portal
         .list_schemas(&topic.vendor_prefix, topic.id)
         .await
-        .map_err(super::vendor::map_portal_err)?;
+        .map_err(super::vendor::map_catalog_err)?;
     rows.sort_by(|a, b| a.version.cmp(&b.version));
 
     if json {
@@ -665,7 +665,7 @@ async fn resolve_topic(
     portal
         .find_topic_by_key(key)
         .await
-        .map_err(super::vendor::map_portal_err)?
+        .map_err(super::vendor::map_catalog_err)?
         .ok_or_else(|| {
             anyhow::anyhow!(
                 "topic `{key}` not registered — create it first with \
@@ -677,15 +677,26 @@ async fn resolve_topic(
 /// Map a render NotFound to the schema-specific "no body uploaded" hint
 /// instead of the generic vendor/topic-not-found message.
 fn map_render_err(e: PortalError, key: &str, version: Option<&str>) -> anyhow::Error {
-    match e {
-        PortalError::NotFound { .. } => {
-            let v = version.map(|v| format!(" version {v}")).unwrap_or_default();
-            anyhow::anyhow!(
-                "no schema body{v} for `{key}` — `goat schema ls {key}` shows what's uploaded"
-            )
-        }
-        other => super::vendor::map_portal_err(other),
+    if matches!(e, PortalError::NotFound { .. })
+        || e.http_status().is_some_and(|status| status.as_u16() == 404)
+    {
+        return crate::errors::PortalRefusal::map(e, true, |error| {
+            if let Some(detail) = error
+                .details()
+                .and_then(|details| details.recovery.as_ref())
+                .and_then(|_| error.server_message())
+            {
+                anyhow::anyhow!("{detail}")
+            } else {
+                let v = version.map(|v| format!(" version {v}")).unwrap_or_default();
+                let server = super::vendor::server_line(&error);
+                anyhow::anyhow!(
+                    "no schema body{v} for `{key}` — `goat schema ls {key}` shows what's uploaded{server}"
+                )
+            }
+        });
     }
+    super::vendor::map_catalog_err(e)
 }
 
 #[cfg(test)]

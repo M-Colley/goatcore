@@ -142,6 +142,7 @@ jobs:
             ops/errors/**
             ops/federation/**
             ops/goat-id-console/web/e2e/**
+            ops/goat-zenoh-portal/web/e2e/fixtures/catalog-schema-errors.json
             ops/goat-zenoh-portal/web/e2e/fixtures/topic-create-errors.json
             ops/goatbuilder/**
             ops/goatnets/cross-env-apply.sh

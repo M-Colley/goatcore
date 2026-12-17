@@ -2,11 +2,12 @@
 //
 // Fetches GET /api/schemas/render/<key>[?version=v2] and renders the
 // returned descriptor tree as a Swagger-style read-only page.
-import { api, escapeHTML, hydrateAuth, hasAuth, lexicon } from "/app.js";
+import { api, escapeHTML, hydrateAuth, hasAuth, lexicon, portalErrorLines, readResponse, request } from "/app.js";
 
 import { schemaDownloadLabel } from "/display.js";
 
 let cachedRendered = null;
+const missingSchemaRecovery = "Check the topic key, choose an available version, or upload the schema you need.";
 
 // Display lexicon (docs/design/portal-lexicon.md). Module-level; set by init.
 // NB: the "vendor" schema-source enum value (source === "vendor") is a machine
@@ -64,14 +65,16 @@ async function loadAndRender(version) {
     if (data.schema && data.schema.version) u.searchParams.set("version", data.schema.version);
     history.replaceState(null, "", u.toString());
   } catch (e) {
+    cachedRendered = null;
     document.getElementById("meta").classList.add("hidden");
     document.getElementById("messages-section").classList.add("hidden");
     document.getElementById("enums-section").classList.add("hidden");
     document.getElementById("source-section").classList.add("hidden");
     document.getElementById("examples-section").classList.add("hidden");
-    document.getElementById("empty-hint").classList.toggle("hidden",
-      !(e.message && /no schema/i.test(e.message)));
-    showError(e.message);
+    const action = e.recovery?.action;
+    const missingVersion = action === "select_schema_version" || (!action && /no schema/i.test(e.message));
+    document.getElementById("empty-hint").classList.toggle("hidden", !missingVersion);
+    showSchemaRequestError(e);
   }
 }
 
@@ -79,6 +82,13 @@ function showError(msg) {
   const errEl = document.getElementById("error");
   errEl.textContent = msg;
   errEl.classList.remove("hidden");
+}
+
+function showSchemaRequestError(error, includeStatus = false) {
+  const fallbackRecovery = error.status === 404 ? missingSchemaRecovery : undefined;
+  const lines = portalErrorLines(error, { fallbackRecovery });
+  if (includeStatus && error.status) lines.push(`HTTP status: ${error.status}`);
+  showError(lines.join("\n"));
 }
 
 function renderHeader(data) {
@@ -139,11 +149,11 @@ async function openSchemaResource(event, rawJSON) {
   link.setAttribute("aria-disabled", "true");
   document.getElementById("error").classList.add("hidden");
   try {
-    const response = await fetch(link.href, {
+    const response = await request(link.href, {
       headers: {},
       redirect: "error",
     });
-    if (!response.ok) throw new Error(`Schema request failed: HTTP ${response.status}.`);
+    if (!response.ok) await readResponse(response);
     if (rawJSON) {
       const body = await response.json();
       if (!popup.closed) {
@@ -164,7 +174,7 @@ async function openSchemaResource(event, rawJSON) {
     }
   } catch (error) {
     if (popup && !popup.closed) popup.close();
-    showError(error.message);
+    showSchemaRequestError(error, true);
   } finally {
     link.removeAttribute("aria-disabled");
   }

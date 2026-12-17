@@ -504,6 +504,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 /* Keyboard and narrow-screen operation share the existing theme tokens. */
 .error { color: var(--err-fg); }
+.portal-error-lines { white-space: pre-line; }
 :where(a, button, summary, select, input, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

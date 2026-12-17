@@ -253,9 +253,25 @@ retry guidance. The CLI emits the server code on its own `api-code:`
 line and keeps the [CLI codes and exit statuses](goat-cli-error-codes.md) as a separate
 contract. Field names, field codes, and recovery action identifiers are locale-independent.
 
-[Issue #160](https://github.com/USAREUR-AF/goatcore/issues/160) tracks the rollout to other
-shared operations. Catalog reads and other portal writes still use their existing error
-handlers. The identity console uses its own JSON and HTML renderers.
+**Built for catalog and schema.** Catalog reads, topic retirement, topic export and import,
+and schema upload and rendering carry the portal code and available recovery guidance.
+Both clients show the reason for the refusal and the next step. The API and CLI retain
+stable codes and field paths for troubleshooting and automation. Both clients show the
+request ID on portal-side failures when it is available. The import error names
+the first affected topic using its one-based position in the file and lists the field
+violations. The corresponding wire paths remain zero-based, such as `topics.0.format`.
+The preview keeps the chosen file and mode after a failure.
+Schema upload reports form validation by field and attaches format mismatches and parse
+failures to the file control. A format mismatch identifies the expected name and shows
+names from the file when available. Malformed files keep the compiler or decoder diagnostic and
+carry `correct_schema_file` recovery guidance in both clients. Schema listing and topic
+retirement or deletion return `500 db` for a registry lookup failure, with topic-key guidance
+reserved for a missing topic in that org. The schema viewer uses the same error reader when
+rendering or downloading a version and starts the download only after a successful response.
+
+[Issue #160](https://github.com/USAREUR-AF/goatcore/issues/160) tracks the remaining access,
+carriage, and identity-console workflows. The identity console uses its own JSON and HTML
+renderers.
 
 ## Keeping this matrix honest (CI guard)
 

@@ -72,8 +72,10 @@ same commit; `ops/ci/check-error-catalog.py` refuses a drift between them.
 See `docs/design/goat-cli.md` §Error UX for the full rendering shape
 (`error: <summary>` / `  help: <next-step>` / `  code: <code>`).
 
-Topic creation adds `api-code:` when the portal sends a code. Structured validation
-adds one `field: <field> (<code>): <message>` line per violation. A supplied recovery
-action appears on a `recovery-action:` line. The identifiers in these lines are
+Topic creation, catalog operations, and schema commands add `api-code:` when the
+portal sends a code. Structured validation
+adds one `field: <field> (<code>): <message>` line per violation. Bulk import field
+names use zero-based row paths such as `topics.0.format`. A supplied recovery action
+appears on a `recovery-action:` line. The identifiers in these lines are
 locale-independent. On a portal-side fault, share the `request-id:` value with a
 platform admin so they can find the corresponding request in portal logs.

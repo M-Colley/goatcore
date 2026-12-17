@@ -76,7 +76,7 @@ func (s *Server) renderSchemaByKey(w http.ResponseWriter, r *http.Request) {
 	topic, err := s.reg.GetTopicByVendorKey(r.Context(), vendor, key)
 	if err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "notfound", "topic not found")
+			writeRecoverableError(w, http.StatusNotFound, "notfound", topicNotFoundInOrg, checkTopicKey)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -96,7 +96,7 @@ func (s *Server) renderSchemaByKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "notfound", "no schema uploaded for this topic"+optVersionMsg(version))
+			writeRecoverableError(w, http.StatusNotFound, "notfound", missingSchemaMessage(version), selectSchemaVersion)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())

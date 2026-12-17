@@ -452,11 +452,7 @@ func TestSchema_UploadProtoSource(t *testing.T) {
 	}
 }
 
-// TestSchema_UploadProtoSource_SyntaxError — `mesage` typo. Handler
-// returns 400 with body error message carrying the protoc-style
-// <file>:<line>:<col> prefix so the vendor sees the same diagnostic
-// they'd see from protoc locally.
-func TestSchema_UploadProtoSource_SyntaxError(t *testing.T) {
+func TestSchema_UploadMalformedFile(t *testing.T) {
 	ts := newTestServer(t)
 	c := &http.Client{}
 	apiKey, topicID, _ := registerVendorAndTopic(t, ts.URL, c)
@@ -466,23 +462,38 @@ func TestSchema_UploadProtoSource_SyntaxError(t *testing.T) {
 		t.Fatalf("read fixture: %v", err)
 	}
 
-	body, ctype := uploadSchemaProtoForm(t, src, "broken.proto", "v1", "none", "protobuf-source")
 	url := ts.URL + "/api/vendors/caracal/topics/" + itoa(topicID) + "/schemas"
-	resp := doUpload(t, c, url, apiKey, body, ctype)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("syntax-error upload: got %d, want 400 body=%s", resp.StatusCode, mustReadBody(t, resp))
+	for _, tc := range []struct {
+		name, format, code string
+		content            []byte
+	}{
+		{"broken.proto", "protobuf-source", "compile", src},
+		{"broken.fds", "protobuf-fds", "fds_decode", []byte{0xff}},
+		{"broken.xsd", "xsd", "xsd_decode", []byte("<xs:schema><oops")},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			body, ctype := uploadSchemaProtoForm(t, tc.content, tc.name, "v1", "none", tc.format)
+			resp := doUpload(t, c, url, apiKey, body, ctype)
+			problem := assertProblem(t, resp, http.StatusBadRequest, tc.code)
+			detail, _ := problem["detail"].(string)
+			if tc.code == "compile" && !strings.Contains(detail, "broken.proto:") {
+				t.Errorf("missing compiler location in %q", detail)
+			}
+			recovery, _ := problem["recovery"].(map[string]any)
+			fields, _ := problem["field_errors"].([]any)
+			if recovery["action"] != "correct_schema_file" || len(fields) != 1 {
+				t.Fatalf("expected file recovery and one field error: %v", problem)
+			}
+			field, _ := fields[0].(map[string]any)
+			if field["field"] != "file" || field["code"] != tc.code {
+				t.Errorf("unexpected field error: %v", field)
+			}
+		})
 	}
-	bodyJSON := mustReadJSON(t, resp)
-	errObj, _ := bodyJSON["error"].(map[string]any)
-	if errObj == nil {
-		t.Fatalf("response body has no error object: %+v", bodyJSON)
-	}
-	if code, _ := errObj["code"].(string); code != "compile" {
-		t.Errorf("error code = %q, want compile", code)
-	}
-	msg, _ := errObj["message"].(string)
-	if !strings.Contains(msg, "broken.proto:") {
-		t.Errorf("error message missing <file>:<line>:<col> prefix: %q", msg)
+
+	resp := doJSON(t, c, "GET", url, apiKey, nil)
+	if resp.StatusCode != http.StatusOK || len(mustReadJSON(t, resp)["schemas"].([]any)) != 0 {
+		t.Fatal("malformed uploads must leave the schema list empty")
 	}
 }
 
