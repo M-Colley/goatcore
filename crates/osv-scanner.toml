@@ -19,16 +19,12 @@ id = "RUSTSEC-2025-0141"
 reason = "Unmaintained-crate notice for bincode: the advisory reports no vulnerability and names no fixed version."
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2026-0002"
-reason = "lru is used only by ratatui's layout cache, which never calls LruCache::iter_mut."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0173"
 reason = "Unmaintained-crate notice for proc-macro-error2: the advisory reports no vulnerability and names no fixed version."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0253"
-reason = "Neither user of lru, ratatui's layout cache and zenoh-ext's advanced subscriber, calls LruCache::pop, and their keys (Rect and Layout, entity ids) are plain data whose Drop cannot panic."
+reason = "Only zenoh-ext's advanced subscriber uses an affected lru (0.16.4). It never calls LruCache::pop, and its keys (entity ids) are Copy, so they have no Drop that could panic. ratatui-core uses lru 0.18.5, which has the fix."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0374"

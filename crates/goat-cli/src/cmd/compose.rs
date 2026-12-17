@@ -708,7 +708,7 @@ fn draw(
                 .add_modifier(Modifier::BOLD),
         )
         .highlight_symbol("▸ ");
-    let mut ss = state.suggest.clone();
+    let mut ss = state.suggest;
     f.render_stateful_widget(list, chunks[sugg_idx], &mut ss);
 
     let footer = Paragraph::new(Line::from(vec![Span::styled(

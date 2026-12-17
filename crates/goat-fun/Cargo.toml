@@ -7,4 +7,4 @@ publish = false
 
 [dependencies]
 # The same terminal backend goat-cli already uses for its TUI lenses.
-crossterm = "0.28"
+crossterm = "0.29"

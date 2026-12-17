@@ -23,10 +23,6 @@ id = "RUSTSEC-2025-0141"
 reason = "Unmaintained-crate notice for bincode: the advisory reports no vulnerability and names no fixed version."
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2026-0002"
-reason = "lru is used only by ratatui's layout cache, which never calls LruCache::iter_mut."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0041"
 reason = "lz4_flex comes in through zenoh-transport, which requires 0.10; it decompresses only when both ends enable transport compression, and goat-ingress keeps the default, off."
 
@@ -36,7 +32,7 @@ reason = "Unmaintained-crate notice for proc-macro-error2: the advisory reports 
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0253"
-reason = "lru is used only by ratatui's layout cache, which never calls LruCache::pop."
+reason = "Only zenoh-ext's advanced subscriber uses lru (0.16.4). It never calls LruCache::pop, and its keys (entity ids) are Copy, so they have no Drop that could panic."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0374"
