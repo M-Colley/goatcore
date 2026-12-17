@@ -352,6 +352,20 @@ def driver(work, **env):
                           env=e, capture_output=True, text=True, timeout=120)
 
 
+def test_driver_resolves_relative_work_before_prepare_and_exchange(tmp_path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("FED_")}
+    env.update(FED_WORK="work", FED_DIRECTORY_URL="https://example.org")
+    result = subprocess.run(
+        [str(REPO / "ops/scripts/peering-standup.sh"), "xab-peer", "--plan", "--from", "2", "--to", "5"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    work = tmp_path.resolve() / "work"
+    assert f"-e fed_work='{work}'" in result.stdout
+    assert f"--ours '{work / 'ours.canonical.json'}'" in result.stdout
+    assert not work.exists()
+
+
 def test_driver_phase_5_without_a_directory_names_it_as_required(tmp_path):
     r = driver(tmp_path)
     assert r.returncode == 0, r.stderr

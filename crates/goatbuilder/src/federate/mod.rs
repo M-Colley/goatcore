@@ -2817,11 +2817,15 @@ fn guarded(f: impl FnOnce() -> Result<i32>) -> i32 {
 }
 
 /// The working directory: `--work`, else `$FED_WORK`, else
-/// /var/lib/goat-federation/<peering>.
+/// /var/lib/goat-federation/<peering>. Resolve it before a phase changes directory.
 pub fn work_dir(o: &Options) -> String {
-    o.work
+    let work = o
+        .work
         .map(String::from)
-        .unwrap_or_else(|| env_or("FED_WORK", format!("/var/lib/goat-federation/{}", o.with)))
+        .unwrap_or_else(|| env_or("FED_WORK", format!("/var/lib/goat-federation/{}", o.with)));
+    crate::source::absolute(Path::new(&work))
+        .display()
+        .to_string()
 }
 
 fn is_root() -> bool {
@@ -2846,6 +2850,52 @@ mod tests {
 
     fn repo() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    #[test]
+    fn relative_work_paths_reach_both_phases_as_the_same_absolute_path() {
+        runenv::set("FED_WORK", "federation-env");
+        runenv::set("FED_DIRECTORY_URL", "https://example.org");
+        for key in [
+            "FED_PACKAGE_URL",
+            "FED_CA_CERT",
+            "FED_NEXT_CA_CERT",
+            "FED_COUNTERPARTY_ID",
+        ] {
+            runenv::set(key, "");
+        }
+        for (explicit, relative) in [
+            (Some("federation-cli"), "federation-cli"),
+            (None, "federation-env"),
+        ] {
+            let o = Options {
+                with: "xab",
+                env: None,
+                r#as: None,
+                edge_group: None,
+                work: explicit,
+                mock: None,
+                from: 2,
+                to: 5,
+                dry_run: true,
+                table: false,
+            };
+            let work = work_dir(&o);
+            let resolved = Path::new(&work);
+            assert!(
+                resolved.is_absolute() && resolved.ends_with(relative),
+                "{work}"
+            );
+
+            let phases = plan(&repo(), &o, &work, "xab_edge", "resume");
+            let prepare = phases.iter().find(|p| p.n == 2).unwrap();
+            assert!(prepare.cmd.contains(&format!("-e fed_work='{work}'")));
+            let args = directory_args(&repo(), &work, &[]).unwrap();
+            let ours = resolved.join("ours.canonical.json");
+            assert!(args
+                .windows(2)
+                .any(|pair| pair[0] == "--ours" && Path::new(&pair[1]) == ours));
+        }
     }
 
     /// A peering whose inventory `allocate` rendered into its own file (not

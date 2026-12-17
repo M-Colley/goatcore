@@ -44,7 +44,8 @@ class PreparePlayHalves(unittest.TestCase):
         docker.write_text(f"#!/bin/sh\necho \"docker $*\" >> '{self.calls}'\necho '{{\"keys\": []}}'\n")
         docker.chmod(0o755)
 
-    def play(self, edge_address, half=None, result=None, wg=False, edge_keys=None, play=PLAY, iface="wg-fed9"):
+    def play(self, edge_address, half=None, result=None, wg=False, edge_keys=None,
+             play=PLAY, iface="wg-fed9", spire_enabled=True):
         inv = self.tmp / "inventory.ini"
         # The edge is a host the run must not reach when only the core half
         # runs: a documentation address over ssh with a one-second timeout.
@@ -58,8 +59,8 @@ class PreparePlayHalves(unittest.TestCase):
         work.mkdir(exist_ok=True)
         extra = {
             "peering_wg_enabled": wg,
-            "peering_spire_enabled": True,
-            "peering_spire_server_host": "spire-1",
+            "peering_spire_enabled": spire_enabled,
+            "peering_spire_server_host": "spire-1" if spire_enabled else "",
             "peering_spire_container": "spire-server",
             "fed_work": str(work),
             "ansible_become": False,
@@ -93,12 +94,29 @@ class PreparePlayHalves(unittest.TestCase):
         self.assertEqual((work / "ours.spiffe-bundle").read_text().strip(), '{"keys": []}')
         self.assertIn("bundle show -format spiffe", self.calls.read_text())
 
-    def test_the_edge_half_runs_no_export(self):
+    def test_a_disabled_export_clears_the_previous_bundle(self):
+        work = self.tmp / "work"
+        work.mkdir()
+        bundle = work / "ours.spiffe-bundle"
+        for half, edge in (("core", "192.0.2.1"), (None, "local")):
+            with self.subTest(half=half):
+                bundle.write_text('{"keys": ["old"]}')
+                r, _ = self.play(edge, half=half, spire_enabled=False)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("no bundle written for the exchange", r.stdout)
+                self.assertFalse(self.calls.exists())
+                self.assertFalse(bundle.exists(), "phase 5 could upload the previous bundle")
+
+    def test_the_edge_half_preserves_the_bundle(self):
+        work = self.tmp / "work"
+        work.mkdir()
+        bundle = work / "ours.spiffe-bundle"
+        bundle.write_text('{"keys": ["controller"]}')
         result = self.tmp / "edge" / "handoff/2/edge.json"
-        r, work = self.play("local", half="edge", result=result)
+        r, _ = self.play("local", half="edge", result=result)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse(self.calls.exists(), "the edge half ran the SPIRE export")
-        self.assertFalse((work / "ours.spiffe-bundle").exists())
+        self.assertEqual(bundle.read_text(), '{"keys": ["controller"]}')
         doc = json.loads(result.read_text())
         self.assertEqual(doc["schema"], "goatbuilder.phase2-edge/v1")
         self.assertEqual(doc["side"], "edge")

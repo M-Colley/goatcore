@@ -115,6 +115,14 @@ case "${FED_MEASURE:=ssh}" in
   *) echo "peering-standup.sh: FED_MEASURE is here or ssh, not '$FED_MEASURE'" >&2; exit 2 ;;
 esac
 : "${FED_WORK:=/var/lib/goat-federation/$PEERING}"
+# Resolve it before a phase changes directory.
+case "$FED_WORK" in
+  /*) ;;
+  *)
+    work_base="$(pwd -P)" || exit 1
+    FED_WORK="${work_base%/}/$FED_WORK"
+    ;;
+esac
 : "${FED_COUNTERPARTY:=$FED_WORK/theirs.canonical.json}"
 : "${FED_SIGNING_KEY:=}"
 # GOAT_AWS_PROFILE, then the project's own deploy.aws_profile

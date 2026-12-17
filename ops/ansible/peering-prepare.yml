@@ -111,6 +111,34 @@
           delegate_to: localhost
           become: false
 
+    # Phase 5 publishes this file if it exists. Clear a previous export once on
+    # the controller, before any edge can cause a new bundle to be written.
+    - name: Clear the previous SPIRE bundle for the exchange
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when:
+        - (peering_prepare_half | default('both')) != 'edge'
+        - fed_work | default('') | length > 0
+      vars:
+        _pp_bundle_path: "{{ fed_work }}/ours.spiffe-bundle"
+      block:
+        - name: Inspect the previous bundle path
+          ansible.builtin.stat:
+            path: "{{ _pp_bundle_path }}"
+            get_attributes: false
+            get_checksum: false
+            get_mime: false
+          register: _pp_previous_spire_bundle
+
+        - name: Remove the previous bundle file
+          ansible.builtin.file:
+            path: "{{ _pp_bundle_path }}"
+            state: absent
+          when: >-
+            (_pp_previous_spire_bundle.stat.isreg | default(false)) or
+            (_pp_previous_spire_bundle.stat.islnk | default(false))
+
     - name: Export our SPIRE bundle for the exchange
       ansible.builtin.include_role:
         name: goat-peering-spire
