@@ -21,10 +21,13 @@
 # a projection choose what it can see without letting it choose what a
 # difference means.
 
+import ast
 import collections
 import glob
 import os
 import re
+import shlex
+import string
 
 import yaml
 
@@ -726,19 +729,23 @@ def check_image_registry(goatnets, components):
                         "port: under goatnet '%s''s `image_registry:` it would not be a valid "
                         "image reference" % (cname, upstream, m, gn))
         rendered = "" if registry_is_loopback(registry) else registry_host(registry)
+        shown = ("'%s'" % rendered) if rendered else "none"
         for m in members:
-            for path in sorted(glob.glob(os.path.join(GROUP_VARS, m, "*.yml"))):
-                if os.path.basename(path) == GENERATED_BASENAME:
-                    continue
-                data = read_yaml(path)
-                if "docker_engine_image_registry" in data and \
-                        str(data["docker_engine_image_registry"] or "") != rendered:
+            for where, value in registry_settings(m, members):
+                if isinstance(value, Vaulted):
+                    die("%s sets docker_engine_image_registry to a vault-encrypted value: goatnet "
+                        "'%s' names `image_registry: %s`, which renders %s in %s, and a vaulted "
+                        "value cannot be compared with it. Remove the line from %s, or write the "
+                        "value in plain text" % (where, gn, registry, shown, GENERATED_BASENAME, where))
+                if not isinstance(value, str):
+                    die("%s sets docker_engine_image_registry: %s, which is not text: the "
+                        "docker-engine role reads the registry as <host>:<port>, or empty for "
+                        "none. Remove the line from %s" % (where, value, where))
+                if value != rendered:
                     die("%s sets docker_engine_image_registry: '%s', but goatnet '%s' names "
                         "`image_registry: %s`, which renders %s in %s: the hosts would trust "
                         "one registry and pull from another. Remove the line from %s"
-                        % (rel(path), data["docker_engine_image_registry"] or "", gn, registry,
-                           ("'%s'" % rendered) if rendered else "none", GENERATED_BASENAME,
-                           rel(path)))
+                        % (where, value, gn, registry, shown, GENERATED_BASENAME, where))
         if registry_is_loopback(registry):
             continue
         if all_scope is None:
@@ -752,6 +759,218 @@ def check_image_registry(goatnets, components):
                     "%s/%s/ or group_vars/all.yml: its hosts could not present a client "
                     "certificate to the registry (docs/design/goat-image-registry.md section 5)"
                     % (gn, registry, m, ", ".join(unset), rel(GROUP_VARS), m))
+
+
+ANSIBLE_DIR = os.path.dirname(GROUP_VARS)
+INVENTORY_DIR = os.path.join(ANSIBLE_DIR, "inventory")
+# The host_vars directory beside the plays; each INI inventory has its own beside it.
+HOST_VARS_DIR = os.path.join(ANSIBLE_DIR, "host_vars")
+
+
+def ansible_vars_paths(base, name):
+    """The vars files Ansible's host_group_vars plugin loads for group or host
+    `name` from `base`: the first of `<name>`, `<name>.yml`, `<name>.yaml` and
+    `<name>.json` that exists. A directory is read whole: every file with no
+    extension or a .yml, .yaml or .json one, and every subdirectory with no
+    extension, at any depth, in sorted order; hidden names and names ending ~
+    are skipped."""
+    def walk(d, out):
+        for entry in sorted(os.listdir(d)):
+            if entry.startswith(".") or entry.endswith("~"):
+                continue
+            path = os.path.join(d, entry)
+            ext = os.path.splitext(entry)[1]
+            if os.path.isdir(path):
+                if not ext:
+                    walk(path, out)
+            elif ext in ("", ".yml", ".yaml", ".json"):
+                out.append(path)
+    for ext in ("", ".yml", ".yaml", ".json"):
+        f = os.path.join(base, name + ext)
+        if os.path.isdir(f):
+            out = []
+            walk(f, out)
+            return out
+        if os.path.exists(f):
+            return [f]
+    return []
+
+
+class Vaulted:
+    """An inline `!vault` value of a vars file: present, and not readable here."""
+
+    def __str__(self):
+        return "!vault"
+
+
+class AnsibleVarsLoader(yaml.SafeLoader):
+    """Safe YAML that reads Ansible's tags as Ansible does: `!unsafe` is its
+    string, `!vault` is a Vaulted value, and any other tag is its scalar."""
+
+
+AnsibleVarsLoader.add_multi_constructor("!", lambda loader, suffix, node: (
+    Vaulted() if suffix == "vault" else
+    loader.construct_scalar(node) if isinstance(node, yaml.ScalarNode) else None))
+
+
+def read_vars_file(path):
+    """A vars file's variables as Ansible reads them; a file that is not a
+    mapping (a whole-file vault) has none."""
+    with open(path) as f:
+        data = yaml.load(f, Loader=AnsibleVarsLoader)
+    return data if isinstance(data, dict) else {}
+
+
+INI_SECTION_RE = re.compile(r"\[([^:\]\s]+)(?::(\w+))?\]\s*(?:#.*)?")
+INI_GROUP_RE = re.compile(r"([^:\]\s]+)\s*(?:#.*)?")
+
+
+def expand_host_range(pattern):
+    """The host names an INI host pattern stands for, as Ansible's
+    expand_hostname_range expands it: `[beg:end]` or `[beg:end:step]`, numbers
+    (a leading zero fixes the width) or letters, every range in the name. A
+    pattern Ansible would refuse is taken as one name."""
+    if "[" not in pattern:
+        return [pattern]
+    try:
+        head, nrange, tail = pattern.replace("[", "|", 1).replace("]", "|", 1).split("|")
+        bounds = nrange.split(":")
+        if len(bounds) not in (2, 3) or not bounds[1]:
+            return [pattern]
+        beg, end = bounds[0] or "0", bounds[1]
+        step = int(bounds[2]) if len(bounds) == 3 else 1
+        width = len(beg) if beg[0] == "0" and len(beg) > 1 else 0
+        if width and len(end) != width:
+            return [pattern]
+        if beg in string.ascii_letters and end in string.ascii_letters:
+            i, j = string.ascii_letters.index(beg), string.ascii_letters.index(end)
+            if i > j:
+                return [pattern]
+            seq = list(string.ascii_letters[i:j + 1:step])
+        else:
+            seq = range(int(beg), int(end) + 1, step)
+    except ValueError:
+        return [pattern]
+    out = []
+    for x in seq:
+        out.extend(expand_host_range(head + str(x).zfill(width) + tail))
+    return out
+
+
+def ini_value(v):
+    """An inline INI host variable as Ansible reads it: a Python literal when
+    it is one, else the text."""
+    try:
+        return ast.literal_eval(v)
+    except (ValueError, SyntaxError, MemoryError, TypeError):
+        return v
+
+
+def read_inventories():
+    """The INI inventories under ops/ansible/inventory/, read as Ansible's ini
+    plugin reads them: (group -> its hosts, group -> its :children groups,
+    host -> its inline variables, one dict per line naming it, host -> the
+    directories of the files naming it)."""
+    hosts = collections.defaultdict(list)
+    children = collections.defaultdict(list)
+    inline = collections.defaultdict(list)
+    dirs = collections.defaultdict(list)
+    for path in sorted(glob.glob(os.path.join(INVENTORY_DIR, "**", "*.ini"), recursive=True)):
+        group, state = "ungrouped", "hosts"
+        with open(path, errors="replace") as f:
+            for line in f:
+                t = line.strip()
+                if not t or t[0] in "#;":
+                    continue
+                m = INI_SECTION_RE.fullmatch(t)
+                if m:
+                    group, state = m.group(1), m.group(2) or "hosts"
+                    continue
+                if state == "children":
+                    m = INI_GROUP_RE.fullmatch(t)
+                    if m:
+                        children[group].append(m.group(1))
+                    continue
+                if state != "hosts":
+                    continue
+                try:
+                    tokens = shlex.split(t, comments=True)
+                except ValueError:
+                    continue
+                if not tokens:
+                    continue
+                pattern = tokens[0]
+                m = re.fullmatch(r"(.+):([0-9]+)", pattern)
+                if m and ":" not in re.sub(r"\[[^\]]*\]", "", m.group(1)):
+                    pattern = m.group(1)
+                variables = dict((k, ini_value(v)) for k, _, v in
+                                 (tok.partition("=") for tok in tokens[1:] if "=" in tok))
+                for host in expand_host_range(pattern):
+                    hosts[group].append(host)
+                    inline[host].append(variables)
+                    if os.path.dirname(path) not in dirs[host]:
+                        dirs[host].append(os.path.dirname(path))
+    return hosts, children, inline, dirs
+
+
+def registry_settings(member, goatnet_members=()):
+    """(where, value) for each setting of docker_engine_image_registry in these
+    places, where the member's hosts are those the INI inventories place in the
+    member or its :children groups, at any depth: the plain-text vars files of group_vars/<group>/ for the member, its
+    :children groups, and every group holding one of those hosts together with
+    that group's ancestors, except the member's own ancestors and the pins.yml
+    of each member of the same goatnet; then for each host every inventory line
+    naming it, and its plain-text vars files in host_vars/ beside the plays and
+    beside each inventory file naming it."""
+    hosts, children, inline, dirs = read_inventories()
+    parents = collections.defaultdict(list)
+    for g, kids in children.items():
+        for k in kids:
+            parents[k].append(g)
+
+    def walk(start, edges):
+        out, todo = [], list(edges.get(start, []))
+        while todo:
+            g = todo.pop(0)
+            if g not in out and g != start:
+                out.append(g)
+                todo.extend(edges.get(g, []))
+        return out
+
+    below = walk(member, children)
+    member_hosts = []
+    for g in [member] + below:
+        for h in hosts.get(g, []):
+            if h not in member_hosts:
+                member_hosts.append(h)
+    groups = set(below)
+    for h in member_hosts:
+        for g in [g for g, hs in hosts.items() if h in hs]:
+            groups.add(g)
+            groups.update(walk(g, parents))
+    groups -= set(walk(member, parents)) | {"all", member}
+    settings = []
+    for g in [member] + sorted(groups):
+        for p in ansible_vars_paths(GROUP_VARS, g):
+            if g in goatnet_members and p == os.path.join(GROUP_VARS, g, GENERATED_BASENAME):
+                continue
+            settings.extend(_registry_value(p))
+    for h in member_hosts:
+        for variables in inline[h]:
+            if "docker_engine_image_registry" in variables:
+                settings.append(("the inventory line of host '%s'" % h,
+                                 variables["docker_engine_image_registry"]))
+        for d in [HOST_VARS_DIR] + sorted(os.path.join(d, "host_vars") for d in dirs[h]):
+            for p in ansible_vars_paths(d, h):
+                settings.extend(_registry_value(p))
+    return settings
+
+
+def _registry_value(path):
+    data = read_vars_file(path)
+    if "docker_engine_image_registry" in data:
+        return [(rel(path), data["docker_engine_image_registry"])]
+    return []
 
 
 # The one-core-host example site's absent list, the block a new goatnet copies.

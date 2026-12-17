@@ -1,0 +1,31 @@
+# A parent group of the member naming another registry: pins.yml overrides it, so it renders.
+# expect: 0
+# trust: yes
+# ansible-file: inventory/zagros.ini [p:children]\nzagros_a_hosts\n[zagros_a_hosts]\nzagros-a-1
+# ansible-file: group_vars/p/x.yml docker_engine_image_registry: "other.example.internal:5443"
+goatnets:
+  zagros:
+    description: the synthetic example goatnet
+    members: [zagros_a_hosts, zagros_b_hosts]
+    image_registry: registry.example.internal:5443/goat
+components:
+  signal-server:
+    owns_state: false
+    rollback: pin-revert
+    var: signal_server_image
+    fleet: ghcr.io/example/signal-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    deviations:
+      zagros_b_hosts:
+        value: ghcr.io/example/signal-server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        reason: the b site runs a candidate
+        over: "ghcr.io/example/signal-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  example-cache:
+    owns_state: false
+    rollback: pin-revert
+    var: example_cache_image
+    fleet: redis@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  example-proxy:
+    owns_state: false
+    rollback: pin-revert
+    var: example_proxy_image
+    fleet: docker.io/example/proxy@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee

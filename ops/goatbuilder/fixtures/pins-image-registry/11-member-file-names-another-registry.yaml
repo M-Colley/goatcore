@@ -1,7 +1,7 @@
 # A member file that sorts after pins.yml and names another registry.
 # expect: 2 the hosts would trust one registry and pull from another
 # trust: yes
-# member-file: docker_engine_image_registry: "other.example.internal:5443"
+# ansible-file: group_vars/zagros_a_hosts/site.yml docker_engine_image_registry: "other.example.internal:5443"
 goatnets:
   zagros:
     description: the synthetic example goatnet

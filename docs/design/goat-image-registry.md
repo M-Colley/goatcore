@@ -123,13 +123,33 @@ the goatnet's signed intent, so a registry change is a new generation.
 The renderer (`ops/pins/generate-pins.py` and `goatbuilder pins`, held equal by
 `ops/goatbuilder/parity-pins-image-registry.sh`) also writes
 `docker_engine_image_registry: "<host>:<port>"` into each member's `pins.yml`,
-so the pins and the `certs.d` directory of section 5 cannot name two
-registries: a member file that sets another value is refused. It refuses:
+so the pins and the `certs.d` directory of section 5 name one registry. The
+member's hosts are those the INI inventories under `ops/ansible/inventory/`
+place in the member or in its `:children` groups at any depth, read as
+Ansible's ini plugin reads them: a section header may end in a comment, and a
+host range such as `zagros-a-[01:03]` stands for each host it names. For each
+member the renderer reads `docker_engine_image_registry` in these files and
+refuses a value other than the rendered one:
+
+- the plain-text vars files (`.yml`, `.yaml`, `.json` or no extension,
+  subdirectories included) of `group_vars/<group>/` for the member, its
+  `:children` groups, and every group the inventories place one of its hosts
+  in, together with that group's ancestors. The member's own ancestors are not
+  read, and neither is the `pins.yml` of a member of the same goatnet;
+- for each of its hosts, every inventory line naming it, and its plain-text
+  vars files in `ops/ansible/host_vars/` and in the `host_vars/` beside each
+  inventory file naming it.
+
+A file is read as Ansible reads it: merge keys (`<<: *anchor`, `<<: [*a, *b]`)
+are applied at every depth, from the inside out, with keys written in the
+mapping winning and, of a list, the earlier mapping winning; a repeated key
+takes its last value. It refuses:
 
 | Table | Refusal |
 |---|---|
 | `image_registry` not `<host>:<port>/<namespace>` (the port may be left out only for a loopback host), or a port outside 1-65535 | names the expected shape |
-| a member's group_vars file other than `pins.yml` setting `docker_engine_image_registry` to a value other than the rendered one | names the file |
+| one of the files or inventory lines above setting `docker_engine_image_registry` to a value other than the rendered one | names the file or host |
+| one of those files setting `docker_engine_image_registry` to a value that is not text (`false`, null, a number), which the docker-engine role cannot read, or to a vault-encrypted value | names the file |
 | an image value already under the goatnet's registry (`goatbuilder adopt` takes the registry prefix off a running reference it declares) | names the component; the table names the upstream reference |
 | an image whose upstream reference names a registry with a port (`localhost:5000/x`) | names the component; under the registry it is not a valid reference |
 | a non-loopback registry, and a member whose group_vars set no `docker_engine_image_registry_ca_src`, `_client_cert_src` or `_client_key_src` | names the member and the missing settings |

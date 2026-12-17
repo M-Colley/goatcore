@@ -134,6 +134,24 @@ pub const VAULT_ENCRYPTED: &str = "is vault-encrypted";
 /// `host_vars` for a host's), in the order Ansible loads them, each as (its path relative
 /// to `repo`, its variables), by the rules of [`group_vars`].
 pub fn vars_by_file(repo: &Path, dir: &str, name: &str) -> Result<Vec<(String, Mapping)>, String> {
+    let mut out = Vec::new();
+    for f in vars_paths(repo, dir, name)? {
+        let rel = f.strip_prefix(repo).unwrap_or(&f).display().to_string();
+        let text = std::fs::read_to_string(&f).map_err(|e| format!("{rel} cannot be read: {e}"))?;
+        if text.trim_start().starts_with("$ANSIBLE_VAULT;") {
+            return Err(format!("{rel} {VAULT_ENCRYPTED}"));
+        }
+        match parse(&text).map_err(|e| format!("{rel} is not readable YAML: {e}"))? {
+            Value::Mapping(m) => out.push((rel, m)),
+            Value::Null => out.push((rel, Mapping::new())),
+            _ => return Err(format!("{rel} is not a mapping of variables")),
+        }
+    }
+    Ok(out)
+}
+
+/// The paths of the vars files [`vars_by_file`] reads, in its order.
+pub fn vars_paths(repo: &Path, dir: &str, name: &str) -> Result<Vec<std::path::PathBuf>, String> {
     let base = repo.join("ops/ansible").join(dir);
     let mut files = Vec::new();
     for ext in ["", ".yml", ".yaml", ".json"] {
@@ -147,20 +165,7 @@ pub fn vars_by_file(repo: &Path, dir: &str, name: &str) -> Result<Vec<(String, M
             break;
         }
     }
-    let mut out = Vec::new();
-    for f in files {
-        let rel = f.strip_prefix(repo).unwrap_or(&f).display().to_string();
-        let text = std::fs::read_to_string(&f).map_err(|e| format!("{rel} cannot be read: {e}"))?;
-        if text.trim_start().starts_with("$ANSIBLE_VAULT;") {
-            return Err(format!("{rel} {VAULT_ENCRYPTED}"));
-        }
-        match parse(&text).map_err(|e| format!("{rel} is not readable YAML: {e}"))? {
-            Value::Mapping(m) => out.push((rel, m)),
-            Value::Null => out.push((rel, Mapping::new())),
-            _ => return Err(format!("{rel} is not a mapping of variables")),
-        }
-    }
-    Ok(out)
+    Ok(files)
 }
 
 fn merged(files: Vec<(String, Mapping)>) -> Mapping {

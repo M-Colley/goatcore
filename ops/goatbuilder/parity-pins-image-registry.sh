@@ -10,8 +10,9 @@
 # (nothing committed moves). Each carries an `# expect: <exit> [needle]` line, an
 # optional `# has: <text>` line (text zagros_a_hosts' pins.yml must hold) and an
 # optional `# trust: yes` line (every member's group_vars set the docker-engine
-# client certificate settings) and an optional `# member-file: <yaml line>` line
-# (written to zagros_a_hosts/site.yml, which loads after pins.yml). Both avenues exit as expected, print the needle,
+# client certificate settings) and optional `# ansible-file: <path> <text>` lines
+# (each written to ops/ansible/<path>, a \n in the text a line break: a member
+# file, an INI inventory, a host's vars). Both avenues exit as expected, print the needle,
 # and on exit 0 write the same pins.yml for every member and the same intent
 # components.
 #
@@ -23,7 +24,7 @@ CASES="$REPO/ops/goatbuilder/fixtures/pins-image-registry"
 SCRATCH="$(mktemp -d)"; trap 'rm -rf "$SCRATCH"' EXIT
 MEMBERS="zagros_a_hosts zagros_b_hosts"
 
-tree() { # $1 destination, $2 table, $3 trust (yes or empty), $4 member-file line
+tree() { # $1 destination, $2 table, $3 trust (yes or empty), $4 ansible-file lines
   mkdir -p "$1"
   ( cd "$REPO" && for d in ops/pins ops/ansible/group_vars ops/ansible/roles ops/consistency ops/enrollment/public-keys ops/release; do [ -e "$d" ] && printf "%s\n" "$d"; done | tar cf - -T - ) | ( cd "$1" && tar xf - )
   for m in $MEMBERS; do
@@ -33,7 +34,11 @@ tree() { # $1 destination, $2 table, $3 trust (yes or empty), $4 member-file lin
         > "$1/ops/ansible/group_vars/$m/registry-trust.yml"
     fi
   done
-  if [ -n "${4:-}" ]; then printf '%s\n' "$4" > "$1/ops/ansible/group_vars/zagros_a_hosts/site.yml"; fi
+  while read -r path text; do
+    [ -n "$path" ] || continue
+    mkdir -p "$(dirname "$1/ops/ansible/$path")"
+    printf '%b\n' "$text" > "$1/ops/ansible/$path"
+  done <<< "${4:-}"
   cp "$2" "$1/ops/pins/fleet-pins.yaml"
 }
 resolved() { # $1 tree
@@ -58,7 +63,7 @@ for case in "$CASES"/*.yaml; do
   read -r want needle < <(sed -n 's/^# expect: //p' "$case")
   has="$(sed -n 's/^# has: //p' "$case")"
   trust="$(sed -n 's/^# trust: //p' "$case")"
-  extra="$(sed -n 's/^# member-file: //p' "$case")"
+  extra="$(sed -n 's/^# ansible-file: //p' "$case")"
   bad=""
   for av in py rs; do
     tree "$SCRATCH/$name/$av" "$case" "$trust" "$extra"
