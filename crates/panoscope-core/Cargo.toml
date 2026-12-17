@@ -8,7 +8,7 @@ description = "Shared substrate for the panoscope/stethoscope/flashlight inspect
 repository = "https://github.com/usareur-af/goatcore"
 
 [dependencies]
-base64 = "0.22"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 sha2 = "0.10"
 hex = "0.4"
 # Zenoh SDK — needed by the `tls` module's apply_tls_to_zenoh_config

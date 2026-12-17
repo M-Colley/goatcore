@@ -13,7 +13,7 @@ publish = false
 grant-crypto = { path = "../../grant-crypto/sdk/core" }
 p256 = { version = "0.14", features = ["ecdsa", "pem", "pkcs8"] }
 sha2 = "0.10"
-base64 = "0.22"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 pem = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

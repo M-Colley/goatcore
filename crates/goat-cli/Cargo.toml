@@ -85,7 +85,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Phase F.3 — `goat client bundle import` base64-encodes the CBOR
 # bundle bytes into the JSON-RPC params field so the daemon can
 # decode back to bytes server-side (JSON has no native byte type).
-base64 = "0.22"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 # Phase F.3 — `goat client` needs unix-socket support out of tokio.
 # The "net" feature pulls in UnixStream + UnixListener; the existing
 # top-level tokio dep already enables io-util / io-std / process.

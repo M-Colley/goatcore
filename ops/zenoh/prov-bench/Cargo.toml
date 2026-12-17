@@ -14,7 +14,7 @@ description = "Per-sample cost of the prov v1 attachment (ADR 1251 phase 1): ECD
 p256 = { version = "0.14", features = ["ecdsa", "getrandom"] }
 sha2 = "0.10"
 serde_json = "1"
-base64 = "0.22"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 
 [profile.release]
 debug = false

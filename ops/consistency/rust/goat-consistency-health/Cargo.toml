@@ -29,4 +29,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # tamper and accepts the revert. Same crate + version the library verifies
 # with, so the tests exercise the production decode path.
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
-base64 = "0.22"
+base64 = { version = "0.23", default-features = false, features = ["std"] }

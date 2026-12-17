@@ -1139,7 +1139,7 @@ dependencies = [
 name = "goat-consistency"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "hex",
  "p256",
  "rustls",
@@ -1173,7 +1173,7 @@ name = "goat-consistency-health"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "goat-consistency",
  "goat-consistency-wire",

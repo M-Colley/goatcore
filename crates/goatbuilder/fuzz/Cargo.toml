@@ -20,7 +20,7 @@ goatbuilder = { path = ".." }
 goat-errors = { path = "../../goat-errors" }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
-base64 = "0.22"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 # The second implementation of the intent's canonical form and hash, for the
 # `intent` target's differential check.
 goat-consistency = { path = "../../../ops/consistency/rust/goat-consistency" }
