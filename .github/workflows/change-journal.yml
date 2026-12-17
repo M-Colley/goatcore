@@ -41,6 +41,11 @@ jobs:
           echo "pin:  $pin"; echo "file: $want"
           [ "$pin" = "$want" ] || { echo "::error file=ops/pins/fleet-pins.yaml::change-journal's pin is not the sha256 of sql/change_journal.sql; move the pin to $want"; exit 1; }
 
+      # The standalone repository runs its mirror workflow from its own main, so a
+      # file that does not parse must be refused here, before a sync takes it there.
+      - name: The mirror's sync script and workflow file pass their tests
+        run: python3 -m unittest discover -s ops/postgres/change-journal/mirror -p 'test_*.py'
+
       - name: Run the tests
         shell: bash
         run: |
