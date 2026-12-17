@@ -92,6 +92,7 @@ on:
       - 'ops/ci/check-rollback-coverage.sh'
       - 'ops/ci/rollback-coverage-argv.py'
       - 'ops/ci/test-rollback-coverage.sh'
+      - 'ops/scripts/rollback-coverage.sh'
       - 'ops/ansible/roles/goat-get/meta/**'
       - 'ops/ansible/roles/goat-docs/meta/**'
       - 'ops/scripts/served-payloads.py'

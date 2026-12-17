@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test-rollback-coverage.sh — check-rollback-coverage.sh sees a role that brings
 # a compose service up with its command given as a YAML list, and fails it
-# when the role drops the rollback-ledger dependency.
+# when the role drops the rollback-ledger dependency; and the per-host report,
+# ops/scripts/rollback-coverage.sh, refuses to report on a host it cannot read.
 #
 #   bash ops/ci/test-rollback-coverage.sh
 set -euo pipefail
@@ -37,6 +38,38 @@ printf -- '---\ndependencies:\n  - role: rollback-ledger\n    vars: {rollback_co
   > "$W/tree/ops/ansible/roles/listform/meta/main.yml"
 if bash "$HERE/check-rollback-coverage.sh" "$W/tree" > "$W/out" 2>&1 && grep -q "1 deploying roles, 1 covered" "$W/out"; then
   ok "the same role with the ledger dependency passes and is counted"; else bad "the same role with the ledger dependency passes and is counted"; fi
+
+# The per-host report, run from the fixture tree with a stand-in ssh on PATH that
+# prints $SSH_OUT and exits $SSH_RC.
+mkdir -p "$W/bin" "$W/tree/ops/scripts"
+cp "$HERE/../scripts/rollback-coverage.sh" "$W/tree/ops/scripts/"
+cat > "$W/bin/ssh" <<'SH'
+#!/usr/bin/env bash
+[ -z "$SSH_OUT" ] || printf '%s\n' "$SSH_OUT"
+[ "$SSH_RC" -eq 0 ] || echo "stand-in ssh: read failed" >&2
+exit "$SSH_RC"
+SH
+chmod +x "$W/bin/ssh"
+report() { # <ssh exit status> <ssh output>; sets rc
+  rc=0
+  SSH_RC="$1" SSH_OUT="$2" PATH="$W/bin:$PATH" \
+    bash "$W/tree/ops/scripts/rollback-coverage.sh" zagros 192.0.2.10 > "$W/out" 2>&1 || rc=$?
+}
+
+# 255: ssh could not connect. 2: ssh connected and ls could not read the directory.
+for s in 255 2; do
+  report "$s" ""
+  if [ "$rc" -ne 0 ] && grep -q '^UNKNOWN: host ledger unreadable' "$W/out" && ! grep -q 'deployed-but-unwired' "$W/out"; then
+    ok "a host read that fails with $s is UNKNOWN and non-zero, with no gap reported"; else bad "a host read that fails with $s is UNKNOWN and non-zero, with no gap reported (rc=$rc)"; fi
+done
+
+report 0 ""
+if [ "$rc" -eq 0 ] && grep -q '^host ledger read: ' "$W/out" && grep -q ' 0 deployed-but-unwired' "$W/out"; then
+  ok "a host read that succeeds and lists nothing reports a gap of zero"; else bad "a host read that succeeds and lists nothing reports a gap of zero (rc=$rc)"; fi
+
+report 0 listform
+if [ "$rc" -eq 0 ] && grep -q ' 1 deployed-but-unwired' "$W/out" && grep -qx '  listform' "$W/out"; then
+  ok "a role deployed on the host without a hosts entry is the gap, named"; else bad "a role deployed on the host without a hosts entry is the gap, named (rc=$rc)"; fi
 
 echo "rollback-coverage: $pass passed, $failn failed"
 (( failn == 0 ))

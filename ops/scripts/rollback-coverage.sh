@@ -22,6 +22,9 @@
 #   ssh_user defaults to the account the project declares for its machines
 #   (deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml); with neither, ssh
 #   picks the account itself (~/.ssh/config, else the local user name).
+#
+# Exit: 0 when the host's ledger directory was read, whatever the gap; 2, with
+# an UNKNOWN line and no report, when it was not.
 set -euo pipefail
 
 SITE="${1:?usage: $0 <site-label> <host> [ssh_user]}"
@@ -46,9 +49,13 @@ done < <(
     | awk -F/ '{for(i=1;i<=NF;i++) if($i=="roles"){print $(i+1); break}}' | sort -u
 )
 
-# One round-trip: which roles have an on-host ledger dir here.
-LEDGERS="$(ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 "$SSH_TARGET" \
-  'ls -1 /var/lib/goat/ 2>/dev/null' 2>/dev/null || true)"
+# One round-trip: which roles have an on-host ledger dir here. A failed read is
+# not an empty ledger: without the list there is no gap to report.
+if ! LEDGERS="$(ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 "$SSH_TARGET" \
+  'ls -1 /var/lib/goat/')"; then
+  echo "UNKNOWN: host ledger unreadable: site=$SITE host=$HOST: could not list /var/lib/goat/ over ssh; coverage not checked." >&2
+  exit 2
+fi
 deployed_here() { echo "$LEDGERS" | grep -qxF "$1"; }
 
 wired() {
@@ -76,6 +83,7 @@ done
 fi
 
 echo
+echo "host ledger read: $HOST:/var/lib/goat/"
 echo "site=$SITE host=$HOST : ${#DEPLOYING[@]} deploying roles; ${n_dep} deployed here; ${n_target} targetable; ${n_gap} deployed-but-unwired."
 if [ "$n_gap" -gt 0 ]; then
   echo "GAP (deployed on $SITE but no hosts-entry — add this host to their deploy-history.yml):"
