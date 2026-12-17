@@ -86,15 +86,19 @@ def fetch_identities(kratos: str) -> list[dict]:
 def fetch_latest_sessions(kratos: str) -> tuple[int, dict[str, float]]:
     """(check_up, identity_id → newest authenticated_at unix). Pages through
     /admin/sessions (active + expired — dormancy needs the LAST login, which
-    may be an expired session). Degrades to check_up=0 on any failure (older
-    Kratos without the endpoint, etc.) — the peer axis still reports."""
+    may be an expired session). Kratos leaves the identity out of each session
+    unless the request says expand=identity. Degrades to check_up=0 on any
+    failure (older Kratos without the endpoint, sessions that name no identity,
+    etc.) — the peer axis still reports."""
     latest: dict[str, float] = {}
-    url = kratos.rstrip("/") + "/admin/sessions?page_size=250"
+    sessions = 0
+    url = kratos.rstrip("/") + "/admin/sessions?page_size=250&expand=identity"
     try:
         for _ in range(40):  # bound: 10k sessions
             data, headers = fetch_json(url, {})
             if not isinstance(data, list):
                 break
+            sessions += len(data)
             for s in data:
                 ident = (s.get("identity") or {}).get("id") or s.get("identity_id")
                 ts = parse_ts(str(s.get("authenticated_at") or ""))
@@ -112,6 +116,8 @@ def fetch_latest_sessions(kratos: str) -> tuple[int, dict[str, float]]:
             # on every run after the first page. Resolve it against the
             # page we just fetched.
             url = urllib.parse.urljoin(url, nxt)
+        if sessions and not latest:
+            raise ValueError(f"none of {sessions} sessions names an identity and a sign-in time")
         return 1, latest
     except Exception as e:  # noqa: BLE001 — degrade, never crash the cron
         print(f"dormancy-report: sessions fetch failed: {e}", file=sys.stderr)

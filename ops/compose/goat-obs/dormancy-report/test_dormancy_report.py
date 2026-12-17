@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for dormancy-report's device-expiry count (ADR 1216).
+"""Tests for dormancy-report: the device-expiry count (ADR 1216) and the
+last sign-in it reads from Kratos.
 
 A NETWORK, CONTROL or EDGE-SERVER peer with a NetBird login or inactivity
 expiration turned on drops off the mesh when the timer runs out. The fixture
@@ -9,14 +10,18 @@ engineer laptop; the last two must never be counted.
 
 Run: python3 -m unittest discover -s ops/compose/goat-obs/dormancy-report
 """
+import contextlib
+import http.server
 import importlib.util
 import io
 import json
 import os
 import pathlib
 import tempfile
+import threading
 import unittest
 import unittest.mock
+import urllib.parse
 
 HERE = pathlib.Path(__file__).parent
 _spec = importlib.util.spec_from_file_location("dormancy_report", HERE / "dormancy_report.py")
@@ -76,6 +81,63 @@ class RenderTest(unittest.TestCase):
     def test_not_written_when_peer_list_unread(self):
         body = dr.render_prom("zagros", 0, {}, {}, 0, 0)
         self.assertNotIn("goat_device_peer_expiry_enabled{", body)
+
+
+@contextlib.contextmanager
+def kratos(sessions, names_identity=True):
+    """GET /admin/sessions as Kratos v1.3.1 answers it: two sessions a page, a
+    relative rel="next" link that keeps the query, and the identity only when
+    the request says expand=identity. names_identity=False leaves it out of
+    every answer."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = dict(urllib.parse.parse_qsl(u.query))
+            at = int(q.get("page_token", 0))
+            rows = []
+            for ident, ts in sessions[at:at + 2]:
+                row = {"id": "s", "authenticated_at": ts}
+                if names_identity and q.get("expand") == "identity":
+                    row["identity"] = {"id": ident}
+                rows.append(row)
+            self.send_response(200)
+            if at + 2 < len(sessions):
+                nxt = urllib.parse.urlencode({**q, "page_token": at + 2})
+                self.send_header("Link", f'<{u.path}?{nxt}>; rel="next"')
+            self.end_headers()
+            self.wfile.write(json.dumps(rows).encode())
+
+        def log_message(self, *a):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as srv:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{srv.server_port}"
+        finally:
+            srv.shutdown()
+
+
+class SessionsTest(unittest.TestCase):
+    SESSIONS = [("a", "2026-01-01T00:00:00Z"), ("b", "2026-01-02T00:00:00Z"),
+                ("a", "2026-01-03T00:00:00Z")]
+
+    def test_newest_sign_in_of_each_person_over_every_page(self):
+        with kratos(self.SESSIONS) as url:
+            self.assertEqual(dr.fetch_latest_sessions(url), (1, {
+                "a": dr.parse_ts("2026-01-03T00:00:00Z"), "b": dr.parse_ts("2026-01-02T00:00:00Z")}))
+
+    def test_sessions_that_name_no_identity_fail_the_check(self):
+        err = io.StringIO()
+        with kratos(self.SESSIONS, names_identity=False) as url, \
+                unittest.mock.patch("sys.stderr", err):
+            self.assertEqual(dr.fetch_latest_sessions(url), (0, {}))
+        self.assertIn("none of 3 sessions names an identity", err.getvalue())
+
+    def test_no_session_at_all_is_not_a_failure(self):
+        with kratos([]) as url:
+            self.assertEqual(dr.fetch_latest_sessions(url), (1, {}))
 
 
 class MainTest(unittest.TestCase):
