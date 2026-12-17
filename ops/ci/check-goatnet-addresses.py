@@ -53,7 +53,8 @@ def declared_mesh(repo):
 
 
 def declared_bad_day(repo):
-    """breakglass-path ssh_hosts across every group's vars.yml, with the file:line they are declared on."""
+    """breakglass-path ssh_hosts across every group's vars.yml, each with every file that declares it.
+    One bad-day node can serve several groups (a goatnet and its site), and each declares it."""
     out = {}
     for path in sorted(glob.glob(os.path.join(repo, "ops/ansible/group_vars/*/vars.yml"))):
         try:
@@ -71,7 +72,7 @@ def declared_bad_day(repo):
             # network (a personal tailnet), which no deployer but its owner can reach.
             if any(ipaddress.ip_address(host) in p for p in PRIVATE):
                 continue
-            out.setdefault(host, os.path.relpath(path, repo))
+            out.setdefault(host, []).append(os.path.relpath(path, repo))
     return out
 
 
@@ -115,8 +116,8 @@ def scan(repo, mesh, bad):
                     if own_row and own_row.group(1) not in mesh:
                         continue
                     for a in ADDR.findall(line):
-                        if a in bad and not bad_day_file and not (rel == bad[a] and in_breakglass_block(lines, n - 1)):
-                            offenders.append(f"{rel}:{n}: {a} is a bad-day address (declared under breakglass-path in {bad[a]}); it is not a deploy, validation or onboarding address")
+                        if a in bad and not bad_day_file and not (rel in bad[a] and in_breakglass_block(lines, n - 1)):
+                            offenders.append(f"{rel}:{n}: {a} is a bad-day address (declared under breakglass-path in {', '.join(bad[a])}); it is not a deploy, validation or onboarding address")
                     # 2. An inventory row for a management host at an address that is neither its mesh IP, a door landing nor a LAN bootstrap address.
                     m = ROW.match(line.strip())
                     if m and m.group(1) in mesh:
@@ -144,6 +145,11 @@ def self_test():
         Path(t, "ops/ansible/inventory/mgmt-hosts.ini").write_text(
             "[x_hosts]\nmgmt-x-01-thor ansible_host=100.127.0.41 ansible_user=u\n")
         Path(t, "ops/validation/values-x.yaml").write_text("orin_a: \"u@100.127.0.41\"\n")
+        # A second group (a site of the same goatnet) declares the same bad-day node under its own breakglass-path.
+        os.makedirs(os.path.join(t, "ops/ansible/group_vars/x_site_hosts"))
+        Path(t, "ops/ansible/group_vars/x_site_hosts/vars.yml").write_text(
+            "operator_ssh_scopes:\n  breakglass-path:\n    - { ssh_host: \"100.127.0.252\", ssh_user: u }\n"
+            "    - { ssh_host: \"192.0.2.10\", ssh_user: u, ssh_jump: \"u@100.127.0.252\" }\n")
         mesh, bad = declared_mesh(t), declared_bad_day(t)
         assert scan(t, mesh, bad) == [], scan(t, mesh, bad)
         Path(t, "ops/validation/values-x.yaml").write_text("orin_a: \"u@100.127.0.252\"\n")
@@ -154,7 +160,7 @@ def self_test():
         assert any("100.127.0.248" in o for o in got), got
         assert not any(o.startswith("ops/ansible/group_vars") for o in got), got
         assert len(got) == 2, got
-    print("self-test ok: clean tree passes; a bad-day address in a value and a foreign inventory address are both refused")
+    print("self-test ok: clean tree passes, a bad-day node declared by two groups included; a bad-day address in a value and a foreign inventory address are both refused")
     return 0
 
 
