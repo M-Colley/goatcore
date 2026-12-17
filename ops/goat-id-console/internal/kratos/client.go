@@ -75,18 +75,30 @@ type Credential struct {
 	// for credential types whose config carries no credentials array (totp,
 	// lookup_secret — for those, presence in the map is what matters).
 	EnrolledKeys int `json:"enrolled_keys"`
+	// PasswordlessAddedAt is when each enrolled WebAuthn key that signs in
+	// alone (is_passwordless) was added, from config.credentials[].added_at.
+	// Neither field is secret.
+	PasswordlessAddedAt []time.Time `json:"passwordless_added_at,omitempty"`
 }
 
 func (c *Credential) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Config struct {
-			Credentials []json.RawMessage `json:"credentials"`
+			Credentials []struct {
+				IsPasswordless bool      `json:"is_passwordless"`
+				AddedAt        time.Time `json:"added_at"`
+			} `json:"credentials"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
 	c.EnrolledKeys = len(raw.Config.Credentials)
+	for _, k := range raw.Config.Credentials {
+		if k.IsPasswordless {
+			c.PasswordlessAddedAt = append(c.PasswordlessAddedAt, k.AddedAt)
+		}
+	}
 	return nil
 }
 
@@ -687,6 +699,12 @@ func (c *Client) LastActiveSession(ctx context.Context, id string) (*Session, er
 		}
 	}
 	return best, nil
+}
+
+// DisableSession ends one session (DELETE /admin/sessions/{id}).
+func (c *Client) DisableSession(ctx context.Context, sessionID string) error {
+	u := fmt.Sprintf("%s/admin/sessions/%s", c.AdminURL, url.PathEscape(sessionID))
+	return c.doJSON(ctx, http.MethodDelete, u, nil, nil)
 }
 
 func (c *Client) RevokeIdentitySessions(ctx context.Context, id string) error {

@@ -434,6 +434,9 @@ export R2_ACCESS_KEY_ID=""  # SECRET
 # ops/ansible/group_vars/all.yml
 export R2_SECRET_ACCESS_KEY=""  # SECRET
 
+# ops/goat-id-console/internal/config/config.go
+export RECOVERY_HOOK_TOKEN=""  # SECRET
+
 # ops/compose/mgmt-host/docker-compose.relay-health.yml, ops/compose/relay-health-standalone/docker-compose.public.yml …
 export RELAY_METRICS_BEARER_TOKEN=""  # SECRET
 

@@ -79,10 +79,11 @@ var (
 // its class.
 var routeWriteClasses = map[string]routeClass{
 	// --- public and candidate
-	"POST /__goat/probation/request": cls("C21", cNew),
-	"POST /invites/{token}/accept":   cls("C39, C41, C48", cUnique, cNew),
-	"POST /public/onboard/submit":    cls("C2", cUnique),
-	"POST /api/notify":               noWrite("sends mail"),
+	"POST /__goat/probation/request":             cls("C21", cNew),
+	"POST /invites/{token}/accept":               cls("C39, C41, C48", cUnique, cNew),
+	"POST /public/onboard/submit":                cls("C2", cUnique),
+	"POST /api/notify":                           noWrite("sends mail"),
+	"POST /internal/recovery/passkey-registered": noWrite("C52 (X11): ends this site's Kratos sessions, which do not replicate"),
 	// Registered without a method, so it takes every method.
 	"/internal/probation/auth": noWrite("a ForwardAuth decision: reads"),
 
@@ -261,11 +262,12 @@ func actionClass(s *Server, r *http.Request) ([]int, string) {
 // site and costs no store read. TestWriteClassCheckRunsAfterAuthentication
 // holds every listed route to one of the two.
 var unauthenticatedWriteRoutes = map[string]bool{
-	"POST /__goat/probation/request": true,
-	"POST /invites/{token}/accept":   true,
-	"POST /public/onboard/submit":    true,
-	"POST /api/notify":               true,
-	"/internal/probation/auth":       true,
+	"POST /__goat/probation/request":             true,
+	"POST /invites/{token}/accept":               true,
+	"POST /public/onboard/submit":                true,
+	"POST /api/notify":                           true,
+	"POST /internal/recovery/passkey-registered": true,
+	"/internal/probation/auth":                   true,
 }
 
 // writeClassPending is what routeMux leaves on a request for the

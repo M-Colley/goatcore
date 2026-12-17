@@ -366,6 +366,7 @@ func (s *Server) Routes() http.Handler {
 	// and fires stage emails directly, but kept for an external notify source;
 	// 404s when NOTIFY_TOKEN is unset.
 	mux.HandleFunc("POST /api/notify", s.handleNotify)
+	mux.HandleFunc("POST /internal/recovery/passkey-registered", s.handlePasskeyRegistered)
 
 	// --- MACHINE onboarding realm ---
 	// Per-handle keys (ONBOARD_OPERATOR_API_KEYS) + participant-key portal
