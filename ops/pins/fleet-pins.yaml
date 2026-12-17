@@ -53,6 +53,9 @@ components:
     owns_state: true
     rollback: pin-revert
     rollback_via: play
+    # ADR 1340: SQL in the site databases; no listener of its own.
+    mitigation:
+      exposure: none
     artifact_type: config
     var: change_journal_ref
     image_workflow: null
@@ -71,6 +74,9 @@ components:
     owns_state: true
     rollback: pin-revert
     rollback_via: play
+    # ADR 1340: SQL in the Kratos database; no listener of its own.
+    mitigation:
+      exposure: none
     artifact_type: config
     var: hub_authority_ref
     image_workflow: null
@@ -90,6 +96,9 @@ components:
     owns_state: false
     rollback: pin-revert
     rollback_via: play
+    # ADR 1340: a script the play installs; no listener.
+    mitigation:
+      exposure: none
     artifact_type: config
     var: wal_retention_governor_ref
     image_workflow: null
@@ -117,6 +126,9 @@ components:
   mgmt-host-bootstrap:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a CLI run on demand (compose run --rm); no listener.
+    mitigation:
+      exposure: none
     var: mgmt_host_bootstrap_image
     fleet: ghcr.io/{{ ghcr_org }}/mgmt-host-bootstrap:sha-0d315a9@sha256:75c33fdfb2d54594793fb7ae501a692c76cb90030f454ef585d2133f204306ea
     image_workflow: .github/workflows/mgmt-host-bootstrap.yml
@@ -130,6 +142,9 @@ components:
   goat-fed-republisher:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: dials out to the core router; metrics on loopback only.
+    mitigation:
+      exposure: none
     var: goat_fed_republisher_image
     image_workflow: .github/workflows/goat-fed-republisher-image.yml
     source_commit: 493e49dc6b239bfb633d1d99422dee5fa5257faa
@@ -223,6 +238,9 @@ components:
   consistency-health:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a fabric client; no published port.
+    mitigation:
+      exposure: none
     var: consistency_health_image
     image_workflow: .github/workflows/consistency-health-image.yml
     source_commit: 76b6b0ffa38c3fe43620465df8414182921850a4
@@ -256,6 +274,9 @@ components:
   onboard-runner:
     owns_state: true
     rollback: pin-revert
+    # ADR 1340: a mgmt-network client; no published port.
+    mitigation:
+      exposure: none
     var: onboard_runner_image
     image_workflow: .github/workflows/onboard-runner-image.yml
     ledger_component: onboard-runner
@@ -306,6 +327,9 @@ components:
   crypto-posture:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: probes the router as a client; no published port.
+    mitigation:
+      exposure: none
     var: crypto_posture_image
     image_workflow: .github/workflows/crypto-posture-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -316,6 +340,9 @@ components:
   fabric-crawler:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a fabric client; no published port.
+    mitigation:
+      exposure: none
     var: fabric_crawler_image
     image_workflow: .github/workflows/fabric-crawler-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -326,6 +353,9 @@ components:
   fabric-health:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a fabric client; no published port.
+    mitigation:
+      exposure: none
     var: fabric_health_image
     image_workflow: .github/workflows/fabric-health-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -358,6 +388,9 @@ components:
   grant-keyd:
     owns_state: true
     rollback: none
+    # ADR 1340: no published port; metrics only on the mgmt docker network.
+    mitigation:
+      exposure: none
     var: grant_keyd_image
     image_workflow: .github/workflows/grant-keyd-image.yml
     ledger_component: grant-keyd
@@ -380,6 +413,9 @@ components:
   mesh-health:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a publisher; no published port.
+    mitigation:
+      exposure: none
     var: mesh_health_image
     image_workflow: .github/workflows/mesh-health-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -390,6 +426,9 @@ components:
   node-net-health:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a publisher; no published port.
+    mitigation:
+      exposure: none
     var: node_net_health_image
     image_workflow: .github/workflows/node-net-health-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -399,6 +438,9 @@ components:
   ntp-health-pub:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a publisher; no published port.
+    mitigation:
+      exposure: none
     var: ntp_health_pub_image
     image_workflow: .github/workflows/ntp-health-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -428,6 +470,9 @@ components:
   presence-health:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a publisher; no published port.
+    mitigation:
+      exposure: none
     var: presence_health_image
     image_workflow: .github/workflows/presence-health-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -448,6 +493,9 @@ components:
   time-health:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a publisher; no published port.
+    mitigation:
+      exposure: none
     var: time_health_image
     image_workflow: .github/workflows/time-health-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -462,6 +510,9 @@ components:
   peer-health:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a publisher; no published port.
+    mitigation:
+      exposure: none
     var: peer_health_image
     image_workflow: .github/workflows/peer-health-image.yml
     image_repository: USAREUR-AF/goatstuff
@@ -514,6 +565,9 @@ components:
   surface-visit:
     owns_state: false
     rollback: pin-revert
+    # ADR 1340: a fabric publisher; no published port.
+    mitigation:
+      exposure: none
     opt_in: true
     var: surface_visit_image
     image_workflow: null
