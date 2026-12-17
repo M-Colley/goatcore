@@ -3,9 +3,9 @@
 
 A goatrope machine is a tap that also runs goatrope's decode-and-send
 (ops/goatbuilder/targets/goatrope.yaml). The VM type declares the machine listening on two
-ports with one [[send]] that writes what it matches on tap0 to a file in goatrope's send
-directory, installs goatrope from this checkout's public, opt-in pin, and runs the steps
-that show the declaration refused without a role, the send's output, the tap still
+ports with two [[send]]s on tap0, one to a file in goatrope's send directory and one to a
+network destination, installs goatrope from this checkout's public, opt-in pin, and runs
+the steps that show each wrong declaration refused, both sends' output, the tap still
 silent, and doctor --target --live. The script is sourced here with its harness functions
 stubbed; type_cases prints the steps it would run."""
 import re
@@ -39,19 +39,42 @@ def var(name, **kw):
 
 
 class GoatropeVmType(unittest.TestCase):
-    def test_the_machine_declares_a_listening_tap_and_one_send_to_its_own_file(self):
+    def test_the_machine_declares_a_listening_tap_and_a_send_to_its_own_file_and_one_to_the_network(self):
         hv = yaml.safe_load(var("HOST_VARS"))
         self.assertEqual(hv["tap"]["mode"], "listen")
         self.assertEqual(hv["tap"]["ports"], ["tap0", "tap1"])
         self.assertEqual(hv["goatrope_record"]["ports"], ["tap0", "tap1"])
         rope = tomllib.loads(hv["goatrope_extra_toml"])
         self.assertEqual(set(rope), {"send"})
-        (send,) = rope["send"]
+        send, net = rope["send"]
         self.assertIn(send["port"], hv["tap"]["ports"])
         self.assertEqual(send["match"]["dst_port"], 5000)
         (to,) = send["to"]
         self.assertTrue(to["url"].startswith("file:///var/lib/goatrope/send/"), to)
         self.assertEqual(to["format"], "jsonl")
+        # The other goes to this machine, as the VM reaches it over mgmt0, at the port
+        # udp-feed.py listens on.
+        self.assertEqual((net["port"], net["match"]), ("tap0", {"protocol": "udp", "dst_port": 40200}))
+        (url,) = net["to"]
+        self.assertRegex(url, r"^udp://10\.0\.2\.2:\d+$")
+        feed = var("{ROPE_FEED[*]}").split()
+        self.assertEqual(feed[feed.index("--sink") + 1], url.rsplit(":", 1)[1])
+        self.assertEqual(feed[feed.index("--port") + 1], "40200")
+
+    def test_each_refused_declaration_has_one_thing_wrong(self):
+        good = yaml.safe_load(var("HOST_VARS"))
+        sends = tomllib.loads(good.pop("goatrope_extra_toml"))["send"]
+        extra = {}
+        for name in ("ROPE_EXTRA_TAP", "ROPE_EXTRA_RELAY", "ROPE_BAD_TOML"):
+            hv = yaml.safe_load(var(name))
+            extra[name] = hv.pop("goatrope_extra_toml")
+            self.assertEqual(hv, good, name)
+        for name, table in (("ROPE_EXTRA_TAP", "tap"), ("ROPE_EXTRA_RELAY", "relay")):
+            doc = tomllib.loads(extra[name])
+            self.assertEqual(set(doc), {"send", table}, name)
+            self.assertEqual(doc["send"], sends, name)
+        with self.assertRaises(tomllib.TOMLDecodeError):
+            tomllib.loads(extra["ROPE_BAD_TOML"])
 
     def test_goatrope_comes_from_this_checkouts_public_opt_in_pin(self):
         self.assertEqual(var("PUBLIC"), "goatrope")
@@ -75,13 +98,40 @@ class GoatropeVmType(unittest.TestCase):
         p = source(then="type_cases")
         self.assertEqual(p.returncode, 0, p.stderr)
         steps = {m.group(1): m.group(2) for m in re.finditer(r"^STEP (\S+) (\d+)", p.stdout, re.M)}
-        want = {"refused-no-role": "1", "refused-only-records": "1", "plan-names-the-send": "0", "phase-13": "0",
-                "goatrope-check": "0", "send-running": "0", "sent-to-the-file": "0", "listen-sends-nothing": "0",
+        want = {"refused-no-role": "1", "refused-only-records": "1", "refused-tap-table": "1",
+                "refused-relay": "1", "refused-bad-toml": "1", "plan-names-the-send": "0", "phase-13": "0",
+                "goatrope-check": "0", "send-running": "0", "sent-to-the-file": "0",
+                "sent-to-the-network": "0", "listen-sends-nothing": "0",
                 "phase-13-again": "0", "goatrope-left-alone": "0", "doctor-live": "1"}
         for name, rc in want.items():
             self.assertEqual(steps.get(name), rc, (name, p.stdout))
-        self.assertIn("|decode-and-send: send feed-a on tap0 to 1 destination", p.stdout)
+        self.assertIn("|decode-and-send: send feed-a on tap0 to 1 destination; send feed-b on tap0 to 1 destination", p.stdout)
+        # Every refusal is GB-605, before any phase.
+        for line in re.findall(r"^STEP refused-.*$", p.stdout, re.M):
+            self.assertIn("|GB-605", line)
+            self.assertIn("|!Phase 1 ·", line)
         self.assertIn('|"payload_hex": "', p.stdout)
+        # What each step must say, so that a step losing its reason or its count fails here.
+        says = {m.group(1): m.group(2).split(" |") for m in re.finditer(r"^STEP (\S+) \d+ \|(.*)$", p.stdout, re.M)}
+        for name, text in {"refused-no-role": "its host_vars declare no goatrope_extra_toml",
+                           "refused-only-records": "a machine that only records is a network-tap",
+                           "refused-tap-table": "[tap] is rendered by goatrope's play",
+                           "refused-relay": "it declares [relay]",
+                           "refused-bad-toml": "it is not TOML",
+                           "sent-to-the-file": "lines: 3",
+                           "sent-to-the-network": "received 500 of them at the send's destination"}.items():
+            self.assertIn(text, says[name], name)
+        self.assertIn("no frame sent", says["sent-to-the-network"])
+
+    def test_the_network_send_fails_when_either_tap_port_sends_a_frame(self):
+        # The VM's counters, read once before the feed and once after it.
+        run = """vm_ssh() {{ local n=0; [ ! -e "$D/read" ] || n=1; : > "$D/read"
+  case "$1" in *tap0*) printf '%s ' $((11 + n * {0})) ;; esac; case "$1" in *tap1*) printf '%s ' $((7 + n * {1})) ;; esac; }}
+D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT; ROPE_FEED=(true); rope_feed"""
+        for moved, rc in (((0, 0), 0), ((1, 0), 1), ((0, 1), 1)):
+            p = source(then=run.format(*moved))
+            self.assertEqual(p.returncode, rc, (moved, p.stdout, p.stderr))
+            self.assertIn("before 11 7", p.stdout)
 
     def test_ci_runs_it(self):
         wf = (ROOT / ".github/workflows/vm-types.yml").read_text()
