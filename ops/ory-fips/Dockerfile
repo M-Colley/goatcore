@@ -56,7 +56,7 @@
 # information), without changing either program's source.
 
 # Runtime base through the runtime-shell role (ops/base-images/, ADR 1220).
-ARG BASE_RUNTIME_SHELL=cgr.dev/chainguard/wolfi-base:latest@sha256:8509ee4351a2e501b7f98201f2e2642396e82020c61a589cacdcfe74b9de46c1
+ARG BASE_RUNTIME_SHELL=cgr.dev/chainguard/wolfi-base:latest@sha256:349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464
 
 # The Go build stage is the upstream golang image, not the go-build role: the
 # Chainguard Go image carries no lib/fips140 snapshots, so GOFIPS140 cannot

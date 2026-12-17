@@ -32,7 +32,7 @@ ARG RUST_VERSION=1.92
 
 # Base images are build arguments named for their role; the defaults are
 # the public images in ops/base-images/ (docs/design/base-images.md).
-ARG BASE_RUNTIME_CC=cgr.dev/chainguard/glibc-dynamic:latest@sha256:671a621016fb33812136dea6182b1db957996d3c8c618187aaf86abd9b14af53
+ARG BASE_RUNTIME_CC=cgr.dev/chainguard/glibc-dynamic:latest@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763
 # Go toolchain for the AWS-LC FIPS module build, the one the data router FIPS
 # image builds the same module with.
 ARG GO_FIPS_BUILD=golang:1.24-bookworm@sha256:1a6d4452c65dea36aac2e2d606b01b4a029ec90cc1ae53890540ce6173ea77ac

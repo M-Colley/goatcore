@@ -62,7 +62,7 @@
 
 # Runtime base through the runtime-static role (ops/base-images/, ADR 1220):
 # no shell, as in the upstream images, which build FROM scratch.
-ARG BASE_RUNTIME_STATIC=cgr.dev/chainguard/static:latest@sha256:fc42af33e643f20d08baf03cddcc1c02ba57052dfb02edb0d79f3fc47bcea8d9
+ARG BASE_RUNTIME_STATIC=cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 
 # The Go build stage is the upstream golang image, not the go-build role: the
 # Chainguard Go image carries no lib/fips140 snapshots, so GOFIPS140 cannot
