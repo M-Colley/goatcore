@@ -7,6 +7,9 @@ setup() {
   export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/job-output"
   export ACL_FIXTURE_PATHS="$BATS_TEST_TMPDIR/changed-paths"
   export ACL_GIT_FAILURE=0
+  # The selection tests everything on a run started by hand; a test that wants
+  # another event sets it, so the runner's own event does not decide the result.
+  export GITHUB_EVENT_NAME=pull_request
   mkdir -p "$BATS_TEST_TMPDIR/bin"
 
   python3 - "$REPO_ROOT/.github/workflows/acl-assertions.yml" \
