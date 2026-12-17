@@ -140,19 +140,7 @@ scrape_configs:
           role: local
 
   # ------------------------------------------------------------------
-  # MinIO — bucket-level usage metrics via the upstream Prometheus
-  # endpoint. The `cluster` profile exposes per-bucket usage; the
-  # `bucket` profile (different URL) adds per-bucket request metrics.
-  # We need usage for F-169's AuditBucketQuotaHigh rule.
-  #
-  # The configured *quota* is NOT in upstream MinIO metrics — only
-  # actual usage is. The quota gauge `minio_bucket_quota_bytes` used
-  # by audit-subscriber.yml's quota-utilization rules is produced by
-  # the minio-quota-scraper sidecar (Phase B follow-on to F-169;
-  # exposed at the second `targets` entry below once that ships).
-  # Without it, the quota-utilization alerts won't trigger but the
-  # AuditSubscriberPutsFailing rule still catches the failure mode.
-  # ------------------------------------------------------------------
+  # MinIO exports bucket usage and quota together on the bucket endpoint.
   - job_name: minio
     metrics_path: /minio/v2/metrics/cluster
     bearer_token_file: /etc/prometheus/minio-bearer-token
@@ -163,16 +151,11 @@ scrape_configs:
           instance: minio-local
           role: local
 
-  - job_name: minio-quota-scraper
-    # Phase B follow-on to F-169 — sidecar that polls `mc quota info`
-    # for each tracked bucket and exposes minio_bucket_quota_bytes.
-    # Until it ships, this job emits target-down metrics but no real
-    # bucket-quota data; the AuditBucketQuotaHigh + Critical rules
-    # then silently no-op (which is acceptable — AuditSubscriberPutsFailing
-    # still catches the symptom 10 minutes after writes stop).
+  - job_name: minio-bucket
+    metrics_path: /minio/v2/metrics/bucket
+    bearer_token_file: /etc/prometheus/minio-bearer-token
     static_configs:
-      - targets:
-          - "minio-quota-scraper:9404"
+      - targets: ["minio:9000"]
         labels:
-          instance: minio-quota-scraper-local
+          instance: minio-local
           role: local

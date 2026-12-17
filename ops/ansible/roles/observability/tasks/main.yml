@@ -269,6 +269,7 @@
     src: "../compose/mgmt-host/monitoring/rules/"
     dest: "{{ compose_dir }}/monitoring/rules/"
     mode: "0644"
+  notify: Restart prometheus container
 
 - name: Copy shared Alertmanager delivery health rules
   ansible.builtin.copy:

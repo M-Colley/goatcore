@@ -1,0 +1,45 @@
+---
+# Exercise the same template that site-bootstrap installs on a management pair.
+- name: Management Prometheus follows the MinIO deployment switch
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    peer_node_exporter_target: "peer.example.org:9100"
+    peer_signal_metrics_target: "peer.example.org:9090"
+    minio_service_host: storage.example.org
+    config: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../../roles/observability/templates/prometheus.yml.j2') | from_yaml }}"
+    buckets: "{{ config.scrape_configs | selectattr('job_name', 'equalto', 'minio-bucket') | list }}"
+  tasks:
+    - name: Unset switches deploy MinIO and scrape its default HTTP port
+      ansible.builtin.assert:
+        that:
+          - buckets | length == 1
+          - buckets[0].metrics_path == '/minio/v2/metrics/bucket'
+          - buckets[0].static_configs[0].targets == ['host.docker.internal:9000']
+          - buckets[0].scheme | default('http') == 'http'
+
+    - name: An enabled scraper follows a custom port and the transport
+      vars:
+        minio_enabled: true
+        minio_tls_enabled: "{{ item.tls }}"
+        minio_api_port: 9443
+      ansible.builtin.assert:
+        that:
+          - buckets | length == 1
+          - buckets[0].metrics_path == '/minio/v2/metrics/bucket'
+          - buckets[0].scheme | default('http') == item.scheme
+          - buckets[0].static_configs[0].targets == [item.target]
+          - not item.tls or buckets[0].tls_config.server_name == minio_service_host
+      loop:
+        - { tls: false, scheme: http, target: "host.docker.internal:9443" }
+        - { tls: true, scheme: https, target: "storage.example.org:9443" }
+
+    - name: An explicitly absent MinIO has no bucket scraper on either transport
+      vars:
+        minio_enabled: false
+        minio_tls_enabled: "{{ item }}"
+        minio_api_port: 9000
+      ansible.builtin.assert:
+        that: buckets | length == 0
+      loop: [false, true]

@@ -301,17 +301,42 @@
       register: _registry_wal_rules_before
       when: portal_store | default('sqlite') == 'postgres'
 
+    - name: Record the installed audit rules before the tree sync
+      ansible.builtin.stat:
+        path: "{{ compose_dest_dir }}/prometheus/rules/audit-subscriber.yml"
+        checksum_algorithm: sha256
+      register: audit_rule_before
+
     - name: Sync compose tree (docker-compose.yml + prometheus/ + grafana/)
+      # Only a full run can activate the rules. A report-only run copies the
+      # script directory by name so a later full run still sees rule changes.
       ansible.builtin.copy:
-        src: "{{ compose_src_dir }}/"
+        src: "{{ compose_src_dir }}/{{ '' if 'all' in ansible_run_tags else 'dormancy-report' }}"
         dest: "{{ compose_dest_dir }}/"
         owner: root
         group: root
         mode: preserve
       register: _sync
-      # dormancy-report tag: a `--tags dormancy-report` run must still stage
-      # the script tree it installs the cron for.
       tags: [dormancy-report]
+
+    - name: Restart Prometheus when the audit rules changed
+      ansible.builtin.stat:
+        path: "{{ compose_dest_dir }}/prometheus/rules/audit-subscriber.yml"
+        checksum_algorithm: sha256
+      register: audit_rule_after
+      changed_when: audit_rule_before.stat.checksum | default('') != audit_rule_after.stat.checksum | default('')
+      notify: Restart obs prometheus
+
+    # The controller checkout may have a restrictive umask. Prometheus reads
+    # the bind-mounted rules directory as an unprivileged user.
+    - name: Let Prometheus read the audit rules
+      ansible.builtin.file:
+        path: "{{ compose_dest_dir }}/prometheus/rules{{ item.suffix }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { suffix: "", mode: "0755" }
+        - { suffix: "/audit-subscriber.yml", mode: "0644" }
+      when: audit_rule_after.stat.exists
 
     - name: Prepare public storage trust directory for observability
       ansible.builtin.file:

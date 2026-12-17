@@ -600,6 +600,12 @@ jobs:
           python3 ops/ansible/tests/dashboard-client-at-hub/test_dashboard_client_at_hub.py
           python3 ops/ansible/tests/dashboard-client-at-hub/test_dashboard_client_secret.py
 
+      - name: Management Prometheus scrapes MinIO when deployed (render, localhost only)
+        run: ansible-playbook -i localhost, ops/ansible/tests/observability/minio-bucket.yml
+
+      - name: Audit rule changes survive a report-only run and restart Prometheus once
+        run: python3 ops/ansible/tests/observability/test_audit_rules.py
+
       - name: The front door reaches its mutual-TLS backends over SPIFFE certificates (render, localhost only)
         run: |
           python3 ops/ansible/tests/backend-mtls/test_backend_mtls_render.py

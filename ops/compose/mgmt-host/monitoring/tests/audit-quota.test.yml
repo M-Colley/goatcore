@@ -1,0 +1,116 @@
+rule_files:
+- ../rules/audit-subscriber.yml
+evaluation_interval: 1m
+tests:
+- name: warning boundary and recovery
+  interval: 1m
+  input_series:
+  - series: minio_bucket_usage_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 74x30 75x30 74
+  - series: minio_bucket_quota_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 100x65
+  - series: minio_bucket_usage_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="other"}
+    values: 1x65
+  - series: minio_bucket_quota_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="other"}
+    values: 2x65
+  promql_expr_test:
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 30m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 60m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 61m
+    exp_samples:
+    - labels: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing",bucket="audit-integrity",job="minio-bucket",instance="local",component="minio",severity="warning"}
+      value: 1
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 62m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 30m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 60m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 61m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 62m
+    exp_samples: []
+- name: above warning
+  interval: 1m
+  input_series:
+  - series: minio_bucket_usage_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 86x31
+  - series: minio_bucket_quota_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 100x31
+  promql_expr_test:
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 30m
+    exp_samples:
+    - labels: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing",bucket="audit-integrity",job="minio-bucket",instance="local",component="minio",severity="warning"}
+      value: 1
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 30m
+    exp_samples: []
+- name: critical boundary and recovery
+  interval: 1m
+  input_series:
+  - series: minio_bucket_usage_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 95x15 96x15 95
+  - series: minio_bucket_quota_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 100x35
+  promql_expr_test:
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 15m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 30m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 31m
+    exp_samples:
+    - labels: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing",bucket="audit-integrity",job="minio-bucket",instance="local",component="minio",severity="critical"}
+      value: 1
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 32m
+    exp_samples: []
+- name: zero quota
+  interval: 1m
+  input_series:
+  - series: minio_bucket_usage_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 99x40
+  - series: minio_bucket_quota_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: '0x40'
+  promql_expr_test:
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 35m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 35m
+    exp_samples: []
+- name: missing quota
+  interval: 1m
+  input_series:
+  - series: minio_bucket_usage_total_bytes{bucket="audit-integrity",job="minio-bucket",instance="local"}
+    values: 99x40
+  promql_expr_test:
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 35m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 35m
+    exp_samples: []
+- name: absent
+  interval: 1m
+  input_series: []
+  promql_expr_test:
+  - expr: ALERTS{alertname="AuditBucketQuotaHigh",alertstate="firing"}
+    eval_time: 35m
+    exp_samples: []
+  - expr: ALERTS{alertname="AuditBucketQuotaCritical",alertstate="firing"}
+    eval_time: 35m
+    exp_samples: []

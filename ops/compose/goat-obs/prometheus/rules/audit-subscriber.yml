@@ -201,20 +201,20 @@ groups:
 
       # Approaching the configured quota gives multi-day forecasting
       # horizon before writes start failing. Even at correct lifecycle the
-      # bucket can hold >7d of data. Warn at 85%, page at 95%.
+      # bucket can hold >7d of data. Warn at 75%, page at 95%.
       # The quota IS natively exported as minio_bucket_quota_total_bytes on
       # job=minio-bucket → /minio/v2/metrics/bucket.
       - alert: AuditBucketQuotaHigh
         expr: |
           minio_bucket_usage_total_bytes{bucket="audit-integrity"}
-            / on(bucket) group_left() minio_bucket_quota_total_bytes{bucket="audit-integrity"}
-            > 0.85
+            / on(bucket, job, instance) (minio_bucket_quota_total_bytes{bucket="audit-integrity"} > 0)
+            >= 0.75
         for: 30m
         labels:
           severity: warning
           component: minio
         annotations:
-          summary: "audit-integrity bucket >85% of configured quota"
+          summary: "audit-integrity bucket at or above 75% of configured quota"
           description: |
             audit-integrity bucket is approaching its configured quota.
             Once the quota is exceeded, every PUT fails silently from
@@ -237,7 +237,7 @@ groups:
       - alert: AuditBucketQuotaCritical
         expr: |
           minio_bucket_usage_total_bytes{bucket="audit-integrity"}
-            / on(bucket) group_left() minio_bucket_quota_total_bytes{bucket="audit-integrity"}
+            / on(bucket, job, instance) (minio_bucket_quota_total_bytes{bucket="audit-integrity"} > 0)
             > 0.95
         for: 15m
         labels:

@@ -94,7 +94,7 @@
               },
               {
                 "color": "yellow",
-                "value": 85
+                "value": 75
               },
               {
                 "color": "red",
@@ -122,7 +122,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * minio_bucket_usage_total_bytes{bucket=\"audit-integrity\"} / on(bucket) group_left() minio_bucket_quota_total_bytes{bucket=\"audit-integrity\"}",
+          "expr": "100 * minio_bucket_usage_total_bytes{bucket=\"audit-integrity\"} / on(bucket, job, instance) (minio_bucket_quota_total_bytes{bucket=\"audit-integrity\"} > 0)",
           "refId": "A",
           "legendFormat": ""
         }

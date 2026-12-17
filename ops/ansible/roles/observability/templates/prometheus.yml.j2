@@ -31,6 +31,8 @@ alerting:
         - targets: ["alertmanager:9093"]
 
 scrape_configs:
+{# Match roles/minio/tasks/main.yml even when its defaults are out of scope. #}
+{% if minio_enabled | default(true) | bool %}
 {% if minio_tls_enabled | default(false) | bool %}
   - job_name: minio
     scheme: https
@@ -39,15 +41,21 @@ scrape_configs:
       ca_file: /storage-ca/ca.crt
       server_name: "{{ minio_service_host }}"
     static_configs:
-      - targets: ["{{ minio_service_host }}:{{ minio_api_port }}"]
+      - targets: ["{{ minio_service_host }}:{{ minio_api_port | default(9000) }}"]
+{% endif %}
   - job_name: minio-bucket
-    scheme: https
     metrics_path: /minio/v2/metrics/bucket
+{% if minio_tls_enabled | default(false) | bool %}
+    scheme: https
     tls_config:
       ca_file: /storage-ca/ca.crt
       server_name: "{{ minio_service_host }}"
     static_configs:
-      - targets: ["{{ minio_service_host }}:{{ minio_api_port }}"]
+      - targets: ["{{ minio_service_host }}:{{ minio_api_port | default(9000) }}"]
+{% else %}
+    static_configs:
+      - targets: ["host.docker.internal:{{ minio_api_port | default(9000) }}"]
+{% endif %}
 {% endif %}
 
   # ------------------------------------------------------------------

@@ -775,9 +775,9 @@ def d_storage():
         "early-warning that took 4 days to notice by hand."), h=4)
 
     L.gauge("audit-integrity quota used",
-            [('100 * minio_bucket_usage_total_bytes{bucket="audit-integrity"} / on(bucket) group_left() minio_bucket_quota_total_bytes{bucket="audit-integrity"}', "")],
+            [('100 * minio_bucket_usage_total_bytes{bucket="audit-integrity"} / on(bucket, job, instance) (minio_bucket_quota_total_bytes{bucket="audit-integrity"} > 0)', "")],
             unit="percent", w=5, h=6,
-            thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 85},
+            thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 75},
                         {"color": "red", "value": 95}])
     L.stat("Days to quota-full (forecast)",
            [('(minio_bucket_quota_total_bytes{bucket="audit-integrity"} - '
@@ -1151,9 +1151,9 @@ def d_home():
            thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 80},
                        {"color": "red", "value": 85}])
     L.stat("Audit quota used",
-           [('100 * minio_bucket_usage_total_bytes{bucket="audit-integrity"} / on(bucket) group_left() minio_bucket_quota_total_bytes{bucket="audit-integrity"}', "")],
+           [('100 * minio_bucket_usage_total_bytes{bucket="audit-integrity"} / on(bucket, job, instance) (minio_bucket_quota_total_bytes{bucket="audit-integrity"} > 0)', "")],
            unit="percent", w=3, h=4,
-           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 85},
+           thresholds=[{"color": "green", "value": None}, {"color": "yellow", "value": 75},
                        {"color": "red", "value": 95}])
     L.stat("Fabric samples/s",
            [('sum(rate(goat_audit_samples_total[5m]))', "")], unit="ops", w=3, h=4, graph=True)
