@@ -202,9 +202,9 @@ systemctl is-active "goatrope-record@*" >/dev/null 2>&1 && echo "a recorder stil
 tap_silent() {
   # shellcheck disable=SC2016 # it runs on the VM
   vm_ssh 'set -e
-a=$(cat /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets | tr "\n" " ")
+a=$(paste -d" " /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets)
 sleep 30
-b=$(cat /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets | tr "\n" " ")
+b=$(paste -d" " /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets)
 echo "frames sent by tap0, tap1: before $a, after $b"
 [ "$a" = "$b" ] && echo "no frame sent"'
 }

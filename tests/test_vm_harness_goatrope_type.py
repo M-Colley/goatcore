@@ -133,6 +133,20 @@ D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT; ROPE_FEED=(true); rope_feed"""
             self.assertEqual(p.returncode, rc, (moved, p.stdout, p.stderr))
             self.assertIn("before 11 7", p.stdout)
 
+    def test_a_tap_counter_that_cannot_be_read_is_not_silence(self):
+        # The steps' own commands, run here on files that stand for the VM's counters.
+        run = """D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT; ROPE_FEED=(true)
+for i in {ports}; do mkdir -p "$D/$i/statistics"; echo 7 > "$D/$i/statistics/tx_packets"; done
+vm_ssh() {{ local c="${{1//\\/sys\\/class\\/net/$D}}"; sh -c "${{c//sleep 30/:}}"; }}
+{step}"""
+        for step in ("rope_feed", "tap_silent"):
+            for ports, rc in (("tap0 tap1", 0), ("tap0", 1), ("tap1", 1), ("", 1)):
+                p = source(then=run.format(ports=ports, step=step))
+                self.assertEqual(p.returncode, rc, (step, ports, p.stdout, p.stderr))
+                self.assertEqual("no frame sent" in p.stdout, rc == 0, (step, ports, p.stdout))
+                if rc == 0:
+                    self.assertRegex(p.stdout, r"before 7 7 ?, after 7 7")
+
     def test_ci_runs_it(self):
         wf = (ROOT / ".github/workflows/vm-types.yml").read_text()
         types = re.search(r"type: \[network-tap, ([^\]]*)\]", wf).group(1)

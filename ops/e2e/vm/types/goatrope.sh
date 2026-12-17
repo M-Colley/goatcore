@@ -83,7 +83,7 @@ rope_sent() {
 
 # The numbered feed, counted at feed-b's destination, and both tap ports' transmit counters
 # before and after it: what the machine forwards leaves by mgmt0, never by a tap port.
-rope_tx() { vm_ssh 'cat /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets | tr "\n" " "'; }
+rope_tx() { vm_ssh 'paste -d" " /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets'; }
 rope_feed() {
   local a b
   a="$(rope_tx)" || return 1

@@ -171,6 +171,16 @@ class ThenNetworkTap(unittest.TestCase):
         self.assertEqual(self.run_fn("tp_silent", "frames sent by tap0, tap1: before 3 4 , after 3 4 \nno frame sent\n").returncode, 0)
         self.assertEqual(self.run_fn("tp_silent", "frames sent by tap0, tap1: before 3 4 , after 3 5 \n").returncode, 1)
 
+    def test_a_tap_counter_that_cannot_be_read_is_not_silence(self):
+        # The check's own commands, run here as the tap runs them (sh -eu), on files that
+        # stand for its counters.
+        for ports, rc in (("tap0 tap1", 0), ("tap0", 1), ("tap1", 1), ("", 1)):
+            extra = (f'for i in {ports}; do mkdir -p "$R/$i/statistics"; echo 7 > "$R/$i/statistics/tx_packets"; done\n'
+                     'tp_on() { sed -e "s#/sys/class/net#$R#g" -e "s/^sleep 30$/:/" | sh -eu; }\n')
+            p = self.run_fn("tp_silent", "", extra=extra)
+            self.assertEqual(p.returncode, rc, (ports, p.stdout, p.stderr))
+            self.assertEqual("no frame sent" in p.stdout, rc == 0, (ports, p.stdout))
+
     def test_the_recording_counts_each_port(self):
         log = "run 0123456789abcdef: 500 frames from end 1a, counted at end 1b\n"
         counted = "port tap0: 500 frames of run 0123456789abcdef\nport tap1: 0 frames of run 0123456789abcdef\n"

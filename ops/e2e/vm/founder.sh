@@ -800,9 +800,9 @@ TAP
 # A listening tap sends nothing: no frame leaves either port in 30 seconds.
 tp_silent() {
   tp_on > "$R/tp-silent.txt" <<'TAP' || return 1
-a=$(cat /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets | tr '\n' ' ')
+a=$(paste -d' ' /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets)
 sleep 30
-b=$(cat /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets | tr '\n' ' ')
+b=$(paste -d' ' /sys/class/net/tap0/statistics/tx_packets /sys/class/net/tap1/statistics/tx_packets)
 echo "frames sent by tap0, tap1: before $a, after $b"
 [ "$a" != "$b" ] || echo "no frame sent"
 TAP
