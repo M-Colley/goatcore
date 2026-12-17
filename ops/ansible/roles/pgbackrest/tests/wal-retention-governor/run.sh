@@ -37,6 +37,17 @@ is() { [[ "$1" == "$2" ]]; }
 psqlp() { "$DOCKER" exec -u postgres "$P" psql -X -q -At -c "$1"; }
 timeout_s() { psqlp "SELECT extract(epoch FROM current_setting('archive_timeout')::interval)::int"; }
 gov() { WRG_CONTAINER="${1:-$P}" WRG_CONNECTED=1min WRG_DEGRADED=15min WRG_DEGRADE_SEGMENTS=4 WRG_RECOVER_SEGMENTS=1 "$GOV" >/dev/null 2>&1; }
+# wait_ready <container>: wait until postgres accepts TCP connections. The
+# image's entrypoint runs a temporary server during init that listens on the
+# Unix socket only and then stops, so a socket check can pass before the real
+# server is up; TCP answers only on the real server.
+wait_ready() {
+  for _ in $(seq 1 90); do
+    "$DOCKER" exec "$1" pg_isready -q -h 127.0.0.1 -p 5432 -U postgres 2>/dev/null && return 0
+    sleep 1
+  done
+  echo "FAIL  $1 did not accept TCP connections within 90s"; "$DOCKER" logs --tail 30 "$1" 2>&1; exit 1
+}
 # Push the WAL position forward N segments; a slot that does not consume falls N behind.
 switch_wal() { for _ in $(seq 1 "$1"); do psqlp "SELECT pg_logical_emit_message(false,'wrg','x'); SELECT pg_switch_wal();" >/dev/null; done; }
 
@@ -44,7 +55,7 @@ switch_wal() { for _ in $(seq 1 "$1"); do psqlp "SELECT pg_logical_emit_message(
 "$DOCKER" run -d --name "$P" --network "$NET" -e POSTGRES_PASSWORD=t -e POSTGRES_HOST_AUTH_METHOD=trust "$IMAGE" \
   -c wal_level=logical -c max_replication_slots=8 -c max_wal_senders=8 -c archive_mode=on -c archive_command=/bin/true \
   -c max_slot_wal_keep_size=64MB >/dev/null
-for _ in $(seq 1 60); do "$DOCKER" exec "$P" pg_isready -q -U postgres && break; sleep 1; done
+wait_ready "$P"
 # shellcheck disable=SC2016  # $PGDATA expands inside the container
 "$DOCKER" exec -u postgres "$P" bash -c 'echo "host replication all all trust" >> "$PGDATA/pg_hba.conf"'
 psqlp "ALTER SYSTEM SET archive_timeout = '7min'" >/dev/null; psqlp "SELECT pg_reload_conf()" >/dev/null
@@ -99,7 +110,7 @@ psqlp "ALTER SYSTEM SET archive_timeout = '9min'" >/dev/null; psqlp "SELECT pg_r
   "set -e; mkdir -p /tmp/s && chown postgres /tmp/s && chmod 700 /tmp/s; \
    gosu postgres pg_basebackup -h $P -U postgres -D /tmp/s -R -X stream && \
    exec gosu postgres postgres -D /tmp/s -c wal_level=logical" >/dev/null
-for _ in $(seq 1 60); do "$DOCKER" exec "$S" pg_isready -q -U postgres 2>/dev/null && break; sleep 1; done
+wait_ready "$S"
 sb() { "$DOCKER" exec -u postgres "$S" psql -X -q -At -c "$1"; }
 before=$(sb "SELECT extract(epoch FROM current_setting('archive_timeout')::interval)::int")
 set +e; gov "$S"; rc=$?; set -e
