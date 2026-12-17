@@ -8,7 +8,7 @@ The canonical, cross-platform grant-keyed-encryption library ([ADR 1106](../../.
 - `capi/` — the `grant-crypto-capi` crate: the versioned, opaque-handle C ABI (`cdylib` + `staticlib` + `rlib`) and the committed, cbindgen-generated header at `capi/include/grant_crypto.h`. This is the single audited FFI seam the bindings link against.
 - `bindings/go/` — the `grantcrypto` Go module (cgo over the static lib; zero Go deps; own module so the subtree stays self-contained).
 - `bindings/python/` — the `grant-crypto` Python package (stdlib-only `ctypes`; zero pip deps; context-manager dispose).
-- `bindings/ts/` — the `grant-crypto` Node/TypeScript package (koffi 2.16.3, MIT — pinned ≥ 2.3.9 for the post-LGPL license line; explicit `close()` + `Symbol.dispose`).
+- `bindings/ts/` — the `grant-crypto` Node/TypeScript package (koffi, MIT, pinned to an exact version in `bindings/ts/package.json`, never below 2.3.9, the first MIT release; explicit `close()` + `Symbol.dispose`).
 
 Every binding runs the **same shared conformance vectors through the binding itself** as its CI merge gate (`.github/workflows/grant-crypto.yml` jobs `binding-go` / `binding-python` / `binding-ts`), plus write-side roundtrip, cap, rotate, and handle-lifecycle suites. Each has its own quickstart README.
 

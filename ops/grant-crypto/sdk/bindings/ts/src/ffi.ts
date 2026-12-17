@@ -3,12 +3,10 @@
  * symbols (see `capi/include/grant_crypto.h`). Nothing above this file touches koffi
  * or raw pointers.
  *
- * Dependency pin — koffi is pinned to the EXACT version `2.16.3` (see package.json).
+ * Dependency pin — koffi is pinned to one EXACT version, the one in package.json.
  * koffi's license history matters here: it was LGPL through 2.3.8 and relicensed to
  * MIT at 2.3.9; we require a version at or after that boundary so the binding carries
- * no copyleft obligation. 2.16.3 is the last release of the mature 2.x line (3.x is a
- * ground-up rewrite with a different API surface), so it is the conservative,
- * community-grade choice: MIT, battle-tested, and API-stable against the calls below.
+ * no copyleft obligation.
  */
 
 import * as fs from "node:fs";

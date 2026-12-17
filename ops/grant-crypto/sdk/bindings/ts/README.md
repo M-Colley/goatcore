@@ -86,7 +86,7 @@ The **capability-vs-reject** distinction is preserved: `UnsupportedSuiteError` s
 
 ## Dependency pin
 
-`koffi` is pinned to the **exact** version `2.16.3`. koffi was LGPL through 2.3.8 and relicensed to **MIT at 2.3.9**; we require a version at or after that boundary so this binding carries no copyleft obligation. `2.16.3` is the last release of the mature 2.x line (3.x is a ground-up rewrite with a different API), making it the conservative, MIT, battle-tested choice. `typescript` and `@types/node` are dev-only and exact-pinned.
+`koffi` is pinned to one **exact** version, the one in `package.json`. koffi was LGPL through 2.3.8 and relicensed to **MIT at 2.3.9**; we require a version at or after that boundary so this binding carries no copyleft obligation. `typescript` and `@types/node` are dev-only and exact-pinned.
 
 ## Conformance
 
