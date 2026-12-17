@@ -11,17 +11,17 @@
 # A stock distribution kernel (Ubuntu's x86 kernels among them) ships WireGuard
 # in-tree. There is nothing to build or install there: netbird uses the kernel
 # module as it stands. The artifacts this role installs exist for kernels that
-# lack it (Jetson Tegra), so an in-tree module ends the role for this host.
+# lack it (Jetson Tegra), so an in-tree module ends the role for this host, in
+# either state: the role installed nothing here that `absent` could remove.
 - name: is WireGuard in this kernel's own tree?
   ansible.builtin.command: modinfo -F intree wireguard
   register: wg_kmod_intree
   changed_when: false
   failed_when: false
 
-- name: in-tree WireGuard — nothing to install on this host
+- name: in-tree WireGuard — nothing to install or remove on this host
   ansible.builtin.meta: end_host
   when:
-    - wg_kmod_state == 'present'
     - (wg_kmod_intree.stdout | default('') | trim) == 'Y'
 
 - name: resolve artifact paths for kernel {{ ansible_kernel }}
@@ -40,6 +40,7 @@
       No .ko artifacts for kernel {{ ansible_kernel }} under
       {{ wg_kmod_artifact_dir }}. Build them first (goat-wireguard-kmod
       build/) or point wg_kmod_artifact_root at the right checkout.
+  when: wg_kmod_state == 'present'
 
 - name: install modules and cut over to kernelspace
   when: wg_kmod_state == 'present'
@@ -267,11 +268,13 @@
       failed_when: false
       changed_when: false
 
+    # By name, so the control machine needs no artifacts. An artifact the
+    # control machine does have, and the list does not name, is removed too.
     - name: remove kernel module files
       ansible.builtin.file:
-        path: "{{ wg_kmod_extra_dir }}/{{ item | basename }}"
+        path: "{{ wg_kmod_extra_dir }}/{{ item }}"
         state: absent
-      loop: "{{ wg_kmod_kos }}"
+      loop: "{{ wg_kmod_module_files | union(wg_kmod_kos | map('basename') | list) }}"
 
     - name: depmod
       ansible.builtin.command: depmod -a

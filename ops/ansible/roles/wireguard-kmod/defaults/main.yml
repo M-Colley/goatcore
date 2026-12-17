@@ -12,6 +12,20 @@ wg_kmod_state: present
 # Artifacts are resolved per host as: <root>/artifacts/<ansible_kernel>/*.ko
 wg_kmod_artifact_root: "{{ lookup('env', 'WG_KMOD_ARTIFACT_ROOT') | default(lookup('env', 'HOME') ~ '/src/github.com/' ~ (source_repo | dirname) ~ '/goat-wireguard-kmod', true) }}"
 
+# The module files an artifact set holds. `absent` removes these from the host
+# without reading the artifacts. A module added to the artifact set is added here.
+wg_kmod_module_files:
+  - libchacha20poly1305.ko
+  - libpoly1305.ko
+  - nft_ct.ko
+  - nft_fib.ko
+  - nft_fib_ipv4.ko
+  - nft_fib_ipv6.ko
+  - sch_fq.ko
+  - tcp_bbr.ko
+  - wireguard.ko
+  - xt_TCPMSS.ko
+
 wg_kmod_netbird_service: netbird
 
 # Seconds to wait for the host's mesh transport to return after the netbird

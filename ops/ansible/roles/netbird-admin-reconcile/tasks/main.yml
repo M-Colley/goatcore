@@ -2,6 +2,44 @@
 # Install + run the continuous Kratos->netbird admin-role reconciler.
 # Idempotent; safe to re-run from any playbook.
 
+# `netbird_admin_reconcile_enabled: false` removes what an enabled run
+# installed. The metrics file goes too: left behind, its last values would
+# keep the stray-admin alert at whatever it last said.
+- name: netbird-admin-reconcile | remove the timer, service and script when disabled
+  when: not (netbird_admin_reconcile_enabled | bool)
+  block:
+    - name: netbird-admin-reconcile | is the unit on this host?
+      ansible.builtin.stat:
+        path: "/etc/systemd/system/{{ item }}"
+      loop:
+        - netbird-admin-reconcile.timer
+        - netbird-admin-reconcile.service
+      register: netbird_admin_reconcile_units
+
+    - name: netbird-admin-reconcile | stop and disable the timer
+      ansible.builtin.systemd:
+        name: netbird-admin-reconcile.timer
+        state: stopped
+        enabled: false
+      when: netbird_admin_reconcile_units.results[0].stat.exists
+
+    - name: netbird-admin-reconcile | stop a run in progress
+      ansible.builtin.systemd:
+        name: netbird-admin-reconcile.service
+        state: stopped
+      when: netbird_admin_reconcile_units.results[1].stat.exists
+
+    - name: netbird-admin-reconcile | remove the units, the script and the metrics file
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/netbird-admin-reconcile.timer
+        - /etc/systemd/system/netbird-admin-reconcile.service
+        - /usr/local/sbin/netbird-admin-reconcile.sh
+        - "{{ netbird_admin_reconcile_textfile_dir }}/netbird_admin_reconcile.prom"
+      notify: reload systemd for netbird-admin-reconcile
+
 # The map reaches the script as NETBIRD_MGMT_ROLE_MAP=GROUP=role,GROUP=role.
 # Refuse a map the script would refuse anyway, at deploy time where someone is
 # watching, rather than as a unit that fails every five minutes.
@@ -48,7 +86,7 @@
   when: netbird_admin_reconcile_enabled | bool
   notify: reload systemd for netbird-admin-reconcile
 
-- name: netbird-admin-reconcile | flush handlers so the timer starts from current unit files
+- name: netbird-admin-reconcile | flush handlers so systemd has the current unit files
   ansible.builtin.meta: flush_handlers
 
 - name: netbird-admin-reconcile | enable + start timer

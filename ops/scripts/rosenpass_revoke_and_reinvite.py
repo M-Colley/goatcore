@@ -142,10 +142,7 @@ def main():
     # the whole reason the roster is re-read at run time instead of reusing the
     # list the notice was addressed from.
     peers = api("/api/peers", token=nb_token)
-    affected = [p for p in peers
-                if str(p.get("extra_dns_labels") or "") or True
-                and (p.get("rosenpass_enabled") or
-                     (p.get("meta") or {}).get("rosenpass_enabled"))]
+    affected = [p for p in peers if rosenpass_state(p)]
     # The API field name differs by version; fall back to the management DB view
     # that the census and the notice both used, so this cannot silently match 0.
     if not affected:
@@ -220,6 +217,8 @@ def main():
             mail = handle_email.get(h, "NO EMAIL")
             print("  %-42s %-32s %d peer(s), %d group(s)"
                   % (h, mail, len(o["peers"]), len(o["groups"])))
+            for p in o["peers"]:
+                print("      %-40s %s" % (p.get("name"), rosenpass_state(p) or DB_STATE))
         print("\nDRY RUN — nothing changed. --apply to execute.")
         print("Consider --only-offline first: those peers are already"
               " disconnected, so revoking interrupts no session.")
@@ -303,6 +302,19 @@ def main():
 
     print("\n%d owner(s) revoked and reinvited, %d failed" % (ok, fail))
     return 1 if fail else 0
+
+
+# What the dry run prints for a peer the API fields did not select.
+DB_STATE = "RosenpassEnabled=true in the management database"
+
+
+def rosenpass_state(peer):
+    """The API field that says this peer runs Rosenpass, or "" when none does."""
+    if peer.get("rosenpass_enabled"):
+        return "rosenpass_enabled=true"
+    if (peer.get("meta") or {}).get("rosenpass_enabled"):
+        return "meta.rosenpass_enabled=true"
+    return ""
 
 
 def live_rosenpass_peers_from_db(peers):
