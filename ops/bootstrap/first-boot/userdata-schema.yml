@@ -18,6 +18,7 @@ required:
   - scenario
   - wg_cp0_endpoint
   - wg_cp0_relay_pubkey
+  - inventory_name
 properties:
   schema_version:
     type: integer
@@ -27,6 +28,10 @@ properties:
     type: string
     pattern: "^[a-z][a-z0-9-]{1,30}$"
     description: "Site name. Lowercase, hyphenated. e.g. vega, prov-rla, wbn-eur."
+  inventory_name:
+    type: string
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+    description: "This host's name in the Ansible inventory, in the group <site_id>_hosts (hyphens as underscores). first-boot.sh refuses a name that is not in that group."
   mgmt_stack_profile:
     type: string
     enum: [full, postgres-spock-only]

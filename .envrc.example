@@ -1872,6 +1872,9 @@ export GOAT_AZURE_DNS01_CONFIG=""
 # ops/ci/check-cli-ui-parity.py, ops/scripts/herd-audit-forward.sh
 export GOAT_BIN=""
 
+# ops/bootstrap/first-boot/first-boot.sh
+export GOAT_BOOTSTRAP_OWNER_EMAIL=""
+
 # ops/secrets/posture.py
 export GOAT_BUILDER_CONFIG=""
 

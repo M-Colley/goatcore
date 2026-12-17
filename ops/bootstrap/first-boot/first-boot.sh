@@ -96,6 +96,7 @@ emit "first-boot.userdata-validate" "ok"
 # -- Extract userdata fields ---------------------------------------------
 SITE_ID=$(yq -r '.site_id' "$USERDATA")
 PROFILE=$(yq -r '.mgmt_stack_profile' "$USERDATA")
+INVENTORY_NAME=$(yq -r '.inventory_name' "$USERDATA")
 ROLE=$(yq -r '.router_role // ""' "$USERDATA")
 SCENARIO=$(yq -r '.scenario' "$USERDATA")
 HW_CLASS=$(yq -r '.hardware_class' "$USERDATA")
@@ -105,6 +106,21 @@ PEER_API=$(yq -r '.peer_site_mgmt_api // ""' "$USERDATA")
 PEER_PG=$(yq -r '.peer_site_pg_endpoint // ""' "$USERDATA")
 
 SITE_UPPER=$(echo "$SITE_ID" | tr '[:lower:]-' '[:upper:]_')
+
+# -- This host in the inventory ------------------------------------------
+# Every play but the first targets the site's group. A name outside that group
+# would leave those plays out and still succeed, so it is refused here, before
+# anybody types a secret.
+INVENTORY=(-i inventory/hosts.ini -i inventory/mgmt-hosts.ini)
+SITE_GROUP="${SITE_ID//-/_}_hosts"
+emit "first-boot.inventory-name" "start"
+MEMBERS=$(cd "$REPO_ROOT/ops/ansible" \
+  && ansible "$SITE_GROUP" "${INVENTORY[@]}" --list-hosts) \
+  || die "the inventory in $REPO_ROOT/ops/ansible/inventory cannot be read"
+MEMBERS=$(awk 'NR > 1 { print $1 }' <<< "$MEMBERS")
+grep -qxF -- "$INVENTORY_NAME" <<< "$MEMBERS" \
+  || die "inventory_name $INVENTORY_NAME is not a host of group $SITE_GROUP, which holds: ${MEMBERS//$'\n'/ }"
+emit "first-boot.inventory-name" "ok"
 
 # -- Phase 3: serial-console secrets prompt ------------------------------
 emit "first-boot.serial-prompt" "start" '{"clock":"paused"}'
@@ -126,13 +142,14 @@ prompt_secret() {
   # prompt_secret <varname> <description>
   local var=$1 desc=$2 val confirm
   while true; do
-    read -r -s -p "$desc: " val
+    # IFS= keeps a space or tab at either end of the value.
+    IFS= read -r -s -p "$desc: " val
     echo ""
     if [[ -z "$val" ]]; then
       echo "  (empty value not accepted; retry)" >&2
       continue
     fi
-    read -r -s -p "$desc (confirm): " confirm
+    IFS= read -r -s -p "$desc (confirm): " confirm
     echo ""
     if [[ "$val" == "$confirm" ]]; then
       printf -v "$var" '%s' "$val"
@@ -146,10 +163,23 @@ prompt_secret() {
 prompt_secret PG_PASS "${SITE_UPPER}_PG_PASS (postgres superuser)"
 prompt_secret REPLICATOR_PASS "${SITE_UPPER}_REPLICATOR_PASS (Spock replicator role)"
 
+OTHER_ROLES=()
 if [[ "$PROFILE" == "full" ]]; then
   prompt_secret NB_ENCKEY "${SITE_UPPER}_NB_ENCKEY (netbird DataStoreEncryptionKey, MUST match cluster)"
   prompt_secret BKP_KEY "${SITE_UPPER}_BKP_KEY (pgBackRest cipher pass)"
   prompt_secret RELAY_SECRET "${SITE_UPPER}_RELAY_SECRET (relay shared auth secret, MUST match cluster)"
+  prompt_secret KRATOS_COOKIE "${SITE_UPPER}_KRATOS_COOKIE (Kratos cookie secret)"
+  prompt_secret KRATOS_CIPHER "${SITE_UPPER}_KRATOS_CIPHER (Kratos cipher secret, MUST match cluster)"
+  prompt_secret HYDRA_SYSTEM "${SITE_UPPER}_HYDRA_SYSTEM (Hydra system secret, MUST match cluster)"
+  prompt_secret HYDRA_COOKIE "${SITE_UPPER}_HYDRA_COOKIE (Hydra cookie secret)"
+  OWNER_EMAIL=""
+  while [[ -z "$OWNER_EMAIL" ]]; do
+    read -r -p "bootstrap_owner_email (the goatnet owner's email address): " OWNER_EMAIL
+  done
+  # The play's first check asks for the LUKS passphrase of both management hosts.
+  for r in A B; do
+    if [[ "$r" != "$ROLE" ]]; then OTHER_ROLES+=("$r"); fi
+  done
 fi
 
 if [[ -n "$ROLE" ]]; then
@@ -157,28 +187,45 @@ if [[ -n "$ROLE" ]]; then
 else
   prompt_secret LUKS_PASS "${SITE_UPPER}_LUKS_PASS (this host's LUKS unlock passphrase)"
 fi
+for r in ${OTHER_ROLES[@]+"${OTHER_ROLES[@]}"}; do
+  prompt_secret "LUKS_PASS_$r" "${SITE_UPPER}_${r}_LUKS_PASS (host $r's LUKS unlock passphrase)"
+done
 
 emit "first-boot.serial-prompt" "ok" '{"clock":"resumed"}'
 
 # -- Phase 4: render .envrc.local ----------------------------------------
 emit "first-boot.envrc-assemble" "start"
+put() {
+  # put <name> <value>: one export line. %q quotes the value for bash, so a quote,
+  # a $ or a space in a typed secret reaches the play unchanged.
+  printf 'export %s=%q\n' "$1" "$2"
+}
 {
   echo "# Block 68 first-boot generated $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "# Site:     $SITE_ID"
   echo "# Profile:  $PROFILE"
   echo "# Scenario: $SCENARIO"
-  echo "export ${SITE_UPPER}_PG_PASS='$PG_PASS'"
-  echo "export ${SITE_UPPER}_REPLICATOR_PASS='$REPLICATOR_PASS'"
+  put "${SITE_UPPER}_PG_PASS" "$PG_PASS"
+  put "${SITE_UPPER}_REPLICATOR_PASS" "$REPLICATOR_PASS"
   if [[ "$PROFILE" == "full" ]]; then
-    echo "export ${SITE_UPPER}_NB_ENCKEY='$NB_ENCKEY'"
-    echo "export ${SITE_UPPER}_BKP_KEY='$BKP_KEY'"
-    echo "export ${SITE_UPPER}_RELAY_SECRET='$RELAY_SECRET'"
+    put "${SITE_UPPER}_NB_ENCKEY" "$NB_ENCKEY"
+    put "${SITE_UPPER}_BKP_KEY" "$BKP_KEY"
+    put "${SITE_UPPER}_RELAY_SECRET" "$RELAY_SECRET"
+    put "${SITE_UPPER}_KRATOS_COOKIE" "$KRATOS_COOKIE"
+    put "${SITE_UPPER}_KRATOS_CIPHER" "$KRATOS_CIPHER"
+    put "${SITE_UPPER}_HYDRA_SYSTEM" "$HYDRA_SYSTEM"
+    put "${SITE_UPPER}_HYDRA_COOKIE" "$HYDRA_COOKIE"
+    put GOAT_BOOTSTRAP_OWNER_EMAIL "$OWNER_EMAIL"
   fi
   if [[ -n "$ROLE" ]]; then
-    echo "export ${SITE_UPPER}_${ROLE}_LUKS_PASS='$LUKS_PASS'"
+    put "${SITE_UPPER}_${ROLE}_LUKS_PASS" "$LUKS_PASS"
   else
-    echo "export ${SITE_UPPER}_LUKS_PASS='$LUKS_PASS'"
+    put "${SITE_UPPER}_LUKS_PASS" "$LUKS_PASS"
   fi
+  for r in ${OTHER_ROLES[@]+"${OTHER_ROLES[@]}"}; do
+    other="LUKS_PASS_$r"
+    put "${SITE_UPPER}_${r}_LUKS_PASS" "${!other}"
+  done
 } > "$ENVRC"
 chmod 0600 "$ENVRC"
 chown root:root "$ENVRC"
@@ -213,10 +260,14 @@ cd "$REPO_ROOT/ops/ansible"
 source "$ENVRC"
 # The play takes these secrets as variables. Each is handed over as a lookup of the
 # environment, so the command line, which ps shows, holds the name and never the
-# value. The plays read the replicator and LUKS passwords from the environment.
+# value. The plays read the other secrets from the environment.
+# A last inventory makes this host, and only this host, a local connection. With
+# -c local a task delegated to another host (a Spock peer) would run here instead.
+THIS_HOST_INI="$(dirname "$ENVRC")/first-boot-this-host.ini"
+printf '%s ansible_connection=local\n' localhost "$INVENTORY_NAME" > "$THIS_HOST_INI"
 ANSIBLE_ARGS=(
-  -i inventory/hosts.ini
-  -i inventory/mgmt-hosts.ini
+  "${INVENTORY[@]}"
+  -i "$THIS_HOST_INI"
   -e site_id="$SITE_ID"
   -e "postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}"
 )
@@ -224,9 +275,12 @@ if [[ "$PROFILE" == "full" ]]; then
   ANSIBLE_ARGS+=(
     -e "netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}"
     -e "pgbackrest_cipher_pass={{ lookup(\"env\", \"${SITE_UPPER}_BKP_KEY\") }}"
+    -e 'bootstrap_owner_email={{ lookup("env", "GOAT_BOOTSTRAP_OWNER_EMAIL") }}'
   )
 fi
-ANSIBLE_ARGS+=(-c local -l localhost site-bootstrap.yml)
+# localhost runs the play that checks the environment; every other play targets the
+# site's group, where this host goes by its inventory name.
+ANSIBLE_ARGS+=(-l "localhost,$INVENTORY_NAME" site-bootstrap.yml)
 if ansible-playbook "${ANSIBLE_ARGS[@]}"; then
   emit "first-boot.handoff" "ok"
 else

@@ -7,8 +7,8 @@
 #   3. Validate against ops/bootstrap/first-boot/userdata-schema.yml.
 #   4. Eject + carry to bringup site.
 #
-# Secrets (PG_PASS, NB_ENCKEY, BKP_KEY, RELAY_SECRET, REPLICATOR_PASS,
-# LUKS_PASS) are NOT in this file — they are typed at the serial console
+# Secrets (the postgres, replicator and LUKS passwords; on a full site also the
+# NetBird, backup, relay, Kratos and Hydra ones) are NOT in this file — they are typed at the serial console
 # at first boot. This is deliberate: the image + USB combination
 # discloses nothing operational if leaked.
 #
@@ -19,6 +19,10 @@ schema_version: 1
 
 # Site name. Lowercase, hyphenated.
 site_id: vega
+
+# This host's name in the inventory the image carries (ops/ansible/inventory),
+# in the group vega_hosts. Each host's USB stick carries its own.
+inventory_name: vega-a
 
 # `full` = A/B mgmt-pair + obs-host C with full mgmt-stack.
 # `postgres-spock-only` = single Orin, postgres-spock only (provisional sites).

@@ -83,6 +83,7 @@ USERDATA_OVERRIDE=/tmp/userdata.yml
 cat > "$USERDATA_OVERRIDE" <<'EOF'
 schema_version: 1
 site_id: test-site
+inventory_name: test-core-a
 mgmt_stack_profile: postgres-spock-only
 hardware_class: orin-mgmt
 scenario: total-loss
@@ -97,7 +98,7 @@ mkdir -p "$REPO/ops/ansible/inventory"
 cat > "$REPO/ops/ansible/site-bootstrap.yml" <<'EOF'
 ---
 - name: Mock site-bootstrap.yml (integration test)
-  hosts: localhost
+  hosts: test_site_hosts
   gather_facts: no
   tasks:
     - name: Confirm site_id was passed
@@ -109,7 +110,7 @@ cat > "$REPO/ops/ansible/site-bootstrap.yml" <<'EOF'
       ansible.builtin.assert:
         that:
           - postgres_superuser_password is defined
-          - postgres_superuser_password == 'test-pg-pass'
+          - postgres_superuser_password == "test ' \" $HOME pass"
       no_log: true
     - name: Echo no-op success
       ansible.builtin.debug:
@@ -121,6 +122,8 @@ cat > "$REPO/ops/ansible/inventory/hosts.ini" <<'EOF'
 localhost ansible_connection=local
 EOF
 cat > "$REPO/ops/ansible/inventory/mgmt-hosts.ini" <<'EOF'
+[test_site_hosts]
+test-core-a ansible_host=192.0.2.1
 EOF
 
 # -- Stage 4: drive the secrets prompt via expect ------------------
@@ -132,8 +135,9 @@ cat > /tmp/drive.expect <<'EOF'
 set timeout 60
 spawn /tmp/test-repo/ops/bootstrap/first-boot/first-boot.test.sh
 
-expect "TEST_SITE_PG_PASS*:" { send "test-pg-pass\r" }
-expect "TEST_SITE_PG_PASS*confirm*:" { send "test-pg-pass\r" }
+# A quote of each kind, a $ and a space: the value must reach the play unchanged.
+expect "TEST_SITE_PG_PASS*:" { send {test ' " $HOME pass}; send "\r" }
+expect "TEST_SITE_PG_PASS*confirm*:" { send {test ' " $HOME pass}; send "\r" }
 
 expect "TEST_SITE_REPLICATOR_PASS*:" { send "test-replicator\r" }
 expect "TEST_SITE_REPLICATOR_PASS*confirm*:" { send "test-replicator\r" }
@@ -171,6 +175,7 @@ EXPECTED_PHASES=(
   "first-boot.start"
   "first-boot.userdata-read"
   "first-boot.userdata-validate"
+  "first-boot.inventory-name"
   "first-boot.serial-prompt"
   "first-boot.envrc-assemble"
   "first-boot.handoff"
@@ -180,7 +185,7 @@ for phase in "${EXPECTED_PHASES[@]}"; do
   jq -r '.phase' "$JSONL" | grep -qF "$phase" \
     || fail "missing expected phase in JSONL: $phase"
 done
-mark_pass "all 7 expected phase markers present"
+mark_pass "all 8 expected phase markers present"
 
 # .envrc.local must exist with mode 0600
 [[ -f "$ENVRC" ]] || fail ".envrc.local missing: $ENVRC"

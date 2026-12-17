@@ -211,6 +211,7 @@ Edit `/Volumes/DRILL_USB/userdata.yml` for the drill scenario:
 ```yaml
 schema_version: 1
 site_id: drill-test-1
+inventory_name: <this Orin's name in the group drill_test_1_hosts>
 mgmt_stack_profile: postgres-spock-only
 hardware_class: orin-mgmt
 scenario: total-loss
@@ -253,7 +254,7 @@ When prompted, type each secret + confirm:
 - `DRILL_TEST_1_REPLICATOR_PASS`
 - `DRILL_TEST_1_LUKS_PASS`
 
-(For `postgres-spock-only` profile only — see schema for the `full` profile's longer prompt list.)
+(For `postgres-spock-only` only. A `full` site is also asked for the NetBird, backup, relay, Kratos and Hydra secrets, the owner's email address and the other management host's LUKS passphrase.)
 
 ### 8d. Watch the JSONL evidence file fill on the Orin:
 
@@ -261,7 +262,7 @@ When prompted, type each secret + confirm:
 ssh operator@<orin> "tail -f /var/log/goat/first-boot.jsonl"
 ```
 
-Expect 7 phase markers ending in `first-boot.done`.
+Expect 8 phase markers ending in `first-boot.done`.
 
 ## 9. Summarize + record verdict (5 min)
 
@@ -311,7 +312,7 @@ Same as S1 except:
 - Step 9 verdict: budget is **120 min** (not 60); Spock initial-sync runs in background **after** the drill — separate observation
 - Update validation-state.md row to `S2` and bump the budget reference
 
-For full three-Orin S2: same pre-flight × 3 (Orins A/B/C, each with its own USB userdata.yml carrying its own `router_role` field).
+For a full S2 site: same pre-flight for each of the two management hosts, Orins A and B, each with its own USB userdata.yml carrying its own `router_role` and `inventory_name` fields. The observability host C is in the group `<site>_obs_hosts`, so `first-boot.sh` refuses it; build it as row 6 of [goatnet-standup.md](goatnet-standup.md) describes.
 
 ---
 
