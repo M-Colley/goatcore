@@ -383,11 +383,13 @@ jobs:
           fi
       - name: Attest the SBOM, with the binary as its subject
         id: attest
+        if: vars.GOAT_PUBLISH == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: asset/${{ env.ASSET }}
           sbom-path: ${{ env.ASSET }}.spdx.json
       - name: Stage the attestation
+        if: vars.GOAT_PUBLISH == 'true'
         env:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
@@ -395,6 +397,7 @@ jobs:
           test -s "$BUNDLE"
           jq -c . "$BUNDLE" > "$ASSET.spdx-attestation.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: vars.GOAT_PUBLISH == 'true'
         with:
           # Not named <bin>-*: the release job attaches only those artifacts.
           name: sbom-${{ inputs.bin }}-${{ matrix.os_label }}-${{ matrix.arch }}
@@ -509,7 +512,7 @@ jobs:
     needs: [build, sbom, docs, reproduce]
     # docs is skipped for a binary with no book. reproduce must pass: nothing is signed
     # that does not rebuild to the same bytes.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success' && needs.reproduce.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped') }}
+    if: ${{ vars.GOAT_PUBLISH == 'true' && !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success' && needs.reproduce.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -720,7 +723,7 @@ jobs:
     # update-gate is skipped only for a binary that does not ask for it.
     # Only a tag push publishes: a workflow_dispatch run against a tag ref also
     # has github.ref_type tag, and builds and signs without publishing.
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' && (needs.update-gate.result == 'success' || (!inputs.update_gate && needs.update-gate.result == 'skipped')) }}
+    if: ${{ vars.GOAT_PUBLISH == 'true' && !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' && (needs.update-gate.result == 'success' || (!inputs.update_gate && needs.update-gate.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

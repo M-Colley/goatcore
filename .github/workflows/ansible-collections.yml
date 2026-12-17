@@ -61,7 +61,7 @@ jobs:
           HTTP_PROXY: http://127.0.0.1:9
         run: ops/ci/ansible-collections.sh install-image ansible-collections:ci
       - name: Publish
-        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+        if: (vars.GOAT_PUBLISH == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |

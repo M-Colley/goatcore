@@ -83,7 +83,7 @@ permissions:
 env:
   # Signatures, provenance and SBOM attestations go to the public transparency
   # log and stay there, so only a tag or a workflow_dispatch run makes them.
-  SIGN: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+  SIGN: ${{ vars.GOAT_PUBLISH == 'true' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') }}
 
 # Supersede in-flight runs for the same ref. A push during review used to
 # leave the previous run going to completion, so a branch pushed three
@@ -449,7 +449,7 @@ jobs:
     # Tag-gated: fires only on `git push origin snitch-v<semver>`. The release
     # is created if it does not exist; existing assets are replaced for that tag.
     needs: [build-matrix, checksums]
-    if: startsWith(github.ref, 'refs/tags/snitch-v')
+    if: vars.GOAT_PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/snitch-v')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

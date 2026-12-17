@@ -176,7 +176,7 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+        if: (vars.GOAT_PUBLISH == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -200,10 +200,10 @@ jobs:
           cache-from: type=gha,scope=ory-consent-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=ory-consent-${{ matrix.arch }}
           outputs: |
-            type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=${{ (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
+            type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=${{ (vars.GOAT_PUBLISH == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
 
       - name: Smoke-test built image (verify patch marker present)
-        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+        if: (vars.GOAT_PUBLISH == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         run: |
           # Pull by digest so we test exactly what just got pushed.
           DIGEST="${{ steps.build.outputs.digest }}"
@@ -212,14 +212,14 @@ jobs:
           ops/ory-consent/tests/verify-patched.sh "$IMAGE"
 
       - name: Export digest
-        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+        if: (vars.GOAT_PUBLISH == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         run: |
           mkdir -p /tmp/digests
           digest="${{ steps.build.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
 
       - name: Upload digest
-        if: (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+        if: (vars.GOAT_PUBLISH == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.arch }}
@@ -229,7 +229,7 @@ jobs:
 
   merge:
     needs: [detect-relevant-changes, build]
-    if: (needs.detect-relevant-changes.outputs.relevant == 'true' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
+    if: (needs.detect-relevant-changes.outputs.relevant == 'true' || github.event_name == 'workflow_dispatch') && (vars.GOAT_PUBLISH == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -321,7 +321,7 @@ jobs:
   # workflow as the signer.
   attest:
     needs: [merge]
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    if: ${{ vars.GOAT_PUBLISH == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

@@ -10,7 +10,8 @@ a push whose inputs are the published image's builds nothing from the sources
 and retags the pinned digest. A push that changes only conf/ or init/ whose
 source build does not finish builds the layered image (the published image with
 those files copied over it) twice, and the build job publishes that image and
-no source build.
+no source build. Where the Actions variable GOAT_PUBLISH is not 'true', a push
+and a dispatch from main build as a pull request does and publish nothing.
 
 ci-image.sh scope runs on a throwaway git repository for each kind of change (a
 stand-in docker answers the one label read pin makes); the job's step conditions
@@ -39,6 +40,10 @@ SOURCE_BUILD = "docker/build-push-action@"
 REFS = {"push": "refs/heads/main", "pull_request": "refs/pull/1/merge", "workflow_dispatch": "refs/heads/main"}
 
 
+NAME = re.compile(r"\b[a-z_]+(?:\.[A-Za-z_]+)+\b")
+PUBLISH = "true"  # the Actions variable GOAT_PUBLISH; main() also runs the job without it
+
+
 def evaluate(cond, event, scope, path="source", src="success", layered="skipped", ref=None):
     """A step's `if:` as GitHub evaluates it, for the comparisons this job uses.
     path is what the reproducible job compared; src and layered the outcomes
@@ -48,11 +53,11 @@ def evaluate(cond, event, scope, path="source", src="success", layered="skipped"
         return True
     values = {"github.event_name": event, "github.ref": ref or REFS[event], "steps.img.outputs.scope": scope,
               "needs.reproducible.outputs.path": path, "steps.src.outcome": src,
-              "steps.layered.outcome": layered}
-    unknown = set(re.findall(r"\b[a-z_]+(?:\.[a-z_]+)+\b", cond)) - set(values)
+              "steps.layered.outcome": layered, "vars.GOAT_PUBLISH": PUBLISH}
+    unknown = set(NAME.findall(cond)) - set(values)
     if unknown:
         raise AssertionError(f"the build job's condition {cond!r} reads {sorted(unknown)}, which this test does not model")
-    expr = re.sub(r"\b[a-z_]+(?:\.[a-z_]+)+\b", lambda m: repr(values[m.group(0)]), cond)
+    expr = NAME.sub(lambda m: repr(values[m.group(0)]), cond)
     expr = re.sub(r"startsWith\(([^,()]+),\s*([^()]+)\)", r"(\1).startswith(\2)", expr)
     expr = expr.replace("&&", " and ").replace("||", " or ").replace("!(", " not (")
     return bool(eval(expr, {"__builtins__": {}}, {}))
@@ -173,6 +178,7 @@ def check(name, ok):
 
 
 def main():
+    global PUBLISH
     conf = scope_after(lambda s: (s / "conf/postgresql.conf").write_text("a2\n"))
     init = scope_after(lambda s: (s / "init/02.sql").write_text("new\n"))
     dockerfile = scope_after(lambda s: (s / "Dockerfile").write_text("FROM scratch AS changed\n"))
@@ -250,6 +256,19 @@ def main():
               paths(*d, ref="refs/heads/main") == paths("push", scope))
     check("push, scope full: the source build pushes", source_build_pushes("push", "full"))
     check("pull request, scope full: the source build pushes nothing", not source_build_pushes("pull_request", "full"))
+    # Without GOAT_PUBLISH (a copy of the repository that does not publish) a push
+    # or a dispatch from main builds as a pull request does and publishes nothing.
+    PUBLISH = ""
+    for event in ("push", "workflow_dispatch"):
+        for scope in ("published", "overlay", "full"):
+            name = f"GOAT_PUBLISH unset, {event} on main, scope {scope}"
+            check(f"{name}: the paths of a pull request", paths(event, scope) == paths("pull_request", scope))
+            check(f"{name}: reproducible as for a pull request",
+                  reproducible_path(event, scope) == reproducible_path("pull_request", scope))
+            check(f"{name}: nothing retagged", not retags(event, scope))
+            check(f"{name}: no source build pushed", not source_build_pushes(event, scope))
+            check(f"{name}: no layered image", publishes_layered(event, scope, "layered") is None)
+    PUBLISH = "true"
     if FAILS:
         print(f"{len(FAILS)} failed")
         return 1

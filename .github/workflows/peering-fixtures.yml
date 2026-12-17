@@ -55,7 +55,7 @@ jobs:
   # Only main publishes: a pull request, and a dispatch from another branch, never reach it.
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: vars.GOAT_PUBLISH == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

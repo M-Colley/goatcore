@@ -342,7 +342,9 @@ jobs:
           asset: asset/${{ steps.asset.outputs.name }}
           kind: ${{ matrix.kind }}
           out: ${{ steps.asset.outputs.name }}.spdx-attestation.json
+          attest: ${{ vars.GOAT_PUBLISH == 'true' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: vars.GOAT_PUBLISH == 'true'
         with:
           # Not named grant-crypto-*: the release job attaches only those artifacts.
           name: sbom-${{ matrix.artifact }}
@@ -353,7 +355,7 @@ jobs:
   checksums:
     name: SHA256SUMS, signatures, provenance and SBOMs (cosign, keyless)
     needs: [version, source-tarball, docs, capi, sbom]
-    if: ${{ !cancelled() && needs.source-tarball.result == 'success' && needs.docs.result == 'success' && needs.capi.result == 'success' && needs.sbom.result == 'success' }}
+    if: ${{ vars.GOAT_PUBLISH == 'true' && !cancelled() && needs.source-tarball.result == 'success' && needs.docs.result == 'success' && needs.capi.result == 'success' && needs.sbom.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -479,7 +481,7 @@ jobs:
   release:
     name: attach the assets to the release
     needs: [source-tarball, docs, capi, checksums]
-    if: ${{ !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'grant-crypto-sdk-v') && needs.checksums.result == 'success' }}
+    if: ${{ vars.GOAT_PUBLISH == 'true' && !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'grant-crypto-sdk-v') && needs.checksums.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

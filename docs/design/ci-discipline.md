@@ -356,6 +356,21 @@ Only code counts. Comments, Python docstrings, Markdown and text files, data fil
 
 The list is shrink-only. Wiring a listed file makes its line stale, and the check refuses until the line is removed. A new script that nothing runs fails on its own pull request.
 
+## Only the public repository publishes
+
+**Status:** built. Pull requests, their CI and the merge queue run in a private copy of this repository. The public `USAREUR-AF/goatcore` receives every merge to `main` and every tag, and only it publishes: image pushes to ghcr.io, GitHub releases and their assets, cosign signatures, attestations and SBOM uploads. Clients verify release signatures and attestations against this public repository's workflow identities, so anything signed in the copy would be refused.
+
+The public repository sets the Actions variable `GOAT_PUBLISH` to `true`. The private copy leaves it unset. Every publishing step carries `vars.GOAT_PUBLISH == 'true'`, joined with `&&` to the conditions it already has. The gate goes in the step's `if:`, in its job's `if:`, or in a workflow or job `env` value that the step's condition reads (`SIGN` in the release workflows). A `docker/build-push-action` step keeps building and takes the gate in its `push:` value, or in `push=` inside its `outputs:`. In the copy, builds and tests run unchanged and nothing is published.
+
+`ops/ci/check-publish-gated.py` refuses an ungated publishing step in `.github/workflows/`. It runs in the `ops-ci-guards` job of `ci.yml`. A publishing step is one that:
+
+- pushes with `docker/build-push-action`;
+- uses `softprops/action-gh-release`, `actions/attest`, `actions/attest-build-provenance`, `actions/attest-sbom`, `actions/deploy-pages` or `./.github/actions/attest-image`;
+- uses `./.github/actions/attest-asset-sbom` without `attest: false`;
+- runs `gh release create|upload|edit|delete`, `cosign sign|sign-blob|attest|attest-blob|copy`, `docker push`, `docker buildx imagetools create`, or `oras|crane|skopeo push|copy|tag`.
+
+`--self-test` checks the verdict on 21 planted workflows, gated and ungated.
+
 ## python-tests in shards
 
 **Status:** built, required through `ci-result`. `ci.yml` job `python-tests-shards` runs the repository's pytest suite in three jobs, `python-tests (shard 1 of 3)` to `(shard 3 of 3)`, and `ci-result` needs it: a failing shard fails the matrix job and with it `ci-result`, in a merge group as on a pull request. Measured over 24 hours of merge-queue runs on 10 Dec 2026: the slowest shard finished at p50 12.6 / p90 16.6 minutes, the single job they replace at p50 24.9 / p90 30.7. On three runs (pull requests 48997622820 and 48996912531, merge group 48996011989) the shards and the single job passed, skipped and ran the same tests (4,332 / 32 / 925 subtests; 4,359 / 32 / 931; 4,360 / 32 / 931), with the same deps, CA mint and far-end steps and the same 30 pytest arguments; the single job is removed. That saved up to 68.5 runner-minutes per merged pull request (43.4 on pull requests, 18.7 in the queue, 6.4 on pushes), measured over every `ci.yml` run from 2026-12-11 17:00Z to 2026-12-12 17:00Z.

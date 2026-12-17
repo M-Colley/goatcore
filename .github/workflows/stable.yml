@@ -27,6 +27,7 @@ concurrency:
 jobs:
   advance:
     name: move stable to the release
+    if: vars.GOAT_PUBLISH == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -47,7 +47,7 @@ env:
   # log and stay there, so only a tag or a workflow_dispatch run makes them; a
   # pull request builds, writes SHA256SUMS and checks each SBOM, and writes
   # nothing permanent.
-  SIGN: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+  SIGN: ${{ vars.GOAT_PUBLISH == 'true' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -315,7 +315,7 @@ jobs:
   release:
     name: attach the assets to the release
     needs: [build, checksums]
-    if: ${{ !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'wg-cp0/v') && needs.checksums.result == 'success' }}
+    if: ${{ vars.GOAT_PUBLISH == 'true' && !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'wg-cp0/v') && needs.checksums.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -1102,6 +1102,10 @@ jobs:
         run: python3 ops/ci/check-workflow-discipline.py --self-test
       - name: every workflow keeps the CI discipline rules
         run: python3 ops/ci/check-workflow-discipline.py
+      - name: check-publish-gated --self-test
+        run: python3 ops/ci/check-publish-gated.py --self-test
+      - name: every publishing step runs only where GOAT_PUBLISH is 'true'
+        run: python3 ops/ci/check-publish-gated.py
       - name: check-netbird-user-sql --self-test
         run: bash ops/ci/check-netbird-user-sql.sh --self-test
       - name: check-netbird-service-identities --self-test
