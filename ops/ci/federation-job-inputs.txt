@@ -26,3 +26,5 @@ crates/goatbuilder/src/federate/*
 crates/goat-federation/*
 .github/workflows/ci.yml
 ops/ci/job-reads.py
+# This list: a change to it runs the job.
+ops/ci/federation-job-inputs.txt

@@ -22,7 +22,7 @@ the derivation of ops/ci/goatbuilder-pr-inputs.py applied to those three jobs:
     runs all of them), with the scripts, plays, walks and git pathspecs the
     test targets reach, as ops/ci/goatbuilder-pr-inputs.py describes.
 
-ci.yml itself is an input. A pull request and a merge-queue entry start the
+ci.yml itself is an input, and so is this list. A pull request and a merge-queue entry start the
 jobs from this list; a push to main runs them whatever it says
 (docs/design/ci-discipline.md, "Merge queue").
 
@@ -120,7 +120,11 @@ NARROW = GPI.NARROW
 
 
 def derive(repo: Path, why: dict | None = None) -> list[str]:
-    return GPI.derive_jobs(repo, WORKFLOW, lambda name: name in JOBS, why, NOT_RUN, NARROW, HOLDING)
+    out = GPI.derive_jobs(repo, WORKFLOW, lambda name: name in JOBS, why, NOT_RUN, NARROW, HOLDING)
+    # The list itself: ci.yml's changes job reads it, so a change to it runs the jobs.
+    if why is not None:
+        why.setdefault(LIST, set()).add(WORKFLOW)
+    return sorted(set(out) | {LIST})
 
 
 def _packages(repo: Path, ws: str) -> tuple[dict[str, str], dict[str, set[str]]]:

@@ -29,3 +29,5 @@ ops/ci/job-reads.py
 ops/ci/test-host-firewall-role.sh
 ops/goatbuilder/endstate/edges.py
 ops/identity/sovereign_pkis.py
+# This list: a change to it runs the job.
+ops/ci/peering-job-inputs.txt

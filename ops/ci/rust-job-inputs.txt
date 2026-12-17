@@ -143,6 +143,7 @@ ops/ci/install-cargo-nextest.sh
 ops/ci/island-g3-record.py
 ops/ci/manifest-allowlist.txt
 ops/ci/manifest-version-exceptions.txt
+ops/ci/rust-job-inputs.txt
 ops/compose/mgmt-host/**
 ops/consistency/**
 ops/devices/**

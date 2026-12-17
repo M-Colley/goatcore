@@ -28,3 +28,5 @@ ops/ci/ansible-collections/*
 ops/ci/ansible-galaxy-install.sh
 ops/goatbuilder/endstate/edges.py
 ops/identity/sovereign_pkis.py
+# This list: a change to it runs the job.
+ops/ci/firewall-job-inputs.txt
