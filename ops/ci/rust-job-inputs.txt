@@ -6,6 +6,7 @@
 .cargo/config
 .cargo/config.toml
 .config/nextest.toml
+.github/actions/free-runner-disk/**
 .github/dependabot.yml
 .github/workflows/_release-binary.yml
 .github/workflows/ci.yml

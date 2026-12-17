@@ -5,6 +5,7 @@ path .cargo/config
 path .cargo/config.toml
 path .claude/**
 path .github/actions/apt-failover/**
+path .github/actions/free-runner-disk/**
 path .github/dependabot.yml
 path .github/workflows/_release-binary.yml
 path .github/workflows/goat-id-console-image.yml

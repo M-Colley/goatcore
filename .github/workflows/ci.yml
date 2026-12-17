@@ -266,6 +266,9 @@ jobs:
       # gate 3) skips without the release tags; contract-gates.yml's pin-table
       # job runs it with them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A private repository's runner has a smaller disk; the step changes nothing on a
+      # runner with room (.github/actions/free-runner-disk).
+      - uses: ./.github/actions/free-runner-disk
       # The Rust every workflow pins (ADR 0707): a floating `stable` can turn this
       # job red on an unchanged tree, and the release builds use the same one.
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -304,6 +307,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A private repository's runner has a smaller disk; the step changes nothing on a
+      # runner with room (.github/actions/free-runner-disk).
+      - uses: ./.github/actions/free-runner-disk
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.0
@@ -675,7 +681,9 @@ jobs:
     permissions:
       contents: read
       packages: read
-    timeout-minutes: 30
+    # A shard takes 9 to 13 minutes on a public repository's 4-core runner and about
+    # half again as long on a private repository's 2-core one.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt-failover
@@ -730,7 +738,7 @@ jobs:
         # to Python is not interrupted; the step's bound, under the job's, ends it
         # and the step after prints the output: a job at its own bound keeps no log.
         id: shard
-        timeout-minutes: 26
+        timeout-minutes: 40
         env:
           GOAT_TEST_REQUIRE_SSHD: "1"
           GOAT_TEST_REQUIRE_ANSIBLE: "1"

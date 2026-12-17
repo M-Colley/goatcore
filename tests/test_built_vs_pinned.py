@@ -256,6 +256,7 @@ class Cases(unittest.TestCase):
         fx.write_text(json.dumps(built(c, NEWER, T0 + dt.timedelta(hours=1))))
         out = self.repo.path / "summary.md"
         p = subprocess.run([sys.executable, str(CHECK), "--root", str(self.repo.path), "--fixture", str(fx),
+                            "--repository", mod.pins_rules.THIS_REPOSITORY,
                             "--now", "2026-12-01T16:00:00Z", "--summary", str(out)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("1 flagged of 1 rows", p.stdout)

@@ -33,7 +33,7 @@ The workflow has no path filter. It starts on every pull request and every
 push to `main`, whatever files changed, and reports `codeql-result`, so a
 commit's checks show that CodeQL ran and which languages it chose (the
 `detect` job's log names, per language, the first input that selected it).
-Rust has a 50 minute limit; the others have 30. `ops/ci/unfiltered-pr-workflows.txt`
+Rust has a 90 minute limit, for a private repository's 2-core runner; the others have 30. `ops/ci/unfiltered-pr-workflows.txt`
 lists the workflow with this reason.
 
 The workflow reports one check, `codeql-result` (**built**, not yet required). It
@@ -76,7 +76,7 @@ it to choose the matrix:
 | Python | `*.py`, `*.pyi`, scripts named without `.py` whose first line is a `python` shebang at either end of the diff (or cannot be read), and every YAML file |
 | JavaScript/TypeScript | script and markup files (`*.js`, `*.mjs`, `*.cjs`, `*.ts`, `*.tsx`, `*.vue`, `*.html` and the rest the extractor reads), `package.json`, `tsconfig.json`, and every YAML file |
 | Actions | `.github/workflows/`, `.github/actions/` |
-| Rust | `*.rs`, Cargo manifests and lock files, toolchain files, `.cargo/` entries, and everything under `crates/` |
+| Rust | `*.rs`, Cargo manifests and lock files, toolchain files, `.cargo/` entries, everything under `crates/`, and the local action the job runs (`free-runner-disk`) |
 | every language | `codeql.yml`, `.github/codeql/`, `ops/ci/codeql-language-inputs.py`, `ops/ci/check-codeql-database-coverage.py` |
 
 The lists were set from the source archives of databases built by the CLI

@@ -117,10 +117,14 @@ jobs:
         if: github.event_name == 'pull_request_target'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # The checkout keeps no credentials. The fetch reads the token
+          # (contents: read) through gh, for a private repository; it is never
+          # written to the git config.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --quiet origin "${BASE_SHA}"
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags --quiet origin "${BASE_SHA}"
           fi
           git checkout --quiet --detach "${BASE_SHA}"
 
@@ -128,10 +132,13 @@ jobs:
       # tree: nothing in it is executed, only read.
       - name: Fetch the pull request head to scan
         if: github.event_name == 'pull_request_target'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin \
-            "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/pr/head"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags origin \
+            "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
 
       - name: Compute the range this run is responsible for
         id: changed

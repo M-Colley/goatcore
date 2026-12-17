@@ -32,8 +32,10 @@ jobs:
       - name: fetch the pushed commit as data
         env:
           HEAD_SHA: ${{ github.sha }}
+          # The checkout keeps no credentials; the fetch reads the token through gh.
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git fetch --no-tags --quiet origin "${HEAD_SHA}"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags --quiet origin "${HEAD_SHA}"
           echo "BASE_SHA=$(git merge-base origin/main "${HEAD_SHA}")" >> "$GITHUB_ENV"
 
       - name: scan the lines the branch adds over main

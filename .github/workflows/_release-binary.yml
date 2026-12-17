@@ -118,9 +118,12 @@ jobs:
             exit 1
           fi
       - name: The tagged commit is on main
+        env:
+          # The checkout keeps no credentials; the fetch reads the token through gh.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch -q origin main
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch -q origin main
           if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
             echo "::error::${GITHUB_REF_NAME} points at ${GITHUB_SHA}, which is not on main. Nothing is built."
             exit 1

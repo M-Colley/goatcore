@@ -1,0 +1,45 @@
+name: free runner disk
+description: >-
+  Make room on a GitHub-hosted runner's root filesystem before a large Rust or CodeQL
+  build. When / already has `need-gib` free, or the runner is self-hosted, it changes
+  nothing. Otherwise it removes preinstalled toolchains no job here uses (.NET, the
+  Android SDK, GHC, and the CodeQL bundle unless `keep-codeql` is true) and prunes
+  docker images. Prints the free space before and after.
+  A private repository's standard runner has a smaller disk than a public repository's,
+  and a full disk there ended rust-build with "No space left on device".
+
+inputs:
+  need-gib:
+    description: Free GiB on / below which the step removes anything.
+    default: '40'
+  keep-codeql:
+    description: "'true' keeps /opt/hostedtoolcache/CodeQL, for a job that runs CodeQL."
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: free disk on / when below the threshold
+      shell: bash
+      env:
+        NEED_GIB: ${{ inputs.need-gib }}
+        KEEP_CODEQL: ${{ inputs.keep-codeql }}
+      run: |
+        set -euo pipefail
+        avail() { df --output=avail -BG / | tail -1 | tr -dc 0-9; }
+        before=$(avail)
+        if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+          echo "free-runner-disk: ${before} GiB free on /; runner is not GitHub-hosted, nothing removed"
+          exit 0
+        fi
+        if [ "$before" -ge "$NEED_GIB" ]; then
+          echo "free-runner-disk: ${before} GiB free on /, at least ${NEED_GIB}; nothing removed"
+          exit 0
+        fi
+        dirs=(/usr/share/dotnet /usr/local/lib/android /opt/ghc)
+        [ "$KEEP_CODEQL" = true ] || dirs+=(/opt/hostedtoolcache/CodeQL)
+        sudo rm -rf "${dirs[@]}"
+        if command -v docker >/dev/null; then
+          docker image prune --all --force >/dev/null
+        fi
+        echo "free-runner-disk: ${before} GiB free on / before, $(avail) GiB after (removed ${dirs[*]} and unused docker images)"

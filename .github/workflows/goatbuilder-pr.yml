@@ -69,6 +69,7 @@ jobs:
             .cargo/config.toml
             .claude/**
             .github/actions/apt-failover/**
+            .github/actions/free-runner-disk/**
             .github/dependabot.yml
             .github/workflows/_release-binary.yml
             .github/workflows/goat-id-console-image.yml
@@ -250,7 +251,9 @@ jobs:
     permissions:
       contents: read
       packages: read
-    timeout-minutes: 30
+    # About 20 minutes on a public repository's 4-core runner, over 30 on a private
+    # repository's 2-core one.
+    timeout-minutes: 50
     env:
       FULL: ${{ needs.scope.outputs.scope != 'docs-only' }}
     steps:
@@ -259,6 +262,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      # A private repository's runner has a smaller disk; the step changes nothing on a
+      # runner with room (.github/actions/free-runner-disk).
+      - uses: ./.github/actions/free-runner-disk
+        if: env.FULL == 'true'
       - uses: ./.github/actions/apt-failover
         if: env.FULL == 'true'
       - name: Install Rust toolchain (1.100.0 + clippy)

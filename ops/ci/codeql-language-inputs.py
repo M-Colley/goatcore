@@ -103,11 +103,12 @@ INPUTS = {
         "skip_test_dirs": False,
     },
     # As before this list: Rust source, Cargo manifests and lock files,
-    # toolchain files, .cargo/ and the tools workspace.
+    # toolchain files, .cargo/ and the tools workspace; and the local action
+    # the job runs before the analysis.
     "rust": {
         "suffixes": (".rs",),
         "names": ("Cargo.toml", "Cargo.lock"),
-        "prefixes": ("crates/",),
+        "prefixes": ("crates/", ".github/actions/free-runner-disk/"),
         "skip_test_dirs": False,
         "rust_extra": True,
     },

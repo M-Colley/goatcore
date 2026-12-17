@@ -101,9 +101,11 @@ jobs:
           CPU_MODEL: ${{ steps.cpu.outputs.model }}
           COMMIT: ${{ github.event.pull_request.head.sha }}
           RESULT: ${{ runner.temp }}/perf-result.json
+          # The checkout keeps no credentials; the fetch reads the token through gh.
+          GH_TOKEN: ${{ github.token }}
         run: |
           history="${RUNNER_TEMP}/${RESULTS_FILE}"
-          if git fetch --depth=1 origin "${RESULTS_BRANCH}"; then
+          if git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --depth=1 origin "${RESULTS_BRANCH}"; then
             git show "FETCH_HEAD:${RESULTS_FILE}" > "$history" || : > "$history"
           else
             : > "$history"

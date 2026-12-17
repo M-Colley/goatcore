@@ -108,10 +108,15 @@ jobs:
       # The by-hand signature check in the documents: its cosign identity is the
       # one the release workflows sign with (read from .github/workflows).
       - name: every documented cosign identity is a release signer's
+        env:
+          # Releases are signed in the public repository. In the private
+          # repository that mirrors to it, that is the owner's repository named
+          # by MIRROR_TARGET_NAME; elsewhere it is this repository.
+          RELEASE_REPO: ${{ vars.MIRROR_TARGET_NAME && format('{0}/{1}', github.repository_owner, vars.MIRROR_TARGET_NAME) || github.repository }}
         run: |
           pip install --quiet pyyaml
           python3 ops/ci/check-doc-signer-identity.py --self-test
-          python3 ops/ci/check-doc-signer-identity.py
+          python3 ops/ci/check-doc-signer-identity.py --release-repo "$RELEASE_REPO"
 
       # The Unreleased section is one pointer line, never a render: a committed render made
       # every merge conflict with every other open pull request that adds an entry. The

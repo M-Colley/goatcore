@@ -63,6 +63,15 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ github.token }}
+          # The blobless checkout keeps no credentials; the blobs this step reads
+          # from other revisions are fetched on demand. Git reads the token
+          # through gh for those fetches; nothing is written to the git config.
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ""
+          GIT_CONFIG_KEY_1: credential.helper
+          GIT_CONFIG_VALUE_1: "!gh auth git-credential"
         run: |
           set -euo pipefail
           # Every tracked Go module, as the directory holding its go.mod.
@@ -75,9 +84,10 @@ jobs:
     needs: detect
     if: ${{ github.event_name != 'merge_group' && needs.detect.outputs.languages != '[]' }}
     runs-on: ubuntu-24.04
-    # Rust is the largest language here and took 11 to 19 minutes under
-    # GitHub's default setup; the others take under five.
-    timeout-minutes: ${{ matrix.language == 'rust' && 50 || 30 }}
+    # Rust is the largest language here: 22 to 33 minutes on a public repository's
+    # 4-core runner, and over 50 on a private repository's 2-core one. The others
+    # take under five.
+    timeout-minutes: ${{ matrix.language == 'rust' && 90 || 30 }}
     permissions:
       contents: read
       actions: read
@@ -90,6 +100,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Room for the Rust database on a private repository's smaller disk; the
+      # CodeQL bundle stays, this job runs it.
+      - uses: ./.github/actions/free-runner-disk
+        if: matrix.language == 'rust'
+        with:
+          keep-codeql: 'true'
 
       - uses: ./.github/actions/setup-go-main-cache
         if: matrix.language == 'go'

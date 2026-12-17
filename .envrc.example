@@ -3510,7 +3510,7 @@ export RP_IMAGE=""
 # ops/scripts/rosenpass_revoke_and_reinvite.py
 export RP_LEDGER=""
 
-# ops/e2e/system.sh
+# .github/actions/free-runner-disk/action.yml, ops/e2e/system.sh
 export RUNNER_ENVIRONMENT=""
 
 # ops/e2e/vm/run.sh, ops/e2e/vm/types/scapegoat.sh …

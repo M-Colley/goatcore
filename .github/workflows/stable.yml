@@ -46,7 +46,10 @@ jobs:
           fetch-tags: true
 
       - name: fetch stable, if it exists yet
-        run: git fetch origin '+refs/heads/stable:refs/remotes/origin/stable' || echo "stable does not exist yet; this release creates it"
+        env:
+          # The checkout keeps no credentials; the fetch reads the token through gh.
+          GH_TOKEN: ${{ github.token }}
+        run: git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch origin '+refs/heads/stable:refs/remotes/origin/stable' || echo "stable does not exist yet; this release creates it"
 
       - name: check that stable may move to this tag
         run: python3 ops/release/stable.py check "$TAG"
