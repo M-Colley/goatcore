@@ -1,12 +1,14 @@
 """ops/ci/local-gates-plan.py: a change selects the gates CI would run for it.
 
 Each case hands the planner a file list (--files) in place of git's diff, so
-the selection is tested against the workflows in this tree as they are.
+the selection is tested against the workflows in this tree as they are. The
+--only cases run ops/ci/local-gates.sh in a small repository of their own.
 
 Run: python3 -m pytest -q tests/test_local_gates.py
 """
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -124,6 +126,72 @@ class PathsFilter(unittest.TestCase):
         self.assertTrue(ev("${{ needs.changes.outputs.code == 'true' && github.event_name != 'merge_group' }}", ctx))
         self.assertTrue(ev("!cancelled() && github.event_name == 'pull_request'", ctx))
         self.assertIs(ev("matrix.module == 'x'", ctx), self.m.UNKNOWN)
+
+
+class Only(unittest.TestCase):
+    """--only never exits 0 when it ran nothing."""
+
+    WORKFLOWS = {
+        "docs.yml": ("docs/**", {"check": "echo checked", "again": "echo checked"}),
+        "code.yml": ("src/**", {"build": "echo built"}),
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = tmp.name
+        for d in ("ops/ci", ".github/workflows", "docs"):
+            os.makedirs(os.path.join(self.repo, d))
+        for f in ("local-gates.sh", "local-gates-plan.py"):
+            shutil.copy(os.path.join(REPO, "ops/ci", f), os.path.join(self.repo, "ops/ci", f))
+        for name, (paths, jobs) in self.WORKFLOWS.items():
+            with open(os.path.join(self.repo, ".github/workflows", name), "w") as fh:
+                fh.write(f"on:\n  pull_request:\n    paths: ['{paths}']\njobs:\n")
+                for job, run in jobs.items():
+                    fh.write(f"  {job}:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: say so\n        run: {run}\n")
+        for args in (["init", "-q"], ["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false",
+                      "commit", "-q", "-m", "base"]):
+            subprocess.run(["git", *args], cwd=self.repo, check=True)
+        with open(os.path.join(self.repo, "docs/a.md"), "w") as fh:
+            fh.write("a change that selects docs.yml alone\n")
+
+    def gates(self, *args):
+        return subprocess.run(["bash", "ops/ci/local-gates.sh", "--base", "HEAD", *args],
+                              cwd=self.repo, capture_output=True, text=True)
+
+    def refused(self, name, says):
+        for mode in ([], ["--list"]):
+            with self.subTest(name=name, mode=mode):
+                r = self.gates(*mode, "--only", name)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(name, r.stderr)
+                self.assertIn(says, r.stderr)
+
+    def test_a_selected_gate_runs_by_name_and_by_workflow(self):
+        for name in ("docs.yml/check", "docs.yml"):
+            r = self.gates("--only", name)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertRegex(r.stdout, r"docs\.yml/check +pass")
+            self.assertEqual(self.gates("--list", "--only", name).returncode, 0)
+
+    def test_an_unknown_name_is_refused(self):
+        self.refused("docs.yml/chekc", "no gate is named")
+
+    def test_a_step_name_is_refused(self):
+        self.refused("say so", "no gate is named")
+
+    def test_a_known_gate_the_change_does_not_select_is_refused_as_that(self):
+        for name in ("code.yml/build", "code.yml", "rust-clippy"):
+            self.refused(name, "this change does not select")
+
+    def test_a_job_whose_steps_another_gate_runs_names_that_gate(self):
+        self.refused("docs.yml/again", "docs.yml/check")
+
+    def test_every_local_gate_name_is_known(self):
+        g = plan("crates/goat-errors/src/lib.rs", "ops/admit-audit/main.go", "tests/test_local_gates.py",
+                 ".github/workflows/ci.yml")
+        self.assertEqual({n for n in g if "/" not in n} - set(load_planner().LOCAL_GATES), set())
 
 
 if __name__ == "__main__":

@@ -24,7 +24,8 @@ decides on its own which gates a change needs: it reads the workflows.
      the CI job runs a whole workspace or builds its tools first.
 
 Writes into OUT: plan.tsv (one line per gate step: id, gate, job, status,
-slow, why) and NNN.sh per runnable step; prints nothing else unless asked.
+slow, why), NNN.sh per runnable step, and gates.txt (every gate name a pull
+request can have, selected by this change or not); prints nothing else.
 
 Usage: local-gates-plan.py --out DIR [--base REF] [--queue] [--files FILE]
   --files FILE  take the change's file list from FILE instead of git (tests)
@@ -586,6 +587,9 @@ LOCAL = {
     "workflow-lint.yml/actionlint": local_actionlint,
     "workflow-lint.yml/actions-lock": local_actions_lock,
 }
+# The gate names the local forms above and always() give, which no workflow holds.
+LOCAL_GATES = ("rust-fmt", "rust-clippy", "rust-test", "rust-i18n-floor", "python-tests", "bats-bash32", "go",
+               "identity-spillage", "actionlint", "live-secret")
 
 # --- jobs --------------------------------------------------------------------
 
@@ -611,6 +615,19 @@ def job_order(jobs: dict) -> list[str]:
 def is_decider(name: str, jobs: dict) -> bool:
     return any(f"needs.{name}.outputs" in yaml.safe_dump(j.get("if", "")) + yaml.safe_dump(j.get("env", {}))
                + yaml.safe_dump(j.get("steps", []) or []) for j in jobs.values())
+
+
+def is_result(job: dict) -> bool:
+    """A result job reports the others, which are planned themselves."""
+    return bool(re.search(r"needs\.\*\.result|toJSON\(needs\)", yaml.safe_dump(job.get("steps") or [])))
+
+
+def gate_names(fn: str, wf: dict) -> list[str]:
+    """The gates this workflow can give a pull request or a queue entry, whatever the change."""
+    if not {"pull_request", "pull_request_target", "merge_group"} & set(triggers(wf)):
+        return []
+    jobs = wf.get("jobs") or {}
+    return [f"{fn}/{j}" for j in jobs if not is_decider(j, jobs) and (f"{fn}/{j}" in LOCAL or not is_result(jobs[j]))]
 
 
 def matrices(job: dict) -> list[dict | None]:
@@ -763,11 +780,13 @@ def plan(event: str, base_ref: str, files_from: str | None, out: str) -> list[St
         fh.write("".join(f + "\n" for f in files))
 
     steps: list[Step] = []
+    known = list(LOCAL_GATES)
     for fn in sorted(os.listdir(WORKFLOWS)):
         if not fn.endswith((".yml", ".yaml")) or fn.startswith("_"):
             continue
         with open(os.path.join(WORKFLOWS, fn), encoding="utf-8") as fh:
             wf = yaml.safe_load(fh)
+        known += gate_names(fn, wf)
         starts, why, wf_event = workflow_starts(wf, event, files)
         if not starts:
             continue
@@ -793,8 +812,8 @@ def plan(event: str, base_ref: str, files_from: str | None, out: str) -> list[St
                         steps.append(Step(gate, key, gwhy, "run", slow, jwhy, cmd, wd))
                     steps[-1].sel = jwhy
                 continue
-            if re.search(r"needs\.\*\.result|toJSON\(needs\)", yaml.safe_dump(job.get("steps") or [])):
-                continue  # a result job: it reports the others, which are planned here
+            if is_result(job):
+                continue
             if "uses" in job:
                 steps.append(Step(key, key, f"reusable workflow {job['uses']}", "ci-only", False, "a reusable workflow; see its own file"))
                 continue
@@ -863,6 +882,8 @@ def plan(event: str, base_ref: str, files_from: str | None, out: str) -> list[St
             for st in steps[first:]:
                 st.sel = jwhy
     steps.extend(always(files))
+    with open(os.path.join(out, "gates.txt"), "w", encoding="utf-8") as fh:
+        fh.write("".join(k + "\n" for k in known))
     return steps
 
 
@@ -873,17 +894,18 @@ def always(files):
 
 
 def write(steps: list[Step], out: str) -> None:
-    seen = set()
+    seen: dict[tuple, str] = {}
     with open(os.path.join(out, "plan.tsv"), "w", encoding="utf-8") as tsv:
         for i, s in enumerate(steps, 1):
             key = (s.workdir, s.script, tuple(sorted(s.env.items()))) if s.status == "run" else (s.gate, s.name, s.why)
             dup = key in seen
-            seen.add(key)
+            first = seen.setdefault(key, s.gate)
             status = "duplicate" if dup else s.status
+            why = first if dup else s.why  # a duplicate names the gate that runs the step
             # bash's read joins empty tab-separated fields, so an empty one is "-".
             clean = lambda x: re.sub(r"[\t\n]+", " ", str(x)).strip() or "-"
             tsv.write("\t".join([f"{i:03d}", clean(s.gate), clean(s.job), status, "slow" if s.slow else "fast",
-                                 clean(s.name), clean(s.why), clean(s.sel)]) + "\n")
+                                 clean(s.name), clean(why), clean(s.sel)]) + "\n")
             if status != "run":
                 continue
             with open(os.path.join(out, f"{i:03d}.timeout"), "w", encoding="utf-8") as fh:

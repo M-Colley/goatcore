@@ -14,7 +14,8 @@
 #   ops/ci/local-gates.sh --list          print each gate, its job and why; run nothing
 #   ops/ci/local-gates.sh --only <gate>   run one gate (a name from --list, or a
 #                                         workflow or job prefix: docs-guards.yml,
-#                                         ci.yml/ops-ci-guards, rust-clippy)
+#                                         ci.yml/ops-ci-guards, rust-clippy); exit 2
+#                                         when no gate of this change matches it
 #   ops/ci/local-gates.sh --fast          skip the slow suites (cargo test, pytest,
 #                                         bats, go test) and name each one skipped
 #   ops/ci/local-gates.sh --base <ref>    the change is since the merge base with
@@ -23,7 +24,8 @@
 #                                         pull request's (ci.yml by the entry's inputs)
 #   ops/ci/local-gates.sh --keep          keep the plan and logs directory
 #
-# Exit: 0 every gate run passed · 1 a gate failed · 2 usage or planning error.
+# Exit: 0 every gate run passed · 1 a gate failed · 2 usage or planning error,
+# --only with a name that selects nothing among them.
 # Logs: one file per gate step under the run directory it prints.
 set -uo pipefail
 
@@ -44,7 +46,7 @@ while [ $# -gt 0 ]; do
     --keep) keep=yes ;;
     --only) [ $# -ge 2 ] || { echo "local-gates: --only needs a gate name" >&2; exit 2; }; only="$2"; shift ;;
     --base) [ $# -ge 2 ] || { echo "local-gates: --base needs a ref" >&2; exit 2; }; base="$2"; shift ;;
-    -h|--help) sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "local-gates: unknown argument $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -79,6 +81,31 @@ matches_only() {
   case "$2" in "$only"|"$only/"*) return 0 ;; esac
   return 1
 }
+
+# An --only that selects nothing is an error: exit 0 would read as a pass.
+if [ -n "$only" ]; then
+  matched=no
+  same=""
+  while IFS="$(printf '\t')" read -r id gate job status speed name why sel; do
+    matches_only "$gate" "$job" || continue
+    if [ "$status" != duplicate ]; then matched=yes; break; fi
+    case ", $same, " in *", $why, "*) ;; *) same="${same:+$same, }$why" ;; esac
+  done < "$run_dir/plan.tsv"
+  if [ "$matched" = no ]; then
+    known=no
+    while IFS= read -r gate; do
+      if matches_only "$gate" "$gate"; then known=yes; break; fi
+    done < "$run_dir/gates.txt"
+    if [ -n "$same" ]; then
+      echo "local-gates: --only $only: its steps are the same as those of $same; pass that name. Nothing ran." >&2
+    elif [ "$known" = yes ]; then
+      echo "local-gates: --only $only: a known gate, but this change does not select it (--list shows what it selects). Nothing ran." >&2
+    else
+      echo "local-gates: --only $only: no gate is named that. A gate name is an unindented line of --list; a step name is not one. Nothing ran." >&2
+    fi
+    exit 2
+  fi
+fi
 
 if [ "$list" = yes ]; then
   echo "change since $(git merge-base "$base" HEAD | cut -c1-12) ($base): $nchanged file(s)"
