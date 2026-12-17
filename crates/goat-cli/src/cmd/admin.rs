@@ -214,15 +214,13 @@ pub enum AdminCmd {
         /// tool). Mutually exclusive with a positional handle and `--org`.
         #[arg(long, requires = "revoke", conflicts_with_all = ["handle", "org"])]
         from: Option<PathBuf>,
-        /// Re-mint a partial bundle in place: run the (hardened) revoke leg then
-        /// the enroll leg as one operation, so every surface is freshly minted
-        /// and rendered into one complete bundle. The all-or-nothing render means
-        /// a half-provisioned bundle can't be completed by a plain re-run — this
-        /// is the supported repair. The revoke leg frees the surfaces but leaves
-        /// the manifest `status: active` (via `-e onboard_repair=true`) so the
-        /// enroll leg re-mints onto it. See P1.5 in
-        /// docs/design/onboard-rotate-revoke-streamlining.md. Mutually exclusive
-        /// with --revoke.
+        /// Refused: it would run the revoke leg and then the enroll leg, which
+        /// is retired and refuses (ADR 1062), so the person would lose access
+        /// and get none back. It refuses before the revoke leg and changes
+        /// nothing; with --dry-run it prints the two steps. A lost or used-up
+        /// mesh key is --reissue-device-key or --reissue-handset-key. See P1.5
+        /// in docs/design/onboard-rotate-revoke-streamlining.md. Mutually
+        /// exclusive with --revoke.
         #[arg(long, conflicts_with = "revoke")]
         repair: bool,
         /// Revoke every live HANDSET key this person holds on the goatnet and
@@ -1188,6 +1186,17 @@ pub async fn run(ctx: &super::Ctx, op: AdminCmd) -> anyhow::Result<()> {
         // together). Sequenced via the playbook so a partial bundle is rebuilt
         // without the all-or-nothing render leaving a gap. Bail if the revoke leg
         // fails so we never re-mint onto un-freed state. (repair stays Ansible.)
+        //
+        // Step 2's enroll leg is retired: the playbook refuses it unless both
+        // of its overrides are set, and --repair passes neither. Step 1 would
+        // then remove the person's access with nothing to give it back, so a
+        // real run refuses before step 1. --dry-run still prints the plan.
+        if *repair && !*dry_run {
+            anyhow::bail!(
+                "{}",
+                repair_refusal(env.as_deref().unwrap_or("<env>"), handle)
+            );
+        }
         if *repair {
             eprintln!("goat admin onboard --repair: step 1/2 — freeing surfaces (revoke leg)");
             onboard(
@@ -1314,30 +1323,9 @@ pub async fn run(ctx: &super::Ctx, op: AdminCmd) -> anyhow::Result<()> {
         // console path cannot serve, and you should expect to be asked.
         if !*dry_run && !enroll_leg_override() && !driven_by_onboard_runner() {
             let env_label = env.as_deref().unwrap_or("<env>");
+            let retired = enroll_leg_retired_text(env_label, handle);
             anyhow::bail!(
-                "REFUSED: the ENROLL leg is retired (July 2026, ADR 1062 cutover).\n\
-                 \n\
-                 This mints every surface from a hand-authored manifest and writes an\n\
-                 out-of-band bundle carrying a PRIVATE KEY for an operator to carry to\n\
-                 the person. The live path never puts a person's key in an operator's\n\
-                 hands. It applies to the native fast path as much as to the playbook:\n\
-                 both do the same thing, and only the playbook used to say so.\n\
-                 \n\
-                 Use the three-stage candidate flow\n\
-                 (docs/design/three-stage-candidate-onboarding.md):\n\
-                 \n\
-                 \x20 goat admin invite --env {env_label} …\n\
-                 \n\
-                 then the candidate accepts in goat-id-console and onboard-runner\n\
-                 mints. Afterwards reconcile the declared roster with:\n\
-                 \n\
-                 \x20 ops/scripts/sync-onboarded-manifests.py --env {env_label} …\n\
-                 \n\
-                 The manifest at ops/operators/{env_label}/{handle}.yml is an OUTPUT of\n\
-                 that flow, not an input to this one.\n\
-                 \n\
-                 REVOKE still runs here and is unaffected:  --revoke\n\
-                 --dry-run also still runs, and mints nothing.\n\
+                "{retired}\n\
                  \n\
                  If you genuinely must enroll this way (bootstrapping a goatnet with no\n\
                  console yet is the only case anyone has produced), re-run with:\n\
@@ -7121,8 +7109,8 @@ fn identity_resync_patch(
 
 /// Native Ory OIDC leg (P2.4): create the person's Kratos identity on the site
 /// Thor, directly over SSH, with no Ansible. Mirrors the playbook's Phase 2 —
-/// idempotent GET-by-email, `POST /admin/identities`, optional passkey recovery
-/// link. Returns `Ok(None)` when the leg doesn't apply (ory_site disabled, the
+/// idempotent GET-by-email, `POST /admin/identities`; it mints no recovery
+/// link or code (only the id console mints one). Returns `Ok(None)` when the leg doesn't apply (ory_site disabled, the
 /// env has no native Ory config, this env isn't in `ory_site.sites`, or dry-run).
 /// Returns `Err` on a hard failure — the CALLER runs this AFTER the Zenoh mint so
 /// an Ory failure leaves a usable Zenoh/NetBird bundle (surfaced loudly, never
@@ -9178,6 +9166,51 @@ fn audit_goatnet<'a>(env: Option<&'a str>, profile: &'a crate::profile::Profile)
         Some(e) if !e.trim().is_empty() => e,
         _ => profile.context.as_str(),
     }
+}
+
+/// The enroll fence's refusal text, also used by `--repair`'s refusal.
+fn enroll_leg_retired_text(env_label: &str, handle: &str) -> String {
+    format!(
+        "REFUSED: the ENROLL leg is retired (July 2026, ADR 1062 cutover).\n\
+         \n\
+         This mints every surface from a hand-authored manifest and writes an\n\
+         out-of-band bundle carrying a PRIVATE KEY for an operator to carry to\n\
+         the person. The live path never puts a person's key in an operator's\n\
+         hands. It applies to the native fast path as much as to the playbook:\n\
+         both do the same thing, and only the playbook used to say so.\n\
+         \n\
+         Use the three-stage candidate flow\n\
+         (docs/design/three-stage-candidate-onboarding.md):\n\
+         \n\
+         \x20 goat admin invite --env {env_label} …\n\
+         \n\
+         then the candidate accepts in goat-id-console and onboard-runner\n\
+         mints. Afterwards reconcile the declared roster with:\n\
+         \n\
+         \x20 ops/scripts/sync-onboarded-manifests.py --env {env_label} …\n\
+         \n\
+         The manifest at ops/operators/{env_label}/{handle}.yml is an OUTPUT of\n\
+         that flow, not an input to this one.\n\
+         \n\
+         REVOKE still runs here and is unaffected:  --revoke\n\
+         --dry-run also still runs, and mints nothing."
+    )
+}
+
+/// `goat admin onboard --repair` refuses before it revokes anything: its
+/// second step is the retired enroll leg, which the playbook refuses, so the
+/// first step would take the person's access away for good.
+fn repair_refusal(env_label: &str, handle: &str) -> String {
+    format!(
+        "goat admin onboard --repair: refused before step 1, nothing was changed.\n\
+         Its step 1 revokes {handle}'s surfaces and its step 2 is the enroll leg\n\
+         below, which refuses, so the person would lose access and get none back.\n\
+         --repair has no override. A lost or used-up mesh key is\n\
+         --reissue-device-key or --reissue-handset-key.\n\
+         \n\
+         {}",
+        enroll_leg_retired_text(env_label, handle)
+    )
 }
 
 fn enroll_leg_override() -> bool {

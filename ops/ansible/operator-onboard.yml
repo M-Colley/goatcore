@@ -81,9 +81,10 @@
     # (the override layer); we copy it into onboard_action here.
     onboard_action: "{{ action | default('enroll') }}"
 
-    # P1.5 — `--repair` orchestration runs revoke then enroll as two playbook
-    # invocations to re-mint a partial bundle (every surface freshly minted +
-    # rendered together). The revoke leg is invoked with `-e onboard_repair=true`
+    # P1.5 — `--repair` orchestration ran revoke then enroll as two playbook
+    # invocations to re-mint a partial bundle. The enroll leg is retired and
+    # refuses, so `goat admin onboard --repair` now refuses before the revoke;
+    # this variable stays for a revoke run by hand. The revoke leg is invoked with `-e onboard_repair=true`
     # so it frees the surfaces but does NOT flip the manifest status to 'revoked'
     # (R5.3) — the immediately-following enroll leg must read it as 'active'.
     onboard_repair: "{{ false }}"

@@ -121,8 +121,8 @@ netbird:
 # credentials block required (schema-enforced); declare intent
 # explicitly — no defaulting.
 #   password=true   → 24-char password in OOB bundle (immediate-use)
-#   passkey=true    → 15-min Kratos recovery link in OOB bundle
-#                     (vendor enrolls WebAuthn on first click)
+#   passkey=true    → needs password=true too; no link or code in the
+#                     bundle, the vendor registers the passkey in settings
 # The vendor can also enroll a passkey themselves after first login
 # via auth.nova.* → Account → Passkeys regardless of this block.
 ory_site:
