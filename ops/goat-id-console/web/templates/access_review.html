@@ -15,7 +15,7 @@
 <table class="matrix" data-access-review-accounts="{{$a.Accounts}}">
   <thead><tr><th>Finding</th><th>Accounts</th><th>Meaning</th></tr></thead>
   <tbody>
-    <tr><td>idle</td><td data-count="idle">{{index $a.Counts "idle"}}</td><td>active login, no live session issued in the last {{$a.IdleDays}} days</td></tr>
+    <tr><td>idle</td><td data-count="idle">{{index $a.Counts "idle"}}</td><td>active login, and no session issued in the last {{$a.IdleDays}} days is live now. Sessions end by themselves, so check when the person last signed in before acting</td></tr>
     <tr><td>sponsor-left</td><td data-count="sponsor-left">{{index $a.Counts "sponsor-left"}}</td><td>the account's sponsor has a departure on record</td></tr>
     <tr><td>inactive-no-departure</td><td data-count="inactive-no-departure">{{index $a.Counts "inactive-no-departure"}}</td><td>login inactive, no departure recorded</td></tr>
     <tr><td>departed-still-active</td><td data-count="departed-still-active">{{index $a.Counts "departed-still-active"}}</td><td>a finished cut is on record and the login is active</td></tr>
@@ -32,7 +32,7 @@
       <td>{{.Email}}{{if .Handle}} <span class="muted">({{.Handle}})</span>{{end}}</td>
       <td>{{.State}}</td>
       <td>{{range $i, $g := .Groups}}{{if $i}}, {{end}}{{$g}}{{end}}</td>
-      <td>{{if .LastSession}}{{.LastSession}}{{else}}<span class="muted">none</span>{{end}}</td>
+      <td>{{if .LastSession}}{{.LastSession}}{{else}}<span class="muted">not known</span>{{end}}</td>
       <td>{{.Sponsor}}</td>
       <td>{{range $i, $f := .Findings}}{{if $i}}, {{end}}<strong>{{$f}}</strong>{{end}}</td>
     </tr>

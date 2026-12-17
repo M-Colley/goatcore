@@ -130,3 +130,12 @@ func TestAccessReview_PageAndJSONChangeNothing(t *testing.T) {
 		t.Errorf("after the review: state %q groups %v; it must change nothing", state, groups)
 	}
 }
+
+// A person with no live session is shown as not known, not as never signed in.
+func TestAccessReviewShowsNoLiveSessionAsNotKnown(t *testing.T) {
+	page := renderPage(t, "access_review", &pageVars{AccessReview: &accessReviewVars{IdleDays: 90, Accounts: 1, Counts: map[string]int{findingIdle: 1},
+		Rows: []accessReviewRow{{Email: "a@example.test", State: "active", Findings: []string{findingIdle}}}}})
+	if !strings.Contains(page, `<td><span class="muted">not known</span></td>`) {
+		t.Fatalf("no \"not known\" in %s", page)
+	}
+}

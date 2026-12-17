@@ -43,7 +43,7 @@ type accessReviewRow struct {
 	Email       string   `json:"email"`
 	State       string   `json:"state"`
 	Groups      []string `json:"groups,omitempty"`
-	LastSession string   `json:"last_session,omitempty"` // YYYY-MM-DD; "" when no live session
+	LastSession string   `json:"last_session,omitempty"` // YYYY-MM-DD; "" when no session is live, so the last sign-in is not known
 	Sponsor     string   `json:"sponsor,omitempty"`
 	Findings    []string `json:"findings"`
 }

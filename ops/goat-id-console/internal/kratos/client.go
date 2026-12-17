@@ -597,8 +597,7 @@ func (c *Client) DeleteIdentityCredential(ctx context.Context, id, credType stri
 }
 
 // ListIdentitySessions returns the identity's ACTIVE sessions, paginating
-// until exhausted (same pattern and page numbering as LastSessionByIdentity,
-// which is proven live against the sibling /admin/sessions endpoint).
+// until exhausted.
 //
 // Both properties are load-bearing for the step-up gate (goat#247 defect 4):
 // the old single unpaginated call, with Kratos ordering unspecified, could
@@ -616,7 +615,7 @@ func (c *Client) DeleteIdentityCredential(ctx context.Context, id, credType stri
 // request page as pop.NewPaginator(page+1, perPage)), so ListIdentities'
 // page=0 start is also correct. Do not harmonize the start values —
 // starting ListIdentities at 1 would silently skip the first 250
-// identities. Starting at 1 here matches LastSessionByIdentity.
+// identities. GET /admin/sessions has no page numbers at all; see ListActiveSessions.
 func (c *Client) ListIdentitySessions(ctx context.Context, id string) ([]Session, error) {
 	const safetyCap = 2000
 	const pageSize = 250
@@ -638,46 +637,30 @@ func (c *Client) ListIdentitySessions(ctx context.Context, id string) ([]Session
 	return out, nil
 }
 
-// SessionWithIdentity is the shape Kratos returns from /admin/sessions —
-// each session carries an embedded identity. We use this to bucket-by-id
-// in a single fleet-wide call for the list-page last-session column.
+// SessionWithIdentity is a session with the identity it belongs to, which
+// Kratos fills in only when asked to expand it.
 type SessionWithIdentity struct {
 	Session
 	Identity Identity `json:"identity"`
 }
 
-// LastSessionByIdentity returns a map[identity_id] -> most-recent active
-// session issued_at, across the entire IdP, in a single Kratos call.
-// Solves the N+1 problem the list-page would otherwise hit if it ran
-// ListIdentitySessions per row. Paginates until exhausted or hits the
-// safety cap.
-//
-// Negative results: identities with no active session are NOT in the
-// returned map. Callers render "—" for the missing keys.
+// LastSessionByIdentity returns identity id -> the newest active session's
+// issued_at across the whole IdP, read as one list rather than one call per
+// identity. An identity with no active session is not in the map: when it last
+// signed in is not known from this list.
 func (c *Client) LastSessionByIdentity(ctx context.Context) (map[string]time.Time, error) {
-	const safetyCap = 5000
-	const pageSize = 250
+	rows, err := c.listActiveSessions(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]time.Time{}
-	page := 1
-	for {
-		u := fmt.Sprintf("%s/admin/sessions?active=true&page=%d&per_page=%d", c.AdminURL, page, pageSize)
-		var batch []SessionWithIdentity
-		if err := c.doJSON(ctx, http.MethodGet, u, nil, &batch); err != nil {
-			return nil, err
+	for _, s := range rows {
+		if s.Identity.ID == "" {
+			return nil, fmt.Errorf("kratos returned session %s without its identity", s.ID)
 		}
-		for _, s := range batch {
-			id := s.Identity.ID
-			if id == "" {
-				continue
-			}
-			if prev, ok := out[id]; !ok || s.IssuedAt.After(prev) {
-				out[id] = s.IssuedAt
-			}
+		if s.IssuedAt.After(out[s.Identity.ID]) {
+			out[s.Identity.ID] = s.IssuedAt
 		}
-		if len(batch) < pageSize || len(out) >= safetyCap {
-			break
-		}
-		page++
 	}
 	return out, nil
 }
@@ -705,6 +688,10 @@ func (c *Client) LastActiveSession(ctx context.Context, id string) (*Session, er
 // GET /admin/sessions (paginationMaxItemsSize).
 const sessionListPageSize = 1000
 
+// sessionListMaxPages stops a session list that does not end: a million active
+// sessions is past any goatnet, so more pages than this is a fault.
+const sessionListMaxPages = 1000
+
 // ListActiveSessions returns every active session in this Kratos. The rows
 // carry their authentication methods but no identity: Kratos leaves it null
 // unless asked to expand it, and GetSessionIdentityID reads it for one session.
@@ -719,14 +706,28 @@ const sessionListPageSize = 1000
 // returns it once a newer session has started or ended, which moves the page
 // boundary. This needs more than one page of active sessions.
 func (c *Client) ListActiveSessions(ctx context.Context) ([]Session, error) {
-	var out []Session
+	rows, err := c.listActiveSessions(ctx, false)
+	out := make([]Session, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.Session)
+	}
+	return out, err
+}
+
+// listActiveSessions is ListActiveSessions, with each session's identity filled
+// in when withIdentity is set. That costs Kratos about ten times as long.
+func (c *Client) listActiveSessions(ctx context.Context, withIdentity bool) ([]SessionWithIdentity, error) {
+	var out []SessionWithIdentity
 	token := ""
-	for {
+	for range sessionListMaxPages {
 		q := url.Values{"active": {"true"}, "page_size": {strconv.Itoa(sessionListPageSize)}}
+		if withIdentity {
+			q.Set("expand", "identity")
+		}
 		if token != "" {
 			q.Set("page_token", token)
 		}
-		var batch []Session
+		var batch []SessionWithIdentity
 		header, err := c.doJSONHeader(ctx, http.MethodGet, c.AdminURL+"/admin/sessions?"+q.Encode(), nil, &batch)
 		if err != nil {
 			return out, err
@@ -744,6 +745,7 @@ func (c *Client) ListActiveSessions(ctx context.Context) ([]Session, error) {
 		}
 		token = next
 	}
+	return out, fmt.Errorf("kratos session list: no last page after %d pages", sessionListMaxPages)
 }
 
 // nextPageToken reads the page token of the rel="next" entry of a Link header,

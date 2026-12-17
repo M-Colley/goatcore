@@ -216,7 +216,7 @@ Built. It reports and never removes. ADR 1272 §5.
 
 | Finding | Derived from |
 |---|---|
-| `idle` | an active login with no live session issued in the last N days. The identity service lists live sessions only, so a person whose session expired reads as idle. Left out when the session list cannot be read |
+| `idle` | an active login with no live session issued in the last N days. The identity service lists live sessions only, so a person whose session has ended reads as idle, with the last session shown as "not known". Left out when the session list cannot be read |
 | `sponsor-left` | the sponsor on the account's onboarding row has a departure in the console's register |
 | `inactive-no-departure` | the identity service marks the login inactive and the register holds no departure for the person |
 | `departed-still-active` | a finished cut is in the register and the login is active |
