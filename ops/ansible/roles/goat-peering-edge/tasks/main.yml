@@ -383,6 +383,19 @@
 - name: peering-edge | flush handlers so list-algs reflects the plugin change
   ansible.builtin.meta: flush_handlers
 
+# list-algs asks the running daemon. With no plugin file changed the handler
+# above does not run, so a stopped daemon would fail the read and refuse the
+# play on every run. Only where the check below applies: elsewhere the role
+# writes its configuration first and starts the daemon after it.
+- name: peering-edge | start strongSwan so the provider read has a daemon to ask
+  ansible.builtin.systemd:
+    name: "{{ peering_edge_service }}"
+    state: started
+    daemon_reload: true
+  when:
+    - peering_edge_fips_required | bool
+    - not (peering_edge_fips_waived_reason | default('') | trim | length > 0)
+
 - name: peering-edge | read which plugin actually provides the suite
   ansible.builtin.command:
     cmd: swanctl --list-algs
@@ -395,19 +408,30 @@
   # and STILL encrypt outside the validated module. Asserting on the provider is
   # the only reading that catches it -- kernel fips_enabled and the openssl
   # provider list both say yes while AES_GCM_16 comes from aesni.
+  # A read that failed is not a confirmation: a nonzero exit refuses too, and
+  # says the read failed. A read check mode skipped refuses nothing.
   ansible.builtin.fail:
     msg: >-
+      {% if _pe_algs.rc | default(1) != 0 -%}
+      goat-peering-edge refuses: peering_edge_fips_required is true and no
+      waiver is recorded, but the provider read failed: `swanctl --list-algs`
+      exited {{ _pe_algs.rc | default('without a code') }}
+      ({{ _pe_algs.stderr | default('') | trim | truncate(300) }}), so which
+      plugin provides AES_GCM_16 is not known. Fix the read and run again, or
+      record peering_edge_fips_waived_reason.
+      {%- else -%}
       goat-peering-edge refuses: peering_edge_fips_required is true, but
       `swanctl --list-algs` does not report AES_GCM_16 from [openssl] -- so the
       tunnel's bulk encryption is NOT coming from the validated module. This is
       F-466: Pro attachment alone does not achieve it -- the aesni/aes plugins
       beat openssl to AES_GCM unless disabled. What list-algs reports:
       {{ _pe_algs.stdout_lines | default([]) | select('search', 'AES_GCM_16') | list }}
+      {%- endif %}
   when:
     - peering_edge_fips_required | bool
     - not (peering_edge_fips_waived_reason | default('') | trim | length > 0)
-    - _pe_algs.rc | default(1) == 0
-    - not (_pe_algs.stdout | default('') is search('AES_GCM_16\[openssl\]'))
+    - not (_pe_algs.skipped | default(false))
+    - (_pe_algs.rc | default(1) != 0) or not (_pe_algs.stdout | default('') is search('AES_GCM_16\[openssl\]'))
 
 - name: peering-edge | strongswan.d drop-in
   ansible.builtin.template:

@@ -346,6 +346,11 @@ jobs:
       - name: Republisher writes a CA only added to our CA file without a restart (localhost only)
         run: bash ops/ansible/roles/goat-fed-republisher/tests/test-core-ca.sh
 
+      - name: Peering edge refuses a FIPS claim when the provider read fails (stand-in swanctl, localhost only)
+        env:
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: python3 ops/ansible/roles/goat-peering-edge/tests/test_failed_provider_read_refuses.py
+
       # The portal registry's readers name its database and schema from
       # goat-zenoh-portal-store's defaults (admin_stores_shared_database, ADR
       # 1296). BASE: the pull request's base, whose output the old layout's must equal.
