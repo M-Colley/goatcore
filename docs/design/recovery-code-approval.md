@@ -174,6 +174,22 @@ rule of item 4, and a passwordless credential older than the session never spare
      route is served on the console's existing listener. A caller holding the token can only make the
      console apply item 4's rule to an identity's `code_recovery` sessions, so it ends only what that
      rule ends.
+   - *How it is deployed (step 4b2, designed).* The base mgmt-host project
+     (`ops/compose/mgmt-host/docker-compose.yml`) declares the network, `kratos-console-hook`, with
+     `internal: true` and an explicit name and no `ipam` (README "Rollout notes": an ipam change
+     recreates a network on the next `up`). Adding a new network creates it on that `up` without
+     touching `mgmt`; only `kratos`, whose service gains the network in `docker-compose.ory.yml`, is
+     recreated. The console joins it as `external`, the way every other project joins `mgmt`, and only
+     when `id_admin_console_recovery_hook` is on (default off), so a console deployed before the
+     mgmt-host project has been brought up again never fails to start. The token is one secret-store
+     entry, `ory_recovery_hook_token`, written into the mgmt-host environment as
+     `ORY_RECOVERY_HOOK_TOKEN` and into the console's as `RECOVERY_HOOK_TOKEN`; Kratos reads its copy
+     through the environment override of the hook's auth value, so the rendered `kratos.yaml` holds no
+     secret. The `web_hook` is rendered only when `ory_kratos_passwordless` is on and the token is
+     defined. A goatnet turns the hook on in this order: the token in the secret store, `ory-deploy.yml`
+     (network, Kratos hook), then the console with `id_admin_console_recovery_hook: true`; until the
+     last step Kratos's calls to the hook fail, since the console is not on the network yet, and the
+     sweeper (item 3) ends the sessions instead.
 3. **The sweeper.** Every minute the console lists, for each identity with a `recovery_code_mints` row
    younger than the recovery lifespan plus one hour plus Kratos's session lifespan (24 hours,
    `session.lifespan` in the `ory` role's `kratos.yaml.j2`), its active sessions from Kratos, and
