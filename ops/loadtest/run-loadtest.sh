@@ -34,7 +34,7 @@ source "${HERE}/lib-loadtest.sh"
 : "${LOADTEST_WATCHDOG_INTERVAL:=3}"        # seconds between disk checks
 : "${LOADTEST_AUDIT_METRICS:=http://127.0.0.1:9305/metrics}"  # loadtest audit-subscriber
 : "${LOADTEST_REPLICATION_FACTOR:=2}"       # rocksdb + minio copy, for projection
-: "${LOADTEST_SETTLE_SECS:=8}"              # wait after loadgen for the batch timer (5s) to flush
+: "${LOADTEST_SETTLE_SECS:=65}"             # wait after loadgen for the batch timer (60s) to flush
 
 RATE=""; SWEEP=""; PAYLOAD=100; DURATION=60; SESSIONS=1; LANES=1; RUN_ID=""
 while [[ $# -gt 0 ]]; do
@@ -154,7 +154,7 @@ run_point() {
   done
   kill "$wd" >/dev/null 2>&1 || true
 
-  # Let the audit-subscriber's 5s batch timer flush the tail before we probe MinIO.
+  # Let the audit-subscriber's 60s batch timer flush the tail before we probe MinIO.
   loadtest::log "loadgen stopped; settling ${LOADTEST_SETTLE_SECS}s for batch flush"
   sleep "$LOADTEST_SETTLE_SECS"
 

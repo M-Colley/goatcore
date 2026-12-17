@@ -52,7 +52,14 @@
     loadtest_audit_image: "{{ audit_subscriber_image }}"
     loadtest_audit_cert_dir: "{{ audit_subscriber_cert_dir | default('/opt/audit-subscriber/certs') }}"
     loadtest_audit_ca_root: "{{ audit_subscriber_ca_root_src | default('/etc/goat-zenoh/tls/ca-root-cert.pem') }}"
-    loadtest_s3_endpoint: "{{ audit_subscriber_s3_endpoint }}"
+    loadtest_s3_endpoint: "{{ audit_subscriber_s3_endpoint | default(minio_s3_endpoint | default('')) }}"
+    # What the metadata-only writer needs on top: the site it receives at, a
+    # state directory of its own and the CA that signed the store's certificate.
+    loadtest_audit_receiving_site: "{{ audit_subscriber_receiving_site | default('', true) or site_id }}"
+    # One directory for each writer ID: the writer's watermark belongs to its ID,
+    # and it does not start on another's.
+    loadtest_audit_state_dir: "{{ loadtest_audit_dir }}/state/{{ loadtest_audit_subscriber_id | default(inventory_hostname ~ '-loadtest') }}"
+    loadtest_s3_ca_bundle: "{{ audit_subscriber_s3_ca_bundle | default(minio_client_ca_path | default('/etc/goat/storage-ca/ca.crt')) }}"
 
     loadtest_loadgen_cert_dir: /opt/loadtest/certs
 
@@ -69,11 +76,23 @@
     loadtest_mc_alias: loadtest-minio
 
   tasks:
-    # ---- 0. The loadtest subscriber image runs with this play's compose -----
-    # Step 4 renders the legacy writer configuration: no receiving site, state
-    # directory or storage CA. A metadata-only subscriber image (label
-    # io.goat.audit-subscriber.cutover) refuses that at startup, so stop here,
-    # before anything on the host changes.
+    # ---- 0. What the pinned subscriber image needs --------------------------
+    # A metadata-only image (label io.goat.audit-subscriber.cutover) sends only
+    # over HTTPS, to a store whose CA it is given. Check both here, before
+    # anything on the host changes. An image without the label ignores the
+    # settings that only the metadata-only writer reads.
+    # Without an endpoint the writer counts samples and stores none, and the run
+    # would report an empty bucket as lost data.
+    - name: Loadtest subscriber | a store endpoint is set
+      ansible.builtin.assert:
+        that: loadtest_s3_endpoint | length > 0
+        fail_msg: >-
+          No object store endpoint for the load test. Set audit_subscriber_s3_endpoint
+          (or minio_s3_endpoint) in this site's group_vars. Nothing on the host has
+          changed.
+        quiet: true
+      when: loadtest_state == 'present'
+
     - name: Loadtest subscriber image | read its labels
       ansible.builtin.command:
         argv: ["docker", "image", "inspect", "--format", !unsafe '{{json .Config.Labels}}', "{{ loadtest_audit_image }}"]
@@ -98,24 +117,51 @@
       check_mode: false
       when: loadtest_state == 'present' and _lt_image_labels.rc != 0
 
-    - name: Loadtest subscriber image | refuse a metadata-only subscriber
+    - name: Loadtest subscriber image | is it the metadata-only writer
       vars:
         _labels: >-
           {{ ((_lt_image_labels_pulled.stdout if _lt_image_labels.rc != 0 else _lt_image_labels.stdout)
               | default('null', true) | from_json | default({}, true)) }}
-        _generation: "{{ _labels['io.goat.audit-subscriber.cutover'] | default('', true) }}"
+      ansible.builtin.set_fact:
+        _lt_metadata_writer: "{{ _labels['io.goat.audit-subscriber.cutover'] | default('', true) | length > 0 }}"
+      when: loadtest_state == 'present'
+
+    # The writer refuses any other ID at its first start, which is after the
+    # router and the object store have changed.
+    - name: Loadtest subscriber | the metadata-only writer accepts its ID
+      vars:
+        _id: "{{ loadtest_audit_subscriber_id | default(inventory_hostname ~ '-loadtest') }}"
+      ansible.builtin.assert:
+        that: _id is match('^[A-Za-z0-9_-]+$')
+        fail_msg: >-
+          The load test's writer ID is "{{ _id }}". The metadata-only audit writer
+          takes letters, digits, "-" and "_" only. Set loadtest_audit_subscriber_id
+          in this site's group_vars. Nothing on the host has changed.
+        quiet: true
+      when: loadtest_state == 'present' and _lt_metadata_writer | bool
+
+    - name: Loadtest subscriber image | look for the storage CA
+      ansible.builtin.stat:
+        path: "{{ loadtest_s3_ca_bundle }}"
+        get_checksum: false
+      register: _lt_ca
+      when: loadtest_state == 'present'
+
+    - name: Loadtest subscriber image | the metadata-only writer can reach the store
       ansible.builtin.assert:
         that:
-          - _generation | length == 0
+          - loadtest_s3_endpoint is match('^https://[^:/]')
+          - _lt_ca.stat.exists and _lt_ca.stat.isreg
         fail_msg: >-
-          loadtest_audit_image {{ loadtest_audit_image }} is a metadata-only audit
-          subscriber (io.goat.audit-subscriber.cutover={{ _generation }}). This play
-          renders the legacy writer configuration (no receiving site, state
-          directory or storage CA), which that binary refuses at startup. The
-          loadtest subscriber does not support it yet; see
-          docs/operations/audit-replay-cutover.md. Nothing on the host has changed.
+          {{ loadtest_audit_image }} is the metadata-only audit writer. It needs an
+          https:// store endpoint (loadtest_s3_endpoint is "{{ loadtest_s3_endpoint }}")
+          and the store's CA as a regular file (loadtest_s3_ca_bundle
+          {{ loadtest_s3_ca_bundle }}
+          {{ 'is there' if _lt_ca.stat.exists and _lt_ca.stat.isreg else 'is not' }}).
+          Turn on storage TLS first (docs/operations/audit-replay-cutover.md).
+          Nothing on the host has changed.
         quiet: true
-      when: loadtest_state == 'present'
+      when: loadtest_state == 'present' and _lt_metadata_writer | bool
 
     # ---- 1. ACL: register loadtest as a write vendor ------------------------
     - name: Register loadtest vendor ACL (loadtest/** write rule)
@@ -175,6 +221,16 @@
         mode: "0750"
       when: loadtest_state == 'present'
 
+    # The writer runs as 65532 and keeps its key sequence here across runs.
+    - name: Ensure loadtest audit-subscriber state dir
+      ansible.builtin.file:
+        path: "{{ loadtest_audit_state_dir }}"
+        state: directory
+        owner: "65532"
+        group: "65532"
+        mode: "0700"
+      when: loadtest_state == 'present' and _lt_metadata_writer | bool
+
     - name: Render loadtest audit-subscriber .env (S3 creds, mode 0600)
       diff: false
       ansible.builtin.copy:
@@ -204,6 +260,10 @@
               image: {{ loadtest_audit_image }}
               container_name: audit-subscriber-loadtest
               restart: unless-stopped
+          {% if _lt_metadata_writer | bool %}
+              # Allow the binary's 60-second drain deadline before Docker kills it.
+              stop_grace_period: 70s
+          {% endif %}
               networks: [zenoh, mgmt]
               ports: ["{{ loadtest_audit_metrics_port }}:9303"]
               env_file: [.env]
@@ -220,6 +280,11 @@
                 AUDIT_SUBSCRIBER_CERT: "/certs/audit-subscriber-cert.pem"
                 AUDIT_SUBSCRIBER_KEY_FILE: "/certs/audit-subscriber-key.pem"
                 AUDIT_SUBSCRIBER_ROOT_CA: "/ca/ca-root.pem"
+          {% if _lt_metadata_writer | bool %}
+                AUDIT_SUBSCRIBER_RECEIVING_SITE: "{{ loadtest_audit_receiving_site }}"
+                AUDIT_SUBSCRIBER_STATE_DIR: "/state"
+                AUDIT_SUBSCRIBER_S3_CA_BUNDLE: "/storage-ca/ca.crt"
+          {% endif %}
                 # The per-producer audit rate meter (GHSA-hq6c) would alert on
                 # (and, if enforcement were on, cap) this dedicated,
                 # quota-capped, wipeable sink at 500 records/s. Off here, and
@@ -229,10 +294,23 @@
               volumes:
                 - "{{ loadtest_audit_cert_dir }}:/certs:ro"
                 - "{{ loadtest_audit_ca_root }}:/ca/ca-root.pem:ro"
+          {% if _lt_metadata_writer | bool %}
+                - "{{ loadtest_audit_state_dir }}:/state"
+                - "{{ loadtest_s3_ca_bundle }}:/storage-ca/ca.crt:ro"
+          {% endif %}
           networks:
             zenoh: {name: "{{ audit_subscriber_zenoh_network | default('goat-zenoh_default') }}", external: true}
             mgmt: {name: mgmt, external: true}
       when: loadtest_state == 'present'
+
+    # The bucket is ephemeral and this writer's alone, so a first start begins at
+    # zero. The binary refuses to replace state that exists.
+    - name: Start the loadtest writer's key sequence (first run only)
+      ansible.builtin.command:
+        cmd: docker compose run --rm --no-deps audit-subscriber-loadtest --initialize-state-after 0
+        chdir: "{{ loadtest_audit_dir }}"
+        creates: "{{ loadtest_audit_state_dir }}/watermark.json"
+      when: loadtest_state == 'present' and _lt_metadata_writer | bool
 
     - name: Bring up loadtest audit-subscriber
       ansible.builtin.command:

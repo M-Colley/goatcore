@@ -232,6 +232,8 @@ ops/lifecycle/schema/hold-record.v1.schema.json
 ops/lifecycle/validate-hold-records.py
 ops/loadtest/README.md
 ops/loadtest/benchmark-ceiling.sh
+ops/loadtest/lib-loadtest.sh
+ops/loadtest/probe-minio.sh
 ops/loadtest/rca-throughput-decomposition.sh
 ops/mesh-info.sh
 ops/mgmt-host-bootstrap/**

@@ -167,9 +167,14 @@ compares it with the site's `audit_subscriber_v2_enabled` before a node changes
 A portal image labelled `io.goat.zenoh-portal.storage-tls=required` with a
 provisioned audit reader requires `minio_tls_enabled: true` and an `https://`
 `minio_s3_endpoint`. The portal Postgres cutover and rollback playbooks ask the
-portal question in phase 0, before they stop the portal. `zenoh-loadtest.yml`
-refuses a labelled subscriber image, because its second subscriber renders only
-the legacy writer configuration. Until then, keep the previous image pins.
+portal question in phase 0, before they stop the portal. A site that does not
+meet these requirements keeps its previous image pins.
+
+`zenoh-loadtest.yml` runs its second subscriber from either kind of image. For a
+labelled one it needs an `https://` store endpoint, the storage CA on the host
+and an ID of letters, digits, `-` and `_`, and it stops before it changes
+anything when one is wrong. It starts that subscriber's own watermark at zero,
+in a state directory for that ID, because its bucket is separate and wiped. The steps above are for the site's real writer.
 
 In V2 mode the subscriber role refuses a storage CA bundle that is missing or
 not a regular file before it touches the running writer, mounts the rendered

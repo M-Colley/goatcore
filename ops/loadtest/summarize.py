@@ -328,7 +328,7 @@ def build_verdict(pts):
         f"Peak achieved throughput {fmt_rate(peak)}.",
         f"Durable complete-copy (MinIO drops=0) held until { 'first drop at ' + fmt_rate(drop_rate) if drop_rate else 'no drops observed in this sweep' }.",
         f"rocksdb completeness ≥0.999 up to {fmt_rate(max(rdb_ok)) if rdb_ok else 'n/a'}.",
-        f"MinIO median lag {mio_med} (predicted ~2.5s below the 51 msg/s batch-timer crossover).",
+        f"MinIO median lag {mio_med} (predicted ~30s below the 167 msg/s batch-timer crossover).",
         f"Non-blocking proof: put p99 {nonblock} across the sweep.",
     ]
     return " ".join(bits)
@@ -365,7 +365,7 @@ def render_html(evidence_path, run, pts):
     # lag vs rate: rocksdb + minio median, overlaid with put p99 (the non-blocking proof)
     nb = [
         ("publish→rocksdb median", "#37c", [p["rate"] for p in pts], [ns(statistics.median(p["rocksdb_lag_ns"])) if p["rocksdb_lag_ns"] else None for p in pts]),
-        ("publish→MinIO median", "#a3a", [p["rate"] for p in pts], [ns(statistics.median(p["minio_lag_ns"])) if p["minio_lag_ns"] else None for p in pts]),
+        ("observed→stored (MinIO) median", "#a3a", [p["rate"] for p in pts], [ns(statistics.median(p["minio_lag_ns"])) if p["minio_lag_ns"] else None for p in pts]),
         ("put p99 (non-block proof)", "#e6a000", [p["rate"] for p in pts], [_pct(p, "p99") for p in pts]),
     ]
     charts.append(line_chart("Persistence lag + put-latency vs rate (flat put = non-blocking)", nb, ylab="seconds (log)", xlab="rate", logy=True))
@@ -459,7 +459,7 @@ type: measurement
 | Route-only / peak achieved | ~1M/s (200k–4M) | {fmt_rate(peak)} | | |
 | MinIO per-lane (first drop) | ~30k/s (5k–150k) | {('first drop @ ' + fmt_rate(drop_rate)) if drop_rate else 'no drops in sweep'} | | |
 | rocksdb completeness | 1.000 until ~100k/s | (see table) | | |
-| publish→MinIO median lag (low rate) | ~2.5s (0–5.5s; batch timer) | (see table) | | |
+| observed→stored (MinIO) median lag (low rate) | ~30s (0–61s; batch timer) | (see table) | | |
 | publish→rocksdb median lag | ~2ms (0.5–20ms) | (see table) | | |
 | Locking (put p99 under load) | flat (no backpressure leak) | (see lag chart) | | |
 
@@ -547,7 +547,7 @@ def render_ceiling_html(evidence_path, rows):
         ("P6", "Durable ceiling is tens of thousands/s, bound by the STORAGE tier (predicted rocksdb ~100k, MinIO ~30k).",
          False,
          f"the bind is the ROUTER'S SINGLE CORE (~{cmax:.0f}% of one core at every rate); durable ceiling ≈ {fmt_rate(peak)} per publisher — well below the predicted storage-tier numbers, and the storage tiers were never the bottleneck (0 drops)."),
-        ("P2/P3", "Storage latency: publish→rocksdb ~2 ms; publish→MinIO ~2.5 s with the 51 msg/s batch-timer crossover.",
+        ("P2/P3", "Storage latency: publish→rocksdb ~2 ms; publish→MinIO ~2.5 s with the 51 msg/s batch-timer crossover (M-052 ran with a 5 s batch window; it is 60 s now).",
          None,
          "measured + VALIDATED in M-052 (operating-range run); this run measures throughput, not lag."),
     ]

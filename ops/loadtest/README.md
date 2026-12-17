@@ -8,8 +8,8 @@ the pre-registered predictions this scores against:
 ## What it measures (three axes, not one number)
 
 - **Locking** → expect ≈ 0. Put-latency stays flat while storage lag grows.
-- **Latency** → higher than zenoh but bounded (rocksdb low-ms; MinIO ~2.5 s = the
-  5 s batch window, by design). Unbounded growth = a lane saturating.
+- **Latency** → higher than zenoh but bounded (rocksdb low-ms; MinIO ~30 s = half
+  the 60 s batch window, by design). Unbounded growth = a lane saturating.
 - **Throughput** → scalable per lane. The current single-lane drain rate is the
   *unit of scaling*; aggregate = per-lane × lanes, capped by the shared NVMe.
 
@@ -60,7 +60,8 @@ runaway run can fill the disk and wedge the host. Guards:
    rocksdb storage entry + loadtest audit-subscriber → ephemeral bucket; narrows
    the real audit-subscriber off `**`).
 3. On nova-a: `mc` alias configured for the ephemeral bucket (the play sets this up
-   as `loadtest-minio`), and `jq` present.
+   as `loadtest-minio`), and `jq` 1.7 or later present (1.6
+   reads a UTC time one hour off where the host's time zone has summer time).
 
 ## Run
 
@@ -68,7 +69,7 @@ runaway run can fill the disk and wedge the host. Guards:
 # single rate point
 ops/loadtest/run-loadtest.sh --rate 100 --payload-bytes 100 --duration 60 --sessions 4
 
-# rate sweep that brackets the 51 msg/s MinIO batch-timer crossover and climbs
+# rate sweep that brackets the 167 msg/s MinIO batch-timer crossover and climbs
 # toward the drop knee (the durable-throughput capacity number)
 ops/loadtest/run-loadtest.sh --rate-sweep 10,50,100,500,2000,10000 --duration 60 --sessions 4
 
@@ -112,7 +113,7 @@ ops/loadtest/wipe-loadtest.sh --apply    # delete the loadtest rocksdb subdir + 
 | `rca-throughput-decomposition.sh` | **self-contained throughput RCA harness** (one command, no LLM, no prod impact): throwaway routers on a private network → zenoh `z_pub_thr`/`z_sub_thr` reference + fixed pipelined loadgen route-only + durable rocksdb sweep → JSONL + HTML. The reproducible apparatus behind M-054 (proves the ~7k "ceiling" was an un-pipelined-generator artifact; real route ~1.2M/s, durable ~32k/s). |
 | `render-rca.py` | deterministic stdlib renderer for the RCA evidence → self-contained HTML (verdict + decomposition + durable curve + per-stage non-blocking scaling model + hypotheses). |
 | `probe-rocksdb.sh` | rocksdb GET-back via REST: completeness + freshest-key lag |
-| `probe-minio.sh` | MinIO bucket walk: completeness + publish→object lag |
+| `probe-minio.sh` | MinIO bucket walk: completeness + delay from the writer seeing a sample to its object being stored |
 | `summarize.py` | evidence → HTML report (inline SVG; operating-range + ceiling modes, hypotheses scored validated/rejected) |
 | `wipe-loadtest.sh` | allowlist-only, dry-run-default teardown |
 

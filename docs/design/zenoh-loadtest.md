@@ -33,7 +33,7 @@ Per [ADR 1012](../adr/1012-load-testing-discipline.md)'s four points, instantiat
 Plus the two persistence questions, measured for **each** sink (rocksdb and MinIO) independently:
 
 - **Complete copies?** Distinct `seq` values stored ÷ distinct `seq` values published. `1.0` = no silent drops. The load generator stamps a monotonic `seq` in every payload so this is an exact set comparison, not a counter guess.
-- **Publish→storage delay?** Distribution of `(storage_visible_ts − publish_ts)` per sink. rocksdb: time until a `seq` is GET-able back through the router. MinIO: time until the audit event for a `seq` appears as an object. The load generator stamps `publish_ns` in every payload so the delta is exact regardless of clock path.
+- **Publish→storage delay?** Distribution of `(storage_visible_ts − publish_ts)` per sink. rocksdb: time until a `seq` is GET-able back through the router. MinIO: time from the audit writer seeing a `seq` (the record's `ts`) to its object being stored. The load generator stamps `publish_ns` in every payload so the delta is exact regardless of clock path.
 - **Non-blocking / non-locking proof.** Zenoh storages and the audit-subscriber are asynchronous by construction (publish returns before any durable commit). The evidence that this holds under load: publisher put-latency percentiles stay **flat** while storage lag grows. A blocking or locking sink would back-pressure the publisher and show up as rising put latency correlated with storage lag. We plot both on one timeline so the decoupling is visible.
 
 ## Pre-registered predictions (committed before the first run)
@@ -54,7 +54,7 @@ These are order-of-magnitude engineering predictions with wide error bars, ancho
 | Publisher put latency p50 | ~100 µs | 30 µs – 500 µs | loopback mTLS put hand-off to transport | Higher → TLS renegotiation, container-bridge overhead, or put is awaiting more than transport hand-off. Lower → put isn't actually round-tripping. |
 | Publisher put latency p99 | ~1 ms | 0.3 ms – 5 ms | scheduler / TLS jitter | Much higher → GC-like stalls, CPU contention from co-resident services on nova-a. |
 | publish→rocksdb lag (median) | ~2 ms | 0.5 ms – 20 ms | in-process storage-manager async write to local NVMe | Higher → LSM compaction stall, NVMe contention with MinIO on the same rootfs. |
-| **publish→MinIO lag (median)** | **~30 s** | **0 – 61 s** | **the 60 s batch timer** (`batch_interval_ms=60000`) — at low rate the batch flushes on the timer, not on fill, so lag is ~uniform 0–60 s plus upload | Median far from 30 s → batch interval misconfigured, or the writer is fill-driven not timer-driven (i.e. rate is already > ~167 msg/s). This is the most counter-intuitive prediction and the best model-check. |
+| **observed→stored lag in MinIO (median)** | **~30 s** | **0 – 61 s** | **the 60 s batch timer** (`batch_interval_ms=60000`) — at low rate the batch flushes on the timer, not on fill, so lag is ~uniform 0–60 s plus upload | Median far from 30 s → batch interval misconfigured, or the writer is fill-driven not timer-driven (i.e. rate is already > ~167 msg/s). This is the most counter-intuitive prediction and the best model-check. |
 | Completeness, both sinks | 1.000 | exactly 1.0 | nothing is saturated | < 1.0 here → a real defect (silent drop at idle); RCA immediately, do not extrapolate. |
 
 The MinIO-lag prediction is exact arithmetic, not a guess: with `batch_events=10000` and `batch_interval_ms=60000`, the crossover rate is 10000 ÷ 60 s = **166.7 msg/s**. Below it, lag is timer-bound (mean ~30 s); above it, lag is fill-bound (~10000 ÷ rate + upload).
@@ -87,7 +87,7 @@ Latency should rise gently with load and stay **bounded** until a lane saturates
 
 **Headline hypothesis:** there is **no low fixed durable ceiling**. Raw routing is ~1M-class; durable throughput is **scalable** — per-lane ~tens of thousands of msgs/s in the current single-lane config, growing ~linearly with added lanes until the **shared NVMe-bytes/s wall**, which on one host is itself ~1M-class for tiny payloads. So with enough lanes the durable path *can* track zenoh, exactly at the cost your model predicts: **no locking, higher latency, more parallelism.** Capacity planning is therefore "(per-lane rate) × (lanes provisioned), capped by NVMe bytes/s" — a slope, not a single number. The first run measures the per-lane unit and the latency-vs-load curve; a follow-on 1-lane-vs-2-lane scaling check confirms the slope is linear (scalable) or names the shared resource if it sub-linearizes early.
 
-The earlier framing of these as a fixed "durable ceiling in the low thousands" was wrong twice over: it treated the burst buffer (`channel_depth=4096`) as the sustained rate, *and* treated one lane as the limit. Corrected to per-lane-times-lanes above. The MinIO latency prediction (~2.5 s, batch window) is independent of all this and stands.
+The earlier framing of these as a fixed "durable ceiling in the low thousands" was wrong twice over: it treated the burst buffer (`channel_depth=4096`) as the sustained rate, *and* treated one lane as the limit. Corrected to per-lane-times-lanes above. The MinIO latency prediction (~30 s, batch window) is independent of all this and stands.
 
 ### Why the sinks don't just throttle zenoh (backpressure vs drop)
 
@@ -205,7 +205,7 @@ It requires `--apply` to mutate; with no flag it prints exactly what it would re
 | `run-loadtest.sh` | `ops/loadtest/` | Operating-range orchestrator: pre-flight gates, start watchdog, run loadgen, run both probes, collect JSONL evidence, call summarizer. |
 | `benchmark-ceiling.sh` | `ops/loadtest/` | **Reusable ceiling benchmark** (one command): stands up the isolated sink (dedicated `loadtest/**` subscriber → throwaway bucket + header-safe writer), pauses the production subscriber for the window, sweeps a rate ladder measuring **rocksdb and MinIO separately** (rocksdb via GET-back — bounded by store-rate, not offered; MinIO via the dedicated subscriber's per-run metric) + router CPU, restores + tears down, renders the rich HTML report. First runs: M-052/M-053. |
 | `probe-rocksdb.sh` | `ops/loadtest/` | After/within the run, GET back `loadtest/<run-id>/**` through the router; emit per-`seq` `{seq, publish_ns, rocksdb_visible_ns}` for completeness + lag. |
-| `probe-minio.sh` | `ops/loadtest/` | List + parse `loadtest-ephemeral`; emit per-`seq` `{seq, publish_ns, minio_object_ns}` for completeness + lag. |
+| `probe-minio.sh` | `ops/loadtest/` | List + parse `loadtest-ephemeral`; emit per-`seq` `{seq, observed_ns, obj_ns, lag_ns}`: completeness, and the delay from the writer seeing the sample to its object being stored. |
 | `wipe-loadtest.sh` | `ops/loadtest/` | Allowlist-only, dry-run-default teardown (contract above). |
 | `summarize.py` | `ops/loadtest/` | JSONL → self-contained HTML report + PNG charts + `M-NNN` measurement stub. Verdict line first. |
 | Deploy | `ops/ansible/zenoh-loadtest.yml` | Provisions the `loadtest` vendor (cert + ACL + storage), the loadtest audit-subscriber instance + ephemeral bucket, and narrows the real subscriber. Bootstrap-vs-refresh split per house rule; operator runs it. |
@@ -220,7 +220,7 @@ It requires `--apply` to mutate; with no flag it prints exactly what it would re
 
 1. Throughput (msgs/s, MB/s) over the run, with the saturation knee marked.
 2. Publisher put-latency percentiles (p50/p95/p99/p99.9) over the run.
-3. Persistence lag over the run: publish→rocksdb and publish→MinIO, overlaid on put latency — the non-blocking decoupling, visible at a glance.
+3. Persistence lag over the run: publish→rocksdb and observed→stored in MinIO, overlaid on put latency — the non-blocking decoupling, visible at a glance.
 4. Completeness bars: published vs rocksdb-stored vs MinIO-stored distinct `seq`.
 5. Rootfs free-space curve with the watchdog floor drawn in.
 
