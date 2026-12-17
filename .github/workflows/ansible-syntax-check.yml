@@ -244,6 +244,11 @@ jobs:
       - name: Each machine's LUKS entries carry their own passphrase (localhost only)
         run: python3 ops/ansible/tests/luks-passphrase/test_luks_passphrase.py
 
+      - name: An authenticated door refuses an upstream on networks it does not join (stand-in docker)
+        env:
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: python3 ops/ansible/tests/door-upstream-network/test_door_upstream_network.py
+
       - name: node-exporter's textfile directory has one owner, group and mode
         run: python3 ops/ansible/tests/textfile-dir/test_textfile_dir_owner.py
 

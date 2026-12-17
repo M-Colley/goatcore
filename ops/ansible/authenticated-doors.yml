@@ -85,7 +85,8 @@
     # them in `authenticated_doors_site_surfaces`, one entry per door:
     #   - name: <surface>            # also the prefix of <surface>_oauth2_proxy_*
     #     hostname: <fqdn>
-    #     upstream_host: <container>
+    #     upstream_host: <container>   # on authenticated_doors_traefik_network; the role
+    #                                  # refuses a container here on other networks only
     #     upstream_port: <the registry's container_port for the service>
     #     api_routes: <regex>        # optional
     #     skip_auth_routes: <regex>  # optional

@@ -98,6 +98,9 @@
     quiet: true
   when: not (oauth2_proxy_surface_listener_plain | bool)
 
+- name: oauth2-proxy-surface | the upstream is on the door's network (tasks/upstream-network.yml)
+  ansible.builtin.include_tasks: upstream-network.yml
+
 - name: oauth2-proxy-surface | the trust domain
   ansible.builtin.set_fact:
     _oauth2_proxy_surface_trust_domain: "{{ spire_trust_domain if spire_trust_domain is defined else (site_id | mandatory) ~ '.' ~ (site_dns_zone | mandatory) }}"
