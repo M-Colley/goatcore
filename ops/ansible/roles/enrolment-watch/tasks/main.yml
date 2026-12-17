@@ -38,6 +38,15 @@
         state: absent
       when: enrolment_watch_textfile_dir | length > 0
 
+    # With the watch off its metric is absent, so EnrolmentWatchMetricsAbsent
+    # would fire after 3 h and never clear.
+    - name: enrolment-watch | remove the alert rules
+      ansible.builtin.file:
+        path: "{{ enrolment_watch_rules_dir }}/enrolment-watch.yml"
+        state: absent
+      when: enrolment_watch_rules_dir | length > 0
+      notify: reload prometheus for enrolment-watch
+
 - name: enrolment-watch | install
   when: enrolment_watch_enabled | bool
   become: true
@@ -51,6 +60,25 @@
           directory DIFFERS PER GOATNET and the wrong one is writable, silently
           accepted, and scraped by nothing — the guard would run forever and
           reach no dashboard. Set it in group_vars.
+
+    - name: enrolment-watch | read the textfile dir
+      ansible.builtin.stat:
+        path: "{{ enrolment_watch_textfile_dir }}"
+      register: ew_textfile_dir
+
+    # A path that does not exist is the same silent failure as an empty one:
+    # the script writes no metrics, and neither alert has a series to fire on.
+    # The role does not create it: node_exporter reads one directory, and a
+    # new one here would be read by nothing.
+    - name: enrolment-watch | textfile dir must be an existing directory
+      ansible.builtin.assert:
+        that:
+          - ew_textfile_dir.stat.exists | default(false)
+          - ew_textfile_dir.stat.isdir | default(false)
+        fail_msg: >-
+          enrolment_watch_textfile_dir={{ enrolment_watch_textfile_dir }} is not
+          an existing directory on {{ inventory_hostname }}. Set it to the
+          node_exporter textfile directory of this goatnet in group_vars.
 
     - name: enrolment-watch | ensure dirs
       ansible.builtin.file:
@@ -141,7 +169,8 @@
       register: enrolment_watch_first
       # 0 = clean, 1 = a stuck peer was FOUND, which is a successful run of a
       # guard doing its job and must not fail the play. 2 = the log could not be
-      # read, which is a real failure and does.
+      # read, or the textfile directory is missing, which is a real failure and
+      # does.
       failed_when: enrolment_watch_first.rc not in [0, 1]
       changed_when: false
 

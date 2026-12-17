@@ -6,9 +6,10 @@
 # thousands of errors a day on the enrolment path, and nothing aggregates them
 # unless this role does.
 #
-# Master gate. false = full TEARDOWN (unit, timer, script, env, and the stale
-# metric file), never "skip the install tasks" — a role that only skips leaves a
-# timer running on a host with nothing in the repo admitting it exists.
+# Master gate. false = full TEARDOWN (unit, timer, script, env, the stale
+# metric file and the alert rules), never "skip the install tasks" — a role that
+# only skips leaves a timer running on a host with nothing in the repo admitting
+# it exists.
 enrolment_watch_enabled: true
 
 # The netbird management container whose log carries the auth stream.

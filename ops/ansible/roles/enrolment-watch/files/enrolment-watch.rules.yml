@@ -30,3 +30,19 @@ groups:
           description: >-
             No verdict is being produced, so a stuck device would now be as
             invisible as it was before this guard existed. Check the timer.
+
+      # The stale rule above compares a series. When the series does not exist
+      # at all (metrics written to a directory node_exporter does not read, or
+      # never written), that comparison is empty and cannot fire: this one can.
+      - alert: EnrolmentWatchMetricsAbsent
+        expr: absent(goat_netbird_enrol_watch_last_run_timestamp_seconds)
+        for: 3h
+        labels:
+          severity: warning
+        annotations:
+          summary: "enrolment-watch has no last-run metric"
+          description: >-
+            Prometheus has no goat_netbird_enrol_watch_last_run_timestamp_seconds,
+            so neither enrolment-watch alert can fire. Check that
+            enrolment_watch_textfile_dir is node_exporter's textfile directory
+            and read /var/log/enrolment-watch/last-run.txt on the mgmt host.

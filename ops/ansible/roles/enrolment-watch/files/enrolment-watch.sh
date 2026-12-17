@@ -30,6 +30,9 @@
 #   2  THE LOG COULD NOT BE READ. Says nothing about enrolment health. A 2 is
 #      never clean — it is the state where this guard knows nothing, which is
 #      indistinguishable from "all fine" if you only look at the exit code.
+#      Also 2: ENROLWATCH_TEXTFILE_DIR is set and is not an existing directory,
+#      so no metrics reach a dashboard and neither alert can fire. The report
+#      is still written.
 set -uo pipefail
 
 CONTAINER="${ENROLWATCH_CONTAINER:-management-a}"
@@ -131,7 +134,13 @@ else
 fi
 
 # --- metrics ----------------------------------------------------------------
-if [ -n "$TEXTFILE_DIR" ] && [ -d "$TEXTFILE_DIR" ]; then
+if [ -n "$TEXTFILE_DIR" ] && [ ! -d "$TEXTFILE_DIR" ]; then
+  say ""
+  say "METRICS NOT WRITTEN: textfile directory $TEXTFILE_DIR does not exist."
+  echo "UNWRITABLE: textfile directory $TEXTFILE_DIR does not exist — no metrics, no alert can fire" >&2
+  exit 2
+fi
+if [ -n "$TEXTFILE_DIR" ]; then
   tmp="$(mktemp)"
   {
     echo "# HELP goat_netbird_enrol_failures_total Failed peer enrolment attempts in the window."

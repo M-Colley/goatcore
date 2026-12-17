@@ -253,6 +253,11 @@ jobs:
       - name: node-exporter's textfile directory has one owner, group and mode
         run: python3 ops/ansible/tests/textfile-dir/test_textfile_dir_owner.py
 
+      - name: enrolment-watch fails when its textfile directory does not exist (stand-in docker, localhost only)
+        env:
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: python3 ops/ansible/roles/enrolment-watch/tests/test_missing_textfile_dir.py
+
       - name: Standby database, DNS and management guards (local fixtures only)
         run: |
           bash ops/ansible/roles/admit-audit/tests/pg-role-standby.sh
