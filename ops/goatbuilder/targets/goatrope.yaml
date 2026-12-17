@@ -30,6 +30,11 @@ inputs:
     why: "goatrope records the link and refuses a declaration without the recording: declare goatrope_record (ports, filter, file_mb, files) in the machine's host_vars, as goatrope's docs/deploy.md gives it"
 # What reads the recording on the machine, besides goatrope's own decode: first-bite,
 # put on it by goatbuilder deploy, as on a tap. join-node does not install it.
+# Its NetBird group: TAP, the network tap's, which this type may declare while
+# it declares no relay. INFRA and PLATFORM-ADMIN reach it, and it initiates
+# only to INFRA on the management plane, where decode-and-send's destinations
+# are. The site's rule intents carry those rules (ADR 1298).
+mesh_groups: [TAP]
 may_run: [first-bite]
 phases:
   - label: "goatrope machine (section 3.8: tcpdump, ethtool and the hardware watchdog device goatrope needs)"

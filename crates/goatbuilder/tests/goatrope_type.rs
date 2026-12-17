@@ -259,8 +259,10 @@ fn doctor_target_reads_each_machines_tap_and_inputs() {
 }
 
 #[test]
-fn with_no_pin_phase_13_is_a_declared_skip_and_enrolment_waits_for_a_group() {
+fn with_no_pin_phase_13_is_a_declared_skip_and_the_node_enrols_into_tap() {
     let t = checkout();
+    write(t.path(), "ops/ansible/netbird_acl_taxonomy.yml", "netbird_acl_taxonomy:\n  zagros:\n    site_prefix: ZAGROS\n    groups:\n    - suffix: INFRA\n    - suffix: PLATFORM-ADMIN\n    - suffix: TAP\n");
+    write(t.path(), "ops/ansible/netbird_acl_matrix.yml", "netbird_acl_matrix:\n  zagros:\n    site_prefix: ZAGROS\n    rules:\n    - {name: ssh, sources: [PLATFORM-ADMIN], destinations: [TAP], protocol: tcp, ports: ['22'], action: accept, bidirectional: false}\n");
     let (rc, out) = run(t.path(), &join("rope-1"));
     assert_eq!(rc, 0, "{out}");
     assert!(
@@ -273,17 +275,16 @@ fn with_no_pin_phase_13_is_a_declared_skip_and_enrolment_waits_for_a_group() {
         out.contains("it has no pin here: nothing is installed, and this machine is not a working goatrope machine: this checkout has no ops/pins/fleet-pins.yaml, so goatrope has no pin"),
         "phase 13 says goatrope is not installed: {out}"
     );
-    // The type declares no NetBird group yet: enrolment is refused at phase 1,
-    // before the node changes.
+    // The node joins its account's TAP group alone, as a network tap's does
+    // (ADR 1298, while it declares no relay): never GB-430's refusal.
+    assert!(!out.contains("GB-430"), "{out}");
+    let ten = out
+        .split("=== Phase 10")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{out}"));
     assert!(
-        phases(&out).iter().any(|p| p.starts_with("=== Phase 1 ")),
-        "{out}"
-    );
-    assert!(
-        commands(&out)
-            .iter()
-            .any(|c| c.contains("GB-430: join-node enrols a --class goatrope node only once")),
-        "{out}"
+        ten.contains(r#"mesh_enroll_group_names\":[\"ZAGROS-TAP\"]"#),
+        "phase 10 mints the key with TAP: {out}"
     );
 }
 

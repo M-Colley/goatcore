@@ -205,8 +205,8 @@ unset or empty), and its decode-and-send in `goatrope_extra_toml` (below,
 GB-605); a machine that only records the link is a `network-tap`. Phase 13 is the network tap's:
 `network-tap-machine.yml`, then the release component `goatrope` where the
 pins have one for the type's group, else a declared skip. A goatnet that opts
-in to goatrope carries its pin on this type's group too. The type declares no
-NetBird group, so `join-node` refuses its enrolment (GB-430). goatrope's relay
+in to goatrope carries its pin on this type's group too. Its node joins TAP
+alone, the network tap's class, while it declares no relay. goatrope's relay
 role is not part of the type.
 
 ### Its decode-and-send

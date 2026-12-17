@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-12-05). Becomes Accepted in the change that lets the goatrope type declare `TAP` |
+| Status | Accepted (2026-12-06) |
 | Date | 2026-12-05 |
 | Repo scope | goat core |
 | Amends | [ADR 1275](1275-a-machine-join-node-adds-joins-the-netbird-group-its-type-declares.md) (rows 2b and 2e: `TAP` is no longer the network-tap type's alone, and so is the one reserved tier two of goatcore's types declare) |
