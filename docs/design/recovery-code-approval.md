@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part**: the classification and the facts it reads (§5 steps 1a, 1b), the store and its decision check (2a), the administrator's request, approval and release routes (2b) the approver list's configuration and its rendering by the role (3a, 3b), and the queue page (4). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
+| Status | **Built in part**: the classification and the facts it reads (§5 steps 1a, 1b), the store and its decision check (2a), the administrator's request, approval and release routes (2b), the approver list's configuration and its rendering by the role (3a, 3b), the lifespan every mint sends to Kratos (3c), the queue page (4), the notice of every mint to the current address (4a), the console's passkey hook route and the session rule (4b1), and the sweeper (4b3). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
 | Decides | how goat-id-console applies ADR 1319 decision 11's second approval |
 | Companions | [`phoenix-import.md`](phoenix-import.md) (§4 tiers, §7 approvals), [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (§4.3a) |
 
@@ -160,7 +160,9 @@ rule of item 4, and a passwordless credential older than the session never spare
    the id) and applies the rule of item 4 to each of its `code_recovery` sessions: a session ends
    (`DELETE /admin/sessions/{id}`, `session/handler.go:77`) when a passwordless WebAuthn credential was
    added after the code signed it in. A passkey the person already held does not count. The person signs in again with
-   the passkey they registered.
+   the passkey they registered. The hook is designed for the tenant's Kratos only (step 4b2): a body that
+   names another identity provider in `idp` is refused with 400, and an identity the tenant's Kratos does
+   not have is answered with 404.
 2. **The hop.** Kratos and the console run on one machine, so the hop is in ADR 1323's same-machine
    category: kernel-isolated, caller identity checked. No TLS on this hop, per ADR 1323 decision 1.
    - *Designed (step 4b2, not built).* Kratos and the console share a Docker network with
@@ -190,14 +192,18 @@ rule of item 4, and a passwordless credential older than the session never spare
      (network, Kratos hook), then the console with `id_admin_console_recovery_hook: true`; until the
      last step Kratos's calls to the hook fail, since the console is not on the network yet, and the
      sweeper (item 3) ends the sessions instead.
-3. **The sweeper.** Every minute the console lists, for each identity with a `recovery_code_mints` row
-   younger than the recovery lifespan plus one hour plus Kratos's session lifespan (24 hours,
-   `session.lifespan` in the `ory` role's `kratos.yaml.j2`), its active sessions from Kratos, and
-   applies the rule of item 4 to each session whose `authentication_methods` include the code recovery
-   method (`code_recovery`). A code used in its last minute opens a session due to end an hour later;
-   the added session lifespan keeps its identity in the sweep until that session has ended by itself,
-   so a console that was down when the hour passed still ends it. It is also the hook's backstop: a session a failed hook call left open ends at
-   the sweeper's next pass.
+3. **The sweeper.** Every minute the console lists the active sessions of every Kratos it is configured
+   with, the tenant's and, where there is one, the operator's (`GET /admin/sessions?active=true`, paged by
+   the token in the response's `Link` header), and applies the rule of item 4 to each session whose
+   `authentication_methods` include the code recovery method (`code_recovery`). It reads no record of who
+   was given a code, so a session is covered whenever its code was minted, whatever `RECOVERY_LIFESPAN`
+   was then, and however far a later sign-in has moved the session's expiry. The list carries no identity;
+   the console reads the identity only for the sessions a code opened. A Kratos that cannot be listed, or a
+   session that cannot be ended, does not stop the rest: the pass logs a warning, `recovery session sweep
+   incomplete`, with the number of each, and the next pass tries again. The sweeper is also the hook's
+   backstop: a session a failed hook call left open ends at the sweeper's next pass. The first pass after
+   a console gains the sweeper ends every code session already older than an hour, and those people sign
+   in again.
 4. **The rule, judged against the session.** A `code_recovery` session ends when either holds:
    a passwordless WebAuthn credential was added after the session was authenticated (the credential's
    `added_at`, which Kratos stores with it, later than the `completed_at` of the session's
@@ -207,7 +213,7 @@ rule of item 4, and a passwordless credential older than the session never spare
    passkey an intruder added earlier, does not exempt the code's session from the hour. Each ended
    session is audited (`recovery_session_ended`, naming which condition ended it).
 
-What the sweeper reads is the mint record and Kratos's own session record; it keeps no state of its own.
+What the sweeper reads is Kratos's own session and identity records; it keeps no state of its own.
 
 ## 5. Order of work
 
@@ -225,5 +231,5 @@ What the sweeper reads is the mint record and Kratos's own session record; it ke
 | 4a | The notice of every mint (§4a), to the current address | built; to the previous address for 30 days after a change: designed, not built |
 | 4b1 | The console's hook route and the rule of §4b item 4 (`POST /internal/recovery/passkey-registered`, `RECOVERY_HOOK_TOKEN`, `internal/handlers/recovery_sessions.go`; inventory C52) | built |
 | 4b2 | The Kratos `web_hook`, the two-member network `kratos-console-hook` and `ory_recovery_hook_token` in the `ory` and `id-admin-console` roles | designed, not built |
-| 4b3 | The sweeper | designed, not built |
+| 4b3 | The sweeper (`Server.SweepRecoverySessions`, every minute from `cmd/console`), at the sites that run the console (`id_admin_console_enabled`); a site without one has no sweeper | built. It covers sessions a recovery code opened, whoever minted the code. The `ory` role does not enable recovery links, so no session can start from one; a link method added later adds its method name (`link_recovery`) to `recoveryMethods` |
 | 5 | The import's request for a released person (§4) | designed, not built |

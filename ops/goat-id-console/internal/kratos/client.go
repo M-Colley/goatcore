@@ -701,6 +701,91 @@ func (c *Client) LastActiveSession(ctx context.Context, id string) (*Session, er
 	return best, nil
 }
 
+// sessionListPageSize is the most rows Kratos v1.3.1 returns for one page of
+// GET /admin/sessions (paginationMaxItemsSize).
+const sessionListPageSize = 1000
+
+// ListActiveSessions returns every active session in this Kratos. The rows
+// carry their authentication methods but no identity: Kratos leaves it null
+// unless asked to expand it, and GetSessionIdentityID reads it for one session.
+//
+// This endpoint pages by token, not by number: it ignores page and per_page,
+// and the Link header's rel="next" holds the token of the next page. When a
+// page cannot be read, the sessions read before it come back with the error,
+// so a caller can act on them and must report the list as incomplete.
+//
+// The token keeps created_at to 10 microseconds. A session created within the
+// same 10 microseconds as the last one of a page can be left out; a later call
+// returns it once a newer session has started or ended, which moves the page
+// boundary. This needs more than one page of active sessions.
+func (c *Client) ListActiveSessions(ctx context.Context) ([]Session, error) {
+	var out []Session
+	token := ""
+	for {
+		q := url.Values{"active": {"true"}, "page_size": {strconv.Itoa(sessionListPageSize)}}
+		if token != "" {
+			q.Set("page_token", token)
+		}
+		var batch []Session
+		header, err := c.doJSONHeader(ctx, http.MethodGet, c.AdminURL+"/admin/sessions?"+q.Encode(), nil, &batch)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, batch...)
+		next, err := nextPageToken(header)
+		if err != nil {
+			return out, err
+		}
+		if next == "" {
+			return out, nil
+		}
+		if next == token {
+			return out, errors.New("kratos session list: the next page is the page just read")
+		}
+		token = next
+	}
+}
+
+// nextPageToken reads the page token of the rel="next" entry of a Link header,
+// "" when there is none, which is how Kratos marks the last page.
+func nextPageToken(h http.Header) (string, error) {
+	for _, entry := range strings.Split(strings.Join(h.Values("Link"), ","), ",") {
+		target, params, ok := strings.Cut(entry, ";")
+		if !ok || !strings.Contains(params, `rel="next"`) {
+			continue
+		}
+		u, err := url.Parse(strings.Trim(strings.TrimSpace(target), "<>"))
+		if err != nil {
+			return "", fmt.Errorf("kratos session list: next page link: %w", err)
+		}
+		token := u.Query().Get("page_token")
+		if token == "" {
+			return "", errors.New("kratos session list: next page link without a page_token")
+		}
+		return token, nil
+	}
+	return "", nil
+}
+
+// GetSessionIdentityID returns the id of the identity a session belongs to.
+func (c *Client) GetSessionIdentityID(ctx context.Context, sessionID string) (string, error) {
+	u := fmt.Sprintf("%s/admin/sessions/%s?expand=identity", c.AdminURL, url.PathEscape(sessionID))
+	var s SessionWithIdentity
+	if err := c.doJSON(ctx, http.MethodGet, u, nil, &s); err != nil {
+		return "", err
+	}
+	if s.Identity.ID == "" {
+		return "", fmt.Errorf("kratos returned session %s without its identity", sessionID)
+	}
+	return s.Identity.ID, nil
+}
+
+// IsNotFound says whether Kratos answered a call with 404.
+func IsNotFound(err error) bool {
+	var httpErr *HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound
+}
+
 // DisableSession ends one session (DELETE /admin/sessions/{id}).
 func (c *Client) DisableSession(ctx context.Context, sessionID string) error {
 	u := fmt.Sprintf("%s/admin/sessions/%s", c.AdminURL, url.PathEscape(sessionID))
@@ -794,17 +879,24 @@ func truncate(s string, n int) string {
 // JSON response into `out`. Either can be nil. Non-2xx responses are
 // returned as *HTTPError.
 func (c *Client) doJSON(ctx context.Context, method, u string, in, out interface{}) error {
+	_, err := c.doJSONHeader(ctx, method, u, in, out)
+	return err
+}
+
+// doJSONHeader is doJSON that also returns the response header, where Kratos
+// puts the link to a list's next page.
+func (c *Client) doJSONHeader(ctx context.Context, method, u string, in, out interface{}) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
 		buf, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("marshal request: %w", err)
+			return nil, fmt.Errorf("marshal request: %w", err)
 		}
 		body = bytes.NewReader(buf)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -817,7 +909,7 @@ func (c *Client) doJSON(ctx context.Context, method, u string, in, out interface
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, readErr := io.ReadAll(resp.Body)
@@ -830,7 +922,7 @@ func (c *Client) doJSON(ctx context.Context, method, u string, in, out interface
 				body = fmt.Sprintf("body read error: %v", readErr)
 			}
 		}
-		return &HTTPError{
+		return nil, &HTTPError{
 			StatusCode: resp.StatusCode,
 			Body:       body,
 			URL:        u,
@@ -838,18 +930,18 @@ func (c *Client) doJSON(ctx context.Context, method, u string, in, out interface
 		}
 	}
 	if out == nil {
-		return nil
+		return resp.Header, nil
 	}
 	if readErr != nil {
-		return fmt.Errorf("read response body: %w", readErr)
+		return nil, fmt.Errorf("read response body: %w", readErr)
 	}
 	if len(raw) == 0 {
-		return nil
+		return resp.Header, nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("decode response (%d bytes): %w", len(raw), err)
+		return nil, fmt.Errorf("decode response (%d bytes): %w", len(raw), err)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // FormatExpiresIn renders a human-readable "in 23m" / "12d ago" string for

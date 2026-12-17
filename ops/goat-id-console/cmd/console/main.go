@@ -192,6 +192,13 @@ func run() error {
 		slog.Info("enrollment watcher disabled (no ENROLL_WATCH_NB_TOKEN); proposals stay at `onboarded`")
 	}
 
+	// Recovery-code session sweep (docs/design/recovery-code-approval.md §4b
+	// item 3): every minute, end the sessions a recovery code opened that a
+	// passkey added after them, or an hour, has closed. Kratos sessions do not
+	// replicate, so each console sweeps the Kratos instances it is configured
+	// with; it keeps no state.
+	go srv.RunRecoverySweep(ctx, time.Minute)
+
 	// Stale-invite sweep: file revoked/expired invites into the folded archive
 	// once they have been dead for InviteArchiveAfter (7d default).
 	//

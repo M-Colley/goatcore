@@ -1,10 +1,16 @@
 package handlers
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +24,24 @@ import (
 // recoverySessionHour is how long a code's session may live without a passkey
 // added after it (ADR 1319 decision 11).
 const recoverySessionHour = time.Hour
+
+// recoveryMethods are the authentication methods that mark a session as opened
+// by a recovery code. Kratos signs a recovery link in under another method,
+// link_recovery; the ory role does not enable links, so no session can start
+// from one. Enabling them adds that method here.
+var recoveryMethods = []string{"code_recovery"}
+
+// recoveryCodeUsedAt is when the recovery code that opened the session was
+// used, zero when no code did.
+func recoveryCodeUsedAt(s kratos.Session) time.Time {
+	var t time.Time
+	for _, m := range s.AuthenticationMethods {
+		if slices.Contains(recoveryMethods, m.Method) && (t.IsZero() || m.CompletedAt.Before(t)) {
+			t = m.CompletedAt
+		}
+	}
+	return t
+}
 
 // recoverySessionEnd is one session the rule ends, and why.
 type recoverySessionEnd struct {
@@ -35,12 +59,7 @@ func recoverySessionsToEnd(sessions []kratos.Session, passwordlessAdded []time.T
 		if !s.Active {
 			continue
 		}
-		var t time.Time
-		for _, m := range s.AuthenticationMethods {
-			if m.Method == "code_recovery" && (t.IsZero() || m.CompletedAt.Before(t)) {
-				t = m.CompletedAt
-			}
-		}
+		t := recoveryCodeUsedAt(s)
 		if t.IsZero() {
 			continue
 		}
@@ -72,35 +91,32 @@ func passwordlessAddedAt(id *kratos.Identity) []time.Time {
 	return id.Credentials["webauthn"].PasswordlessAddedAt
 }
 
-// endRecoverySessions reads the identity and its sessions from Kratos and ends
-// the ones the rule names, auditing each. It returns how many it ended.
-func (s *Server) endRecoverySessions(r *http.Request, cli *kratos.Client, identityID, by string) (int, error) {
-	id, err := cli.GetIdentity(r.Context(), identityID)
-	if err != nil {
-		return 0, err
-	}
-	sessions, err := cli.ListIdentitySessions(r.Context(), identityID)
-	if err != nil {
-		return 0, err
-	}
+// endRecoverySessions ends those of an identity's sessions that the rule names,
+// auditing each. It returns how many it ended, and an error naming each it
+// could not end.
+func (s *Server) endRecoverySessions(r *http.Request, idpKey string, id *kratos.Identity, sessions []kratos.Session, by string) (int, error) {
 	ended := 0
+	var errs []error
 	for _, e := range recoverySessionsToEnd(sessions, passwordlessAddedAt(id), time.Now()) {
-		err := cli.DisableSession(r.Context(), e.SessionID)
+		err := s.Kratos[idpKey].DisableSession(r.Context(), e.SessionID)
 		result, msg := "ok", ""
 		if err != nil {
 			result, msg = "error", err.Error()
+			errs = append(errs, fmt.Errorf("session %s: %w", e.SessionID, err))
 		} else {
 			ended++
 		}
-		s.emitAuditWithInviteToken(r, Actor{Email: by}, "recovery_session_ended", identityID, "", nil,
+		s.emitAuditWithInviteToken(r, Actor{Email: by}, "recovery_session_ended", id.ID, idpKey, nil,
 			map[string]interface{}{"session": e.SessionID, "why": e.Why}, false, result, msg)
 	}
-	return ended, nil
+	return ended, errors.Join(errs...)
 }
 
 // handlePasskeyRegistered is the Kratos settings after-webauthn hook. It takes
-// only the identity id from the body; what it ends is decided from Kratos's
-// own records. Token-gated: RECOVERY_HOOK_TOKEN, compared in constant time.
+// only the identity id, and optionally the identity provider's key, from the
+// body; what it ends is decided from Kratos's own records. Only the tenant
+// provider is served: no other Kratos has the hook in the design, so a call
+// naming another is refused. Token-gated: RECOVERY_HOOK_TOKEN, compared in constant time.
 // Served on the console's listener until the two-member network (step 4b2 of
 // docs/design/recovery-code-approval.md) is built.
 func (s *Server) handlePasskeyRegistered(w http.ResponseWriter, r *http.Request) {
@@ -119,19 +135,155 @@ func (s *Server) handlePasskeyRegistered(w http.ResponseWriter, r *http.Request)
 	}
 	var body struct {
 		IdentityID string `json:"identity_id"`
+		IdP        string `json:"idp"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || strings.TrimSpace(body.IdentityID) == "" {
 		http.Error(w, "body must be {\"identity_id\": \"...\"}", http.StatusBadRequest)
 		return
 	}
-	cli := s.Kratos["tenant"]
+	if body.IdP != "" && body.IdP != tenantIdPKey {
+		http.Error(w, fmt.Sprintf("idp %q is not served by this hook, only %q", body.IdP, tenantIdPKey), http.StatusBadRequest)
+		return
+	}
+	cli := s.Kratos[tenantIdPKey]
 	if cli == nil {
 		http.Error(w, "no tenant identity provider", http.StatusServiceUnavailable)
 		return
 	}
-	if _, err := s.endRecoverySessions(r, cli, body.IdentityID, "<kratos-settings-hook>"); err != nil {
+	id, err := cli.GetIdentity(r.Context(), body.IdentityID)
+	if kratos.IsNotFound(err) {
+		http.Error(w, "no such identity in the tenant identity provider", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "kratos: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	sessions, err := cli.ListIdentitySessions(r.Context(), id.ID)
+	if err != nil {
+		http.Error(w, "kratos: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if _, err := s.endRecoverySessions(r, tenantIdPKey, id, sessions, "<kratos-settings-hook>"); err != nil {
 		http.Error(w, "kratos: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// recoverySweep is what one pass did and what it could not do.
+type recoverySweep struct {
+	Ended           int // sessions ended
+	RealmsUnread    int // identity providers whose sessions could not all be listed
+	SessionsSkipped int // recovery sessions that could not be judged or ended
+}
+
+// SweepRecoverySessions is §4b item 3: it lists the active sessions of every
+// configured Kratos and applies the rule to each one a recovery code opened.
+// It reads no record of who was given a code, so how or when the code was
+// minted does not matter. It keeps no state.
+//
+// What cannot be read or ended does not stop the rest. The error is then not
+// nil, names each failure, and means the pass is incomplete; the counts still
+// hold. The next pass tries again.
+func (s *Server) SweepRecoverySessions(ctx context.Context) (recoverySweep, error) {
+	var pass recoverySweep
+	if err := s.recoverySweepReady(); err != nil {
+		return pass, err
+	}
+	// The audit trail keys events to a request; the sweep has none of its own.
+	r := (&http.Request{Header: http.Header{}}).WithContext(ctx)
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(s.Kratos)) {
+		cli := s.Kratos[key]
+		if cli == nil {
+			continue
+		}
+		sessions, err := cli.ListActiveSessions(ctx)
+		if err != nil {
+			pass.RealmsUnread++
+			errs = append(errs, fmt.Errorf("identity provider %s: list sessions: %w", key, err))
+		}
+		for _, sess := range sessions {
+			if recoveryCodeUsedAt(sess).IsZero() {
+				continue
+			}
+			n, err := s.sweepRecoverySession(r, key, sess)
+			pass.Ended += n
+			if err != nil {
+				pass.SessionsSkipped++
+				errs = append(errs, fmt.Errorf("identity provider %s: session %s: %w", key, sess.ID, err))
+			}
+		}
+	}
+	return pass, errors.Join(errs...)
+}
+
+// sweepRecoverySession applies the rule to one listed session. A session or an
+// identity Kratos no longer has needs nothing.
+func (s *Server) sweepRecoverySession(r *http.Request, idpKey string, sess kratos.Session) (int, error) {
+	cli := s.Kratos[idpKey]
+	identityID, err := cli.GetSessionIdentityID(r.Context(), sess.ID)
+	if kratos.IsNotFound(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	id, err := cli.GetIdentity(r.Context(), identityID)
+	if kratos.IsNotFound(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return s.endRecoverySessions(r, idpKey, id, []kratos.Session{sess}, "<recovery-session-sweeper>")
+}
+
+var errNoKratos = errors.New("no identity provider configured")
+
+// recoverySweepReady says whether there is a Kratos to sweep. The clients are
+// fixed when the console starts, so having none is reported once, not every
+// pass.
+func (s *Server) recoverySweepReady() error {
+	for _, cli := range s.Kratos {
+		if cli != nil {
+			return nil
+		}
+	}
+	return errNoKratos
+}
+
+// RunRecoverySweep runs SweepRecoverySessions every interval until ctx ends.
+// With no Kratos configured it logs one warning and returns, since none can
+// appear while the console runs.
+func (s *Server) RunRecoverySweep(ctx context.Context, every time.Duration) {
+	if err := s.recoverySweepReady(); err != nil {
+		slog.WarnContext(ctx, "recovery session sweep not started", slog.Any("error", err))
+		return
+	}
+	slog.InfoContext(ctx, "recovery session sweep armed", slog.Duration("every", every))
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pass, err := s.SweepRecoverySessions(ctx)
+			logRecoverySweep(ctx, pass, err)
+		}
+	}
+}
+
+// logRecoverySweep reports a pass: an incomplete one always, as a warning with
+// its counts, and a complete one when it ended something.
+func logRecoverySweep(ctx context.Context, pass recoverySweep, err error) {
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "recovery session sweep incomplete", slog.Int("ended", pass.Ended),
+			slog.Int("realms_unread", pass.RealmsUnread), slog.Int("sessions_skipped", pass.SessionsSkipped), slog.Any("error", err))
+	case pass.Ended > 0:
+		slog.InfoContext(ctx, "recovery session sweep pass", slog.Int("ended", pass.Ended))
+	}
 }
