@@ -1231,9 +1231,27 @@ class Resolution(object):
         self.detail = detail
 
 
+class AnsibleTextLoader(yaml.SafeLoader):
+    """Safe YAML that reads a value Ansible tags (`!vault`, `!unsafe`, any other)
+    as the value under the tag, as goatbuilder's pins_table.rs reads it."""
+
+
+def _tagged_value(loader, suffix, node):
+    if isinstance(node, yaml.ScalarNode):
+        return loader.construct_scalar(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_mapping(node, deep=True)
+
+
+AnsibleTextLoader.add_multi_constructor("!", _tagged_value)
+
+
 def read_yaml(path):
+    """An Ansible vars file's variables: a tagged value is the value under its
+    tag, and a file that is not a mapping (a whole-file vault) has none."""
     with open(path) as f:
-        data = yaml.safe_load(f) or {}
+        data = yaml.load(f, Loader=AnsibleTextLoader) or {}
     return data if isinstance(data, dict) else {}
 
 
