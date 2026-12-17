@@ -169,3 +169,40 @@ fn refuses_a_window_that_has_ended_and_records_nothing() {
     assert!(e.contains("has ended"), "{e}");
     assert!(!Path::new(&k.dir.path().join("runs")).exists());
 }
+
+fn manifest_from(run_id: &str, start: i64, end: i64) -> Vec<u8> {
+    Manifest::new(
+        run_id,
+        &[9u8; 32],
+        STARTER,
+        vec![Assignment {
+            host: "edge-1".into(),
+            scenario: "falco-shell-in-container".into(),
+        }],
+        start,
+        end,
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap()
+}
+
+#[test]
+fn refuses_a_window_that_starts_too_far_ahead_and_records_nothing() {
+    let k = Keys::new(STARTER, NAMESPACE);
+    let start = NOW + 3600;
+    let bytes = manifest_from("run-ahead", start, start + 600);
+    let sig = k.sign(&bytes, NAMESPACE);
+    let e = err(admit(&bytes, &sig, &k.allowed(), &k.ledger(), NOW));
+    assert!(e.contains("starts"), "{e}");
+    assert!(!Path::new(&k.dir.path().join("runs")).exists());
+}
+
+#[test]
+fn admits_a_window_that_starts_within_the_allowance() {
+    let k = Keys::new(STARTER, NAMESPACE);
+    let start = NOW + goat_edr::exercise::MAX_START_AHEAD_SECS;
+    let bytes = manifest_from("run-skew", start, start + 600);
+    let sig = k.sign(&bytes, NAMESPACE);
+    admit(&bytes, &sig, &k.allowed(), &k.ledger(), NOW).unwrap();
+}

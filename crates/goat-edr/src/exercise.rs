@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{bail, Context, Result};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
@@ -33,6 +33,13 @@ pub const MANIFEST_SCHEMA: &str = "goat.edr.exercise.manifest/v1";
 /// The longest window a run may have: two runs of the hourly `suid_bin` query
 /// and five minutes for the hops after the sensor.
 pub const MAX_WINDOW_SECS: i64 = 125 * 60;
+
+/// How far ahead of the verifier's clock a window may start. The runner
+/// starts the window when the starter signs, so a later start is the clock
+/// difference between the starter's workstation and the monitoring host, never
+/// a run planned for later: a manifest signed now for a window far ahead would
+/// otherwise be admitted now and use up its run id.
+pub const MAX_START_AHEAD_SECS: i64 = 5 * 60;
 
 /// The time a scenario allows for the hops after the sensor: the goat event,
 /// the finding, the series and the page.
@@ -230,7 +237,8 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// host and the scenario, each preceded by its length as four big-endian
 /// bytes so no two inputs share an encoding.
 pub fn tag(nonce: &[u8; 32], run_id: &str, host: &str, scenario: &str) -> String {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(nonce).expect("HMAC takes any key length");
+    let mut mac =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(nonce).expect("HMAC takes any key length");
     for part in [run_id, host, scenario] {
         mac.update(&(part.len() as u32).to_be_bytes());
         mac.update(part.as_bytes());
@@ -402,7 +410,8 @@ pub fn verify_signature(
 /// The verifier's admission of a run (design step 2): the signature over the
 /// exact bytes received verifies for the manifest's starter against the
 /// starters list, the manifest's shape and window are valid, the window has
-/// not ended at `now`, and the run id is new. On success the run id is
+/// not ended at `now` and starts at most [`MAX_START_AHEAD_SECS`] after it,
+/// and the run id is new. On success the run id is
 /// recorded, so the same manifest is never admitted twice.
 pub fn admit(
     bytes: &[u8],
@@ -415,6 +424,13 @@ pub fn admit(
     verify_signature(bytes, signature, allowed_signers, &m.starter)?;
     if m.end <= now {
         bail!("run {} window has ended", m.run_id);
+    }
+    if m.start.saturating_sub(now) > MAX_START_AHEAD_SECS {
+        bail!(
+            "run {} window starts {} s from now; at most {MAX_START_AHEAD_SECS} s ahead is admitted",
+            m.run_id,
+            m.start.saturating_sub(now)
+        );
     }
     if !ledger.claim(&m.run_id)? {
         bail!("run {} was already admitted", m.run_id);
@@ -464,7 +480,7 @@ mod tests {
     fn tag_is_stable() {
         // A change to the encoding changes every tag; this pins it.
         let t = tag(&[0u8; 32], "run", "host", "scenario");
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&[0u8; 32]).unwrap();
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&[0u8; 32]).unwrap();
         mac.update(b"\0\0\0\x03run\0\0\0\x04host\0\0\0\x08scenario");
         let want = hex(&mac.finalize().into_bytes()[..16]);
         assert_eq!(t, format!("goatx-{want}"));
