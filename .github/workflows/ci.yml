@@ -557,6 +557,11 @@ jobs:
       # environment variable regenerates it in the same pull request.
       - name: .envrc.example documents exactly the variables the repo reads
         run: python3 ops/scripts/generate-envrc-example.py --check
+      # Runs the obs-host role's Grafana password tasks against a stand-in
+      # Grafana: a revoke that failed is retried by the next run.
+      - name: obs-host revokes the old Grafana sessions before a run is green
+        timeout-minutes: 10
+        run: python3 ops/ansible/roles/obs-host/tests/test_grafana_session_revoke.py
       # Runs the obs-host role's real read-only scrape-input preflight against
       # loopback HTTP fixtures; a rejected endpoint must stop before a write.
       - name: obs-host scrape inputs need a consumable sample

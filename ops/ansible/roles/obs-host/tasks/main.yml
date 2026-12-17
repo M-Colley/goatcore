@@ -481,8 +481,23 @@
   register: _grafana_pw_probe
   no_log: true
 
-- name: obs-host | Grafana admin password set to the configured secret, sessions revoked
+# The revoke is owed from before the reset until it has succeeded. The file
+# records that on the host, so a run that stops in between is finished by the
+# next one, whose password check passes.
+- name: obs-host | is a session revoke still owed from an earlier run
+  ansible.builtin.stat:
+    path: "{{ obs_compose_dir }}/.grafana-session-revoke-owed"
+  register: _grafana_revoke_owed
+
+- name: obs-host | record that a session revoke is owed, before the reset
+  ansible.builtin.copy:
+    content: "The obs-host role removes this file when it has revoked the Grafana admin's sessions.\n"
+    dest: "{{ obs_compose_dir }}/.grafana-session-revoke-owed"
+    mode: "0600"
   when: _grafana_pw_probe.status != 200
+
+- name: obs-host | Grafana admin password set to the configured secret, sessions revoked
+  when: _grafana_pw_probe.status != 200 or _grafana_revoke_owed.stat.exists
   # no_log sits on the tasks that carry the password, not on the block: on a
   # block it also hides the rescue's message.
   block:
@@ -492,6 +507,7 @@
         argv: [docker, exec, -i, grafana, grafana, cli, --homepath, /usr/share/grafana, admin, reset-admin-password, --password-from-stdin]
         stdin: "{{ grafana_admin_password }}"
       changed_when: true
+      when: _grafana_pw_probe.status != 200
 
     - name: obs-host | look up the Grafana admin user
       no_log: true
@@ -537,9 +553,14 @@
         label: "{{ item.id }}"
       changed_when: true
 
+    - name: obs-host | the session revoke is no longer owed
+      ansible.builtin.file:
+        path: "{{ obs_compose_dir }}/.grafana-session-revoke-owed"
+        state: absent
+
   rescue:
-    # The next run finds the password already set and skips this block, so a
-    # failure here must not pass quietly: the old sessions would live on.
+    # A failure here must not pass quietly: the old sessions live on until a
+    # run revokes them.
     - name: obs-host | sessions under the old Grafana admin password may still be valid
       ansible.builtin.fail:
         msg: >-
@@ -550,10 +571,11 @@
           for 5 minutes, and the role's password check is itself one failed
           login when the stored password differs); `docker logs grafana`
           shows "too many consecutive incorrect login attempts". Wait 5
-          minutes with no logins and revoke them by hand (Administration >
-          Users > {{ grafana_admin_user }} > Sessions > Force logout from all
-          devices) before trusting this Grafana. A re-run will not do it: the
-          password now matches, so the role skips this step.
+          minutes with no logins and run the role again: it retries the revoke
+          on every run until it succeeds. To revoke them without a run, use
+          Administration > Users > {{ grafana_admin_user }} > Sessions > Force
+          logout from all devices. Do one or the other before trusting this
+          Grafana.
 
 # -- mesh path-quality probe -------------------------------------------------
 # Opt-in: a site with no obs_mesh_pq_peers gets nothing rather than a probe
