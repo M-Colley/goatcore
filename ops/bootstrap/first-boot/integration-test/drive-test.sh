@@ -105,6 +105,12 @@ cat > "$REPO/ops/ansible/site-bootstrap.yml" <<'EOF'
         that:
           - site_id is defined
           - site_id | length > 0
+    - name: Confirm the postgres password typed at the prompt reached the play
+      ansible.builtin.assert:
+        that:
+          - postgres_superuser_password is defined
+          - postgres_superuser_password == 'test-pg-pass'
+      no_log: true
     - name: Echo no-op success
       ansible.builtin.debug:
         msg: "mock site-bootstrap.yml: site_id={{ site_id }} (no-op success)"

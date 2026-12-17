@@ -211,14 +211,22 @@ emit "first-boot.handoff" "start"
 cd "$REPO_ROOT/ops/ansible"
 # shellcheck disable=SC1090
 source "$ENVRC"
+# The play takes these secrets as variables. Each is handed over as a lookup of the
+# environment, so the command line, which ps shows, holds the name and never the
+# value. The plays read the replicator and LUKS passwords from the environment.
 ANSIBLE_ARGS=(
   -i inventory/hosts.ini
   -i inventory/mgmt-hosts.ini
   -e site_id="$SITE_ID"
-  -c local
-  -l localhost
-  site-bootstrap.yml
+  -e "postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}"
 )
+if [[ "$PROFILE" == "full" ]]; then
+  ANSIBLE_ARGS+=(
+    -e "netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}"
+    -e "pgbackrest_cipher_pass={{ lookup(\"env\", \"${SITE_UPPER}_BKP_KEY\") }}"
+  )
+fi
+ANSIBLE_ARGS+=(-c local -l localhost site-bootstrap.yml)
 if ansible-playbook "${ANSIBLE_ARGS[@]}"; then
   emit "first-boot.handoff" "ok"
 else

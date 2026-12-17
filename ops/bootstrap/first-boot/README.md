@@ -41,6 +41,9 @@ oneshot systemd unit at first boot of a freshly-flashed image.
 7. Execs `cd /opt/goat/repo/ops/ansible && \
    ansible-playbook -i inventory/<env>.ini site-bootstrap.yml \
    -e site_id=<site>` against localhost (using `connection: local`).
+   The postgres password, and on a `full` site the NetBird encryption key
+   and the pgBackRest passphrase, go as `-e` variables that look the value
+   up in the environment, so the command line holds no secret.
 8. Emits per-phase JSONL records to
    `/var/log/goat/first-boot.jsonl`.
 
