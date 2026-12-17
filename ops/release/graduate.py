@@ -913,9 +913,10 @@ def cmd_graduate_set(args):
 
 # The urgent form of the security release (ADR 1340 decision 3): one private fix
 # to one component, approved by a second owner. Its record is written outside
-# this checkout, with the private build it records, and reaches main only once
-# the advisory is published; until then nothing public names the fix. The
-# reason is the advisory's identifier and nothing else.
+# this checkout, with the private build it records. It names people, the private
+# image and hosts, so it stays in the deployment's private overlay repository,
+# also after the advisory is published. The reason is the advisory's identifier
+# and nothing else.
 ADVISORY_ID_RE = re.compile(r"GHSA(-[23456789cfghjmpqrvwx]{4}){3}|CVE-\d{4}-\d{4,}")
 
 
@@ -936,8 +937,8 @@ def write_urgent(args, comp, rec, name, today):
         die("--urgent-security requires --into DIR: the record is written there, outside this checkout")
     into = pathlib.Path(args.into).resolve()
     if into == REPO or REPO in into.parents:
-        die(f"--into {args.into} is inside this checkout; the urgent record stays outside it "
-            "until the advisory is published")
+        die(f"--into {args.into} is inside this checkout; the urgent record belongs in the "
+            "deployment's private overlay repository")
     if needs_restore_point(comp):
         r = comp.get("restore_from")
         if not isinstance(r, dict) or not r.get("pointer"):
@@ -953,8 +954,10 @@ def write_urgent(args, comp, rec, name, today):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(yaml.safe_dump(rec, sort_keys=False))
     print(f"urgent hotfix record written outside this checkout: {out}")
-    print(f"it goes to ops/release/records/{args.component}/{name} once the advisory is published; "
-          "status then shows hotfix-backfill-owed until the fix graduates through the ladder")
+    print("keep it in the deployment's private overlay repository, also after the advisory is published. When the "
+          f"pins move to the public image, copy it to ops/release/records/{args.component}/ there, close the copy "
+          "with `graduate.py abandon`, and open a record for the public image with `graduate.py hotfix`; status "
+          "then shows hotfix-backfill-owed until the fix graduates through the ladder")
     return 0
 
 

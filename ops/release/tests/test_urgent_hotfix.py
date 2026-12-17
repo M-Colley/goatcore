@@ -59,15 +59,19 @@ def args(into, **kw):
     return argparse.Namespace(**a)
 
 
+SAID = []  # what the last write_urgent call printed on stdout
+
+
 def run(comp, a):
     """(exit code, stderr, record or None) for one write_urgent call."""
-    err = io.StringIO()
+    err, said = io.StringIO(), io.StringIO()
     rec = {"component": "example", "class": "hotfix", "reason": a.reason}
-    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(said):
         try:
             code = g.write_urgent(a, comp, rec, NAME, TODAY)
         except SystemExit as e:
             code = e.code
+    SAID[:] = [said.getvalue()]
     path = os.path.join(a.into or "", "example", NAME)
     written = None
     if a.into and os.path.exists(path):
@@ -85,6 +89,9 @@ def main():
         check("the record names the second owner", rec and rec.get("approved_by") == "Second Owner")
         check("the record keeps the hotfix class", rec and rec.get("class") == "hotfix")
         check("the reason is the advisory id", rec and rec.get("reason") == ADVISORY)
+        check("the output keeps the record in the private overlay", "private overlay repository" in SAID[0], SAID[0])
+        check("the output names the commands that close the record",
+              "graduate.py abandon" in SAID[0] and "graduate.py hotfix" in SAID[0], SAID[0])
         shutil.rmtree(os.path.join(out, "example"))
 
         code, err, _ = run(STATELESS, args(out, reason="fix for the login bypass"))
@@ -98,6 +105,7 @@ def main():
         inside = os.path.join(str(g.REPO), "ops", "release")
         code, err, _ = run(STATELESS, args(inside))
         check("--into inside the checkout is refused", code == 1 and "inside this checkout" in err, err)
+        check("the refusal names the private overlay", "private overlay repository" in err, err)
         check("nothing was written inside the checkout",
               not os.path.exists(os.path.join(inside, "example", NAME)))
 
