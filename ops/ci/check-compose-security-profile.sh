@@ -54,12 +54,25 @@ def compose_files():
             if NAME.match(f) or ('templates' in parts and 'compose' in f and f.endswith('.j2')):
                 yield os.path.join(rel, f)
 
+FLOW = []  # line numbers of a services key written in flow style, which this check does not read
+
 def services(lines):
     """(name, first line number, body lines) for each key under services:."""
+    for n, line in enumerate(lines):
+        if not line.strip() or line.lstrip().startswith('#') or line.strip() == '---' \
+                or re.match(r'^\s*\{[{%#]', line):
+            continue
+        if re.match(r'^\s*\{', line):
+            FLOW.append(n + 1)  # the whole document is a flow mapping
+        break
     out, i = [], 0
     while i < len(lines):
         m = KEY.match(lines[i])
-        if m and m.group(2).strip() == 'services' and not m.group(3).strip():
+        if m and m.group(2).strip().strip('"\'') == 'services' \
+                and uncomment(lines[i][m.end() - len(m.group(3)):]).strip():
+            FLOW.append(i + 1)
+            i += 1
+        elif m and m.group(2).strip().strip('"\'') == 'services' and not m.group(3).strip():
             base = len(m.group(1))
             j, child = i + 1, None
             while j < len(lines):
@@ -90,20 +103,44 @@ def role_defaults(rel):
             return open(r, encoding='utf-8').read()
     return None
 
+def flow_keys(flow):
+    """The keys of a one-line flow mapping, its own level only: {a: 1, g: {b: 2}} gives a, g."""
+    keys, depth, q, start = [], 0, None, 1
+    for n, c in enumerate(flow):
+        if q:
+            q = None if c == q else q
+        elif c in '"\'':
+            q = c
+        elif c in '{[':
+            depth += 1
+        elif c in '}]':
+            if depth == 1:
+                keys.append(flow[start:n])
+            depth -= 1
+        elif c == ',' and depth == 1:
+            keys.append(flow[start:n])
+            start = n + 1
+    return [k.split(':', 1)[0].strip().strip('"\'') for k in keys if ':' in k]
+
 def defaults_entry(text, var, svc):
     """True when var is a mapping in the defaults text holding key svc."""
     m = re.search(r'^' + re.escape(var) + r':[ \t]*(\{[^\n]*\})?[ \t]*$', text, re.M)
     if not m:
         return False
     if m.group(1):
-        return re.search(r'[{,]\s*["\']?' + re.escape(svc) + r'["\']?\s*:', m.group(1)) is not None
+        return svc in flow_keys(m.group(1))
     block = text[m.end():].split('\n')
+    child = None
     for line in block[1:]:
         if line.strip() == '' or line.lstrip().startswith('#'):
             continue
         if not line.startswith((' ', '\t')):
             break
-        if re.match(r'^\s+["\']?' + re.escape(svc) + r'["\']?\s*:', line):
+        ind = len(line) - len(line.lstrip())
+        if child is None:
+            child = ind
+        # Only a direct key of the map: the filter looks the service up there.
+        if ind == child and re.match(r'^\s+["\']?' + re.escape(svc) + r'["\']?\s*:', line):
             return True
     return False
 
@@ -129,17 +166,64 @@ def check_template(rel, svc, body):
         return f'{prefix}_service_profile_pids_limit in its role defaults has no entry for {name!r}'
     return None
 
+def uncomment(line):
+    """The line without a trailing YAML comment (a # after a space, outside quotes)."""
+    q = None
+    for n, c in enumerate(line):
+        if q:
+            q = None if c == q else q
+        elif c in '"\'':
+            q = c
+        elif c == '#' and (n == 0 or line[n - 1] in ' \t'):
+            return line[:n].rstrip()
+    return line.rstrip()
+
+def child(lines, key):
+    """(inline value, child lines) of key at the shallowest indent of lines, or None."""
+    real = [l for l in lines if l.strip()]
+    if not real:
+        return None
+    top = min(len(l) - len(l.lstrip()) for l in real)
+    for n, l in enumerate(lines):
+        if len(l) - len(l.lstrip()) == top and re.match(r'^\s*' + re.escape(key) + r':(\s|$)', l):
+            kids = []
+            for k in lines[n + 1:]:
+                if k.strip() and len(k) - len(k.lstrip()) <= top:
+                    break
+                kids.append(k)
+            return l.split(':', 1)[1].strip(), kids
+    return None
+
+def items(found):
+    """The entries of a list value, flow or block style, quotes removed."""
+    if found is None:
+        return []
+    inline, kids = found
+    if inline.startswith('['):
+        vals = inline.strip('[]').split(',')
+    else:
+        vals = [k.strip()[1:] for k in kids if k.strip().startswith('-')]
+    return [v.strip().strip('"\'') for v in vals if v.strip()]
+
 def check_plain(svc, body):
-    text = '\n'.join(l for l in body if not l.lstrip().startswith('#'))
-    end = r'\s*(?:\s#.*)?$'  # a value may carry a comment, as the design document asks of pids
-    need = {
-        'cap_drop ALL': r'^\s+cap_drop:\s*\[\s*"?ALL"?\s*\]|^\s+cap_drop:\s*\n\s+-\s*"?ALL"?' + end,
-        'security_opt no-new-privileges:true': r'^\s+security_opt:.*["\[\s]no-new-privileges:true\b|^\s+security_opt:\s*\n(\s+-.*\n)*?\s+-\s*"?no-new-privileges:true"?' + end,
-        'read_only: true': r'^\s+read_only:\s*true' + end,
-        'tmpfs /tmp': r'^\s+tmpfs:.*"/tmp"|^\s+tmpfs:\s*\n(\s+-.*\n)*\s+-\s*"?/tmp"?' + end,
-        'pids under deploy.resources.limits': r'^\s+limits:\s*\n(\s+\S.*\n)*?\s+pids:\s*\d+' + end,
+    # A value counts, a comment does not: comments are removed before reading.
+    lines = [uncomment(l) for l in body if not l.lstrip().startswith('#')]
+    ro = child(lines, 'read_only')
+    limits = None
+    deploy = child(lines, 'deploy')
+    if deploy:
+        resources = child(deploy[1], 'resources')
+        if resources:
+            limits = child(resources[1], 'limits')
+    pids = child(limits[1], 'pids') if limits else None
+    have = {
+        'cap_drop ALL': 'ALL' in items(child(lines, 'cap_drop')),
+        'security_opt no-new-privileges:true': 'no-new-privileges:true' in items(child(lines, 'security_opt')),
+        'read_only: true': ro is not None and ro[0] == 'true',
+        'tmpfs /tmp': '/tmp' in items(child(lines, 'tmpfs')),
+        'pids under deploy.resources.limits': pids is not None and pids[0].isdigit(),
     }
-    missing = [k for k, rx in need.items() if not re.search(rx, text + '\n', re.M)]
+    missing = [k for k, ok in have.items() if not ok]
     return ('lacks ' + ', '.join(missing)) if missing else None
 
 allow_path = os.path.join(root, ALLOW)
@@ -157,7 +241,13 @@ for rel in files:
     lines = content.split('\n')
     # Some .yml files are rendered by a play too; Jinja in a file makes it a template.
     jinja = rel.endswith('.j2') or '{%' in content or '{{' in content
-    for svc, lineno, body in services(lines):
+    FLOW.clear()
+    found = services(lines)
+    for n in FLOW:
+        # Refused in a listed file too: the check would read no service there.
+        files_bad.add(rel)
+        fails.append(f'{rel}:{n}: services is written in flow style; write it as a block mapping')
+    for svc, lineno, body in found:
         nsvc += 1
         if any(re.match(r'^\s+pids_limit\s*:', l) for l in body):
             # Refused in a listed file too: Compose rejects it beside deploy.resources.limits.
@@ -248,6 +338,41 @@ EOF
   printf '{#\n{{ %s | container_service_profile }}\n#}\n    # {{ %s | container_service_profile_pids(r_service_profile_pids_limit) }}\n' "'a'" "'a'" >>"$t/ops/ansible/roles/r/templates/docker-compose.yml.j2"
   expect 0 "commented-out filter calls were counted" || return 1
   cp "$t/tpl.bak" "$t/ops/ansible/roles/r/templates/docker-compose.yml.j2"
+  sed -i.bak -e "s/^{{ 'a' | container_service_profile }}$/{# {{ 'a' | container_service_profile }} #}/" -e "s/^{{ 'a' | container_service_profile_pids(r_service_profile_pids_limit) }}$/    # {{ 'a' | container_service_profile_pids(r_service_profile_pids_limit) }}/" "$t/ops/ansible/roles/r/templates/docker-compose.yml.j2"
+  expect 1 "a template whose filter calls are all commented out passed" || return 1
+  cp "$t/tpl.bak" "$t/ops/ansible/roles/r/templates/docker-compose.yml.j2"
+  sed -i.bak 's/^    security_opt:.*/    security_opt: [] # no-new-privileges:true/' "$t/ops/compose/x/docker-compose.yml"
+  expect 1 "a plain file whose no-new-privileges is only in a trailing comment passed" || return 1
+  mv "$t/ops/compose/x/docker-compose.yml.bak" "$t/ops/compose/x/docker-compose.yml"
+  cp "$t/ops/compose/x/docker-compose.yml" "$t/plain.bak"
+  sed -i -e '/^          pids: 128/d' "$t/ops/compose/x/docker-compose.yml"
+  printf 'x-limits:\n  limits:\n    pids: 128\n' >>"$t/ops/compose/x/docker-compose.yml"
+  sed -i 's/^    tmpfs: \["\/tmp"\]/&\n    x-resources:\n      limits:\n        pids: 128/' "$t/ops/compose/x/docker-compose.yml"
+  expect 1 "a plain file with pids outside deploy.resources.limits passed" || return 1
+  cp "$t/plain.bak" "$t/ops/compose/x/docker-compose.yml"
+  sed -i 's/^services:/"services":/' "$t/ops/compose/x/docker-compose.yml"
+  expect 0 "a quoted services key was not read" || return 1
+  sed -i.bak '/read_only/d' "$t/ops/compose/x/docker-compose.yml"
+  expect 1 "a service under a quoted services key was not checked" || return 1
+  cp "$t/plain.bak" "$t/ops/compose/x/docker-compose.yml"
+  printf 'services: {e: {image: x}}\n' >"$t/ops/compose/x/compose.flow.yml"
+  expect 1 "a services key in flow style passed" || return 1
+  rm "$t/ops/compose/x/compose.flow.yml"
+  printf '{"services": {"e": {"image": "x"}}}\n' >"$t/ops/compose/x/compose.flow.yml"
+  expect 1 "a compose file written as a flow mapping passed" || return 1
+  rm "$t/ops/compose/x/compose.flow.yml"
+  sed -i 's/^services:$/services: # one space before the comment/' "$t/ops/compose/x/docker-compose.yml"
+  expect 0 "a services key followed by a comment was read as flow style" || return 1
+  cp "$t/plain.bak" "$t/ops/compose/x/docker-compose.yml"
+  cp "$t/ops/ansible/roles/r/defaults/main.yml" "$t/def.bak"
+  sed -i 's/^  a: 128/  group:\n    a: 128/' "$t/ops/ansible/roles/r/defaults/main.yml"
+  expect 1 "a pids map entry that is not a direct key passed" || return 1
+  cp "$t/def.bak" "$t/ops/ansible/roles/r/defaults/main.yml"
+  printf 'r_service_profile: false\nr_service_profile_pids_limit: {group: {a: 128}}\n' >"$t/ops/ansible/roles/r/defaults/main.yml"
+  expect 1 "a flow-style pids map entry that is not a direct key passed" || return 1
+  printf 'r_service_profile: false\nr_service_profile_pids_limit: {"a": 128, b: 256}\n' >"$t/ops/ansible/roles/r/defaults/main.yml"
+  expect 0 "a flow-style pids map with a direct key was refused" || return 1
+  cp "$t/def.bak" "$t/ops/ansible/roles/r/defaults/main.yml"
   sed -i.bak '/read_only/d' "$t/ops/compose/x/docker-compose.yml"
   expect 1 "a plain file without read_only passed" || return 1
   mv "$t/ops/compose/x/docker-compose.yml.bak" "$t/ops/compose/x/docker-compose.yml"
@@ -265,7 +390,7 @@ EOF
   printf 'services:\n  d:\n    image: x\n    pids_limit: 100\n' >"$t/ops/compose/x/compose.pids.yml"
   echo "ops/compose/x/compose.pids.yml   # not converted" >"$t/ops/ci/compose-security-profile.allow"
   expect 1 "a listed file with a service-level pids_limit passed" || return 1
-  echo "OK: self-test (profiles pass; a missing setting, a missing pids entry, an unnamed service, a service-level pids_limit and a stale list line fail; comments are allowed)"
+  echo "OK: self-test (profiles pass; a missing setting, a missing pids entry, an unnamed service, a service-level pids_limit, a flow-style services key or document, a nested pids entry and a stale list line fail; comments are allowed and never count)"
 )
 
 if [ "${1:-}" = "--self-test" ]; then

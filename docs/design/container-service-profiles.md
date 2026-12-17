@@ -69,10 +69,10 @@ Status: built.
 
 `ops/ci/check-compose-security-profile.sh` runs in CI's tree guards. Every service in every compose file and compose template under `ops/` (test fixtures excepted) must carry a profile:
 
-- in a Jinja template, both filters called once with the same service name, the role's `defaults/main.yml` setting `<role>_service_profile: false` and holding an entry for the service in `<role>_service_profile_pids_limit`;
-- in a plain compose file, the settings written out: `cap_drop` ALL, `no-new-privileges:true`, `read_only: true`, `/tmp` in `tmpfs`, and `pids` in `deploy.resources.limits`.
+- in a Jinja template, both filters called once with the same service name (a call inside a Jinja comment or on a commented-out line does not count), the role's `defaults/main.yml` setting `<role>_service_profile: false` and holding the service as a direct key of `<role>_service_profile_pids_limit`;
+- in a plain compose file, the settings written out: `cap_drop` ALL, `no-new-privileges:true` in `security_opt`, `read_only: true`, `/tmp` in `tmpfs`, and `pids` in `deploy.resources.limits`. The check reads each setting's value by its place under the service; a setting may carry a trailing comment, and a setting written only in a comment does not count.
 
-A service-level `pids_limit` is refused everywhere. Files whose services are not converted yet are listed in `ops/ci/compose-security-profile.allow`. A file leaves the list when its services are converted: the check fails while a converted or missing file is still listed. The check does not refuse a line added to the list; an added line shows in review.
+A service-level `pids_limit` is refused everywhere, and so is a `services` key written in flow style or a compose file written as one flow mapping, which the check cannot read; a quoted `services` key, and one followed by a comment, is read. A flow-style process-limit map counts only its own keys, not keys nested under them. Files whose services are not converted yet are listed in `ops/ci/compose-security-profile.allow`. A file leaves the list when its services are converted: the check fails while a converted or missing file is still listed. The check does not refuse a line added to the list; an added line shows in review.
 
 ## Proof before a role's profile is merged
 

@@ -54,7 +54,7 @@ def test_a_path_written_outside_the_volumes_gets_its_own_tmpfs_after_tmp():
     assert '    tmpfs: ["/tmp"]' in PROFILE("web", tmpfs=[])
 
 
-@pytest.mark.parametrize("bad", ["/run", ["run"], ["/"], ["/a/../etc"], ["/a b"], ["//"], ["/var//cache"], [None]])
+@pytest.mark.parametrize("bad", ["/run", ["run"], ["/"], ["/a/../etc"], ["/a b"], ["//"], ["/var//cache"], ["/."], ["/./"], ["/a/./b"], ["/a/.."], [None]])
 def test_a_tmpfs_entry_that_is_not_an_absolute_path_is_refused(bad):
     with pytest.raises(csp.ServiceProfileError):
         PROFILE("web", tmpfs=bad)
