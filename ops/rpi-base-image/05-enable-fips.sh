@@ -254,6 +254,12 @@ record=/etc/goat/fips-module
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
+# The process $1 itself holds the listening socket on 127.0.0.1:$2.
+server_listens() {
+    local inode
+    inode="$(awk -v a="0100007F:$(printf '%04X' "$2")" '$2 == a && $4 == "0A" {print $10}' /proc/net/tcp)"
+    [ -n "$inode" ] && [ -n "$(find "/proc/$1/fd" -lname "socket:\\[$inode\\]" 2>/dev/null)" ]
+}
 val() { sed -n "s/^$1=//p" "$record" 2>/dev/null | head -1; }
 version="$(val version)"; cert="$(val cmvp_certificate)"; module_file="$(val module_file)"
 [ -n "$version" ] && [ -n "$cert" ] && pass "$record names the module ($version) and its CMVP certificate ($cert)" \
@@ -272,17 +278,33 @@ echo -n goat | openssl dgst -md5 >/dev/null 2>&1 \
 work="$(mktemp -d)"; trap 'kill "${srv:-}" 2>/dev/null; rm -rf "$work"' EXIT
 if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=goat-fips-check \
        -keyout "$work/k" -out "$work/c" >/dev/null 2>&1; then
-    port=$(( 20000 + RANDOM % 20000 ))
-    openssl s_server -accept "127.0.0.1:$port" -cert "$work/c" -key "$work/k" -tls1_3 -naccept 1 -quiet \
-        >"$work/srv.log" 2>&1 & srv=$!
-    i=0; while [ $i -lt 50 ] && ! grep -q '/fips\.so$' "/proc/$srv/maps" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+    # Wait until this server listens. A test connection would use up its one accept.
+    # A random port that is already taken says nothing about the module: try another.
+    listening=0; tries=0
+    while [ "$tries" -lt 5 ]; do
+        tries=$((tries + 1)); port=$(( 20000 + RANDOM % 20000 ))
+        LC_ALL=C openssl s_server -accept "127.0.0.1:$port" -cert "$work/c" -key "$work/k" -tls1_3 -naccept 1 -quiet \
+            >"$work/srv.log" 2>&1 & srv=$!
+        i=0
+        while [ $i -lt 300 ] && kill -0 "$srv" 2>/dev/null; do
+            server_listens "$srv" "$port" && { listening=1; break; }
+            sleep 0.1; i=$((i + 1))
+        done
+        [ "$listening" -eq 0 ] && ! kill -0 "$srv" 2>/dev/null && grep -q 'Address already in use' "$work/srv.log" || break
+    done
     awk '{print $6}' "/proc/$srv/maps" 2>/dev/null | grep -qxF -e "$module_file" -e "$(readlink -f "$module_file")" \
         && pass "the module file ($module_file) is mapped into a TLS server's process" \
         || fail "the module file ($module_file) is mapped into a TLS server's process"
-    out="$(echo | timeout 10 openssl s_client -connect "127.0.0.1:$port" -tls1_3 -CAfile "$work/c" -verify_return_error 2>&1)"
-    echo "$out" | grep -q 'TLS_AES_256_GCM_SHA384\|TLS_AES_128_GCM_SHA256' && echo "$out" | grep -q 'Verify return code: 0' \
-        && pass "a TLS 1.3 handshake with a P-256 certificate completes against that server" \
-        || fail "a TLS 1.3 handshake with a P-256 certificate completes against that server"
+    if [ "$listening" -eq 1 ]; then
+        out="$(echo | timeout 10 openssl s_client -connect "127.0.0.1:$port" -tls1_3 -CAfile "$work/c" -verify_return_error 2>&1)"
+        echo "$out" | grep -q 'TLS_AES_256_GCM_SHA384\|TLS_AES_128_GCM_SHA256' && echo "$out" | grep -q 'Verify return code: 0' \
+            && pass "a TLS 1.3 handshake with a P-256 certificate completes against that server" \
+            || fail "a TLS 1.3 handshake with a P-256 certificate completes against that server"
+    else
+        fail "a TLS 1.3 handshake with a P-256 certificate completes against that server"
+        echo "the server never listened on 127.0.0.1:$port ($tries port(s) tried); its output:"
+        sed 's/^/  /' "$work/srv.log"
+    fi
 else
     fail "a P-256 key and certificate can be made through the module"
 fi

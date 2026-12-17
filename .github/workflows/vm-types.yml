@@ -67,6 +67,10 @@ on:
       - 'ops/ansible/roles/site-cache-client/**'
       - 'ops/ansible/roles/spire/**'
       - 'ops/ansible/roles/wireguard-kmod/**'
+      # What types/small-computer.sh sends to its machine over SSH.
+      - 'ops/rpi-base-image/04-bind-tang.sh'
+      - 'ops/rpi-base-image/05-enable-fips.sh'
+      - 'ops/rpi-base-image/helper-scripts/encrypt-rootfs.sh'
       # What the jobs themselves use: the apt mirror action every VM job runs, the
       # record and report scripts live.sh runs for fed-peering, and the cargo config
       # the listed crate sources build under.
