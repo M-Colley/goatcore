@@ -113,7 +113,10 @@ MIN_AGE_DAYS = 7
 # The versions of record when the minimum age began (ADR 1324). A manifest at one of
 # these versions may lack an adoption record; any other version needs the record
 # bump writes. Delete a line when its dependency is next bumped.
-PRE_GATE = {"aws-lc-fips": "0.13.11", "netbird": "0.85.0", "ory": "1.3.1", "zenoh": "1.10.2"}
+# goatstuff's manifests, checked with this file, are listed at the versions they held when the
+# bump report began: they carry an adoption record and no report.
+PRE_GATE = {"aws-lc-fips": "0.13.11", "netbird": "0.85.0", "ory": "1.3.1", "zenoh": "1.10.2",
+            "zenoh-feeds-shim": "1.0.4", "zenoh-goatstuff": "1.10.2", "zenoh-sandbox": "1.9.0"}
 # A manifest pinned by commit is exempt only at the commit it held then: a source_ref move needs a report.
 PRE_GATE_REF = {"netbird": "1cbd780bbed539a0e8bd2f62b201110f9f81ba8c"}
 
@@ -775,7 +778,8 @@ def cmd_verify_report(root, args):
     text = os.environ.get("UPSTREAM_REPORT_SIGNERS", "")
     if not signers and not text.strip():
         print(f"[FAIL] {len(todo)} bump report(s) to verify and no allowed signers: pass --signers FILE or set "
-              "UPSTREAM_REPORT_SIGNERS (allowed_signers lines, e.g. from ops/bootstrap/gen-allowed-signers.sh)")
+              "UPSTREAM_REPORT_SIGNERS (allowed_signers lines; who is listed: "
+              "docs/design/upstream-upgrade-process.md §3)")
         return 1
     bad = 0
     with tempfile.TemporaryDirectory() as td:

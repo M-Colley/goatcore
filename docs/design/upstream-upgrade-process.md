@@ -134,9 +134,11 @@ The fast path for a security fix, in order of preference:
 
 `bump` writes the `adoption` record on every bump. `check`, which runs in CI, refuses a
 manifest with no record, a record that names another version (a version edited by hand), or a
-recorded age under 7 days with no fast path. The four manifests at the versions they held when
+recorded age under 7 days with no fast path. goatcore's four manifests at the versions they held when
 the minimum age began (`PRE_GATE` in `upstream.py`, and for NetBird the `source_ref` it held then,
 `PRE_GATE_REF`) may lack a record until their next bump; a `source_ref` move needs the record and its report.
+goatstuff's three manifests, which goatstuff's CI checks with this `upstream.py`, are in `PRE_GATE` at the
+versions they held when the bump report began: they carry a record, and need a report from their next bump.
 
 ### 3.2 The bump report
 
