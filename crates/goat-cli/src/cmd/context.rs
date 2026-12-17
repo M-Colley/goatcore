@@ -75,6 +75,9 @@ pub(crate) const GOATNET_KEYS: &[&str] = &[
     "netbird_site_prefix",
     "netbird_rosenpass",
     "netbird_pq_mlkem",
+    // Whether passkeys sign in alone (ADR 1319 decision 11), read by
+    // `goat admin onboard` before it allows a passkey without a password.
+    "ory_kratos_passwordless",
     "ory_auth_url",
     "ory_ssh_host",
     "ory_ssh_user",

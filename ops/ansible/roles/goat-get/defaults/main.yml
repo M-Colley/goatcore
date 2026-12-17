@@ -494,6 +494,11 @@ goat_get_goatnet_facts:
   # NetBird ML-KEM mode (ADR 1303): off, permissive or strict, from pq_mlkem_enabled
   # and pq_mlkem_strict; empty when neither is set, which leaves the key out.
   netbird_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
+  # The ory role's passkey-only sign-in (ADR 1319 decision 11). Always rendered,
+  # false when this goatnet's group_vars do not set it (the ory role's default):
+  # `goat context refresh` replaces a key but never removes one, so a key left
+  # out would keep a context's earlier true after the goatnet stopped setting it.
+  ory_kratos_passwordless: "{{ ory_kratos_passwordless | default(false) | bool | string | lower }}"
   ory_auth_url: "https://auth.{{ site_id }}.{{ site_dns_zone }}"
   ory_ssh_host: "{{ mesh_ip_a | default('', true) }}"
   ory_ssh_user: "{{ ansible_user | default('', true) }}"

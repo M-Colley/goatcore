@@ -241,6 +241,7 @@ context's `profile.toml`, where `Profile::goatnet_endpoints()`
 | `netbird_token_env` | `<SITE_ID>_NB_API_TOKEN` |
 | `netbird_site_prefix` | `site_id` upper-cased |
 | `netbird_rosenpass` | `rosenpass_enabled` |
+| `ory_kratos_passwordless` | `ory_kratos_passwordless` (the ory role's), `false` when the group_vars do not set it. Always written, because `goat context refresh` never removes a key. `goat admin onboard` allows a passkey without a password only when it is `true` |
 | `ory_auth_url` | `https://auth.<site_id>.<site_dns_zone>` |
 | `ory_ssh_host` | `mesh_ip_a` |
 | `ory_ssh_user`, `mgmt_ssh_user` | `ansible_user` |

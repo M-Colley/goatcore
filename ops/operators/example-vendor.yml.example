@@ -121,7 +121,8 @@ netbird:
 # credentials block required (schema-enforced); declare intent
 # explicitly — no defaulting.
 #   password=true   → 24-char password in OOB bundle (immediate-use)
-#   passkey=true    → needs password=true too; no link or code in the
+#   passkey=true    → needs password=true too (except on a goatnet with
+#                     ory_kratos_passwordless); no link or code in the
 #                     bundle, the vendor registers the passkey in settings
 # The vendor can also enroll a passkey themselves after first login
 # via auth.nova.* → Account → Passkeys regardless of this block.
@@ -132,7 +133,7 @@ ory_site:
   groups: []                            # vendor — no admin claims
   credentials:
     password: true
-    passkey: false                      # true needs password: true too; the person adds the passkey in settings after the first sign-in
+    passkey: false                      # true needs password: true too (except on a passwordless goatnet); the person adds the passkey in settings after the first sign-in
   netbird_mgmt_admin: false             # vendors are never netbird-mgmt admins
 
 # Ory operator-IdP (Orin-C obs+utility). Vendors don't need

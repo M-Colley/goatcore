@@ -231,9 +231,13 @@ mirrors the playbook's Phase 2: idempotent `GET /admin/identities?credentials_id
 (skip-create if present), `POST /admin/identities` (built with `serde_json`, which emits non-ASCII
 as literal UTF-8 — the SQLSTATE-22P05 gotcha the Ansible path hand-serialized around is handled
 for free). It mints no recovery code or link: only goat-id-console mints one, where every mint is
-recorded and approved (ADR 1319 decision 11), so a passkey asked for without a password is refused
-before anything is created (`E_PASSKEY_NEEDS_PASSWORD`), and a person who asked for a passkey adds it
-on the settings page after signing in with the password. The password is
+recorded and approved (ADR 1319 decision 11). A passkey asked for without a password is refused
+before anything is created (`E_PASSKEY_NEEDS_PASSWORD`) unless the goatnet signs in with passkeys
+alone: its `goatnet.toml` says `ory_kratos_passwordless = "true"`, from the ory role's variable of the
+same name. A context that does not carry the key refuses as if it were false. A person who asked for
+a passkey with a password adds it on the settings page after signing in with the password; on a
+passwordless goatnet the identity is created with no password and the bundle says the one-time
+sign-in code comes from the id console. The password is
 cleartext-in-the-body (Kratos hashes it; acceptable over SSH+localhost, avoids a bcrypt dep) and
 renders into the bundle for OOB sharing. `aff` is **never** set (default-off; the ZAGROS schema
 rejects it). Per-goatnet config (Thor SSH endpoint / Kratos admin URL / public `auth_url`) mirrors

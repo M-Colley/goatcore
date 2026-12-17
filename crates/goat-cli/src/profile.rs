@@ -577,6 +577,11 @@ pub struct GoatnetEndpoints {
     /// `pq_mlkem_strict` as one of `off`, `permissive` or `strict`. Absent or
     /// unparseable = `None`, and no ML-KEM flag is added.
     pub netbird_pq_mlkem: Option<PqMlkemMode>,
+    /// Whether this goatnet signs in with passkeys alone — mirrors the ory
+    /// role's `ory_kratos_passwordless` (ADR 1319 decision 11). `goat admin
+    /// onboard` allows a passkey without a password only when this is
+    /// `Some(true)`; absent or unparseable is `None` and refuses like false.
+    pub ory_kratos_passwordless: Option<bool>,
     /// Ory public auth URL for this goatnet.
     pub ory_auth_url: Option<String>,
     /// SSH delegate for the site's Kratos admin API, and the account to use.
@@ -705,6 +710,11 @@ impl Profile {
                 _ => None, // an unparseable value must not silently mean false
             }),
             netbird_pq_mlkem: g("netbird_pq_mlkem").and_then(|v| PqMlkemMode::parse(&v)),
+            ory_kratos_passwordless: g("ory_kratos_passwordless").and_then(|v| match v.trim() {
+                "true" | "1" | "yes" => Some(true),
+                "false" | "0" | "no" => Some(false),
+                _ => None, // an unparseable value must not silently mean true
+            }),
             ory_auth_url: g("ory_auth_url"),
             ory_ssh_host: g("ory_ssh_host"),
             ory_ssh_user: g("ory_ssh_user"),

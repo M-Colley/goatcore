@@ -6739,10 +6739,12 @@ struct OryProvision {
     auth_url: String,
     email: String,
     password: Option<String>,
-    /// A passkey was asked for (always with a password: passkey_needs_password).
+    /// A passkey was asked for (with a password, except on a passwordless
+    /// goatnet: passkey_needs_password).
     passkey_requested: bool,
-    /// For an identity that already existed and a passkey was asked for: the id
-    /// console its one-time sign-in code comes from, if it holds no credential.
+    /// The id console a passkey's one-time sign-in code comes from: for an
+    /// identity that already existed (if it holds no credential yet), and for a
+    /// new one created with no password on a passwordless goatnet.
     passkey_code_from: Option<String>,
     already_existed: bool,
     /// The Kratos identity UUID, carried out of the Ory leg so the caller can
@@ -7022,18 +7024,34 @@ fn build_identity_body(
     serde_json::Value::Object(body).to_string()
 }
 
-/// Refuse a passkey asked for without a password, before anything is created.
-/// This command mints no recovery code (ADR 1319 decision 11; only the id
-/// console does), so a person given only a passkey would have no way to sign
-/// in the first time. With a password they sign in and register the passkey on
-/// the settings page.
-fn passkey_needs_password(ory: &MfSurface) -> Result<(), crate::errors::GoatError> {
+/// Refuse a passkey asked for without a password, before anything is created,
+/// unless the goatnet signs in with passkeys alone (`ory_kratos_passwordless`
+/// in its goatnet.toml). This command mints no recovery code (ADR 1319
+/// decision 11; only the id console does). With a password the person signs
+/// in and registers the passkey on the settings page. On a passwordless goatnet
+/// the person's one-time sign-in code comes from the id console, which turns
+/// Kratos's recovery flow on there. A goatnet whose context does not say
+/// (`None`) is refused as if it were off.
+fn passkey_needs_password(
+    ory: &MfSurface,
+    passwordless: Option<bool>,
+) -> Result<(), crate::errors::GoatError> {
     let c = &ory.credentials;
-    if ory.enabled && c.passkey == Some(true) && c.password == Some(false) {
+    if ory.enabled
+        && c.passkey == Some(true)
+        && c.password == Some(false)
+        && passwordless != Some(true)
+    {
+        let why = match passwordless {
+            Some(_) => "this goatnet does not sign in with passkeys alone (ory_kratos_passwordless is false)",
+            None => "this context does not say whether the goatnet signs in with passkeys alone \
+                     (no ory_kratos_passwordless; run `goat context refresh`)",
+        };
         return Err(crate::errors::GoatError::PasskeyNeedsPassword {
-            hint: "set ory_site.credentials.password: true as well; the person signs in with the \
-                   password and adds the passkey on the settings page after the first sign-in"
-                .to_string(),
+            hint: format!(
+                "{why}. Set ory_site.credentials.password: true as well; the person signs in with \
+                 the password and adds the passkey on the settings page after the first sign-in"
+            ),
         });
     }
     Ok(())
@@ -7356,9 +7374,9 @@ async fn provision_ory_native(
     Ok(Some(OryProvision {
         auth_url: cfg.auth_url.into(),
         email: email.into(),
-        password,
         passkey_requested: want_passkey,
-        passkey_code_from: None,
+        passkey_code_from: (want_passkey && password.is_none()).then(|| passkey_code_source(None)),
+        password,
         already_existed: false,
         identity_id: new_id,
     }))
@@ -7375,17 +7393,23 @@ fn render_ory_section(o: Option<&OryProvision>) -> String {
     if o.already_existed && cred.is_empty() {
         cred.push_str("| Status | identity already existed — use your current credential |\n");
     }
-    if let Some(from) = &o.passkey_code_from {
-        cred.push_str(&format!(
+    match (&o.passkey_code_from, o.already_existed) {
+        (Some(from), true) => cred.push_str(&format!(
             "| No credential yet? | if an earlier run stopped after creating this identity, its \
              one-time sign-in code comes from {from}; this bundle carries no code |\n"
-        ));
+        )),
+        (Some(from), false) => cred.push_str(&format!(
+            "| First sign-in | a one-time sign-in code from {from}; this bundle carries no code |\n"
+        )),
+        (None, _) => {}
     }
     let mut note = if o.password.is_some() {
         "Change the temporary password at first login. Share it OOB, separately from this bundle."
             .to_string()
-    } else {
+    } else if o.already_existed {
         "The identity was already provisioned — use your existing credential.".to_string()
+    } else {
+        "Sign in once with the one-time code.".to_string()
     };
     if o.passkey_requested {
         note.push_str(" Then register a passkey on the settings page.");
@@ -9324,7 +9348,11 @@ async fn onboard_native(
             .map_err(|e| anyhow::anyhow!("read {}: {e}", manifest_path.display()))?,
     )
     .map_err(|e| anyhow::anyhow!("parse {}: {e}", manifest_path.display()))?;
-    passkey_needs_password(&manifest.ory_site)?;
+    let passwordless = ctx
+        .profile
+        .profile_for_goatnet(env)
+        .and_then(|p| p.goatnet_endpoints().ory_kratos_passwordless);
+    passkey_needs_password(&manifest.ory_site, passwordless)?;
 
     // Resolve local affiliation inputs before any credential is minted, including
     // dry-run. Ory's existing feature and site gates still control emission.
@@ -9893,6 +9921,11 @@ async fn onboard_native(
     if let Some(ory) = &ory_prov {
         if let Some(pw) = &ory.password {
             println!("  ory login:    {}  (password `{}`)", ory.email, pw);
+        } else if let (Some(from), false) = (&ory.passkey_code_from, ory.already_existed) {
+            println!(
+                "  ory login:    {}  (no password; the one-time sign-in code comes from {})",
+                ory.email, from
+            );
         } else if let Some(from) = &ory.passkey_code_from {
             println!(
                 "  ory login:    {}  (identity already existed; with no credential yet, its \
@@ -13180,8 +13213,20 @@ collab: { enabled: false }\n",
             credentials: MfOryCredentials { password, passkey },
             ..Default::default()
         };
-        let e = passkey_needs_password(&surface(true, Some(false), Some(true))).unwrap_err();
-        assert_eq!(e.code(), "E_PASSKEY_NEEDS_PASSWORD");
+        // Refused where the goatnet does not sign in with passkeys alone, and
+        // where the context does not say.
+        let only_passkey = surface(true, Some(false), Some(true));
+        for passwordless in [Some(false), None] {
+            let e = passkey_needs_password(&only_passkey, passwordless).unwrap_err();
+            assert_eq!(e.code(), "E_PASSKEY_NEEDS_PASSWORD");
+        }
+        let unknown = format!(
+            "{:?}",
+            passkey_needs_password(&only_passkey, None).unwrap_err()
+        );
+        assert!(unknown.contains("goat context refresh"), "{unknown}");
+        // Allowed on a passwordless goatnet.
+        assert!(passkey_needs_password(&only_passkey, Some(true)).is_ok());
         for ok in [
             surface(true, Some(true), Some(true)),
             surface(true, None, Some(true)),
@@ -13189,8 +13234,38 @@ collab: { enabled: false }\n",
             surface(true, Some(false), Some(false)),
             surface(false, Some(false), Some(true)),
         ] {
-            assert!(passkey_needs_password(&ok).is_ok(), "{ok:?}");
+            for passwordless in [Some(true), Some(false), None] {
+                assert!(passkey_needs_password(&ok, passwordless).is_ok(), "{ok:?}");
+            }
         }
+    }
+
+    // A new identity created with no password on a passwordless goatnet: the
+    // bundle says the one-time sign-in code comes from the id console and
+    // carries none.
+    #[test]
+    fn a_new_passkey_only_identity_gets_its_code_from_the_id_console() {
+        let o = OryProvision {
+            auth_url: "https://auth.zagros.example".into(),
+            email: "person@example.org".into(),
+            password: None,
+            passkey_requested: true,
+            passkey_code_from: Some(passkey_code_source(None)),
+            already_existed: false,
+            identity_id: Some("i-1".into()),
+        };
+        let md = render_ory_section(Some(&o));
+        assert!(
+            md.contains("| First sign-in | a one-time sign-in code from the id console"),
+            "{md}"
+        );
+        assert!(md.contains("Sign in once with the one-time code."), "{md}");
+        assert!(
+            md.contains("register a passkey on the settings page"),
+            "{md}"
+        );
+        assert!(!md.contains("already provisioned"), "{md}");
+        assert!(!md.contains("earlier run stopped"), "{md}");
     }
 
     #[test]
@@ -13490,6 +13565,57 @@ ory_ssh_user = "operator"
                 "{extra:?}"
             );
         }
+    }
+
+    #[test]
+    fn passwordless_is_read_only_from_a_value_the_goatnet_states() {
+        // Allowing a passkey without a password by omission is the mistake to
+        // avoid: absent or unparseable is None, which refuses like false.
+        for (extra, want) in [
+            ("", None),
+            ("ory_kratos_passwordless = \"perhaps\"\n", None),
+            ("ory_kratos_passwordless = \"false\"\n", Some(false)),
+            ("ory_kratos_passwordless = \"true\"\n", Some(true)),
+        ] {
+            let (_td, p) = profile_with(&format!("goatnet = \"zagros\"\n{extra}"));
+            assert_eq!(
+                p.goatnet_endpoints().ory_kratos_passwordless,
+                want,
+                "{extra:?}"
+            );
+        }
+    }
+
+    // A goatnet that read true and then stopped setting the variable: goat-get
+    // now writes "false" (tests/test_goatnet_passwordless_fact.py), the refresh
+    // replaces the key, and a passkey alone is refused again.
+    #[test]
+    fn a_refresh_to_false_takes_back_a_passkey_alone() {
+        use crate::cmd::context::{merge_goatnet_facts, parse_goatnet_toml};
+        let was = "goatnet = \"zagros\"\nory_kratos_passwordless = \"true\"\n";
+        let only_passkey = MfSurface {
+            enabled: true,
+            credentials: MfOryCredentials {
+                password: Some(false),
+                passkey: Some(true),
+            },
+            ..Default::default()
+        };
+        let (_td, p) = profile_with(was);
+        let before = p.goatnet_endpoints().ory_kratos_passwordless;
+        assert!(passkey_needs_password(&only_passkey, before).is_ok());
+
+        let toml = "schema = \"goat/goatnet/v1\"\ngoatnet = \"zagros\"\nory_kratos_passwordless = \"false\"\n";
+        let (now, changed) = merge_goatnet_facts(was, &parse_goatnet_toml(toml).unwrap()).unwrap();
+        assert!(
+            changed.contains(&"ory_kratos_passwordless".to_string()),
+            "{changed:?}"
+        );
+        let (_td2, p2) = profile_with(&now);
+        let after = p2.goatnet_endpoints().ory_kratos_passwordless;
+        assert_eq!(after, Some(false));
+        let e = passkey_needs_password(&only_passkey, after).unwrap_err();
+        assert_eq!(e.code(), "E_PASSKEY_NEEDS_PASSWORD");
     }
 
     #[test]

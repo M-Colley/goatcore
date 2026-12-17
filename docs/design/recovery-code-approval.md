@@ -75,9 +75,11 @@ For a goatnet's own accounts, nothing outside the console mints a code, so nothi
 classification, the record or the notice. The separate operator IdP has its own Kratos and is outside this
 design: `ops/scripts/operator-idp-enroll.sh` mints a code there.
 `goat admin onboard` and `operator-onboard.yml` create an identity and mint no recovery code or
-link: each refuses, before anything is created, a passkey asked for without a password
+link. Each refuses, before anything is created, a passkey asked for without a password
 (`E_PASSKEY_NEEDS_PASSWORD`; the enroll leg refuses any passkey), and the person adds a passkey on the
-settings page after signing in with the password. An identity the CLI finds already in place is pointed
+settings page after signing in with the password. The one exception is `goat admin onboard` on a
+goatnet whose `goatnet.toml` says `ory_kratos_passwordless = "true"`: it creates the identity with no
+password, and the person's one-time sign-in code comes from this console. An identity the CLI finds already in place is pointed
 at the id console, at its owner site when it records one. Built.
 
 ## 3. Request, approval, release
