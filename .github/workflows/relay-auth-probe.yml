@@ -1,0 +1,52 @@
+name: relay-auth-probe
+
+# Builds, lints and tests ops/relay-auth-probe, the live probe that drives the
+# relay's WebSocket auth handshake against a deployed goat-relay and checks
+# each auth case is accepted or rejected as intended. It is a standalone crate
+# (not a member of the root workspace), so no other workflow compiles it, and
+# it builds its Auth frames from goat-relay-protocol: a change there that
+# breaks the probe fails here, on the pull request that makes it.
+
+on:
+  workflow_dispatch:  # the weekly path-filtered run starts it on main
+  pull_request:
+    paths:
+      - 'ops/relay-auth-probe/**'
+      - 'goat-relay-protocol/**'
+      - '.github/workflows/relay-auth-probe.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: fmt, clippy, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ops/relay-auth-probe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ops/relay-auth-probe
+
+      - name: cargo fmt
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
