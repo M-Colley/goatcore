@@ -1,0 +1,48 @@
+# The directory step against saltlick's main branch, nightly.
+#
+# saltlick, the peering directory, is released separately from goatcore. Pull requests
+# run tests/test_fed_directory_real.py against the saltlick release
+# ops/release/saltlick.pin names (federation-directory-real.yml). This run
+# builds saltlick's main instead, so a change there that the directory step does not
+# work with shows here before saltlick releases it.
+#
+# It is a report. It runs on no pull request and is no required check: a red night
+# means look at saltlick's main and this repository's directory step together.
+name: saltlick-main-nightly
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: saltlick-main-nightly
+  cancel-in-progress: false
+jobs:
+  directory-step:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: deps
+        timeout-minutes: 5
+        run: |
+          command -v openssl
+          python3 -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
+      # The test builds saltlick with GOFLAGS=-mod=readonly and runs go mod verify.
+      - name: the directory step against saltlick main
+        env:
+          GOAT_TEST_REQUIRE_SALTLICK: '1'
+          SALTLICK_REF: main
+        run: python3 -m pytest -q -rA tests/test_fed_directory_real.py

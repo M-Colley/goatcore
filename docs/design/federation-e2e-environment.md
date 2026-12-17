@@ -51,7 +51,7 @@ Each sovereign is generated fresh for a run and shares nothing with another sove
 | Core host | a privileged container running systemd and its own dockerd: the core router (`<id>-zenoh-router`, label `org.goat.component=zenoh-core`), `spire-server`, and from phase 12 the republisher |
 | Edge host | a second privileged container: the edge router, the WireGuard interface, the driver |
 | Release producers | samples written under `release/<set>/` on the core, as a producer would write them |
-| Peering directory | saltlick behind a TLS front with a local CA, on the boundary network; never the public directory. The pinned saltlick image by default; with `--directory-ref REF` on `env run` or `env up`, the image built from that saltlick commit with its own Dockerfile (built) |
+| Peering directory | saltlick behind a TLS front with a local CA, on the boundary network; never the public directory. The pinned saltlick image by default, read from `ops/release/saltlick.pin` (`SALTLICK_IMAGE`); with `--directory-ref REF` on `env run` or `env up`, the image built from that saltlick commit with its own Dockerfile (built) |
 
 Party ids are the repository's synthetic ids (`xaa`, `xab`, `xac`, `xad`). run.sh's defaults keep the ids it has always used.
 

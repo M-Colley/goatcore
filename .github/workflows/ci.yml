@@ -1105,6 +1105,8 @@ jobs:
         run: bash ops/ci/check-no-default-allow.sh --self-test
       - name: check-machine-names --self-test
         run: python3 ops/ci/check-machine-names.py --self-test
+      - name: check-saltlick-pin --self-test
+        run: python3 ops/ci/check-saltlick-pin.py --self-test
       - name: check-go-job-inputs --self-test
         run: python3 ops/ci/check-go-job-inputs.py --self-test
       - name: every path Go code reads is an input of the go job
@@ -1168,6 +1170,7 @@ jobs:
             ops/ci/check-prometheus-template-renders.sh \
             ops/ci/check-relay-peer-bound-tokens-gate.sh \
             ops/ci/check-retired-group-names.sh \
+            ops/ci/check-saltlick-pin.py \
             ops/ci/check-service-config-parity.py \
             ops/ci/check-ssh-scope-one-door.sh \
             ops/ci/check-standup-golden-path.py \

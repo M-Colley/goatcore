@@ -241,6 +241,12 @@ HOLDING = {
         r"cmd/",
         "its `git grep -lIE 'cmd/(BINARY|$|*/)'` reads the files holding `cmd/`",
     ),
+    ("**", "ops/ci/check-saltlick-pin.py"): (
+        r"(?i)usareur-af/salt" r"lick[:@]",  # in two parts: this file names no saltlick image
+        "problems_in() judges the lines naming a saltlick image (IMAGE_REF) and copies of the pin's "
+        "commit and digest. A bare copy of the commit or digest does not match this pattern, so it is not an "
+        "input here: ci.yml's ops-ci-guards runs the check on every pull request, which covers it",
+    ),
 }
 # A file that runs the decider steps of every workflow: ops/ci/local-gates-plan.py
 # runs each job whose outputs another job reads, and each step whose outputs a

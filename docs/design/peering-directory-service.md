@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built.** Service: `USAREUR-AF/saltlick`, image `ghcr.io/usareur-af/saltlick:v0.6.0` (public). Deployed on the internet outside every goatnet (§5.1), from the deploying team's private overlay. The pointer entry of §6 is designed; the driver step of §6.2 is built behind `FED_DIRECTORY_URL`. |
+| Status | **Built.** Service: `USAREUR-AF/saltlick`, image `ghcr.io/usareur-af/saltlick` (public; the release goatcore is tested against is written in `ops/release/saltlick.pin`). Deployed on the internet outside every goatnet (§5.1), from the deploying team's private overlay. The pointer entry of §6 is designed; the driver step of §6.2 is built behind `FED_DIRECTORY_URL`. |
 | Audience | Internal — author / reviewer / whoever stands the service up |
 | Companions | [`federation-package-spec.md`](federation-package-spec.md) (the artifact this directory serves), `cross-sovereign-peering-transport.md` (the eight-step bootstrap), `cross-sovereign-federation.md`, `partner-peering-portal.md` (Block 84 — composes with this, does not compete) |
 | Repo scope | **A new repository, not this monorepo.** See §4. |
@@ -412,11 +412,12 @@ than overlapping.
 |---|---|
 | The decision, and its invariant | **Decided** — 2026-09-05 |
 | Repository | **Public** — `USAREUR-AF/saltlick` |
-| Service | **Built** — image `ghcr.io/usareur-af/saltlick:v0.6.0`, multi-arch, pulls anonymously; hosts package, CA and SPIFFE bundle with the upload's signature |
+| Service | **Built** — image `ghcr.io/usareur-af/saltlick`, multi-arch, pulls anonymously; hosts package, CA and SPIFFE bundle with the upload's signature |
 | Internet-reachable deployment (§5.1) | **Built** — one instance outside every goatnet, declared in the deploying team's private overlay, never a mesh service on a goatnet host; per-source rate limits in the service designed |
 | Pointer entry (§6) | **Built** in saltlick (`saltlick-pointer/v1`) |
 | Package per counterparty (§6.3) | **Built** in saltlick and the driver step; on by default in `goatbuilder federate`, off by default in `directory.py` alone and `peering-standup.sh` (`FED_DIRECTORY_PER_COUNTERPARTY`); tested against a stand-in and a local saltlick, not yet measured on the test environment |
 | Reading the directory (§6.4) | **Built** — `goatbuilder federate directory` `ls`, `show`, `check`; `/v1/version` in saltlick v0.6.0 |
+| Tested against the directory itself | **Built** — `ops/release/saltlick.pin` names the one saltlick release goatcore is tested against (tag, commit, image digest), and `ops/ci/check-saltlick-pin.py` refuses a second copy in the tree. `tests/test_fed_directory_real.py` builds saltlick at the pinned commit and runs the directory step against it: an entry and a hosted package, a package per counterparty, a CA certificate, a SPIFFE bundle, and a name that stays with its first key. `federation-directory-real.yml` runs it on every pull request that touches `ops/federation/`, `crates/goat-federation/`, the pin file, the gate, the two tests or the workflow, and on every merge group; it is not a required check. Wiring it into `ci-result` is designed, not built. The same test runs nightly against saltlick's `main` as a report that blocks nothing (`saltlick-main-nightly.yml`). Designed, not built: saltlick's own CI running a released goatbuilder and goatcore's package vectors against saltlick |
 | Driver step (§6.2) | **Built**; phase 5 of the driver, required by preflight unless `FED_NO_DIRECTORY=1`; exercised end to end by `ops/federation-e2e/run.sh` against a saltlick it starts |
 | The trust mechanism it sits above — package spec, `goatbuilder federate` (today `goat federate`; ADR 1225), conformance vectors | **Built and merged** — see [`federation-package-spec.md`](federation-package-spec.md) |
 

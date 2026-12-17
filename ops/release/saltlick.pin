@@ -1,0 +1,15 @@
+# The saltlick release goatcore is tested against (saltlick is the peering directory,
+# https://github.com/usareur-af/saltlick, released separately from goatcore).
+#
+# One place holds it. The federation end-to-end harness runs SALTLICK_IMAGE
+# (ops/federation-e2e/lib/engine.sh), the real-client test builds SALTLICK_COMMIT
+# (tests/test_fed_directory_real.py), and ops/release/works-with.md states SALTLICK_TAG
+# as the oldest directory a release works with. ops/ci/check-saltlick-pin.py refuses a
+# second copy anywhere in the tree, and a line here that is not KEY=value.
+#
+# To move it: set all three from one saltlick release (the tag, the commit the tag
+# names, and the digest of the image index that release published), then run
+# tests/test_fed_directory_real.py with GOAT_TEST_REQUIRE_SALTLICK=1.
+SALTLICK_TAG=v0.7.0
+SALTLICK_COMMIT=3b423a6433db15b19b370c944872a340b9bec0f4
+SALTLICK_IMAGE=ghcr.io/usareur-af/saltlick@sha256:3ecde5262775ac467360b5af43d829ebabf90160f40413078cfe191dbe60ee9f

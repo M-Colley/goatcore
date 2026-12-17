@@ -1,0 +1,61 @@
+# The directory step against saltlick itself, at the release ops/release/saltlick.pin
+# names, built from source (tests/test_fed_directory_real.py).
+#
+# saltlick, the peering directory, is released separately from goatcore. The other
+# federation tests run the directory step against a stand-in that copies saltlick's
+# rules; this runs it against the directory. saltlick-main-nightly.yml runs the same
+# test against saltlick's main.
+#
+# Runs on every pull request that touches the paths below, and on every merge group
+# (a paths filter does not apply to a merge group). It is not a required check.
+name: federation-directory-real
+on:
+  pull_request:
+    paths:
+      - 'ops/federation/**'
+      - 'crates/goat-federation/**'
+      - 'ops/release/saltlick.pin'
+      - 'ops/ci/check-saltlick-pin.py'
+      - 'tests/test_fed_directory_real.py'
+      - 'tests/test_saltlick_pin.py'
+      - '.github/workflows/federation-directory-real.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
+  merge_group:
+  # The weekly path-filtered run starts it on main (ops/ci/weekly-path-filtered.py).
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: federation-directory-real-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  directory-step:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: deps
+        timeout-minutes: 5
+        run: |
+          command -v openssl
+          python3 -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
+      - name: the saltlick release is written in one place
+        run: |
+          python3 ops/ci/check-saltlick-pin.py --self-test
+          python3 ops/ci/check-saltlick-pin.py
+      # The test builds saltlick with GOFLAGS=-mod=readonly and runs go mod verify.
+      - name: the directory step against the pinned saltlick
+        env:
+          GOAT_TEST_REQUIRE_SALTLICK: '1'
+        run: python3 -m pytest -q tests/test_fed_directory_real.py tests/test_saltlick_pin.py
