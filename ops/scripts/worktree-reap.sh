@@ -168,14 +168,18 @@ emit() { # path  branch(may be empty)  head
   # Merged into ANY remote's main counts as merged — the remotes are two views
   # of one history, and work merged on the primary is safe even before the
   # mirror is synced.
-  local unmerged=999 merged_into="" _u
+  # A remote with no main, or a cherry that fails, compares nothing. When no
+  # remote's main was compared, unmerged stays 999: not known to be merged, so
+  # never REAP on this proof (a clone with no remote, an empty remote, a first
+  # fetch that failed).
+  local unmerged=999 merged_into="" compared=0 _u _c
   for _r in $REMOTES; do
     git -C "$MASTER_ROOT" show-ref --verify --quiet "refs/remotes/$_r/main" || continue
-    _u="$(git -C "$MASTER_ROOT" cherry "$_r/main" "$branch" 2>/dev/null | command grep -c '^+ ' || true)"
-    _u="${_u:-999}"
+    _c="$(git -C "$MASTER_ROOT" cherry "$_r/main" "$branch" 2>/dev/null)" || continue
+    compared=1
+    _u="$(printf '%s\n' "$_c" | command grep -c '^+ ' || true)"
     if [ "$_u" -lt "$unmerged" ]; then unmerged="$_u"; merged_into="$_r/main"; fi
   done
-  [ "$unmerged" = 999 ] && unmerged=0
 
   # git-cherry cannot see a multi-commit branch that was squash-merged: the
   # squashed commit's patch-id matches no individual commit, so every commit
@@ -226,7 +230,8 @@ emit() { # path  branch(may be empty)  head
     # Local-only state (unmerged unpushed commits and/or dirty). Reclaim only
     # when idle; when we do, push (snapshotting dirt) before removing.
     local what="local-only:"
-    [ "$unmerged" -gt 0 ] && what="$what ${unmerged} unmerged"
+    if [ "$compared" = 0 ]; then what="$what not compared with any remote main"
+    elif [ "$unmerged" -gt 0 ]; then what="$what ${unmerged} unmerged"; fi
     [ "$ahead" -gt 0 ] && what="$what ${ahead} unpushed"
     [ -n "$dirty" ] && what="$what $(printf '%s\n' "$dirty" | command grep -c . ) dirty"
     if [ "$idle_ok" = 1 ]; then

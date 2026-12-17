@@ -460,6 +460,7 @@ tests/rustcrypto_wire_interop.sh
 tests/shell-warning-runtime.bats
 tests/warm-geolite.bats
 tests/work-cli.bats
+tests/worktree-reap-unknown-main.bats
 tests/zenoh-core-storage-restart.sh
 tests/zenoh-health-prom-comments.bats
 tox.ini
