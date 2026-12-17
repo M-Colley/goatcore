@@ -41,6 +41,15 @@ leaves:
       - TBD_ZAGROS_MESH_IP_A   # resolves to mesh_ip_a = the LAN address
       - 127.0.0.1
 
+  # --- object store server cert -------------------------------------------
+  # For minio_service_host in the site's group_vars; the MinIO role reads it
+  # when minio_tls_enabled is true. Delete the row where the site keeps no
+  # audit storage.
+  - name: minio
+    cn: minio.zagros.zagros.lan
+    eku: serverAuth
+    sans: [minio.zagros.zagros.lan]
+
   # --- infra peers ------------------------------------------------------
   # CN matches the router ACL subject; URI is urn:goat:<site>:infra:<svc>.
   # Delete any row whose service this goatnet does not deploy — a minted-and-

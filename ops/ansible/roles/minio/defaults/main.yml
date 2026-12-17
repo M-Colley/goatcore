@@ -263,9 +263,17 @@ minio_replay_users:
 # Native TLS is staged per site; enabling it requires a coordinated client cutover.
 minio_tls_enabled: false
 minio_service_host: ""
+# Where minio_service_host is, as "<name>:<address>", for a site whose DNS does
+# not serve the name to the host itself and to its containers. The host gets a
+# marked block in /etc/hosts; the writer, the portal and Prometheus get
+# extra_hosts; Traefik's console route gets the address.
+# Other plays read it, so set it in group_vars. Empty: DNS serves the name.
+minio_service_host_entry: ""
 minio_tls_dir: /etc/minio/tls
-minio_tls_cert_src: ""
-minio_tls_key_src: ""
+# The `minio` leaf of the site's certificate manifest (mint-site-certs.sh).
+minio_tls_cert_src: "{{ 'minio-cert.pem' | goat_leaf(site_id) }}"
+minio_tls_key_src: "{{ 'minio-key.pem' | goat_leaf(site_id) }}"
+# The CA that signed it. The plays that use the store read this too: set it in group_vars.
 minio_tls_ca_src: ""
 minio_s3_endpoint: "https://{{ minio_service_host }}:{{ minio_api_port }}"
 minio_client_ca_path: /etc/goat/storage-ca/ca.crt

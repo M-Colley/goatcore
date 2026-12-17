@@ -68,6 +68,9 @@ services:
     # docker bridge gateway, and both services bind/publish there.
     extra_hosts:
       - "host.docker.internal:host-gateway"
+{% if minio_tls_enabled | default(false) | bool and minio_service_host_entry | default('') | length > 0 %}
+      - "{{ minio_service_host_entry }}"
+{% endif %}
     networks:
       - mgmt
 

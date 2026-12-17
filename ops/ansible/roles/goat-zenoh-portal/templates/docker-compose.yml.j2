@@ -17,11 +17,18 @@ services:
     user: "{{ portal_db_socket_uid }}:{{ portal_db_socket_uid }}"
 {% endif %}
     env_file: ./.env
-{% if lookup('env', portal_netbird_api_token_envvar) | length > 0 and portal_netbird_host_addr | length > 0 %}
-    # NetBird management API name -> the host's traefik (portal_netbird_host_addr).
-    # Same condition as PORTAL_NETBIRD_MGMT_URL in portal.env.j2.
+{% set _netbird_host = lookup('env', portal_netbird_api_token_envvar) | length > 0 and portal_netbird_host_addr | length > 0 %}
+{% set _storage_host = minio_tls_enabled | default(false) | bool and minio_service_host_entry | default('') | length > 0 %}
+{% if _netbird_host or _storage_host %}
     extra_hosts:
+{% if _netbird_host %}
+      # NetBird management API name -> the host's traefik (portal_netbird_host_addr).
+      # Same condition as PORTAL_NETBIRD_MGMT_URL in portal.env.j2.
       - "{{ portal_netbird_mgmt_url | urlsplit('hostname') }}:{{ portal_netbird_host_addr }}"
+{% endif %}
+{% if _storage_host %}
+      - "{{ minio_service_host_entry }}"
+{% endif %}
 {% endif %}
     command:
       - serve

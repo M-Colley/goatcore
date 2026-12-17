@@ -266,6 +266,9 @@
           {% endif %}
               networks: [zenoh, mgmt]
               ports: ["{{ loadtest_audit_metrics_port }}:9303"]
+          {% if loadtest_s3_endpoint is match('^https://') and minio_service_host_entry | default('') | length > 0 %}
+              extra_hosts: ["{{ minio_service_host_entry }}"]
+          {% endif %}
               env_file: [.env]
               environment:
                 AUDIT_SUBSCRIBER_ENDPOINT: "{{ audit_subscriber_zenoh_endpoint }}"

@@ -9,6 +9,46 @@
       - minio_s3_endpoint == 'https://' ~ minio_service_host ~ ':' ~ (minio_api_port | string)
     fail_msg: "Native MinIO TLS requires one explicit service authority and organization-issued certificate/key/CA inputs."
 
+- name: Look for the storage leaf and its CA on the control node
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop: ["{{ minio_tls_cert_src }}", "{{ minio_tls_key_src }}", "{{ minio_tls_ca_src }}"]
+  delegate_to: localhost
+  become: false
+  register: _minio_tls_src
+
+- name: The storage leaf is minted
+  ansible.builtin.assert:
+    that: _minio_tls_src.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      Storage TLS is on and these files are missing on the control node:
+      {{ _minio_tls_src.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}.
+      Give the site's certificate manifest a leaf named minio for
+      {{ minio_service_host }} (ops/enrollment/manifests/TEMPLATE-certs.yaml has the
+      row) and run {{ 'minio-cert.pem' | goat_leaf_mint(site_id) }}.
+    quiet: true
+
+- name: The storage host entry names the storage service
+  ansible.builtin.assert:
+    that:
+      - minio_service_host_entry.split(':', 1)[0] == minio_service_host
+      - minio_service_host_entry.split(':', 1)[1] | default('') is match('^[0-9A-Fa-f.:]+$')
+    fail_msg: >-
+      minio_service_host_entry is "{{ minio_service_host_entry }}"; it is
+      "{{ minio_service_host }}:<address>", or empty where DNS serves the name.
+    quiet: true
+  when: minio_service_host_entry | length > 0
+
+- name: Resolve the storage name on this host
+  ansible.builtin.blockinfile:
+    path: "{{ minio_hosts_file | default('/etc/hosts') }}"
+    marker: "# {mark} goat minio storage name (rendered by the minio role; do not edit)"
+    block: "{{ (minio_service_host_entry.split(':', 1)[1] ~ '    ' ~ minio_service_host) if minio_service_host_entry else '' }}"
+    state: "{{ 'present' if minio_service_host_entry else 'absent' }}"
+    mode: "0644"
+    unsafe_writes: true
+
 - name: Verify storage certificate against organization root and service name
   ansible.builtin.command:
     argv: [openssl, verify, -purpose, sslserver, -CAfile, "{{ minio_tls_ca_src }}", -verify_hostname, "{{ minio_service_host }}", "{{ minio_tls_cert_src }}"]

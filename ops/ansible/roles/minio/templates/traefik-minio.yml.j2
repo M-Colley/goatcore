@@ -41,11 +41,15 @@ http:
       tls:
         certResolver: {{ minio_console_traefik_cert_resolver }}
 
+{# The address of minio_service_host_entry, where DNS does not serve the name to
+   Traefik. serverName below still checks the certificate against the name. #}
+{% set _addr = minio_service_host_entry.split(':', 1)[1] if minio_service_host_entry else minio_service_host %}
+{% set _upstream = '[' ~ _addr ~ ']' if ':' in _addr else _addr %}
   services:
     {{ minio_console_traefik_router_name }}:
       loadBalancer:
         servers:
-          - url: "{{ ('https://' ~ minio_service_host ~ ':' ~ minio_console_port) if minio_tls_enabled | default(false) | bool else minio_console_traefik_upstream }}"
+          - url: "{{ ('https://' ~ _upstream ~ ':' ~ minio_console_port) if minio_tls_enabled | default(false) | bool else minio_console_traefik_upstream }}"
 {% if minio_tls_enabled | default(false) | bool %}
         serversTransport: minio-organization-tls
   serversTransports:

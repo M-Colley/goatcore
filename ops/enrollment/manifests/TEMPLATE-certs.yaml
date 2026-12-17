@@ -67,6 +67,15 @@ leaves:
       - TBD_ROUTER_MESH_IP                   # from `wt0` after phase 10
       - 127.0.0.1
 
+  # --- object store server cert -------------------------------------------
+  # For minio_service_host in the site's group_vars; the MinIO role reads it
+  # when minio_tls_enabled is true. Delete the row where the site keeps no
+  # audit storage.
+  - name: minio
+    cn: minio.<SITE>.netbird.<SITE-APEX>
+    eku: serverAuth
+    sans: [minio.<SITE>.netbird.<SITE-APEX>]
+
   # --- infra peers ------------------------------------------------------
   # CN matches the router ACL subject; URI is urn:goat:<site>:infra:<svc>.
   # Delete any row whose service this goatnet does not deploy — a minted-and-

@@ -77,8 +77,8 @@ and handling decision before further archival; existing locks must be respected.
 
 | Part | Status |
 |---|---|
-| Metadata-only writer, its role settings, the image-label gate and GB-612; the load test with either writer | built |
-| Fleet pin, role default, new-site start, existing-site refusal, storage certificate and name, example site | designed, not built |
+| Metadata-only writer, its role settings, the image-label gate and GB-612; the load test with either writer; storage certificate and name | built |
+| Fleet pin, role default, new-site start, existing-site refusal, storage TLS turned on in the example site | designed, not built |
 
 goatcore's fleet pin moves to the metadata-only writer (`cutover: v2`), at goatstuff `1c02551d68` or a later
 build. A new site starts with it. A site that already ran the older writer is refused until a person has followed
@@ -142,14 +142,17 @@ The writer sends only over HTTPS and checks the store's certificate, so a site t
 certificate and a name before the writer starts.
 
 - **Certificate.** The certificate manifest gains a `minio` leaf with `eku: serverAuth` and the storage name as its
-  DNS name. `mint-site-certs.sh` mints it with the site's other leaves, and `minio_tls_cert_src`,
-  `minio_tls_key_src` and `minio_tls_ca_src` default to that output. It is renewed as the other leaves are.
-- **Name.** `minio_service_host` is `storage.<site_dns_zone>`. The MinIO role waits for health on the host, and the
-  writer and the portal connect from containers, so one setting, `minio_service_host_entry` (`<name>:<address>`),
-  gives all three the address: a line in the host's `/etc/hosts`, and `extra_hosts` in the two compose files. It is
-  empty where DNS already serves the name.
-- **Settings.** `minio_tls_enabled: true` and `audit_subscriber_receiving_site: <site id>`. The writer's endpoint is
-  left unset, so it follows `minio_s3_endpoint`.
+  DNS name. `mint-site-certs.sh` mints it with the site's other leaves, and the MinIO role reads it
+  from there. The role stops and names the mint command when a file is missing. The leaf is renewed as the others are.
+- **Name.** `minio_service_host` is `minio.<site>.<zone>`, the name the site's LAN zone already serves. The MinIO role
+  waits for health on the host, and the writers, the portal and Prometheus connect from containers, so one setting,
+  `minio_service_host_entry` (`<name>:<address>`), gives them all the address: a marked block in the host's `/etc/hosts`,
+  and `extra_hosts` in the compose files. Traefik's route to the MinIO console uses the address, and still checks the
+  certificate against the name. It is empty where DNS serves the name to the host and its containers.
+- **Settings.** The site file also states `minio_s3_endpoint` and `minio_tls_ca_src`, because plays that do not load
+  the MinIO role read them. Change B adds all of these. Change C turns them on, with `minio_tls_enabled: true`, in
+  the same step as the new writer, and leaves the writer's endpoint unset so that it follows `minio_s3_endpoint`.
+  `audit_subscriber_receiving_site` is the site ID by default.
 
 `goatlite-render.py` writes these into the site files, and the zagros example follows from it. A goatlite, and the
 example as shipped, keep `minio_enabled: false` and declare the writer absent, so they gain no service. The settings
@@ -172,7 +175,7 @@ move:
   the message body. The result is named observed-to-stored delay. The load generator's own report keeps the
   publish latency.
 
-Change B adds the store's host entry to this compose file with the others.
+With an HTTPS endpoint, this compose file carries the store's host entry too.
 
 ### Going back
 
@@ -187,9 +190,9 @@ The work is three goatcore pull requests. An overlay change comes before the las
 | Change | Holds | Waits for |
 |---|---|---|
 | A | this design; the load test | nothing |
-| B | the storage certificate, the storage name, the scaffold and the example site | nothing |
+| B | the storage certificate, the storage name, and both in the scaffold and the example site, not yet turned on | nothing |
 | Overlays | `cutover:` beside every audit-subscriber `value:`, and `audit_subscriber_v2_enabled` stated per site | nothing: goatcore already accepts both keys |
-| C | the role's checks, the preflight and the deviation rule; then the pin and the role default as its last commit | A and B; an overlay takes it only after its own change |
+| C | the role's checks, the preflight and the deviation rule; then the pin, the role default and storage TLS in the example site as its last commit | A and B; an overlay takes it only after its own change |
 
 The changelog entry for C tells overlay owners which two keys to add, with an example of each, and that
 `goatbuilder pins`, `generate-pins.py` and the preflight refuse until they are there.
@@ -209,6 +212,7 @@ files. Whichever merges second rebases, and its store selector feeds the bucket 
 | A deviation with `value:` and no `cutover:` | `generate-pins.py` and `goatbuilder pins` parity | both refuse, in the same words |
 | A new site with storage on, from the example | throwaway host | the first object's key ends in `-v2-meta.ndjson`, and its certificate verifies by name from the host and both containers |
 | The load test's settings and refusals for either image | `tests/test_loadtest_second_writer.py` (built) | the writer's settings, or a refusal with the host unchanged |
+| The storage leaf, the name on the host and in each client's compose file | `tests/test_storage_tls_name_and_leaf.py` (built) | found and resolved once, or a refusal that names what to set |
 | A load test run | the same throwaway host | every sequence number is stored, and the delay is reported |
 
 ## Legacy design history

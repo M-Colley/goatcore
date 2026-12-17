@@ -28,3 +28,9 @@ minio_extra_users:
 # Console OIDC off: fewest moving parts on one box.
 minio_operator_idp_enabled: false
 minio_console_traefik_enabled: false
+# The store's name, its address for the host and the containers, and the CA that
+# signs its `minio` leaf. They act once minio_tls_enabled is true.
+minio_service_host: "minio.zagros.zagros.lan"
+minio_service_host_entry: "{{ minio_service_host }}:{{ mesh_ip_a }}"
+minio_s3_endpoint: "https://{{ minio_service_host }}:9000"
+minio_tls_ca_src: "{{ playbook_dir }}/../enrollment/ca/{{ join_founder_site | default(site_id, true) }}/root-cert.pem"

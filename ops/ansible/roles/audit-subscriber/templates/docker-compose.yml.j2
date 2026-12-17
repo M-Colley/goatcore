@@ -41,6 +41,10 @@ services:
       # exist (mgmt is the mgmt-host docker-compose-rendered net).
       - zenoh
       - mgmt
+{% if minio_tls_enabled | default(false) | bool and minio_service_host_entry | default('') | length > 0 %}
+    extra_hosts:
+      - "{{ minio_service_host_entry }}"
+{% endif %}
     ports:
       - "{{ audit_subscriber_metrics_port }}:9303"
     environment:

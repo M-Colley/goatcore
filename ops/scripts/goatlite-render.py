@@ -1171,7 +1171,7 @@ grant_keyd_healthcheck_enabled: false
 
 
 def minio_yml(f: dict) -> str:
-    n, up = f["name"], f["upper"]
+    n, up, zone = f["name"], f["upper"], f.get("site_zone", f["zone"])
     return f"""{HEADER}
 ---
 # MinIO on {n} (essential tier — the audit tier-2 store, ADR 0811), scaled to one
@@ -1196,6 +1196,12 @@ minio_extra_users:
 # Console OIDC off: fewest moving parts on one box.
 minio_operator_idp_enabled: false
 minio_console_traefik_enabled: false
+# The store's name, its address for the host and the containers, and the CA that
+# signs its `minio` leaf. They act once minio_tls_enabled is true.
+minio_service_host: "minio.{n}.{zone}"
+minio_service_host_entry: "{{{{ minio_service_host }}}}:{{{{ mesh_ip_a }}}}"
+minio_s3_endpoint: "https://{{{{ minio_service_host }}}}:9000"
+minio_tls_ca_src: "{{{{ playbook_dir }}}}/../enrollment/ca/{{{{ join_founder_site | default(site_id, true) }}}}/root-cert.pem"
 """
 
 
@@ -1222,6 +1228,7 @@ def manifest_yaml(f: dict) -> str:
     # Keep the template from `site_id:` on; its how-to header is about copying by hand.
     body = template[template.index("site_id:"):]
     body = body.replace("zenoh.<SITE>.netbird.<SITE-APEX>", f"zenoh.{n}.{zone}")
+    body = body.replace("minio.<SITE>.netbird.<SITE-APEX>", f"minio.{n}.{zone}")
     body = body.replace("TBD_ROUTER_MESH_IP", f"TBD_{up}_MESH_IP_A")
     # The state directory is the one facts() keeps the CA key under, written with
     # a leading ~ so the committed manifest names no person's home.

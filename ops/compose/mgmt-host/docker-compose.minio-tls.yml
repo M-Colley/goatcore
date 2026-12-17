@@ -3,5 +3,9 @@ services:
   prometheus:
     volumes:
       - {{ minio_client_ca_path | default('/etc/goat/storage-ca/ca.crt') }}:/storage-ca/ca.crt:ro
+{% if minio_service_host_entry | default('') | length > 0 %}
+    extra_hosts:
+      - "{{ minio_service_host_entry }}"
+{% endif %}
 # Traefik's base compose already mounts the TLS root (TRAEFIK_TLS_ROOT) read-only;
 # the minio TLS role installs its public CA under that existing mount.

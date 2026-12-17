@@ -67,8 +67,12 @@ deploy time stays as the backstop: it reads the label from the image itself.
    tooling, console proxy, health probes and Prometheus.
 3. Assign an explicit storage service hostname resolvable from each host and
    container. Issue a server certificate for that hostname under the organization
-   root. Supply `minio_service_host`, `minio_tls_cert_src`, `minio_tls_key_src`
-   and `minio_tls_ca_src` through the owning certificate workflow.
+   root: the `minio` row of `ops/enrollment/manifests/TEMPLATE-certs.yaml`, minted
+   with `mint-site-certs.sh <site> --only minio`, is where the MinIO role looks.
+   For a certificate from elsewhere, set `minio_tls_cert_src` and
+   `minio_tls_key_src`. Set `minio_service_host` and `minio_tls_ca_src` in the
+   site's group_vars, and `minio_service_host_entry` (`<name>:<address>`) where DNS
+   does not serve the name to the host and its containers.
 4. Validate the leaf's chain, expiry, server purpose, SAN and private-key match.
    Keep key material out of command arguments and logs. The role performs these
    checks before installation and recreates MinIO when material changes.
