@@ -97,4 +97,7 @@ func TestFileEmitterReportsWriteFailureAsNotDurable(t *testing.T) {
 	if e.Durable() {
 		t.Fatal("Durable() remained true after the audit file rejected a write")
 	}
+	if got := e.Recent(0); len(got) != 1 || got[0].Action != "lost" {
+		t.Fatalf("the event the file rejected is not in the console's own list: %+v", got)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -122,6 +123,8 @@ type sweepKratos struct {
 	pageSize    int             // rows per page, whatever the caller asks for
 	failList    bool            // GET /admin/sessions answers 500
 	failDisable map[string]bool // sessions whose DELETE answers 500
+	goneAtEnd   map[string]bool // sessions whose DELETE answers 404
+	onDisable   func(id string) // runs when a DELETE arrives, before it is answered
 
 	mu       sync.Mutex
 	sessions []sweepSession
@@ -184,6 +187,13 @@ func (f *sweepKratos) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, "sessions/"):
 		id := strings.TrimPrefix(path, "sessions/")
+		if f.onDisable != nil {
+			f.onDisable(id)
+		}
+		if f.goneAtEnd[id] {
+			http.NotFound(w, r)
+			return
+		}
 		if f.failDisable[id] {
 			http.Error(w, "down", http.StatusInternalServerError)
 			return
@@ -346,6 +356,75 @@ func TestSweepRecoverySessionsCountsWhatItCouldNotEnd(t *testing.T) {
 	pass, err := sweepServer(map[string]*sweepKratos{"tenant": f}).SweepRecoverySessions(context.Background())
 	if err == nil || pass != (recoverySweep{Ended: 1, SessionsSkipped: 1}) || f.endedIDs() != "next" {
 		t.Fatalf("%+v (%v): %s", pass, err, f.endedIDs())
+	}
+}
+
+// auditTrail lists the events the sweep and the hook wrote, oldest first.
+func auditTrail(s *Server) []string {
+	events := s.Audit.Recent(0)
+	var out []string
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		out = append(out, strings.Join([]string{e.Action, e.Target.IdPKey, e.Target.IdentityID, e.Target.InviteTokenPrefix,
+			fmt.Sprint(e.After["session"]), fmt.Sprint(e.After["why"]), e.Result}, " "))
+	}
+	return out
+}
+
+// The record that a session is being ended is written before Kratos is asked,
+// and names the identity as the target.
+func TestEndingARecoverySessionIsAuditedBeforeKratosIsAsked(t *testing.T) {
+	f := newSweepKratos(t, sweepSession{"s", "a", "code_recovery", time.Now().Add(-2 * time.Hour)})
+	s := sweepServer(map[string]*sweepKratos{"tenant": f})
+	var atDelete []string
+	f.onDisable = func(string) { atDelete = auditTrail(s) }
+	if n, err := sweepOnce(s); err != nil || n != 1 {
+		t.Fatalf("ended %d (%v)", n, err)
+	}
+	ending := "recovery_session_ending tenant a  s hour_passed ok"
+	if !slices.Equal(atDelete, []string{ending}) {
+		t.Fatalf("audit trail when Kratos was asked: %q", atDelete)
+	}
+	if got := auditTrail(s); !slices.Equal(got, []string{ending, "recovery_session_ended tenant a  s hour_passed ok"}) {
+		t.Fatalf("audit trail: %q", got)
+	}
+}
+
+// lostAudit is an audit trail that cannot be written.
+type lostAudit struct {
+	*audit.StderrEmitter
+	lost []string
+}
+
+func (l *lostAudit) Emit(_ context.Context, e audit.Event) { l.lost = append(l.lost, e.Action) }
+
+// A failed audit write does not leave the session open.
+func TestARecoverySessionEndsWhenItsAuditRecordCannotBeWritten(t *testing.T) {
+	f := newSweepKratos(t, sweepSession{"s", "a", "code_recovery", time.Now().Add(-2 * time.Hour)})
+	s := sweepServer(map[string]*sweepKratos{"tenant": f})
+	trail := &lostAudit{StderrEmitter: audit.NewStderrEmitter(1)}
+	s.Audit = trail
+	var lostAtDelete []string
+	f.onDisable = func(string) { lostAtDelete = slices.Clone(trail.lost) }
+	if n, err := sweepOnce(s); err != nil || n != 1 {
+		t.Fatalf("ended %d (%v)", n, err)
+	}
+	if !slices.Equal(lostAtDelete, []string{"recovery_session_ending"}) {
+		t.Fatalf("records lost when Kratos was asked: %q", lostAtDelete)
+	}
+}
+
+// A session that ends by itself before the delete leaves the pass complete.
+func TestSweepRecoverySessionsTakesAGoneSessionAsDone(t *testing.T) {
+	f := newSweepKratos(t, sweepSession{"s", "a", "code_recovery", time.Now().Add(-2 * time.Hour)})
+	f.goneAtEnd = map[string]bool{"s": true}
+	s := sweepServer(map[string]*sweepKratos{"tenant": f})
+	pass, err := s.SweepRecoverySessions(context.Background())
+	if err != nil || pass != (recoverySweep{}) {
+		t.Fatalf("%+v (%v)", pass, err)
+	}
+	if got := auditTrail(s); len(got) != 2 || got[1] != "recovery_session_ended tenant a  s already_gone ok" {
+		t.Fatalf("audit trail: %q", got)
 	}
 }
 

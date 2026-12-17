@@ -219,8 +219,13 @@ rule of item 4, and a passwordless credential older than the session never spare
    `code_recovery` authentication method, which Kratos records per method, `session/session.go:327`); or
    one hour has passed since that `completed_at`. Credentials older than
    the session never keep it open, so a person who still held a passkey before the code was minted, or a
-   passkey an intruder added earlier, does not exempt the code's session from the hour. Each ended
-   session is audited (`recovery_session_ended`, naming which condition ended it).
+   passkey an intruder added earlier, does not exempt the code's session from the hour. Each
+   session is audited twice, by the hook and the sweeper alike: `recovery_session_ending` before Kratos is
+   asked to end it, naming the identity, the session and the condition, so the record exists even when the
+   console stops in between; then `recovery_session_ended` with the result. A session is ended even when its
+   record cannot be written to the audit file, because a session left open is the greater harm: the event is
+   then in the console's log and, until the console restarts, on its audit page, which says that no durable
+   log is kept. A session Kratos no longer has counts as done.
 
 What the sweeper reads is Kratos's own session and identity records; it keeps no state of its own.
 

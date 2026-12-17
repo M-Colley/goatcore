@@ -92,22 +92,31 @@ func passwordlessAddedAt(id *kratos.Identity) []time.Time {
 }
 
 // endRecoverySessions ends those of an identity's sessions that the rule names,
-// auditing each. It returns how many it ended, and an error naming each it
-// could not end.
+// and returns how many, with an error naming each it could not end. Each is
+// audited twice: recovery_session_ending before the call to Kratos, so a
+// console that stops in between still leaves a record of the session and the
+// reason, and recovery_session_ended with the result. A record that cannot be
+// written does not keep the session open, the greater harm: the audit emitter
+// logs the event and stops calling its trail durable. A session Kratos no
+// longer has needs nothing: it is not counted and is not an error.
 func (s *Server) endRecoverySessions(r *http.Request, idpKey string, id *kratos.Identity, sessions []kratos.Session, by string) (int, error) {
 	ended := 0
 	var errs []error
 	for _, e := range recoverySessionsToEnd(sessions, passwordlessAddedAt(id), time.Now()) {
+		what := map[string]interface{}{"session": e.SessionID, "why": e.Why}
+		s.emitAudit(r, Actor{Email: by}, "recovery_session_ending", id, idpKey, nil, what, false, "ok", "")
 		err := s.Kratos[idpKey].DisableSession(r.Context(), e.SessionID)
 		result, msg := "ok", ""
-		if err != nil {
+		switch {
+		case kratos.IsNotFound(err):
+			what = map[string]interface{}{"session": e.SessionID, "why": "already_gone"}
+		case err != nil:
 			result, msg = "error", err.Error()
 			errs = append(errs, fmt.Errorf("session %s: %w", e.SessionID, err))
-		} else {
+		default:
 			ended++
 		}
-		s.emitAuditWithInviteToken(r, Actor{Email: by}, "recovery_session_ended", id.ID, idpKey, nil,
-			map[string]interface{}{"session": e.SessionID, "why": e.Why}, false, result, msg)
+		s.emitAudit(r, Actor{Email: by}, "recovery_session_ended", id, idpKey, nil, what, false, result, msg)
 	}
 	return ended, errors.Join(errs...)
 }
