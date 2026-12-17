@@ -42,13 +42,16 @@ INSTALL_SQL = {
     "sha256:6cf2252dc27403da513907f2e97c2af5e20d2aaa9b2c57adbae1ea6b18e586b5": False,
     "sha256:48e871d5e0491d974279587f7b27fe4cc1d8727dc11a2aff7cd607010cef1367": True,
     "sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88": True,
+    "sha256:a3e0d0c6932a8e3696da865ee8ed394f76f140ae1cd76fe82d23dc88ad6afb62": True,
 }
 # The digests of INSTALL_SQL whose install-sql takes --schema: install into a
 # schema of a shared database. sha256:48e871d5... (built from ca953761) answers
 # "flag provided but not defined: -schema"; sha256:1360bfa7... (built from
-# bc991254, registry schema version 27) installs into "portal_registry".
+# bc991254, registry schema version 27) and sha256:a3e0d0c6... (built from
+# 152d96db, registry schema version 31) install into "portal_registry".
 SCHEMA = {
     "sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88",
+    "sha256:a3e0d0c6932a8e3696da865ee8ed394f76f140ae1cd76fe82d23dc88ad6afb62",
 }
 
 

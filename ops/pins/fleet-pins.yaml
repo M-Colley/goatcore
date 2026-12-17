@@ -35,10 +35,10 @@ components:
       retention_days: 28
     var: postgres_spock_image
     image_workflow: .github/workflows/postgres-spock.yml
-    source_commit: bb27d6613b136f623532e071d7914fb12b963fda
+    source_commit: dea64e995728d9b911545ed8bf1f2d18683e1327
     deploy_playbook: postgres-spock-deploy.yml
     ledger_component: postgres-spock
-    fleet: ghcr.io/{{ ghcr_org }}/postgres-spock@sha256:038f12f0e5339b2722754c06273a2277fcc4e4e17056c8afd2f52f28ed16e56c
+    fleet: ghcr.io/{{ ghcr_org }}/postgres-spock:sha-dea64e9@sha256:54948cfd4934aa5e6aaac57088b739b99b5719f0c3433869924732ae52a8d3f8
   # The compacted change journal (ADR 1290) in each site's replicated databases
   # (roles/change-journal, change-journal-deploy.yml). The pin is the sha256 of
   # ops/postgres/change-journal/sql/change_journal.sql (version 0.1.0); the role
@@ -109,33 +109,33 @@ components:
     rollback: pin-revert
     var: admit_audit_image
     image_workflow: .github/workflows/admit-audit-image.yml
-    source_commit: bb27d6613b136f623532e071d7914fb12b963fda
+    source_commit: a5d5a2a021edf24502e7f8a58de651098d83202c
     ledger_component: admit-audit
-    fleet: ghcr.io/{{ ghcr_org }}/goat-admit-audit@sha256:4b4d996ced4999507630266a21ec69a16bf19644df102d205c268d972ca64645
+    fleet: ghcr.io/{{ ghcr_org }}/goat-admit-audit:sha-a5d5a2a@sha256:22d16ba5cceb091cdf8f8fa9f50266f982983d10e6420d29fa5a1c232abe8c00
   # The management host's account-seed CLI (ops/mgmt-host-bootstrap/). The digest is the
-  # multi-arch index mgmt-host-bootstrap.yml published from main at 8c40f006.
+  # multi-arch index mgmt-host-bootstrap.yml published from main at 0d315a9e.
   mgmt-host-bootstrap:
     owns_state: false
     rollback: pin-revert
     var: mgmt_host_bootstrap_image
-    fleet: ghcr.io/{{ ghcr_org }}/mgmt-host-bootstrap@sha256:bb3fa8b03e923b89cec7d333750ef6ec390f0b742af066e3b0aeca031c12f4eb
+    fleet: ghcr.io/{{ ghcr_org }}/mgmt-host-bootstrap:sha-0d315a9@sha256:75c33fdfb2d54594793fb7ae501a692c76cb90030f454ef585d2133f204306ea
     image_workflow: .github/workflows/mgmt-host-bootstrap.yml
-    source_commit: 8c40f0062163d69f2524fd29d97623d38988343c
+    source_commit: 0d315a9e1fdfbbc2a305d80c7d022c609670133f
     deploy_playbook: mgmt-host.yml
     # Run on demand (compose run --rm): no play writes a deploy-ledger row for it.
     ledger_component: null
   # The outbound republisher of a sovereign peering, on the core host the edge
   # dials (roles/goat-fed-republisher, peering phase 12). The digest is the
-  # multi-arch index goat-fed-republisher-image.yml published from main at 4f1493b.
+  # multi-arch index goat-fed-republisher-image.yml published from main at 493e49d.
   goat-fed-republisher:
     owns_state: false
     rollback: pin-revert
     var: goat_fed_republisher_image
     image_workflow: .github/workflows/goat-fed-republisher-image.yml
-    source_commit: 4f1493bd1d23c63dd550e92d941547680e8d4c0d
+    source_commit: 493e49dc6b239bfb633d1d99422dee5fa5257faa
     deploy_playbook: peering-republisher.yml
     ledger_component: goat-fed-republisher
-    fleet: ghcr.io/{{ ghcr_org }}/goat-fed-republisher@sha256:e12d3a146b8548703eab7f9aa084fdf09c970118ddb7c8a737328da22f936070
+    fleet: ghcr.io/{{ ghcr_org }}/goat-fed-republisher:sha-493e49d@sha256:6e682bbcdd909cd20c764f371cf637d44f97d0ef7436b515feb4ad3ec3158a36
   ory-kratos:
     owns_state: true
     rollback: pin-revert
@@ -192,9 +192,9 @@ components:
     deploy_playbook: zenoh-deploy.yml
     render_watch:
     - /opt/{{ zenoh_stack }}/docker-compose.yml
-    fleet: ghcr.io/{{ ghcr_org }}/zenoh-pqc-fips@sha256:0f5265daf9cafa34e922b3df63026f24aa4f9f569b38e15e6fb5095e2a9588ef
-    # the commit its sha-e3e36b4 image was built from
-    source_commit: e3e36b4ae21f81ec26c78ac77e67661225006db7
+    fleet: ghcr.io/{{ ghcr_org }}/zenoh-pqc-fips:sha-493e49d@sha256:03e0aef8bf516b0c5c4644ffa2e0a5f2e184f63a247fca3f1aca2a023e583c57
+    # the commit its sha-493e49d image was built from
+    source_commit: 493e49dc6b239bfb633d1d99422dee5fa5257faa
   portal:
     owns_state: true
     rollback: restore-required
@@ -209,17 +209,17 @@ components:
     # Whether the pinned image reads audit storage over verified HTTPS only: its
     # io.goat.zenoh-portal.storage-tls label (required), or no such label (none).
     # Standup's phase-1 inputs gate reads it (issue #1555). This digest (main
-    # build sha-ca95376) carries the label with the value required.
+    # build sha-152d96d) carries the label with the value required.
     storage_tls: required
-    # This digest has install-sql with --schema (registry schema version 27),
+    # This digest has install-sql with --schema (registry schema version 31),
     # so the store role's portal_store_install_sql is true and the registry
     # installs into goat_admin when admin_stores_shared_database is true, as a
     # new goatnet is born (ADR 1296). Moving the pin means recording the new
     # digest in ops/ci/check-portal-install-sql-pin.py and setting that default
     # to match.
-    fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88
-    # the commit its sha-bc99125 image was built from
-    source_commit: bc991254ce1ffc9a80c5e33d4ac5ed1063ee2152
+    fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal:sha-152d96d@sha256:a3e0d0c6932a8e3696da865ee8ed394f76f140ae1cd76fe82d23dc88ad6afb62
+    # the commit its sha-152d96d image was built from
+    source_commit: 152d96dba266169f5d2671c1bf0e9633cbf33927
   consistency-health:
     owns_state: false
     rollback: pin-revert
@@ -250,9 +250,9 @@ components:
     # The onboarding store at schema version 10 and the orgs store at 5 (gate
     # row I1), and its stores as schemas of goat_admin when
     # admin_stores_shared_database is true (ADR 1296).
-    fleet: ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:b2d75b24b4923e34e309062d901f8aa7a817e970f145b1943b6ed105b4e34ac6
-    # the commit its sha-569f086 image was built from
-    source_commit: 569f0862ebb331d9bbd0d628881cf692dd8d611f
+    fleet: ghcr.io/{{ ghcr_org }}/goat-id-console:sha-dea64e9@sha256:81ac043294025a13c18b527cc477cbf62fb5308a9c08c6f11f03545f6797f6d6
+    # the commit its sha-dea64e9 image was built from
+    source_commit: dea64e995728d9b911545ed8bf1f2d18683e1327
   onboard-runner:
     owns_state: true
     rollback: pin-revert
@@ -260,9 +260,9 @@ components:
     image_workflow: .github/workflows/onboard-runner-image.yml
     ledger_component: onboard-runner
     single_homed_role: A
-    fleet: ghcr.io/{{ ghcr_org }}/onboard-runner@sha256:3ed6f8dc01bfcaa8063029cbf2b7cff3cd4314aa293b17a2f4240357d0b4b444
-    # the commit its sha-ec8578a image was built from
-    source_commit: ec8578a05f76b1a08810e34e1ab58cb32f52f39b
+    fleet: ghcr.io/{{ ghcr_org }}/onboard-runner:sha-1a10fc7@sha256:520452a4ccdc29f72e71bb138e89995cdbbfe8f7e73a8caf3880c0a099793cd9
+    # the commit its sha-1a10fc7 image was built from
+    source_commit: 1a10fc7190cc7053ff9422f6227f2d3a254d9e6c
   audit-subscriber:
     owns_state: true
     rollback: pin-revert
@@ -411,9 +411,9 @@ components:
     var: kratos_selfservice_ui_image
     image_name: ory-consent
     image_workflow: .github/workflows/ory-consent-image.yml
-    source_commit: ef94e9a182dd634ef99482b853b993c793561dbc
+    source_commit: 34eef0fc632f4c2ba1bb8aa8a671142d8d9058b6
     ledger_component: ory
-    fleet: ghcr.io/{{ ghcr_org }}/kratos-selfservice-ui-node-patched:sha-ef94e9a@sha256:618352eac1cfe374e855afead991dda62373f82a983bf5f2d2be3e6153b02f8c
+    fleet: ghcr.io/{{ ghcr_org }}/kratos-selfservice-ui-node-patched:sha-34eef0f@sha256:c03de4b55e5b19a7032ce132707f6330219f7261f5e119e3fb0256ffa0a73504
   panoscope:
     owns_state: false
     rollback: pin-revert
