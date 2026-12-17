@@ -196,18 +196,25 @@ def parse_records(text: str) -> tuple[list[dict], int]:
 def read_log(container: str, window_s: int, max_bytes: int) -> tuple[list[dict], int, str | None]:
     """Return (records, skipped, error). Never raises for an unreadable log."""
     try:
-        raw = subprocess.run(
+        proc = subprocess.run(
             ["docker", "logs", "--since", f"{window_s}s", container],
             capture_output=True,
             timeout=90,
-        ).stdout
+        )
     except FileNotFoundError:
         return [], 0, "docker not on PATH"
     except subprocess.TimeoutExpired:
         return [], 0, "docker logs timed out"
     except Exception as exc:  # noqa: BLE001 - any failure must publish, not crash
         return [], 0, f"docker logs failed: {type(exc).__name__}"
+    if proc.returncode != 0:
+        # A wrong container name or a daemon error: nothing was read, so this run
+        # must not publish as healthy.
+        why = proc.stderr.decode("utf-8", "replace").strip().splitlines()
+        return [], 0, (f"docker logs exited {proc.returncode}"
+                       + (f": {why[-1][:200]}" if why else ""))
 
+    raw = proc.stdout
     if len(raw) > max_bytes:
         raw = raw[-max_bytes:]
 

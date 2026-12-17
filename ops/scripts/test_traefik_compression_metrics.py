@@ -20,7 +20,11 @@ Run: python3 -m unittest discover -s ops/scripts -p 'test_*.py'
 """
 import importlib.util
 import json
+import os
 import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).parent
@@ -131,6 +135,46 @@ class RegressionChunkedNoLongerPoisonsRatio(unittest.TestCase):
         # ratio survives.
         kept, _ = tcm.parse_records(_text(*(healthy + [chunked])))
         self.assertGreater(self._ratio(kept), 0.5)
+
+
+class FailedDockerLogsIsNotHealthy(unittest.TestCase):
+    """docker logs exiting non-zero (wrong container, daemon error) is a broken run:
+    up 0, the previous counters carried forward, exit 1."""
+
+    def _run(self, docker_body, prev_text):
+        with tempfile.TemporaryDirectory() as d:
+            bindir = pathlib.Path(d, "bin")
+            bindir.mkdir()
+            docker = bindir / "docker"
+            docker.write_text("#!/bin/sh\n" + docker_body + "\n")
+            docker.chmod(0o755)
+            out = pathlib.Path(d, "compression.prom")
+            out.write_text(prev_text)
+            env = dict(os.environ, PATH=f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+            p = subprocess.run(
+                [sys.executable, str(HERE / "traefik-compression-metrics.py"),
+                 "--container", "no-such-container", "--out", str(out)],
+                capture_output=True, text=True, env=env, timeout=60)
+            return p, out.read_text()
+
+    PREV = ('goat_traefik_origin_bytes_total'
+            '{service="portal@file",client_class="mesh"} 12345\n')
+
+    def test_non_zero_exit_publishes_down_and_keeps_counters(self):
+        p, text = self._run(
+            'echo "Error response from daemon: No such container: no-such-container" >&2; exit 1',
+            self.PREV)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("goat_traefik_compression_exporter_up 0", text)
+        self.assertIn('goat_traefik_origin_bytes_total'
+                      '{service="portal@file",client_class="mesh"} 12345', text)
+        self.assertIn("docker logs exited 1", p.stderr)
+        self.assertIn("No such container", p.stderr)
+
+    def test_zero_exit_with_empty_log_is_up(self):
+        p, text = self._run("exit 0", self.PREV)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("goat_traefik_compression_exporter_up 1", text)
 
 
 if __name__ == "__main__":
