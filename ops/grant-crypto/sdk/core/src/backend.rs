@@ -5,7 +5,7 @@
 //! AAD and calls these functions. Two implementations, chosen at build time:
 //!
 //! - default: RustCrypto (`aes-gcm`, `p256`, `hkdf`, `sha3`, `ml-kem`), with
-//!   `OsRng` for randomness;
+//!   the system CSPRNG (`getrandom`) for randomness;
 //! - `fips`: the AWS-LC FIPS 140-3 validated module (AWS-LC FIPS 3.1.0 through
 //!   `aws-lc-fips-sys` =0.13.11 and `aws-lc-rs` =1.17.1): AES-256-GCM (sealing
 //!   with the module's internally generated nonce), ECDH P-256, ECDSA P-256 with
@@ -24,7 +24,6 @@
 
 use p256::ecdsa::{SigningKey, VerifyingKey};
 use p256::{PublicKey, SecretKey};
-use rand_core::{CryptoRng, RngCore};
 use zeroize::Zeroizing;
 
 use crate::{KEY_LEN, NONCE_LEN};
@@ -32,88 +31,61 @@ use crate::{KEY_LEN, NONCE_LEN};
 /// A 32-byte secret (a KEK, a shared secret) that wipes itself on drop.
 pub(crate) type Secret32 = Zeroizing<[u8; 32]>;
 
-/// The randomness source: `OsRng` in the default build, the module's DRBG under
-/// `fips`. Usable wherever a `rand_core` RNG is required (X25519 ephemerals).
-pub(crate) struct Rng;
-
-impl RngCore for Rng {
-    fn next_u32(&mut self) -> u32 {
-        rand_core::impls::next_u32_via_fill(self)
-    }
-    fn next_u64(&mut self) -> u64 {
-        rand_core::impls::next_u64_via_fill(self)
-    }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        fill_random(dest);
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        fill_random(dest);
-        Ok(())
-    }
-}
-
-impl CryptoRng for Rng {}
-
 pub(crate) use imp::*;
 
 #[cfg(not(feature = "fips"))]
 mod imp {
     use super::*;
     use aes_gcm::aead::{Aead, Payload};
-    use aes_gcm::{AeadCore, Aes256Gcm, KeyInit, Nonce};
+    use aes_gcm::{Aes256Gcm, KeyInit};
     use hkdf::Hkdf;
     use ml_kem::{Decapsulate, DecapsulationKey768, EncapsulationKey768, Key, B32};
     use p256::ecdsa::signature::{Signer, Verifier};
     use p256::ecdsa::Signature;
-    use rand_core::OsRng;
     use sha2::Sha256;
     use sha3::{Digest, Sha3_256};
 
     pub(crate) type MlDk = DecapsulationKey768;
 
-    /// Fill `buf` from the system CSPRNG.
+    /// Fill `buf` from the system CSPRNG. A failure is fatal: no key or nonce may be
+    /// made without it.
     pub(crate) fn fill_random(buf: &mut [u8]) {
-        OsRng.fill_bytes(buf);
+        getrandom::fill(buf).expect("system CSPRNG failed");
     }
 
     /// AES-256-GCM seal with a fresh random 96-bit nonce: (nonce, ciphertext ‖ tag).
-    #[allow(deprecated)] // transitive generic-array deprecation only
     pub(crate) fn aes256gcm_seal(
         key: &[u8; KEY_LEN],
         aad: &[u8],
         plaintext: &[u8],
     ) -> Result<([u8; NONCE_LEN], Vec<u8>), ()> {
         let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| ())?;
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let mut nonce = [0u8; NONCE_LEN];
+        fill_random(&mut nonce);
         let ct = cipher
             .encrypt(
-                &nonce,
+                (&nonce).into(),
                 Payload {
                     msg: plaintext,
                     aad,
                 },
             )
             .map_err(|_| ())?;
-        let mut n = [0u8; NONCE_LEN];
-        n.copy_from_slice(&nonce);
-        Ok((n, ct))
+        Ok((nonce, ct))
     }
 
     /// AES-256-GCM open; `nonce` is 12 bytes (callers check the length).
-    #[allow(deprecated)] // transitive generic-array deprecation only
     pub(crate) fn aes256gcm_open(
         key: &[u8; KEY_LEN],
         nonce: &[u8],
         aad: &[u8],
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, ()> {
-        if nonce.len() != NONCE_LEN {
-            return Err(());
-        }
+        let nonce: &[u8; NONCE_LEN] = nonce.try_into().map_err(|_| ())?;
         let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| ())?;
         cipher
             .decrypt(
-                Nonce::from_slice(nonce),
+                nonce.into(),
                 Payload {
                     msg: ciphertext,
                     aad,
@@ -228,8 +200,8 @@ mod imp {
 
     pub(crate) type MlDk = DecapsulationKey768;
 
-    /// Fill `buf` from the module's DRBG. A DRBG failure is fatal, as an `OsRng`
-    /// failure is in the default build.
+    /// Fill `buf` from the module's DRBG. A DRBG failure is fatal, as a system
+    /// CSPRNG failure is in the default build.
     pub(crate) fn fill_random(buf: &mut [u8]) {
         aws_lc_rs::rand::fill(buf).expect("AWS-LC FIPS DRBG failed");
     }
@@ -502,14 +474,8 @@ mod fips_indicator_tests {
             ecdsa_p256_verify(sk.verifying_key(), b"msg", &sig).unwrap()
         });
 
-        let mut rng = Rng;
-        let mut d = [0u8; 32];
-        let mut z = [0u8; 32];
-        rng.fill_bytes(&mut d);
-        rng.fill_bytes(&mut z);
         let mut seed = [0u8; 64];
-        seed[..32].copy_from_slice(&d);
-        seed[32..].copy_from_slice(&z);
+        fill_random(&mut seed);
         let dk = DecapsulationKey768::from_seed(seed.into());
         let ek = dk.encapsulation_key().to_bytes().to_vec();
         let dk = MlKemDecapKey::from_expanded(dk).unwrap();

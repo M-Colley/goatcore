@@ -14,9 +14,8 @@
 //! recipient public key bound as AAD exactly as v1 binds its points. On the wire
 //! it is an ordinary [`WrappedDek`] whose `epk` carries the X-Wing ciphertext.
 //!
-//! Implemented over the `ml-kem` + `x25519-dalek` crates because the `x-wing`
-//! crate requires rand_core 0.10, which conflicts with the aes-gcm/p256 stack here
-//! (rand_core 0.6).
+//! Implemented over the `ml-kem` + `x25519-dalek` crates, not the `x-wing` crate,
+//! because ML-KEM-768, SHA3-256 and randomness go through the backend.
 //!
 //! Where it runs (`crate::backend`): ML-KEM-768 encapsulation and decapsulation, the
 //! SHA3-256 combiner, HKDF-SHA256, AES-256-GCM and every random byte go through the
@@ -27,8 +26,8 @@
 
 use ml_kem::{DecapsulationKey768, EncapsulationKey768, Key, KeyExport, Seed};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
-use x25519_dalek::{EphemeralSecret, PublicKey as XPublic, StaticSecret};
-use zeroize::Zeroize;
+use x25519_dalek::{PublicKey as XPublic, StaticSecret};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::backend::{self, MlKemDecapKey};
 use crate::{b64, b64e, wrap_aad, Error, WrappedDek, KEY_LEN, NONCE_LEN};
@@ -156,7 +155,11 @@ fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 32] {
 /// X-Wing encapsulation to `pk`: returns (shared secret, ciphertext).
 fn encapsulate(pk: &HybridPublic) -> Result<([u8; 32], Vec<u8>), Error> {
     let pk_x = pk.x25519();
-    let eph = EphemeralSecret::random_from_rng(backend::Rng);
+    // The ephemeral key is 32 bytes from the backend; x25519-dalek clamps them in the
+    // multiplication, and `eph` wipes itself on drop.
+    let mut eph_bytes = Zeroizing::new([0u8; X25519_LEN]);
+    backend::fill_random(&mut eph_bytes[..]);
+    let eph = StaticSecret::from(*eph_bytes);
     let ct_x = XPublic::from(&eph).to_bytes();
     let ss_x = eph.diffie_hellman(&XPublic::from(pk_x));
     let (ct_m, ss_m) =
@@ -236,20 +239,19 @@ pub fn unwrap_dek_v2(w: &WrappedDek, recipient: &HybridSecret) -> Result<[u8; KE
 #[cfg(test)]
 mod zeroize_tests {
     use super::*;
-    use zeroize::{Zeroize, ZeroizeOnDrop};
+    use zeroize::ZeroizeOnDrop;
 
     fn wipes_on_drop<T: ZeroizeOnDrop>() {}
-    fn wipeable<T: Zeroize>() {}
 
-    /// Every type that holds hybrid secret key material wipes itself: the ML-KEM
-    /// decapsulation key on drop (ml-kem's `zeroize` feature), and x25519-dalek's
-    /// static and shared secrets, which implement `Zeroize` with `#[zeroize(drop)]`
-    /// only when its `zeroize` feature is on. `HybridSecret` wipes its seed in its
-    /// own `Drop`. This fails to compile if a dependency loses its zeroize support.
+    /// Every type that holds hybrid secret key material wipes itself on drop:
+    /// the ML-KEM decapsulation key (ml-kem's `zeroize` feature), and x25519-dalek's
+    /// static and shared secrets (its `zeroize` feature). `HybridSecret` wipes its
+    /// seed in its own `Drop`. This fails to compile if a dependency loses its
+    /// zeroize support.
     #[test]
     fn secret_key_types_zeroize() {
         wipes_on_drop::<DecapsulationKey768>();
-        wipeable::<StaticSecret>();
-        wipeable::<x25519_dalek::SharedSecret>();
+        wipes_on_drop::<StaticSecret>();
+        wipes_on_drop::<x25519_dalek::SharedSecret>();
     }
 }
