@@ -180,7 +180,7 @@
       ansible.builtin.command: docker inspect -f '{{ "{{" }}.State.Health.Status{{ "}}" }}' postgres-a
       register: _pg_health
       changed_when: false
-      failed_when: _pg_health.rc != 0 or 'healthy' not in _pg_health.stdout
+      failed_when: _pg_health.rc != 0 or _pg_health.stdout != 'healthy'
 
     - name: Pre-flight | mgmt docker network exists
       ansible.builtin.command: docker network inspect mgmt
