@@ -226,7 +226,10 @@ door whose inventories disagree — a mismatch otherwise surfaces as
   connections share one reopen and the reopen completes even when the ssh that
   started it times out. A door that does not reopen within 120 s fails the
   connection with exit 255, which Ansible's `[ssh_connection] retries` (3, with
-  `ConnectTimeout=10`, `ops/ansible/ansible.cfg`) retries. `door-open.sh` runs
+  `ConnectTimeout=10`, `ops/ansible/ansible.cfg`) retries. The hop
+  itself sends a keepalive every 15 s and ends after four without an answer, so
+  a door that stops passing data without closing costs a run a minute and a
+  retry. `door-open.sh` runs
   inside an aws-vault subshell, where `with-aws` uses the credentials already
   in the environment. **Built**, tested by `tests/door-proxy-reopen.bats`
   against a stub door whose forward is killed between connections.

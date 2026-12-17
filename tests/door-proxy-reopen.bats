@@ -94,6 +94,14 @@ open_door() {
   [ "$(opens)" = 1 ]
 }
 
+@test "the hop through the door ends itself when the door stops passing data" {
+  open_door
+  printf '#!/usr/bin/env bash\ncase " $* " in *" -W "*) echo "$*" > "$FIXTURE/hop" ;; esac\n' > "$FIXTURE/bin/ssh"
+  run proxy
+  [ "$status" -eq 0 ]
+  grep -q -- '-o ServerAliveInterval=15 -o ServerAliveCountMax=4 .*-W 100.127.0.9:22' "$FIXTURE/hop"
+}
+
 @test "the forward dies mid-run: the next connection reopens the door and lands, inside an aws-vault subshell too" {
   export AWS_VAULT=zagros-test
   open_door

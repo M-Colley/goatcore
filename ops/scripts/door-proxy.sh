@@ -80,6 +80,9 @@ door_alive || reopen || {
   exit 255
 }
 
+# A door that stops passing data without closing is noticed here: four unanswered
+# keepalives, 15 s apart, end this hop, and ssh's retry starts a new one.
 exec ssh -o BatchMode=yes -o ConnectTimeout=10 \
+  -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
   -W "${HOST}:${HPORT}" -p "$PORT" "${USER_}@127.0.0.1"
