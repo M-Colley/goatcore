@@ -54,15 +54,26 @@ def compose_files():
             if NAME.match(f) or ('templates' in parts and 'compose' in f and f.endswith('.j2')):
                 yield os.path.join(rel, f)
 
+# Files whose names match a compose file's but which are not compose files. They are skipped
+# by their full path; every other matched file must hold a service the check can read.
+NOT_COMPOSE = {
+    'ops/ansible/roles/mgmt-host-compose-watch/templates/mgmt-host-compose-watch.service.j2',
+    'ops/compose/mgmt-host/monitoring/rules/compose-orphans.yml',
+}
+
 FLOW = []  # line numbers of a services key written in flow style, which this check does not read
 
 def services(lines):
     """(name, first line number, body lines) for each key under services:."""
     for n, line in enumerate(lines):
-        if not line.strip() or line.lstrip().startswith('#') or line.strip() == '---' \
-                or re.match(r'^\s*\{[{%#]', line):
+        if re.match(r'^\s*\{[{%#]', line):
+            continue  # a Jinja line
+        text = uncomment(line).strip()
+        if text.startswith('---'):
+            text = text[3:].strip()  # a document start may carry the document on its line
+        if not text:
             continue
-        if re.match(r'^\s*\{', line):
+        if text.startswith('{'):
             FLOW.append(n + 1)  # the whole document is a flow mapping
         break
     out, i = [], 0
@@ -234,9 +245,12 @@ if os.path.exists(allow_path):
         if entry:
             allow[entry] = n
 
-fails, files_bad, nsvc, nprof = [], set(), 0, 0
+fails, files_bad, nsvc, nprof, not_compose = [], set(), 0, 0, []
 files = sorted(compose_files())
 for rel in files:
+    if rel in NOT_COMPOSE:
+        not_compose.append(rel)
+        continue
     content = open(os.path.join(root, rel), encoding='utf-8', errors='replace').read()
     lines = content.split('\n')
     # Some .yml files are rendered by a play too; Jinja in a file makes it a template.
@@ -247,6 +261,12 @@ for rel in files:
         # Refused in a listed file too: the check would read no service there.
         files_bad.add(rel)
         fails.append(f'{rel}:{n}: services is written in flow style; write it as a block mapping')
+    if not found and not FLOW:
+        # Refused in a listed file too: with no service read, nothing in the file is checked.
+        files_bad.add(rel)
+        fails.append(f'{rel}:1: no service found: the check reads services written as a block '
+                     'mapping under a top-level services key, and a file that defines none '
+                     '(one that only includes others, say) has nothing it can check')
     for svc, lineno, body in found:
         nsvc += 1
         if any(re.match(r'^\s+pids_limit\s*:', l) for l in body):
@@ -271,7 +291,9 @@ for a in converted:
     print(f'FAIL: {ALLOW}:{allow[a]}: {a} carries a profile on every service now; delete its line')
 for a in missing_allow:
     print(f'FAIL: {ALLOW}:{allow[a]}: {a} does not exist; delete its line')
-print(f'{len(files)} compose files, {nsvc} services, {nprof} with a profile, {len(allow)} files listed as not converted.')
+for rel in not_compose:
+    print(f'skipped: {rel} is not a compose file (named in the check)')
+print(f'{len(files) - len(not_compose)} compose files, {nsvc} services, {nprof} with a profile, {len(allow)} files listed as not converted.')
 if fails or converted or missing_allow:
     print('A service carries a profile as docs/design/container-service-profiles.md describes; see the header of this script.')
     raise SystemExit(1)
@@ -361,6 +383,43 @@ EOF
   printf '{"services": {"e": {"image": "x"}}}\n' >"$t/ops/compose/x/compose.flow.yml"
   expect 1 "a compose file written as a flow mapping passed" || return 1
   rm "$t/ops/compose/x/compose.flow.yml"
+  printf -- '--- {services: {e: {image: x}}}\n' >"$t/ops/compose/x/compose.flow.yml"
+  expect 1 "a flow mapping on the document-start line passed" || return 1
+  printf -- '--- # a comment\n{services: {e: {image: x}}}\n' >"$t/ops/compose/x/compose.flow.yml"
+  expect 1 "a flow mapping after a commented document start passed" || return 1
+  printf 'volumes:\n  data: {}\n' >"$t/ops/compose/x/compose.flow.yml"
+  expect 1 "a compose file with no service passed" || return 1
+  rm "$t/ops/compose/x/compose.flow.yml"
+  # A file in which no service is found fails, whatever its shape, unless the check names it.
+  none() { # file description: the file alone fails
+    expect 1 "$2" || return 1
+    rm "$1"
+  }
+  f="$t/ops/compose/x/compose.none.yml"
+  printf '\357\273\277services:\n  e:\n    image: x\n' >"$f"; none "$f" "a byte order mark before services passed" || return 1
+  printf '!!map {services: {e: {image: x}}}\n' >"$f"; none "$f" "a tagged flow mapping passed" || return 1
+  printf '&a {services: {e: {image: x}}}\n' >"$f"; none "$f" "an anchored flow mapping passed" || return 1
+  printf '? services\n: {e: {image: x}}\n' >"$f"; none "$f" "an explicit services key passed" || return 1
+  printf '%%YAML 1.2\n---\n{services: {e: {image: x}}}\n' >"$f"; none "$f" "a directive before a flow mapping passed" || return 1
+  printf '"serv\\x69ces":\n  e:\n    image: x\n' >"$f"; none "$f" "an escaped quoted services key passed" || return 1
+  printf 'include:\n  - other.yml\n' >"$f"; none "$f" "a file that only includes others passed" || return 1
+  : >"$f"; none "$f" "an empty file passed" || return 1
+  printf '# a comment only\n' >"$f"; none "$f" "a comment-only file passed" || return 1
+  j="$t/ops/ansible/roles/r/templates/docker-compose.none.yml.j2"
+  printf '{%% if x %%}services:\n  e:\n    image: x\n{%% endif %%}\n' >"$j"; none "$j" "a Jinja tag before services on its line passed" || return 1
+  printf '{%% if x %%}{services: {e: {image: x}}}{%% endif %%}\n' >"$j"; none "$j" "a Jinja tag before a flow mapping passed" || return 1
+  printf '{{ stack | to_nice_yaml }}\n' >"$j"; none "$j" "a template rendered from a variable passed" || return 1
+  printf '{%% include "services.yml.j2" %%}\n' >"$j"; none "$j" "a template that includes another passed" || return 1
+  printf '{# c #}services:\n  e:\n    image: x\n' >"$j"; none "$j" "a Jinja comment before services on its line passed" || return 1
+  printf '{{ "services" }}:\n  e:\n    image: x\n' >"$j"; none "$j" "a services key written by an expression passed" || return 1
+  printf 'groups:\n  - name: g\n    rules: []\n' >"$t/ops/compose/x/compose-rules.yml"
+  none "$t/ops/compose/x/compose-rules.yml" "a file not named by the check with no service passed" || return 1
+  # The two files the check names as not compose files are skipped, at their own paths only.
+  mkdir -p "$t/ops/compose/mgmt-host/monitoring/rules" "$t/ops/ansible/roles/mgmt-host-compose-watch/templates"
+  printf 'groups:\n  - name: g\n    rules: []\n' >"$t/ops/compose/mgmt-host/monitoring/rules/compose-orphans.yml"
+  printf '[Unit]\nDescription=watch\n' >"$t/ops/ansible/roles/mgmt-host-compose-watch/templates/mgmt-host-compose-watch.service.j2"
+  expect 0 "a file the check names as not a compose file was refused" || return 1
+  rm -r "$t/ops/compose/mgmt-host" "$t/ops/ansible/roles/mgmt-host-compose-watch"
   sed -i 's/^services:$/services: # one space before the comment/' "$t/ops/compose/x/docker-compose.yml"
   expect 0 "a services key followed by a comment was read as flow style" || return 1
   cp "$t/plain.bak" "$t/ops/compose/x/docker-compose.yml"
@@ -390,7 +449,7 @@ EOF
   printf 'services:\n  d:\n    image: x\n    pids_limit: 100\n' >"$t/ops/compose/x/compose.pids.yml"
   echo "ops/compose/x/compose.pids.yml   # not converted" >"$t/ops/ci/compose-security-profile.allow"
   expect 1 "a listed file with a service-level pids_limit passed" || return 1
-  echo "OK: self-test (profiles pass; a missing setting, a missing pids entry, an unnamed service, a service-level pids_limit, a flow-style services key or document, a nested pids entry and a stale list line fail; comments are allowed and never count)"
+  echo "OK: self-test (profiles pass; a missing setting, a missing pids entry, an unnamed service, a service-level pids_limit, a flow-style services key or document, a file with no service it can read, a nested pids entry and a stale list line fail; comments are allowed and never count)"
 )
 
 if [ "${1:-}" = "--self-test" ]; then
