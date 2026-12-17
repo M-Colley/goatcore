@@ -50,13 +50,15 @@ SH
 
   cat > "$BATS_TEST_TMPDIR/bin/docker" <<'SH'
 #!/usr/bin/env bash
-# docker exec [-i] <container> cmd...: run cmd here. The image's sh is run as
+# docker exec [-i] [-u <user>] <container> cmd...: run cmd here; <user> is
+# written to $STORE/exec-users with the command. The image's sh is run as
 # bash, which has pipefail on every Bash this suite runs on.
 # docker cp <file> <container>:<dir>: copy into <dir> here.
 case "$1" in
   exec)
     shift
     [ "$1" = "-i" ] && shift
+    if [ "$1" = "-u" ]; then user="$2"; shift 2; echo "$user ${*:2}" >> "$STORE/exec-users"; fi
     shift
     if [ "$1" = "sh" ]; then shift; exec bash "$@"; fi
     exec "$@" ;;
@@ -210,6 +212,40 @@ for l in open(sys.argv[1]):
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [[ "$output" == *"manifest source.object_count = 2"* ]]
   [ "$(manifest_field source version_count)" = 4 ]
+}
+
+@test "the manifest is schema version 2, also after a re-run over a version 1 manifest" {
+  seed_versioned_source
+  mkdir -p "$TARGET/manifests"
+  printf '{"schema_version": 1, "source": {"bucket": "audit-integrity"}, "coverage": {"object_count": 2}}\n' \
+    > "$TARGET/manifests/${DATASET}.json"
+  offload
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema_version"])' "$TARGET/manifests/${DATASET}.json"
+  [ "$output" = 2 ]
+}
+
+@test "the two printed check commands work for a key that contains a space" {
+  seed_versioned_source
+  printf 'odd' > "$STORE/local/audit-integrity/k/with space"
+  offload
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  digest_cmd=$(printf '%s\n' "$output" | grep 'shasum -a 256$' | sed 's|<key>|k/with space|')
+  row_cmd=$(printf '%s\n' "$output" | grep 'objects.ndjson.*| grep' | sed 's|<key>|k/with space|')
+  [ -n "$digest_cmd" ] && [ -n "$row_cmd" ]
+  want=$(printf 'odd' | shasum -a 256 | awk '{print $1}')
+  got=$(bash -o pipefail -c "$digest_cmd" | awk '{print $1}')
+  [ "$got" = "$want" ] || { echo "printed command gave $got, bytes $want"; false; }
+  run bash -o pipefail -c "$row_cmd"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$want"* ]]
+}
+
+@test "the files staged in the container are removed as root" {
+  seed_versioned_source
+  offload
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qxF "0 rm -f /tmp/${DATASET}.json /tmp/${DATASET}.objects.ndjson" "$STORE/exec-users"
 }
 
 @test "every script named under Next: exists in the repository" {

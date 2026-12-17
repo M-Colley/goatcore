@@ -321,10 +321,12 @@ MANIFEST_LOCAL="/tmp/${DATASET_ID}.json"
 RETAIN_UNTIL=$(date -u -v+${RETENTION_DAYS}d +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || \
                date -u -d "+${RETENTION_DAYS} days" +"%Y-%m-%dT%H:%M:%SZ")
 
+# schema_version 2: the source counts are present and each ledger row's sha256
+# is the digest of the object's bytes. In version 1 it can be the ETag.
 python3 - "$MANIFEST_LOCAL" <<EOF
 import json, sys
 manifest = {
-    "schema_version": 1,
+    "schema_version": 2,
     "dataset_id": "${DATASET_ID}",
     "source": {
         "ssh_host": "${SSH_HOST}",
@@ -393,7 +395,9 @@ mc_remote retention set "${OBJECT_LOCK}" "${RETENTION_DAYS}d" \
 
 # Clean staging.
 ssh "${SSH_HOST}" "rm -rf '${SCRATCH_DIR}'"
-ssh "${SSH_HOST}" "sudo docker exec ${MINIO_CONTAINER} rm -f /tmp/${DATASET_ID}.json /tmp/${DATASET_ID}.objects.ndjson" || true
+# As root: docker cp leaves the files owned by the host's user, and the
+# container's own user cannot remove them from its sticky /tmp.
+ssh "${SSH_HOST}" "sudo docker exec -u 0 ${MINIO_CONTAINER} rm -f /tmp/${DATASET_ID}.json /tmp/${DATASET_ID}.objects.ndjson" || true
 
 echo
 echo "==> done. Dataset ${DATASET_ID} cold-archived: the current version of each object."
@@ -409,5 +413,5 @@ echo "Next:"
 echo "  * Commit a copy of the manifest as a measurement artifact:"
 echo "      docs/measurements/cold-archive-${DATASET_ID}-manifest.json"
 echo "  * Check an archived object against its ledger row (same sha256):"
-echo "      ssh ${SSH_HOST} sudo docker exec ${MINIO_CONTAINER} mc cat ${TARGET_ALIAS}/${TARGET_BUCKET}/<key> | shasum -a 256"
+echo "      ssh ${SSH_HOST} \"sudo docker exec ${MINIO_CONTAINER} mc cat '${TARGET_ALIAS}/${TARGET_BUCKET}/<key>'\" | shasum -a 256"
 echo "      ssh ${SSH_HOST} sudo docker exec ${MINIO_CONTAINER} mc cat ${TARGET_ALIAS}/${TARGET_BUCKET}/${OBJECTS_KEY} | grep '\"key\": \"<key>\"'"

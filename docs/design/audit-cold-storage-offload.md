@@ -235,36 +235,31 @@ Each offload writes one manifest sidecar at
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "dataset_id": "trial-1.0",
   "source": {
-    "site_id": "site-a",
+    "ssh_host": "<operator>@<host>",
+    "alias": "local",
     "bucket": "audit-integrity",
-    "key_prefix": "",
     "object_count": 174168,
     "version_count": 275515,
     "delete_marker_count": 101347
   },
-  "coverage": {
-    "first_event_ts": "2026-05-18T...",
-    "last_event_ts":  "2026-05-31T...",
-    "vendor_keys":    ["example-vendor/**", "notional/**", ...]
-  },
   "archive": {
+    "alias": "local",
     "bucket": "trial-1.0-cold-storage",
     "object_count": 174168,
     "total_bytes": 8245612096,
-    "sha256_of_manifest_of_objects": "abc123..."
+    "sha256_of_manifest_of_objects": "abc123...",
+    "objects_ndjson_key": "manifests/trial-1.0.objects.ndjson"
   },
   "operator": {
     "handle": "<operator-handle>",
-    "operator_id_jwt_sub": "...",
     "trigger_reason": "trial-1.0 milestone close — relaxing 7d MinIO retention to 30d going forward; preserving the trial's full audit trail for replay + analysis."
   },
   "timestamps": {
     "offload_started":  "2026-05-31T19:55:00Z",
-    "offload_completed": "2026-05-31T20:12:00Z",
-    "manifest_signed":   "2026-05-31T20:12:00Z"
+    "offload_completed": "2026-05-31T20:12:00Z"
   },
   "object_lock": {
     "mode": "COMPLIANCE",
@@ -273,6 +268,20 @@ Each offload writes one manifest sidecar at
   }
 }
 ```
+
+`schema_version` tells a reader what the ledger's digests are:
+
+| `schema_version` | Ledger `sha256` | Source counts |
+|---|---|---|
+| 2 (built) | the SHA-256 of the object's bytes | `source.object_count`, `source.version_count`, `source.delete_marker_count` |
+| 1 | can be the object's ETag: do not check bytes against it | can be absent; the count is then `coverage.object_count` |
+
+Running the offload again for a version 1 dataset replaces its manifest and
+ledger with version 2.
+
+The manifest does not yet hold these fields (designed): the first and last
+event times, the vendor keys covered, the site id, the operator's token
+subject and the time the manifest was signed.
 
 The `sha256_of_manifest_of_objects` is the sha256 over a
 sorted-by-key NDJSON list of `{"key": "...", "sha256": "...", "bytes": N}`
@@ -288,6 +297,11 @@ ETag: an ETag is an MD5 for a single-part upload, carries a `-<parts>`
 suffix for a multipart one, and changes when the object is copied. To check
 one object, compare `mc cat <alias>/<bucket>/<key> | shasum -a 256` with its
 ledger row; the script prints both commands when it finishes.
+
+Hashing reads every archived object once per run, one `mc cat` per object
+(measured: 1000 objects of 48 KB in 20.9 s, so about an hour for the 174,168
+objects in the example). It runs in one SSH session and does not resume: an
+interrupted run starts again from the first object.
 
 The archive holds the current version of each source object (built: the
 offload copies with `mc mirror`). The source counts say what it does not
@@ -540,7 +554,7 @@ This substrate is **not**:
 
 1. **One naming convention.** `<dataset-id>-cold-storage`. Catalog query
    = "list buckets matching `*-cold-storage`."
-2. **One manifest schema.** `schema_version: 1` + `sha256_of_manifest_of_objects`
+2. **One manifest schema.** `schema_version: 2` + `sha256_of_manifest_of_objects`
    means later tools (a `cold-storage-list` CLI, a Grafana panel,
    stethoscope checks) can read every dataset uniformly.
 3. **One role + one script.** Both are operator-touchable. No service
