@@ -166,3 +166,12 @@ docker_engine_packages_prereq:
   - curl
   - gnupg
   - lsb-release
+
+# The goatnet's own image registry (ADR 1350; docs/design/goat-image-registry.md
+# section 5): its <host>:<port>, and files on the controller issued by the
+# internal CA: the CA certificate and this host's client certificate and key.
+# Empty = no registry trust is written.
+docker_engine_image_registry: ""
+docker_engine_image_registry_ca_src: ""
+docker_engine_image_registry_client_cert_src: ""
+docker_engine_image_registry_client_key_src: ""

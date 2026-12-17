@@ -1,0 +1,43 @@
+---
+# Trust for the goatnet's own image registry (ADR 1350 decision 4;
+# docs/design/goat-image-registry.md section 5). Docker reads, for the
+# registry's host:port, the CA that verifies the server and this host's client
+# certificate from /etc/docker/certs.d/<host:port>/. daemon.json is not changed.
+# Imported by tasks/main.yml when docker_engine_image_registry is set.
+
+- name: image-registry-trust | settings are set
+  ansible.builtin.assert:
+    that:
+      - docker_engine_image_registry is match('^[a-z0-9][a-z0-9.-]*:[0-9]{1,5}$')
+      - docker_engine_image_registry_ca_src | length > 0
+      - docker_engine_image_registry_client_cert_src | length > 0
+      - docker_engine_image_registry_client_key_src | length > 0
+    fail_msg: >-
+      docker_engine_image_registry is '{{ docker_engine_image_registry }}': it must be
+      <host>:<port>, with docker_engine_image_registry_ca_src,
+      _client_cert_src and _client_key_src naming files from the internal CA.
+    quiet: true
+
+- name: image-registry-trust | certs.d directory
+  ansible.builtin.file:
+    path: "/etc/docker/certs.d/{{ docker_engine_image_registry }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# diff: false keeps the client key out of --diff output.
+- name: image-registry-trust | CA, client certificate and key
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "/etc/docker/certs.d/{{ docker_engine_image_registry }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: "{{ docker_engine_image_registry_ca_src }}", dest: ca.crt, mode: "0644" }
+    - { src: "{{ docker_engine_image_registry_client_cert_src }}", dest: client.cert, mode: "0644" }
+    - { src: "{{ docker_engine_image_registry_client_key_src }}", dest: client.key, mode: "0600" }
+  loop_control:
+    label: "{{ item.dest }}"
+  diff: false

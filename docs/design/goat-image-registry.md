@@ -1,6 +1,6 @@
 # A goatnet's own image registry
 
-**Status:** designed, not built. Decision: [ADR 1350](../adr/1350-a-goatnet-pulls-its-pinned-images-from-its-own-registry-filled-by-digest-and-reached-over-mutual-tls.md).
+**Status:** built in part, off by default: the registry role and the host trust (section 2 and section 5, build step 2). Designed, not built: the pin rewrite, the registry image in the pin table, and the fill (steps 3 to 5). Decision: [ADR 1350](../adr/1350-a-goatnet-pulls-its-pinned-images-from-its-own-registry-filled-by-digest-and-reached-over-mutual-tls.md).
 
 Each site of a goatnet runs one registry on its site-cache host. It holds
 exactly the images the goatnet's pin table names, by digest. goatbuilder fills
@@ -24,7 +24,7 @@ The per-site registry with a cloud sync timer (`ops/oci-substrate/`,
 
 ## 2. The registry
 
-A new role, `goat-image-registry`, applied to the site-cache host, runs two
+A new role, `goat-registry`, applied to the site-cache host, runs two
 containers of Docker's `registry:3` image (pinned by digest) on one storage
 directory:
 
@@ -34,9 +34,15 @@ directory:
 | write | loopback | server certificate | the fill's password (htpasswd), held by goatbuilder for the run | read-write |
 
 goatbuilder reaches the write listener through the run's SSH connection to the
-site-cache host. Garbage collection of blobs no manifest references runs on
-the role's schedule, with the read listener left up (it is read-only, so a
-collection never races a write from it).
+site-cache host. The read listener mounts the storage directory read-only as
+well. Garbage collection of blobs no manifest references is part of the fill
+(step 5): it follows the fill's deletions, with the read listener left up.
+
+Built: `ops/ansible/roles/goat-registry/`, applied by
+`ops/ansible/goat-registry.yml`, off unless
+`goat_registry_enabled` is true. It refuses to run without the site
+address, the certificate files and the fill credential, and refuses a read
+address of every interface.
 
 Each container carries a service profile in the shape of the container
 profile package (no capabilities, read-only root, no new privileges, pids
@@ -113,8 +119,14 @@ registry's `host:port`:
 | `client.key` | its key | 0600 root |
 
 Certificates come from files on the controller, as other roles install
-certificates (`<role>_tls_*_src`). `daemon.json` is not changed. The host's
-login for the outside registry is not written.
+certificates (`<role>_tls_*_src`). `daemon.json` is not changed.
+
+Built: `docker_engine_image_registry` (`<host>:<port>`) and
+`docker_engine_image_registry_ca_src`, `_client_cert_src`, `_client_key_src`
+in the `docker-engine` role (`tasks/image-registry-trust.yml`, tag
+`image-registry-trust`); empty, nothing is written. Not built: leaving out the
+host's login for the outside registry once its pins name the registry
+(step 3).
 
 ## 6. Failure and rollback
 
@@ -136,13 +148,14 @@ login for the outside registry is not written.
 | Read-only listener plus loopback write listener on one store | fill through the write listener; push to the read listener refused (405) |
 | A `ghcr.io` mirror in `hosts.toml`, Docker 29.1.3, containerd image store | not used |
 | Mutual TLS: `docker pull`, `docker compose pull`, `community.docker.docker_image`, with a client certificate from the CA; without one; with one from another CA | pulled; refused; refused |
+| The role and the trust task applied with Ansible, then the same three pulls through them | pulled with the host's certificate, refused without one and with a foreign one; a second run of the role changes nothing; the fill password is not in the play output; both containers run with a read-only root, no capabilities, `no-new-privileges`, a process limit of 128 and a memory limit, log no write or permission errors, and serve the filled image after a restart |
 
 ## 8. Build order
 
 | Step | Change | Default |
 |---|---|---|
 | 1 | this page and ADR 1350 | — |
-| 2 | `goat-image-registry` role and the `docker-engine` `certs.d` task | off |
-| 3 | renderer: goatnet-level `image_registry` for every pinned image | unset |
+| 2 | `goat-registry` role and the `docker-engine` `certs.d` task (built) | off |
+| 3 | renderer: goatnet-level `image_registry` for every pinned image; no outside-registry login on a host whose pins name the registry | unset |
 | 4 | the registry image (`goat_registry_image`) as a component of the pin table, so the site bundle carries it | — |
-| 5 | `goatbuilder bundle` carries each goatcore image's attestations; goatbuilder fill from upstream and from a bundle, loading the registry image from the bundle first on a goatnet with no route out; preflight reads the registry | off |
+| 5 | `goatbuilder bundle` carries each goatcore image's attestations; goatbuilder fill from upstream and from a bundle, loading the registry image from the bundle first on a goatnet with no route out, with garbage collection of unpinned digests; preflight reads the registry | off |

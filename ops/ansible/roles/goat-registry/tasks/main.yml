@@ -1,0 +1,6 @@
+---
+# goat-registry: ADR 1350. Off unless goat_registry_enabled.
+
+- name: goat-registry | deploy
+  ansible.builtin.include_tasks: deploy.yml
+  when: goat_registry_enabled | bool

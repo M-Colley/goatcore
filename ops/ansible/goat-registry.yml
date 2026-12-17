@@ -1,0 +1,24 @@
+---
+# ops/ansible/goat-registry.yml
+#
+# The goatnet's own image registry on the site-cache host (ADR 1350,
+# docs/design/goat-image-registry.md). Off unless the host's group sets
+# goat_registry_enabled: true; with it false the play changes nothing.
+#
+# Usage:
+#   ansible-playbook -i <inventory> goat-registry.yml -e target=<site-cache group or host>
+#
+# Per-site settings (group_vars of the site-cache host):
+#   goat_registry_enabled: true
+#   goat_registry_read_bind: <the host's site address>
+#   goat_registry_tls_cert_src / _tls_key_src / _client_ca_src: files from the internal CA
+#   goat_registry_fill_htpasswd: "{{ lookup('env', '<variable>') }}"
+# Hosts that pull from it get the trust from the docker-engine role
+# (docker_engine_image_registry and its three *_src files).
+
+- name: goat-registry
+  hosts: "{{ target }}"
+  become: true
+  gather_facts: false
+  roles:
+    - role: goat-registry

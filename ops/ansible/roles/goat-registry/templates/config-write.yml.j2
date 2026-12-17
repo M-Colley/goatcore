@@ -1,0 +1,20 @@
+# Rendered by ops/ansible/roles/goat-registry. Edit the role, not this file.
+# Write listener: loopback only, the fill's password (ADR 1350 decision 5).
+version: 0.1
+log:
+  accesslog:
+    disabled: false
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+  delete:
+    enabled: true
+http:
+  addr: 0.0.0.0:5444
+  tls:
+    certificate: /etc/goat-registry/server.crt
+    key: /etc/goat-registry/server.key
+auth:
+  htpasswd:
+    realm: goat-registry-fill
+    path: /etc/goat-registry/htpasswd

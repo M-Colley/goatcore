@@ -1,0 +1,21 @@
+# Rendered by ops/ansible/roles/goat-registry. Edit the role, not this file.
+# Read listener: mutual TLS, storage read-only (ADR 1350 decisions 4 and 5).
+version: 0.1
+log:
+  accesslog:
+    disabled: false
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+  maintenance:
+    readonly:
+      enabled: true
+    uploadpurging:
+      enabled: false
+http:
+  addr: 0.0.0.0:5443
+  tls:
+    certificate: /etc/goat-registry/server.crt
+    key: /etc/goat-registry/server.key
+    clientcas:
+      - /etc/goat-registry/client-ca.crt

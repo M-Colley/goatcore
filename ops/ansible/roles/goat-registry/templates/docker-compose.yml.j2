@@ -1,0 +1,68 @@
+# Rendered by ops/ansible/roles/goat-registry. Edit the role, not this file.
+# ADR 1350; docs/design/goat-image-registry.md section 2. Each service carries the
+# service profile of docs/design/container-service-profiles.md: from the profile
+# filters when goat_registry_service_profile is true, written out the same
+# otherwise.
+services:
+  registry-read:
+    image: {{ goat_registry_image }}
+    container_name: goat-registry-read
+    restart: unless-stopped
+    command: ["serve", "/etc/goat-registry/config.yml"]
+{% if goat_registry_service_profile | bool %}
+{{ 'registry-read' | container_service_profile }}
+{% else %}
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+{% endif %}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: {{ goat_registry_memory_limit }}
+{% if goat_registry_service_profile | bool %}
+{{ 'registry-read' | container_service_profile_pids(goat_registry_service_profile_pids_limit) }}
+{% else %}
+          pids: {{ goat_registry_service_profile_pids_limit['registry-read'] }}
+{% endif %}
+    volumes:
+      - {{ goat_registry_compose_dir }}/config-read.yml:/etc/goat-registry/config.yml:ro
+      - {{ goat_registry_compose_dir }}/tls/server.crt:/etc/goat-registry/server.crt:ro
+      - {{ goat_registry_compose_dir }}/tls/server.key:/etc/goat-registry/server.key:ro
+      - {{ goat_registry_compose_dir }}/tls/client-ca.crt:/etc/goat-registry/client-ca.crt:ro
+      - {{ goat_registry_storage_dir }}:/var/lib/registry:ro
+    ports:
+      - "{{ ('[' ~ goat_registry_read_bind ~ ']') if (':' in goat_registry_read_bind and not goat_registry_read_bind.startswith('[')) else goat_registry_read_bind }}:{{ goat_registry_read_port }}:5443"
+  registry-write:
+    image: {{ goat_registry_image }}
+    container_name: goat-registry-write
+    restart: unless-stopped
+    command: ["serve", "/etc/goat-registry/config.yml"]
+{% if goat_registry_service_profile | bool %}
+{{ 'registry-write' | container_service_profile }}
+{% else %}
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
+{% endif %}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: {{ goat_registry_memory_limit }}
+{% if goat_registry_service_profile | bool %}
+{{ 'registry-write' | container_service_profile_pids(goat_registry_service_profile_pids_limit) }}
+{% else %}
+          pids: {{ goat_registry_service_profile_pids_limit['registry-write'] }}
+{% endif %}
+    volumes:
+      - {{ goat_registry_compose_dir }}/config-write.yml:/etc/goat-registry/config.yml:ro
+      - {{ goat_registry_compose_dir }}/tls/server.crt:/etc/goat-registry/server.crt:ro
+      - {{ goat_registry_compose_dir }}/tls/server.key:/etc/goat-registry/server.key:ro
+      - {{ goat_registry_compose_dir }}/tls/htpasswd:/etc/goat-registry/htpasswd:ro
+      - {{ goat_registry_storage_dir }}:/var/lib/registry
+    ports:
+      - "127.0.0.1:{{ goat_registry_write_port }}:5444"

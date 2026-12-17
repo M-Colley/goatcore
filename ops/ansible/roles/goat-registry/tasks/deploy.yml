@@ -1,0 +1,105 @@
+---
+- name: goat-registry | required settings are set
+  ansible.builtin.assert:
+    that:
+      - goat_registry_read_bind | length > 0
+      - goat_registry_read_bind not in ['0.0.0.0', '::', '[::]']
+      - goat_registry_tls_cert_src | length > 0
+      - goat_registry_tls_key_src | length > 0
+      - goat_registry_client_ca_src | length > 0
+      - goat_registry_fill_htpasswd | length > 0
+    fail_msg: >-
+      goat-registry needs goat_registry_read_bind (the site address,
+      not every address), goat_registry_tls_cert_src, _tls_key_src,
+      _client_ca_src (files from the internal CA) and goat_registry_fill_htpasswd.
+    quiet: true
+
+- name: goat-registry | directories
+  become: true
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ goat_registry_compose_dir }}", mode: "0755" }
+    - { path: "{{ goat_registry_compose_dir }}/tls", mode: "0700" }
+    - { path: "{{ goat_registry_storage_dir }}", mode: "0700" }
+  loop_control:
+    label: "{{ item.path }}"
+
+# diff: false keeps the server key out of --diff output.
+- name: goat-registry | server certificate and client CA
+  become: true
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ goat_registry_compose_dir }}/tls/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: "{{ goat_registry_tls_cert_src }}", dest: server.crt, mode: "0644" }
+    - { src: "{{ goat_registry_tls_key_src }}", dest: server.key, mode: "0600" }
+    - { src: "{{ goat_registry_client_ca_src }}", dest: client-ca.crt, mode: "0644" }
+  loop_control:
+    label: "{{ item.dest }}"
+  diff: false
+  register: _gir_tls
+
+# The fill credential reaches the host on standard input, never in a module
+# argument or a temporary file Ansible writes; it is written only when its
+# checksum differs, so a second run changes nothing.
+- name: goat-registry | fill credential on the host
+  become: true
+  ansible.builtin.stat:
+    path: "{{ goat_registry_compose_dir }}/tls/htpasswd"
+    get_checksum: true
+    checksum_algorithm: sha256
+  register: _gir_htpasswd_now
+
+- name: goat-registry | fill credential
+  become: true
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - 'umask 077 && cat > "$1.new" && mv -f "$1.new" "$1"'
+      - sh
+      - "{{ goat_registry_compose_dir }}/tls/htpasswd"
+    stdin: "{{ goat_registry_fill_htpasswd | trim }}"
+    stdin_add_newline: true
+  when: >-
+    not _gir_htpasswd_now.stat.exists
+    or _gir_htpasswd_now.stat.checksum != ((goat_registry_fill_htpasswd | trim) ~ '\n') | hash('sha256')
+  changed_when: true
+  no_log: true
+  register: _gir_htpasswd
+
+- name: goat-registry | listener configuration
+  become: true
+  ansible.builtin.template:
+    src: "config-{{ item }}.yml.j2"
+    dest: "{{ goat_registry_compose_dir }}/config-{{ item }}.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [read, write]
+  register: _gir_config
+
+- name: goat-registry | compose file
+  become: true
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ goat_registry_compose_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: goat-registry | up
+  become: true
+  community.docker.docker_compose_v2:
+    project_src: "{{ goat_registry_compose_dir }}"
+    state: present
+    pull: missing
+    recreate: "{{ 'always' if (_gir_tls.changed or _gir_htpasswd.changed or _gir_config.changed) else 'auto' }}"

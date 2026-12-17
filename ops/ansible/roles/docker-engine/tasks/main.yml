@@ -347,6 +347,16 @@
   ansible.builtin.import_tasks: ghcr-login.yml
   tags: [ghcr-login]
 
+# Trust the goatnet's own image registry with this host's client certificate
+# (tasks/image-registry-trust.yml, ADR 1350). Nothing when the registry is unset.
+- name: Trust the goatnet image registry
+  ansible.builtin.include_tasks:
+    file: image-registry-trust.yml
+    apply:
+      tags: [image-registry-trust]
+  when: docker_engine_image_registry | length > 0
+  tags: [image-registry-trust]
+
 # Docker group membership (opt-in, root-equivalent). See the trade-off on
 # docker_group_members in defaults/main.yml. An empty default makes both
 # tasks a no-op; existing membership is retained. The docker group is created

@@ -1,0 +1,50 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# goat-registry: the site's own image registry on the site-cache host
+# (ADR 1350, docs/design/goat-image-registry.md section 2). Two listeners of
+# one registry image on one storage directory:
+#   read  - the site address, mutual TLS (a client certificate from the
+#           goatnet's internal CA), storage read-only
+#   write - loopback only, the fill's password, used by goatbuilder's fill
+# Off unless the site's group sets goat_registry_enabled.
+
+goat_registry_enabled: false
+
+# CNCF Distribution, the image ops/recipes/local-registry/ tests against.
+goat_registry_image: "docker.io/library/registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e"
+
+goat_registry_compose_dir: /opt/goat-registry
+goat_registry_storage_dir: /opt/docker-data/goat-registry
+
+# The site address hosts reach the read listener at. Required when enabled:
+# the read listener never binds to every address.
+goat_registry_read_bind: ""
+goat_registry_read_port: 5443
+goat_registry_write_port: 5444
+
+# Files on the controller, issued by the internal CA (cert-sign): the
+# registry's server certificate (serverAuth, SAN the name hosts use) and key,
+# and the CA certificate that verifies host client certificates. Required
+# when enabled.
+goat_registry_tls_cert_src: ""
+goat_registry_tls_key_src: ""
+goat_registry_client_ca_src: ""
+
+# The fill's credential: one htpasswd line (bcrypt). Set from the
+# controller's environment in the site's group_vars, never committed.
+# Required when enabled.
+goat_registry_fill_htpasswd: ""
+
+# Service profile (docs/design/container-service-profiles.md). True: the shared
+# profile filters write it. False: the role writes the same settings itself
+# (cap_drop ALL, no-new-privileges, read-only root, tmpfs /tmp, the pids
+# limit), so both services are confined either way.
+goat_registry_service_profile: false
+# Process limits: 4x the peak process count measured with the profile on,
+# never below 128. Measured 2026-12-16, Docker 29.1.3, during a fill and three
+# pulls: read 22, write 25 at most, so the floor of 128 applies to both.
+goat_registry_service_profile_pids_limit:
+  registry-read: 128
+  registry-write: 128
+goat_registry_memory_limit: 512M

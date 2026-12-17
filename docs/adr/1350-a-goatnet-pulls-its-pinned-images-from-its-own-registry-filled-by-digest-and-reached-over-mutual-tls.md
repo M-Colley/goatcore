@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — not built. Design: [`goat-image-registry.md`](../design/goat-image-registry.md) |
+| Status | Proposed — built in part, off by default: the registry role `goat-registry` and the host trust in `docker-engine` (build step 2). Not built: the pin rewrite, the registry image in the pin table, and the fill (steps 3 to 5). Design: [`goat-image-registry.md`](../design/goat-image-registry.md) |
 | Date | 2026-12-16 |
 | Repo scope | goat core (goatbuilder, the pin renderer, the site-cache host roles, the `docker-engine` role) |
 | Supersedes | — |
