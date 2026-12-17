@@ -756,7 +756,7 @@ export BURST_DURATION=""
 # ops/scripts/secrets-session, ops/secrets/posture.py
 export BW_SESSION=""
 
-# ops/ci/check-compose-memory-is-variable.sh
+# ops/ci/check-compose-memory-is-variable.sh, ops/ci/check-compose-security-profile.sh
 export B_MEMORY=""
 
 # ops/goatbuilder/c3-measure.sh
@@ -873,7 +873,7 @@ export CF_API_BASE=""
 # ops/rpi-base-image/04-enroll-yubikey.sh
 export CHALLENGE=""
 
-# ops/ci/check-compose-memory-is-variable.sh
+# ops/ci/check-compose-memory-is-variable.sh, ops/ci/check-compose-security-profile.sh
 export CHECK_ROOT=""
 
 # ops/scripts/render-doc-pdf.sh, ops/scripts/render-netbird-groups-reference.sh

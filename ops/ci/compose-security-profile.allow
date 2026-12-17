@@ -1,0 +1,95 @@
+# ops/ci/compose-security-profile.allow — compose files whose services do not
+# carry a container service profile yet (ops/ci/check-compose-security-profile.sh,
+# docs/design/container-service-profiles.md). One path per line.
+#
+# Convert a file's services (the role's <prefix>_service_profile switch, off by
+# default, and a measured <prefix>_service_profile_pids_limit entry per service)
+# and delete its line; the check fails while a converted file is still listed.
+# A line added here is not refused by the check: it shows in review, where it
+# needs a reason the file cannot carry a profile yet.
+#
+# Seeded 2026-12-16 from the tree as it stood: every compose file with a service.
+ops/ansible/roles/audit-subscriber/templates/docker-compose.yml.j2
+ops/ansible/roles/consistency-console/templates/docker-compose.aggregate.yml.j2
+ops/ansible/roles/consistency-console/templates/docker-compose.yml.j2
+ops/ansible/roles/consistency-health/templates/docker-compose.yml.j2
+ops/ansible/roles/crypto-posture/templates/docker-compose.yml.j2
+ops/ansible/roles/docker-registry-mirror/templates/docker-compose.yml.j2
+ops/ansible/roles/door-admit/templates/docker-compose.yml.j2
+ops/ansible/roles/fabric-crawler/templates/docker-compose.yml.j2
+ops/ansible/roles/fabric-health/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-docs/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-fed-republisher/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-get/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-logship/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-public-mtls-crutch/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-zenoh-edge/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-zenoh-portal/templates/docker-compose.yml.j2
+ops/ansible/roles/goat-zenoh/templates/docker-compose.yml.j2
+ops/ansible/roles/grant-keyd/templates/docker-compose.yml.j2
+ops/ansible/roles/icam-keycloak-cac/templates/docker-compose.yml.j2
+ops/ansible/roles/icam-mtls-proxy/templates/docker-compose.yml.j2
+ops/ansible/roles/id-admin-console/templates/docker-compose.id-admin-console.yml.j2
+ops/ansible/roles/intake-mesh-advisory/templates/docker-compose.yml.j2
+ops/ansible/roles/lan-coredns/templates/docker-compose.yml.j2
+ops/ansible/roles/mesh-coredns/templates/docker-compose.yml.j2
+ops/ansible/roles/mesh-health/templates/docker-compose.yml.j2
+ops/ansible/roles/minio/templates/docker-compose.yml.j2
+ops/ansible/roles/node-exporter/templates/docker-compose.yml.j2
+ops/ansible/roles/node-net-health/templates/docker-compose.yml.j2
+ops/ansible/roles/ntp-health-pub/templates/docker-compose.yml.j2
+ops/ansible/roles/oauth2-proxy-provider-ca/templates/docker-compose.provider-ca.yml.j2
+ops/ansible/roles/oauth2-proxy-surface/templates/docker-compose.yml.j2
+ops/ansible/roles/obs-host/templates/docker-compose.yml.j2
+ops/ansible/roles/obs-log-receiver/templates/docker-compose.yml.j2
+ops/ansible/roles/onboard-intake-collector/templates/docker-compose.yml.j2
+ops/ansible/roles/onboard-runner/templates/docker-compose.yml.j2
+ops/ansible/roles/ory/templates/docker-compose.ory-mtls.yml.j2
+ops/ansible/roles/otel-collector/templates/docker-compose.yml.j2
+ops/ansible/roles/peer-health/templates/docker-compose.yml.j2
+ops/ansible/roles/presence-health/templates/docker-compose.yml.j2
+ops/ansible/roles/relay-health/templates/docker-compose.relay-health-mtls.yml.j2
+ops/ansible/roles/relay-health/templates/docker-compose.relay-health-o2p-mtls.yml.j2
+ops/ansible/roles/smtp-sink/templates/docker-compose.yml.j2
+ops/ansible/roles/spire/templates/docker-compose.spire-bundle.yml.j2
+ops/ansible/roles/surface-visit/templates/docker-compose.yml.j2
+ops/ansible/roles/time-health/templates/docker-compose.yml.j2
+ops/ansible/templates/lan-traefik/docker-compose.lan-tls.yml.j2
+ops/ansible/templates/tak-docker-compose.yml.j2
+ops/ansible/templates/traefik-acme/docker-compose.acme.yml.j2
+ops/compose/goat-obs/docker-compose.yml
+ops/compose/mgmt-host/docker-compose.admit-audit.yml
+ops/compose/mgmt-host/docker-compose.compliance-proxy.yml
+ops/compose/mgmt-host/docker-compose.dashboard-admin.yml
+ops/compose/mgmt-host/docker-compose.dashboard.yml
+ops/compose/mgmt-host/docker-compose.isitup.yml.j2
+ops/compose/mgmt-host/docker-compose.minio-tls.yml
+ops/compose/mgmt-host/docker-compose.oauth2-proxy-dashboard-admin.yml
+ops/compose/mgmt-host/docker-compose.oauth2-proxy-dashboard.yml
+ops/compose/mgmt-host/docker-compose.oauth2-proxy-id-console.yml
+ops/compose/mgmt-host/docker-compose.obs.yml
+ops/compose/mgmt-host/docker-compose.ory.yml
+ops/compose/mgmt-host/docker-compose.phase2.yml
+ops/compose/mgmt-host/docker-compose.relay-health.yml
+ops/compose/mgmt-host/docker-compose.spire-agent.yml
+ops/compose/mgmt-host/docker-compose.spire.yml
+ops/compose/mgmt-host/docker-compose.yml
+ops/compose/relay-health-standalone/docker-compose.public.yml
+ops/compose/relay-health-standalone/docker-compose.yml
+ops/federation-smoke/docker-compose.yml
+ops/goat-id-console/test/integration/docker-compose.yml
+ops/goat-relay/docker-compose.yml
+ops/identity/cac-live-test/docker-compose.keycloak-full.yml
+ops/identity/cac-live-test/docker-compose.mtls-full.yml
+ops/identity/federation-proof/docker-compose.yml
+ops/identity/keycloak-cac-proof/docker-compose.yml
+ops/identity/mtls-proxy-proof/docker-compose.yml
+ops/monitoring/docker-compose.yml
+ops/netbird-loadtest/stack/compose.yml
+ops/postgres/docker-compose.yml
+ops/serve/docker-compose.yml
+ops/signal-federation-probe/docker-compose.yml
+ops/smoketest/docker-compose.yml
+ops/snitch/docker-compose.prod-orin.yml
+ops/snitch/docker-compose.yml
+ops/zenoh/docker-compose.yml

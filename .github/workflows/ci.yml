@@ -1144,6 +1144,7 @@ jobs:
           for guard in \
             ops/ci/check-bare-portal-http-guards.sh \
             ops/ci/check-compose-memory-limits.sh \
+            ops/ci/check-compose-security-profile.sh \
             ops/ci/check-compose-overlay-safety.sh \
             ops/ci/check-edge-profile-isolation.sh \
             ops/ci/check-federation-e2e-follows-inputs.sh \

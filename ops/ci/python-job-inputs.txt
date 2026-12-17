@@ -384,6 +384,7 @@ tests/check-active-work-parses.bats
 tests/check-bandwidth-categories.bats
 tests/check-bash-portability.bats
 tests/check-compose-memory-is-variable.bats
+tests/check-compose-security-profile.bats
 tests/check-ghcr-namespace-parity.bats
 tests/check-grafana-dashboard-promql.bats
 tests/check-killed-subshells-clear-exit-trap.bats

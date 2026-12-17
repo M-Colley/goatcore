@@ -22,6 +22,7 @@ crates/panoscope-core/src/aclcheck.rs
 docs/RELEASE-CONTENTS.md
 docs/adr/1172-identity-does-not-cross-a-goatnet-boundary.md
 docs/design/consistency-foundation.md
+docs/design/container-service-profiles.md
 docs/design/data-access-cop.md
 docs/design/deployment-e2e.md
 docs/design/environment-parity.md
