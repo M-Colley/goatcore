@@ -89,3 +89,38 @@ func TestOwnedRecordEditsAnswerNotOwnerSite(t *testing.T) {
 		do(k, http.StatusOK, "")
 	}
 }
+
+// An access request is decided at the site that received it; elsewhere the
+// refusal names that site.
+func TestAccessRequestDecisionNamesTheOwnerSite(t *testing.T) {
+	ts, reg := newMachineServer(t)
+	ctx := t.Context()
+	at := func(site string) {
+		t.Helper()
+		registrytest.RecordSite(t, reg.DB(), site)
+		if err := reg.SetSite(ctx, site); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at("site_a")
+	if err := reg.CreateVendor(ctx, &registry.Vendor{Prefix: "orga", DisplayName: "orga"}); err != nil {
+		t.Fatal(err)
+	}
+	c := ts.Client()
+	resp := doJSON(t, c, "POST", ts.URL+"/api/access/requests", "dev-operator-key",
+		map[string]any{"producer": "orga", "grantee_kind": "org", "grantee_id": "acme"})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create request: %d %s", resp.StatusCode, mustReadBody(t, resp))
+	}
+	id, _ := mustReadJSON(t, resp)["id"].(string)
+
+	at("site_b")
+	for _, action := range []string{"approve", "decline"} {
+		resp := doJSON(t, c, "POST", ts.URL+"/api/access/requests/"+id+"/"+action, "dev-operator-key", map[string]any{})
+		body := mustReadBody(t, resp)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(body, "not_owner_site") ||
+			!strings.Contains(body, "must record its decision") || !strings.Contains(body, "belongs to site site_a") {
+			t.Errorf("%s at site_b: %d %s, want 409 not_owner_site naming site_a", action, resp.StatusCode, body)
+		}
+	}
+}

@@ -504,7 +504,8 @@ its own code and says what is recorded and what is still open:
 | `offboard_keys_open` | The offboard | Some of the person's operator keys may still work |
 | `approval_not_recorded` | The completed request, the relationship, or both; the message names which | The approval; no access was given |
 | `sponsor_approval_not_recorded` | The completed request | The sponsor approval |
+| `approval_unconfirmed` | What the message names, if anything | Whether the sponsor or admin approval was recorded: the database did not confirm the write. Check the request's state before approving it again |
 
 "The console could not complete this decision" is the answer to a server fault
-when nothing was recorded. In both cases the cause goes to the console's log,
+when nothing was recorded. In every case the cause goes to the console's log,
 not to the answer.

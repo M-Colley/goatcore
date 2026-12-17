@@ -1546,12 +1546,14 @@ func logDecideFault(id, action string, err error) {
 	slog.Error("onboarding decision failed", attrs...)
 }
 
-// Codes for a decision that stopped after part of it was recorded (error
-// catalog X-CONSOLE-001 to X-CONSOLE-003).
+// Codes for a decision that stopped after part of it was recorded, or whose
+// write the database did not confirm (error catalog X-CONSOLE-001 to
+// X-CONSOLE-004).
 const (
 	codeOffboardKeysOpen           = "offboard_keys_open"
 	codeApprovalNotRecorded        = "approval_not_recorded"
 	codeSponsorApprovalNotRecorded = "sponsor_approval_not_recorded"
+	codeApprovalUnconfirmed        = "approval_unconfirmed"
 )
 
 var useOwningSite = onboardRecovery{Action: "use_owning_site", Message: "Open the request at the owning site and record the decision there."}
@@ -1578,16 +1580,33 @@ func afterSave(derr *decideError, code, saved string) *decideError {
 // approvalSaved says what an admin approval recorded before it was refused,
 // or "" when it recorded nothing.
 func approvalSaved(draft, relationship bool) string {
-	const open = " This approval was not recorded and gave no access."
+	saved := savedText(draft, relationship)
+	if saved == "" {
+		return ""
+	}
+	return saved + " This approval was not recorded and gave no access."
+}
+
+// savedText names what an approval recorded before its own write, or "".
+func savedText(draft, relationship bool) string {
 	switch {
 	case draft && relationship:
-		return "The completed request and the relationship were saved." + open
+		return "The completed request and the relationship were saved."
 	case draft:
-		return "The completed request was saved." + open
+		return "The completed request was saved."
 	case relationship:
-		return "The relationship was saved." + open
+		return "The relationship was saved."
 	}
 	return ""
+}
+
+// approvalUnconfirmed answers an approval whose write the database did not
+// confirm (onboardstore.ErrWriteUnconfirmed): it may or may not be recorded.
+func approvalUnconfirmed(err error, saved string) *decideError {
+	return &decideError{status: http.StatusInternalServerError, code: codeApprovalUnconfirmed, cause: err,
+		saved: strings.TrimSpace(saved + " The console could not confirm whether this approval was recorded."),
+		recovery: &onboardRecovery{Action: "review_request",
+			Message: "Open the request in the onboarding queue and check its current state. Approve it again only if it still waits for this approval."}}
 }
 
 // codeNotOwner is the machine token for a write refused because another site
@@ -1991,6 +2010,9 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			return "", derr
 		}
 		if err := s.Onboard.DecideProposal(r.Context(), id, onboardstore.ProposalSponsorApproved, decidedBy, note); err != nil {
+			if errors.Is(err, onboardstore.ErrWriteUnconfirmed) {
+				return "", approvalUnconfirmed(err, savedText(draft, false))
+			}
 			saved := ""
 			if draft {
 				saved = "The completed request was saved. This sponsor approval was not recorded."
@@ -2090,6 +2112,9 @@ func (s *Server) decideProposal(r *http.Request, id, action, decidedBy, note, re
 			}
 			if rq, refused := asRunnerQueueRefusal7788(err); refused {
 				return stop(&decideError{status: http.StatusForbidden, msg: rq.Msg})
+			}
+			if errors.Is(err, onboardstore.ErrWriteUnconfirmed) {
+				return "", approvalUnconfirmed(err, savedText(draft, rel != ""))
 			}
 			return stop(decideStoreError(err, "could not record approval"))
 		}

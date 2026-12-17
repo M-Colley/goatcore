@@ -314,7 +314,7 @@ func writeDecideError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, registry.ErrRequestNotPending):
 		writeRecoverableError(w, http.StatusConflict, "not_pending", "Someone already decided this access request.", refreshRequests)
 	case errors.Is(err, registry.ErrNotOwnerSite):
-		writeRecoverableError(w, http.StatusConflict, "not_owner_site", "The site that received this access request must record its decision.", useOwningSite)
+		writeRecoverableError(w, http.StatusConflict, "not_owner_site", "The site that received this access request must record its decision: "+err.Error()+".", useOwningSite)
 	default:
 		return false
 	}

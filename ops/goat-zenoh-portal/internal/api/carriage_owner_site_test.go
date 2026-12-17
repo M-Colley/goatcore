@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/carriage"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
@@ -87,5 +88,18 @@ func TestCarriage_PodAnswersNotOwnerSiteAwayFromItsSlotsOwner(t *testing.T) {
 	at("site_a")
 	if g := f.generation(pod, podKey); g.Generation != 3 {
 		t.Fatalf("site_a's rendering after its generation 2 = generation %d, want 3", g.Generation)
+	}
+
+	// A waiting pod change names the site that decides it.
+	dev, _, _ := f.enroll("bob-dev", "bob", nil)
+	res := f.mustCall(http.StatusOK, "POST", "/api/carriage/pods/"+pod+"/ledger", podKey,
+		f.podIdentity(pod).upload(t, carriage.LedgerEntry{Seq: 1, Action: "allow", RuleID: "lr_a", SourceSlot: dev, Until: days(1)}))
+	lid := res["entries"].([]any)[0].(map[string]any)["local_rule_id"].(string)
+	at("site_b")
+	code, m, raw := f.call("POST", "/api/carriage/local-rules/"+lid+"/lapse", f.alice, nil)
+	detail, _ := m["detail"].(string)
+	if code != http.StatusConflict || codeOf(m) != "not_owner_site" ||
+		!strings.Contains(detail, "must record its decision") || !strings.Contains(detail, "make this change at site site_a") {
+		t.Fatalf("a decision on a pod change at site_b: %d %s, want 409 not_owner_site naming site_a", code, raw)
 	}
 }

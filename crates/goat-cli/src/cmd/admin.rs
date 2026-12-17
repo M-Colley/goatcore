@@ -7549,7 +7549,7 @@ fn offboard_conflict_note(id: &str, handle: &str, env: &str, status: &str) -> St
 fn offboard_failure_note(e: &PortalError, id: &str, handle: &str, env: &str) -> String {
     if e.error_code() == Some("offboard_keys_open") {
         return format!(
-            "  warning: proposal {id} (handle {handle} env {env}) is recorded as offboarded, but the console could not revoke all of the person's operator keys, and a remaining key may still work. List them with `goat admin operator-key list --status active` and revoke each one with `goat admin operator-key revoke <id>`."
+            "  warning: proposal {id} (handle {handle} env {env}) is recorded as offboarded, but the console could not revoke all of the person's operator keys, and a remaining key may still work. List them with `goat admin operator-key list --status all` and revoke each requested or active one with `goat admin operator-key revoke <id>`."
         );
     }
     format!(
@@ -7722,7 +7722,10 @@ async fn revoke_operator_keys(
             continue;
         }
         match portal.decide_operator_key(&r.id, action, note).await {
-            Ok(_) => {
+            Ok(row) => {
+                if !row.warning.is_empty() {
+                    eprintln!("  warning: portal key {}: {}", r.id, row.warning);
+                }
                 if action == "revoke" {
                     revoked += 1;
                 } else {
@@ -8369,7 +8372,8 @@ async fn revoke_one(
             eprintln!(
                 "  warning: portal-key list failed for {handle}: {e}\n           \
                  portal keys were NOT cut — re-run this revoke, or use \
-                 `goat admin operator-key list --status active` then `revoke <id>`."
+                 `goat admin operator-key list --status all` then `revoke <id>` for each \
+                 requested or active one."
             );
             OperatorKeyRevoke {
                 summary: "failed".to_string(),
@@ -10924,6 +10928,11 @@ mod tests {
             .unwrap_err();
         let note = offboard_failure_note(&e, "p1", "alice", "zagros");
         assert!(note.contains("is recorded as offboarded"), "{note}");
+        assert!(
+            note.contains("goat admin operator-key list --status all"),
+            "{note}"
+        );
+        assert!(note.contains("each requested or active one"), "{note}");
         assert!(
             note.contains("goat admin operator-key revoke <id>"),
             "{note}"
@@ -14968,8 +14977,12 @@ async fn run_operator_key(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
                         "id": row.id, "handle": row.handle, "status": row.status,
+                        "warning": row.warning,
                     }))?
                 );
+            } else if !row.warning.is_empty() {
+                println!("revoked {}", row.handle);
+                eprintln!("  warning: {}", row.warning);
             } else {
                 println!(
                     "revoked {} — the key file is gone; the portal stops accepting it on its \

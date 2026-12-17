@@ -4329,6 +4329,7 @@ mod tests {
             status: status.into(),
             fingerprint: String::new(),
             decided_by: String::new(),
+            warning: String::new(),
         }
     }
 

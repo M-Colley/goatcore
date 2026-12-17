@@ -13,6 +13,28 @@ const grantFields = new Map([
   ["justification", "p-justification"], ["effective_to", "p-expiry"],
 ]);
 
+// The values each form last sent, by field.
+const lastSent = new WeakMap();
+
+// Notes what form sends now. latest() is false once the form was sent again or
+// removed; changed() names the fields edited since.
+function startSubmission(form, fields) {
+  const sent = new Map([...fields].map(([field, id]) => [field, $(id).value]));
+  lastSent.set(form, sent);
+  return {
+    latest: () => form.isConnected && lastSent.get(form) === sent,
+    changed: () => new Set([...fields].filter(([field, id]) => $(id)?.value !== sent.get(field)).map(([field]) => field)),
+  };
+}
+
+// Shows a failed read in place of the list, with a button that reads it again.
+function showListError(el, error, reload, label) {
+  const notice = document.createElement("p");
+  notice.className = "warn";
+  el.replaceChildren(notice);
+  showRequestError(error, notice, reload, label);
+}
+
 // A short honest badge for a producer's effective access lane: a restricted
 // lane (org|controlled) draws the warn pill so the catalog reads at a glance.
 function accessBadge(eff) {
@@ -74,6 +96,7 @@ function showRequestForm(producer) {
     ev.preventDefault();
     clearPortalFieldErrors(form);
     $("rq-msg").textContent = "";
+    const submission = startSubmission(form, requestFields);
     try {
       await api("/api/access/requests", {
         method: "POST",
@@ -84,11 +107,13 @@ function showRequestForm(producer) {
           justification: $("rq-justification").value.trim(),
         }),
       });
+      loadInbox();
+      if (!submission.latest()) return;
       $("request-status").textContent = "Requested — the producer's custodian will decide.";
       el.innerHTML = "";
-      loadInbox();
     } catch (e) {
-      showPortalFormError(form, $("rq-msg"), e, requestFields);
+      if (!submission.latest()) return;
+      showPortalFormError(form, $("rq-msg"), e, requestFields, undefined, undefined, submission.changed());
     }
   });
 }
@@ -99,7 +124,7 @@ async function loadInbox() {
   try {
     rows = (await api("/api/access/requests?status=pending")).requests || [];
   } catch (e) {
-    el.innerHTML = `<p class="warn">${escapeHTML(e.message)}</p>`;
+    showListError(el, e, loadInbox, "Refresh inbox");
     return;
   }
   if (!rows.length) {
@@ -147,7 +172,7 @@ async function loadGrants() {
   try {
     rows = (await api("/api/access/grants")).grants || [];
   } catch (e) {
-    el.innerHTML = `<p class="warn">${escapeHTML(e.message)}</p>`;
+    showListError(el, e, loadGrants, "Refresh grants");
     return;
   }
   if (!rows.length) {
@@ -222,14 +247,18 @@ function wirePreempt() {
     };
     const exp = $("p-expiry").value;
     if (exp) body.effective_to = Math.floor(new Date(exp).getTime() / 1000);
+    const submission = startSubmission(form, grantFields);
     try {
       await api("/api/access/grants", { method: "POST", body: JSON.stringify(body) });
+      loadGrants();
+      if (!submission.latest()) return;
+      clearPortalFieldErrors(form);
       $("preempt-msg").textContent = "Granted.";
       form.reset();
-      loadGrants();
     } catch (e) {
+      if (!submission.latest()) return;
       const fallback = e.code === "unknown_org" ? "Choose a registered organization from the access directory." : undefined;
-      showPortalFormError(form, $("preempt-msg"), e, grantFields, fallback);
+      showPortalFormError(form, $("preempt-msg"), e, grantFields, fallback, undefined, submission.changed());
     }
   });
 }

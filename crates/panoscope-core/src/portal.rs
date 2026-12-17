@@ -1437,6 +1437,9 @@ pub struct OperatorKeyRow {
     pub fingerprint: String,
     #[serde(default)]
     pub decided_by: String,
+    /// Set by the console on a revoke it has something to say about.
+    #[serde(default)]
+    pub warning: String,
 }
 
 /// Response from `/api/onboard/operator-keys/{id}/collect` — the one and only

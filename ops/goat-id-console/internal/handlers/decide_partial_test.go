@@ -38,6 +38,21 @@ func onWrite(t *testing.T, s *Server, table, when, body string) {
 	}
 }
 
+// endSessionAtCommit ends the session that moves a proposal to status, at its
+// commit: an earlier fault would be a write the database surely rolled back.
+func endSessionAtCommit(t *testing.T, s *Server, status string) {
+	t.Helper()
+	for _, q := range []string{
+		`CREATE FUNCTION partial_test_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NULL; END $$`,
+		`CREATE CONSTRAINT TRIGGER partial_test_commit AFTER UPDATE ON onboard_proposals DEFERRABLE INITIALLY DEFERRED
+		 FOR EACH ROW WHEN (NEW.status = '` + status + `') EXECUTE FUNCTION partial_test_commit()`,
+	} {
+		if _, err := s.Onboard.DB().Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
 const raiseFault = `RAISE EXCEPTION '` + storeFault + `';`
 
 func captureLog(t *testing.T) *bytes.Buffer {
@@ -213,6 +228,54 @@ func TestDecidePartial_SponsorApprove(t *testing.T) {
 				t.Errorf("proposal = %+v, %v; want complete and still proposed", p, err)
 			}
 		})
+	}
+}
+
+// An approval whose reply the database never sent may be recorded or not. The
+// answer says so, and names what was saved before it.
+func TestDecidePartial_UnconfirmedApproval(t *testing.T) {
+	const unknown = "The console could not confirm whether this approval was recorded."
+	sponsorDraft := func(t *testing.T, s *Server) string {
+		return storeDraft(t, s, onboardstore.Prebound{Tier: "developer", Org: "org142x", Sector: "commercial"},
+			map[string]any{"name": "Test Enrollee", "email": "enrollee@org142x.test"})
+	}
+	for _, tc := range []struct {
+		name, action, status string
+		seed                 func(t *testing.T, s *Server) string
+		want                 string
+	}{
+		{"admin", "approve", onboardstore.ProposalApproved, func(t *testing.T, s *Server) string {
+			withOrgs(t, s, true)
+			registerOrg(t, s, "org142x", "commercial", "national", "ISL")
+			return seedGateProposal(t, s, "org142x", "commercial")
+		}, "The completed request and the relationship were saved. " + unknown},
+		{"sponsor", "sponsor-approve", onboardstore.ProposalSponsorApproved, sponsorDraft,
+			"The completed request was saved. " + unknown},
+		{"sponsor, complete request", "sponsor-approve", onboardstore.ProposalSponsorApproved, func(t *testing.T, s *Server) string {
+			id := sponsorDraft(t, s)
+			if done, left, err := s.CompleteDrafts(context.Background()); err != nil || done != 1 || left != 0 {
+				t.Fatalf("complete drafts: %d %d %v", done, left, err)
+			}
+			return id
+		}, unknown},
+	} {
+		for door, decide := range decideDoors {
+			t.Run(tc.name+"/"+door, func(t *testing.T) {
+				s := newOnboardTestServer(t)
+				id := tc.seed(t, s)
+				endSessionAtCommit(t, s, tc.status)
+				logs := captureLog(t)
+				code, body := decide(t, s, id, tc.action)
+				assertPartial(t, code, body, http.StatusInternalServerError, tc.want, "approval_unconfirmed",
+					"check its current state. Approve it again only if it still waits for this approval.")
+				if strings.Contains(body, "not recorded") || tc.want == unknown && strings.Contains(body, "saved") {
+					t.Errorf("the answer claims more than the console knows: %s", body)
+				}
+				if !strings.Contains(logs.String(), "57P01") {
+					t.Errorf("the log lacks the cause: %s", logs)
+				}
+			})
+		}
 	}
 }
 

@@ -746,3 +746,39 @@ async fn access_carriage_and_queue_render_the_actual_refusal() {
         }
     }
 }
+
+#[tokio::test]
+async fn operator_key_revoke_prints_the_consoles_warning() {
+    const WARNING: &str = "synthetic warning from the console";
+    let server = MockServer::start().await;
+    for (id, warning) in [("warned", WARNING), ("plain", "")] {
+        let mut body = json!({"id": id, "handle": "alice", "status": "revoked"});
+        if !warning.is_empty() {
+            body["warning"] = json!(warning);
+        }
+        Mock::given(method("POST"))
+            .and(path(format!("/api/onboard/operator-keys/{id}/revoke")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let revoke = ["admin", "operator-key", "revoke", id];
+
+        let out = goat(&server.uri(), &revoke).await;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        assert!(stdout.contains("revoked alice"), "{stdout}");
+        assert_eq!(
+            stdout.contains("stops accepting"),
+            warning.is_empty(),
+            "{stdout}"
+        );
+        assert_eq!(stderr.contains(WARNING), !warning.is_empty(), "{stderr}");
+
+        let out = goat(&server.uri(), &[&revoke[..], &["--json"]].concat()).await;
+        assert!(out.status.success(), "{out:?}");
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(answer["warning"], warning);
+    }
+}

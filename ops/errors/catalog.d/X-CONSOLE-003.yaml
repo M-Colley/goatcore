@@ -3,7 +3,7 @@ tool: goat-id-console
 title: the request was completed, but the sponsor approval was not recorded
 what: "The identity console answered sponsor_approval_not_recorded: it saved the completed request and then could not record the sponsor approval, so the request still waits for a sponsor. The HTTP status is 409 when another site owns the request and 500 otherwise; for a 500 the cause is in the console's log only."
 causes:
-  - the console's database refused or lost the write
+  - the console's database refused the write
   - someone else decided the request at the same moment
   - another site owns the request, so only that site records its approval
 fixes:

@@ -144,7 +144,8 @@ func IsRegisterContext7788(ctx context.Context) bool {
 func (s *Store) execAdmitted7788(ctx context.Context, id, status, update string, args ...any) (sql.Result, error) {
 	f, ok := runnerQueueChecks.Load(s)
 	if status != ProposalApproved || !ok {
-		return s.db.ExecContext(ctx, update, args...)
+		res, err := s.db.ExecContext(ctx, update, args...)
+		return res, commitError(err)
 	}
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -167,7 +168,7 @@ func (s *Store) execAdmitted7788(ctx context.Context, id, status, update string,
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, commitError(err)
 	}
 	return res, nil
 }

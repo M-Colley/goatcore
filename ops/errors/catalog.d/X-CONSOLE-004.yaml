@@ -1,0 +1,14 @@
+code: X-CONSOLE-004
+tool: goat-id-console
+title: the console could not confirm whether the approval was recorded
+what: "The identity console answered HTTP 500 approval_unconfirmed to a sponsor or admin approval: it sent the approval to its database and got no answer, so the approval may or may not be recorded. The message also names what was saved before it. The cause is in the console's log only."
+causes:
+  - the connection to the console's database was lost while the approval was written
+  - the console's database restarted or ended the session at that moment
+  - the request was cancelled before the database answered
+fixes:
+  - open the request in the onboarding queue and check its current state
+  - approve it again only if it still waits for this approval
+read: docs/design/three-stage-candidate-onboarding.md
+matches:
+  - "approval_unconfirmed"

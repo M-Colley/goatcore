@@ -16,7 +16,7 @@ The identity console answered HTTP 500 offboard_keys_open: the onboarding reques
 One line per step or alternative:
 
 ```text
-goat admin operator-key list --status active (find the person's remaining keys)
+goat admin operator-key list --status all (find the person's requested and active keys)
 goat admin operator-key revoke <id> (once for each one, or use the console's Operator keys page)
 do not offboard the request again; it is already offboarded, and the console answers 409
 ```

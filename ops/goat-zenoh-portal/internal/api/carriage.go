@@ -1143,7 +1143,7 @@ func (s *Server) loadLocalForDecision(w http.ResponseWriter, r *http.Request) (*
 	}
 	if err := s.reg.RequireLocalRuleOwner(r.Context(), lr.ID); err != nil {
 		if errors.Is(err, registry.ErrNotOwnerSite) {
-			writeRecoverableError(w, http.StatusConflict, "not_owner_site", "The site that owns this pod change must record its decision.",
+			writeRecoverableError(w, http.StatusConflict, "not_owner_site", "The site that owns this pod change must record its decision: "+err.Error()+".",
 				problemRecovery{Action: "use_owning_site", Message: "Open Pod Rules Waiting at the owning site and decide the change there."})
 		} else {
 			writeCarriageError(w, err)

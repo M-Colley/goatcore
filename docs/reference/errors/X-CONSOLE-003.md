@@ -8,7 +8,7 @@ The identity console answered sponsor_approval_not_recorded: it saved the comple
 
 ## Why it happens
 
-- the console's database refused or lost the write
+- the console's database refused the write
 - someone else decided the request at the same moment
 - another site owns the request, so only that site records its approval
 

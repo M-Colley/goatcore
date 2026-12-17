@@ -145,7 +145,7 @@ func (s *Store) ApproveReviewedProposal(ctx context.Context, p *Proposal, actor,
 	if err := queueSecurityAdvance(ctx, tx, p, intent); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return commitError(tx.Commit())
 }
 
 func (s *Store) checkSecurityAdvanceWrite(ctx context.Context, id string, res sql.Result, err error) error {

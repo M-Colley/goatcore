@@ -6,7 +6,7 @@ causes:
   - the console's database refused or lost the write that revokes a key
   - the console could not remove a key from its operator key directory
 fixes:
-  - "goat admin operator-key list --status active   (find the person's remaining keys)"
+  - "goat admin operator-key list --status all   (find the person's requested and active keys)"
   - "goat admin operator-key revoke <id>   (once for each one, or use the console's Operator keys page)"
   - do not offboard the request again; it is already offboarded, and the console answers 409
 read: docs/design/three-stage-candidate-onboarding.md
