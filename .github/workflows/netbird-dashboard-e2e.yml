@@ -27,6 +27,7 @@ on:
       - 'ops/ci/check-hydra-client-invariants.py'
       - 'ops/ci/test_hydra_client_invariants.py'
       - '.github/workflows/netbird-dashboard-e2e.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   workflow_dispatch:
   schedule:
     # Sundays 02:30 UTC — catch upstream image drift weekly.
@@ -56,7 +57,7 @@ jobs:
         with:
           python-version: '3.x'
       - name: Install PyYAML
-        run: pip install --no-input pyyaml
+        run: pip install --no-input --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: Run role structural test
         run: python3 ops/ansible/roles/netbird-dashboard/tests/test-structure.py
       - name: Run Codex Hydra-client invariant lint

@@ -13,6 +13,7 @@ on:
       - '.github/workflows/_release-binary.yml'
       - '.github/workflows/goatbuilder-release.yml'
       - '.github/workflows/goatbuilder-update-gate.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,7 +27,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 -m pip install --quiet pyyaml pytest
+      - run: python3 -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: The tool's tests
         run: python3 -m pytest -q ops/ci/test_goatbuilder_update_gate.py
       - name: The declared file loads, and select names the releases a candidate would face

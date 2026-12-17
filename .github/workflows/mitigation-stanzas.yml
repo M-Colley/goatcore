@@ -16,6 +16,7 @@ on:
       - ops/release/drills/**
       - ops/ci/check-mitigation-stanzas.py
       - .github/workflows/mitigation-stanzas.yml
+      - 'ops/ci/pip/requirements-ci-python.txt'
   workflow_dispatch:
 
 permissions:
@@ -37,7 +38,7 @@ jobs:
           python-version: '3.12'
       - name: deps
         timeout-minutes: 5
-        run: python3 -m pip install -q pyyaml
+        run: python3 -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: the report
         shell: bash
         run: python3 ops/ci/check-mitigation-stanzas.py | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,19 @@
+# ops/ci/pip-installs-unhashed.allow: workflow pip installs that are not held
+# by hash. Read by ops/ci/check-pip-installs-hashed.py.
+#
+# This list only SHRINKS. Move an install to a set in ops/ci/pip/ (README.md
+# there) and delete its line; the check fails on a new unhashed install AND on
+# a line that matches no install any more.
+#
+# Format: <workflow path> <the install's arguments>   # why it is still here
+.github/workflows/ansible-collections.yml --quiet --retries 5 --timeout 30 'ansible-core==2.20.3'   # goat-owners workflow; moves in its own change
+.github/workflows/chaos-nightly.yml eclipse-zenoh==1.10.2 pytest==9.0.3   # Zenoh moves as one unit through ops/upstream/upstream.py (ADR 1262)
+.github/workflows/partition-harness.yml pyyaml==6.0.2   # its steps are fixed by ops/ci/island-g3-record.py PRE_RUNS; moves with a G3 record
+.github/workflows/partition-harness.yml pyyaml==6.0.2 ansible-core==2.20.11   # its steps are fixed by ops/ci/island-g3-record.py PRE_RUNS; moves with a G3 record
+.github/workflows/postgres-spock.yml ansible-core==2.20.3   # goat-owners workflow; moves in its own change
+.github/workflows/rc-validate.yml pyyaml   # goat-owners workflow; moves in its own change
+.github/workflows/_release-binary.yml --quiet pyyaml   # goat-owners workflow; moves in its own change
+.github/workflows/_release-binary.yml --quiet "ziglang==${ZIGLANG_VERSION}"   # version comes from ZIGLANG_VERSION at run time
+.github/workflows/_reproduce-binary.yml --quiet "ziglang==${ZIGLANG_VERSION}"   # version comes from ZIGLANG_VERSION at run time
+.github/workflows/upstream-pins.yml --quiet pyyaml   # goat-owners workflow; moves in its own change
+.github/workflows/perf-relay.yml -q pytest   # goat-owners workflow; moves in its own change

@@ -10,6 +10,7 @@ on:
       - 'tests/test_audit_fifo_evict.py'
       - 'tests/audit_fifo_*'
       - '.github/workflows/audit-fifo-evict.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   workflow_dispatch:
 permissions:
   contents: read
@@ -55,7 +56,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install --quiet pyyaml jinja2
+      - run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - run: python3 tests/test_audit_fifo_evict.py
       - name: Real GOVERNANCE versions, pass bounds and COMPLIANCE cold tier
         run: bash tests/audit_fifo_source_integration.sh

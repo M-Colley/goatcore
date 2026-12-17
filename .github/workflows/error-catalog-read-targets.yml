@@ -16,6 +16,7 @@ on:
       - 'ops/errors/**'
       - 'ops/ci/check-error-catalog.py'
       - '.github/workflows/error-catalog-read-targets.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   push:
     branches: [main]
     paths:
@@ -23,6 +24,7 @@ on:
       - 'ops/errors/**'
       - 'ops/ci/check-error-catalog.py'
       - '.github/workflows/error-catalog-read-targets.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
 
 permissions:
   contents: read
@@ -42,6 +44,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: PyYAML
-        run: pip install pyyaml
+        run: pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: Gate, in full
         run: python3 ops/ci/check-error-catalog.py

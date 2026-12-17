@@ -68,6 +68,7 @@ on:
       # The wg-cp0-client fixture builds bundle-create, ca-init and wg-cp0-bundle-apply from it.
       - 'ops/enrollment/**'
       - '.github/workflows/ansible-syntax-check.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
 
 concurrency:
   group: ansible-syntax-check-${{ github.ref }}
@@ -105,7 +106,7 @@ jobs:
       - name: Install ansible-core
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 
@@ -281,7 +282,7 @@ jobs:
       - name: Install the tested Ansible toolchain (the community.docker floor)
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core==2.20.11'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
           PATH="$RUNNER_TEMP/ansible-venv/bin:$PATH" ops/ci/ansible-galaxy-install.sh 'community.docker:==4.8.9'
           "$RUNNER_TEMP/ansible-venv/bin/ansible-galaxy" collection list community.docker
@@ -303,7 +304,7 @@ jobs:
       - name: Install ansible-core
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 
@@ -420,7 +421,7 @@ jobs:
       - name: Install ansible-core
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 
@@ -489,7 +490,7 @@ jobs:
       - name: Install ansible-core
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21' pytest
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 
       - name: Each pinned first-party image names its source commit and carries the commits its roles need
@@ -529,7 +530,7 @@ jobs:
       - name: Install ansible-core
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 
@@ -570,7 +571,7 @@ jobs:
       - name: Install ansible-core
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 

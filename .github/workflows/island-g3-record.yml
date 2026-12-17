@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: install the G3 record's YAML reader
-        run: python3 -I -m pip install --quiet pyyaml==6.0.2
+        run: python3 -I -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: the island write-class G3 record is current
         env:
           # Two Actions API reads per attestation (actions: read), on this step only.

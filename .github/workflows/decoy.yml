@@ -12,6 +12,7 @@ on:
       - 'ops/ansible/roles/decoy/**'
       - 'ops/ansible/decoy-deploy.yml'
       - '.github/workflows/decoy.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
   workflow_dispatch:
 
 permissions:
@@ -33,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: install test tools
-        run: python3 -m pip install -q pytest pyyaml ansible-core
+        run: python3 -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
       - name: install the role's pinned Zenoh client (hash-checked), for the live queryable test
         run: |
           python3 -m pip install -q --require-hashes --no-deps --only-binary=:all: -r ops/ansible/roles/decoy/files/zenoh-requirements.txt

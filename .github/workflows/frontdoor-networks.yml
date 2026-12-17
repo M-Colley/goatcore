@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dependencies
-        run: pip install --quiet pyyaml pytest
+        run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: Every service joins only its own networks and publishes only listed ports
         run: python3 ops/ci/check-frontdoor-networks.py
       - name: The check refuses a shared network and an unlisted port

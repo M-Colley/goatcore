@@ -38,6 +38,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/chaos-nightly.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
       - 'ops/postgres/spock/tests/lib/faults.sh'
       - 'ops/postgres/spock/tests/lib/test-faults.sh'
       - 'ops/postgres/spock/tests/partition-harness/chaos-summary.sh'
@@ -73,7 +74,7 @@ jobs:
       # ansible-core runs the ory role's and a Hydra client role's real tasks in
       # the class 5 refusal scenarios (*-off-hub-refused), as partition-harness.yml.
       - name: Install PyYAML and ansible-core
-        run: python3 -I -m pip install pyyaml==6.0.2 ansible-core==2.20.11
+        run: python3 -I -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
       - name: The postgres-spock image
         run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
       - name: The job's verdict reads the known failures as listed (no containers)
@@ -209,7 +210,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install PyYAML and ansible-core
-        run: python3 -I -m pip install pyyaml==6.0.2 ansible-core==2.20.11
+        run: python3 -I -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
       - name: The postgres-spock image
         run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
       # The harness exits non-zero when the scenario fails, as it must here;

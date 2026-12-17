@@ -24,6 +24,7 @@ on:
       - 'crates/panoscope-core/src/peername.rs'
       - 'ops/ansible/operator-onboard.yml'
       - '.github/workflows/peer-name-grammar.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
 
 permissions:
   contents: read
@@ -44,7 +45,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: PyYAML
-        run: pip install --quiet pyyaml
+        run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
 
       - name: Every implementation reproduces the SoT
         run: ./ops/ci/check-peer-name-grammar-sync.sh

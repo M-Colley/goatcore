@@ -40,6 +40,7 @@ on:
       - 'ops/postgres/spock/Dockerfile'
       - 'ops/postgres/spock/init/**'
       - '.github/workflows/ory-soak-smoke.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   schedule:
     # Saturday 04:17 UTC — after mgmt-host-bootstrap-cron at 03:17 UTC,
     # before any human-attended weekend work.
@@ -77,7 +78,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: python3 -m pip install --quiet 'pyyaml==6.0.2'
+      - run: python3 -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: check-no-secret-in-exec-argv (self-test, then the ory role)
         run: |
           python3 ops/ci/check-no-secret-in-exec-argv.py --self-test

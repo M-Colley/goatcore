@@ -68,7 +68,7 @@ jobs:
           restore-keys: |
             target-goatbuilder-upgrade-macos-intel-
       - name: Install the Python the pins and promote flows render with
-        run: python3 -m pip install --quiet --break-system-packages pyyaml jsonschema || python3 -m pip install --quiet pyyaml jsonschema
+        run: python3 -m pip install --quiet --break-system-packages --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt" || python3 -m pip install --quiet --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt"
       - name: Cache the released goatbuilder binaries the upgrade test runs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach

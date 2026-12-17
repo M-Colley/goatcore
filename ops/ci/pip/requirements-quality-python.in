@@ -1,0 +1,3 @@
+# ops/quality/python's pinned tools plus ci-ansible-2.20.11, held by hash in requirements-quality-python.txt.
+-r ../../quality/python/requirements.txt
+-r requirements-ci-ansible-2.20.11.in

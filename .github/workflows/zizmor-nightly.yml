@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - name: the sweep's own tests (pull requests run them in the python-tests shards too)
         run: |
-          python3 -m pip install -q pytest
+          python3 -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
           python3 -m pytest -q ops/ci/test_zizmor_sweep.py
       - name: install zizmor
         run: pipx install "zizmor==${ZIZMOR_VERSION}"

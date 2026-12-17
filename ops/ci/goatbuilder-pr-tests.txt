@@ -63,6 +63,8 @@ path ops/ci/goatbuilder-pr-scope.sh
 path ops/ci/island-g3-record.py
 path ops/ci/manifest-allowlist.txt
 path ops/ci/manifest-version-exceptions.txt
+path ops/ci/pip/requirements-ci-ansible-2.20.11.txt
+path ops/ci/pip/requirements-ci-python.txt
 path ops/ci/presence-flag-allowlist.txt
 path ops/ci/test-source-of-record.sh
 path ops/compose/mgmt-host/**

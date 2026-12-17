@@ -17,6 +17,7 @@ on:
       - 'ops/scripts/help-desk-qr.py'
       - 'ops/scripts/test_help_desk_qr.py'
       - '.github/workflows/help-desk-card.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -37,7 +38,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install PyYAML (the script reads group_vars)
-        run: python3 -m pip install --quiet pyyaml
+        run: python3 -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
 
       - name: Unit tests (built-in encoder, card renderer)
         run: |

@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
 
       - name: PyYAML
-        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q pyyaml
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
 
       - name: Each pin against the newest attested build of its image
         run: python3 ops/ci/check-built-vs-pinned.py --summary "$GITHUB_STEP_SUMMARY" --issue

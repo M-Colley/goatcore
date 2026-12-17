@@ -18,3 +18,4 @@ ops/ansible/templates/*
 ops/ansible/vars/*
 ops/ansible/files/*
 ops/ansible/requirements.txt
+ops/ci/pip/requirements-ci-ansible-2.20.11.txt

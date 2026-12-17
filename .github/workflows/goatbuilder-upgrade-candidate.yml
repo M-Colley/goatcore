@@ -87,7 +87,7 @@ jobs:
       - name: Install the Python the tests use, and ansible-core for row E4, in a venv first on PATH
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet pyyaml jsonschema ansible-core==2.20.11
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - name: Mark the time before the tests, for the state-directory guard
         run: touch "$RUNNER_TEMP/goatbuilder-tests-start"

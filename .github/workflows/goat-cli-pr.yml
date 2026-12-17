@@ -53,6 +53,7 @@ jobs:
             crates/clippy.toml
             ops/operators/gen-roster.py
             ops/operators/generate-affiliation-kind.py
+            ops/ci/pip/requirements-ci-python.txt
             .github/workflows/goat-cli-pr.yml
             crates/goat-errors/**
             crates/goat-fun/**
@@ -98,7 +99,7 @@ jobs:
             target-goat-cli-pr-host-
 
       - name: Install affiliation generator dependency
-        run: python3 -m pip install 'PyYAML==6.0.2'
+        run: python3 -m pip install --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt"
 
       - name: Check affiliation derivation parity
         run: python3 ../ops/operators/generate-affiliation-kind.py --check

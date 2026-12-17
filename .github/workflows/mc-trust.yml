@@ -16,6 +16,7 @@ on:
       - 'tests/test_mc_trust.py'
       - 'tests/mc_trust_rig.sh'
       - '.github/workflows/mc-trust.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   push:
     branches: [main]
     paths:
@@ -27,6 +28,7 @@ on:
       - 'tests/test_mc_trust.py'
       - 'tests/mc_trust_rig.sh'
       - '.github/workflows/mc-trust.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,7 +45,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install --quiet pyyaml jinja2
+      - run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: every covered mc run sets all three settings
         run: python3 ops/ci/check-mc-trust.py
       - name: the roles render the settings and the HTTPS endpoint
@@ -57,6 +59,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: pip install --quiet pyyaml jinja2
+      - run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: evictor and mirror against two TLS MinIO servers
         run: bash tests/mc_trust_rig.sh

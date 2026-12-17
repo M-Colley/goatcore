@@ -15,6 +15,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/deploy-play-reach.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
       - 'ops/ci/check-deploy-plays-reached.py'
       - 'ops/goatbuilder/deploy-plays.yaml'
       - 'ops/ansible/*.yml'
@@ -43,7 +44,7 @@ jobs:
       - name: Every deploy play is reached by a verb, or listed with its reason or the row it is owed to
         run: |
           set -o pipefail
-          pip install --quiet pyyaml
+          pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
           python3 ops/ci/check-deploy-plays-reached.py --self-test
           # The other public repositories' plays, each fetched at the commit the
           # list pins (repositories:). Read as YAML only; nothing of theirs runs.

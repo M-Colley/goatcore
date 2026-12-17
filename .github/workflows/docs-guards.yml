@@ -13,6 +13,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/docs-guards.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
       - 'docs/**'
       - 'crates/goat-cli/**'
       - 'crates/panoscope-core/src/**'
@@ -114,7 +115,7 @@ jobs:
           # by MIRROR_TARGET_NAME; elsewhere it is this repository.
           RELEASE_REPO: ${{ vars.MIRROR_TARGET_NAME && format('{0}/{1}', github.repository_owner, vars.MIRROR_TARGET_NAME) || github.repository }}
         run: |
-          pip install --quiet pyyaml
+          pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
           python3 ops/ci/check-doc-signer-identity.py --self-test
           python3 ops/ci/check-doc-signer-identity.py --release-repo "$RELEASE_REPO"
 

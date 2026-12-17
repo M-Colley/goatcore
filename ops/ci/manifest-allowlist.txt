@@ -100,3 +100,8 @@ ops/goat-zenoh-portal/web/e2e/package-lock.json | @USAREUR-AF/goat-owners | npm 
 # --- npm: other
 ops/grant-crypto/sdk/bindings/ts/package.json | @USAREUR-AF/goat-owners | npm: TypeScript binding of the grant-crypto SDK for partner use (ADR 1106)
 ops/grant-crypto/sdk/bindings/ts/package-lock.json | @USAREUR-AF/goat-owners | npm lockfile for the grant-crypto TypeScript binding
+ops/ci/pip/requirements-ci-ansible-2.20.11.txt | @USAREUR-AF/goat-owners | pip: hash-pinned requirement set for CI workflow installs (ops/ci/pip/README.md)
+ops/ci/pip/requirements-ci-ansible-2.20.3.txt | @USAREUR-AF/goat-owners | pip: hash-pinned requirement set for CI workflow installs (ops/ci/pip/README.md)
+ops/ci/pip/requirements-ci-ansible-2.21.3.txt | @USAREUR-AF/goat-owners | pip: hash-pinned requirement set for CI workflow installs (ops/ci/pip/README.md)
+ops/ci/pip/requirements-ci-python.txt | @USAREUR-AF/goat-owners | pip: hash-pinned requirement set for CI workflow installs (ops/ci/pip/README.md)
+ops/ci/pip/requirements-quality-python.txt | @USAREUR-AF/goat-owners | pip: hash-pinned requirement set for CI workflow installs (ops/ci/pip/README.md)

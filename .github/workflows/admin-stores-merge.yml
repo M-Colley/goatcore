@@ -14,12 +14,14 @@ on:
       - 'ops/postgres/admin-stores-merge/**'
       - 'ops/ansible/admin-stores-migrate.yml'
       - '.github/workflows/admin-stores-merge.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.3.txt'
   push:
     branches: [main]
     paths:
       - 'ops/postgres/admin-stores-merge/**'
       - 'ops/ansible/admin-stores-migrate.yml'
       - '.github/workflows/admin-stores-merge.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.3.txt'
   workflow_dispatch:
 
 concurrency:
@@ -46,6 +48,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: ansible-core
-        run: python3 -m pip install --quiet --retries 5 --timeout 30 'ansible-core==2.20.3'
+        run: python3 -m pip install --quiet --retries 5 --timeout 30 --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.3.txt
       - name: play-test.sh (the per-step play goatbuilder migrate admin-stores runs)
         run: bash ops/postgres/admin-stores-merge/tests/play-test.sh

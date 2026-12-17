@@ -21,6 +21,7 @@ on:
       - 'ops/ci/check-data-access-roles.sh'
       - 'ops/ci/check-no-forgeable-authz-header.sh'
       - '.github/workflows/group-permissions-parity.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   # push: on main REMOVED — this workflow is a guard, not a publisher. It
   # already gates the pull request, and a squash merge puts the reviewed diff
   # on main unchanged, so re-running it there re-verifies a commit whose answer
@@ -52,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install PyYAML
-        run: pip install --quiet pyyaml
+        run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       # The fence-parity half (check-group-permissions-parity.sh) judges every
       # surface's fence against what each goatnet enables in its group_vars,
       # and most fenced surfaces' roles live in goatstuff. It runs in an

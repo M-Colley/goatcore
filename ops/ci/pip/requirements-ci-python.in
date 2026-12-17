@@ -1,0 +1,13 @@
+# The Python packages CI workflows install, held by hash in requirements-ci-python.txt.
+# Regenerate after an edit here: see README.md in this directory.
+cryptography
+jinja2==3.1.6
+jmespath
+jsonnet
+jsonschema==4.26.0
+pytest==9.2.0
+pytest-timeout==2.4.0
+pytest-xdist==3.8.0
+pyyaml==6.0.3
+yamllint
+yq

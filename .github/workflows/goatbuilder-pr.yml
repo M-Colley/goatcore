@@ -127,6 +127,8 @@ jobs:
             ops/ci/island-g3-record.py
             ops/ci/manifest-allowlist.txt
             ops/ci/manifest-version-exceptions.txt
+            ops/ci/pip/requirements-ci-ansible-2.20.11.txt
+            ops/ci/pip/requirements-ci-python.txt
             ops/ci/presence-flag-allowlist.txt
             ops/ci/test-source-of-record.sh
             ops/compose/mgmt-host/**
@@ -311,7 +313,7 @@ jobs:
         run: cargo clippy --locked -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate -p goat-pull -p goat-pull-agent -p goat-edr --all-targets -- -D warnings
       - name: Install the Python the pins and promote flows render with
         if: env.FULL == 'true'
-        run: pip install --quiet pyyaml jsonschema cryptography
+        run: pip install --quiet --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt"
       - name: cryptsetup and mtools, which make the LUKS2 header and the card tests/small_computer_live.rs and tests/image_rpi5.rs read
         if: env.FULL == 'true'
         timeout-minutes: 5
@@ -358,7 +360,7 @@ jobs:
         # then has no ansible module.
         run: |
           python3 -m venv "$RUNNER_TEMP/e4-ansible"
-          "$RUNNER_TEMP/e4-ansible/bin/python" -m pip install --quiet ansible-core==2.20.11
+          "$RUNNER_TEMP/e4-ansible/bin/python" -m pip install --quiet --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-ansible-2.20.11.txt"
           PATH="$RUNNER_TEMP/e4-ansible/bin:$PATH" GOAT_GET_RELEASE_TEST_REQUIRED=1 cargo test --locked -p goatbuilder --test goat_get_verifies_release
       # Gate row E1: a deployment made with each released 0.x binary continues on
       # this build. The released binaries come from a cache keyed on their pinned
@@ -415,7 +417,7 @@ jobs:
         timeout-minutes: 8   # an apt mirror stall has no timeout of its own
         run: |
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y -qq jq >/dev/null
-          pip install --quiet yq   # the jq-wrapping yq the script side reads the in-repo ledger with
+          pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt   # yq is the jq-wrapping yq the script side reads the in-repo ledger with
           # The gate ignores only goatbuilder's `(GB-NNN — goatbuilder explain GB-NNN)` line; a real difference still fails.
           ops/goatbuilder/parity-rollback.sh --self-test
           # No host is reachable from a runner, and the gate pins that no-reach path:
@@ -667,7 +669,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the Python the pins and promote flows render with
-        run: python3 -m pip install --quiet --break-system-packages pyyaml jsonschema || python3 -m pip install --quiet pyyaml jsonschema
+        run: python3 -m pip install --quiet --break-system-packages --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt" || python3 -m pip install --quiet --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt"
       - name: Mark the time before the tests, for the state-directory guard
         run: touch "$RUNNER_TEMP/goatbuilder-tests-start"
       - name: cargo test
@@ -678,7 +680,7 @@ jobs:
       - name: The goat-get deploy serves goatbuilder only once its signature verifies (gate row E4)
         run: |
           python3 -m venv "$RUNNER_TEMP/e4-ansible"
-          "$RUNNER_TEMP/e4-ansible/bin/python" -m pip install --quiet ansible-core==2.20.11
+          "$RUNNER_TEMP/e4-ansible/bin/python" -m pip install --quiet --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-ansible-2.20.11.txt"
           PATH="$RUNNER_TEMP/e4-ansible/bin:$PATH" GOAT_GET_RELEASE_TEST_REQUIRED=1 cargo test --locked -p goatbuilder --test goat_get_verifies_release
       # Gate rows E1, E2 and E3 on darwin-arm64, as the host job runs them on
       # linux-amd64: the released darwin-arm64 binaries, from a cache keyed on their
@@ -762,7 +764,7 @@ jobs:
           restore-keys: |
             target-goatbuilder-pr-arm64-
       - name: Install the Python the pins and promote flows render with
-        run: python3 -m pip install --quiet --break-system-packages pyyaml jsonschema || python3 -m pip install --quiet pyyaml jsonschema
+        run: python3 -m pip install --quiet --break-system-packages --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt" || python3 -m pip install --quiet --require-hashes --no-deps -r "$GITHUB_WORKSPACE/ops/ci/pip/requirements-ci-python.txt"
       - name: Restore the released goatbuilder binaries the upgrade test runs
         id: upgrade-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

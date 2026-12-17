@@ -24,6 +24,7 @@ on:
       - 'ops/ansible/group_vars/**'
       - 'ops/ci/check-kratos-config-renders.sh'
       - '.github/workflows/kratos-config-render.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
   # push: on main REMOVED — this workflow is a guard, not a publisher. It
   # already gates the pull request, and a squash merge puts the reviewed diff
   # on main unchanged, so re-running it there re-verifies a commit whose answer
@@ -60,7 +61,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install render deps
-        run: pip install --quiet jinja2 pyyaml ansible-core==2.20.11
+        run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
 
       # The role's defaults render today's sign-in, each passkey variable
       # renders its keys, and the passwords-off tasks check and refuse in the

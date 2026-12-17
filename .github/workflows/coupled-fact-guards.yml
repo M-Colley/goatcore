@@ -138,6 +138,8 @@ on:
       - 'ops/ansible/zenoh-deploy.yml'
       - 'ops/ansible/zenoh-acl-migrate.yml'
       - '.github/workflows/coupled-fact-guards.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.21.3.txt'
+      - 'ops/ci/pip/requirements-ci-python.txt'
       # Admin stores' replication-set lists: the check and the Go table lists it reads.
       - 'ops/ci/check-admin-repset-tables.py'
       - 'ops/goat-zenoh-portal/internal/registry/registry.go'
@@ -195,7 +197,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install credential coverage parser
-        run: pip install --quiet pyyaml ansible-core==2.21.3
+        run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.21.3.txt
       # amtool from the same Alertmanager release the fleet runs
       # (prom/alertmanager:v0.27.0), checksum-pinned.
       - name: Install amtool (alertmanager v0.27.0)
@@ -290,7 +292,7 @@ jobs:
       # anything.
       - name: zenoh ACL evaluator --self-test
         run: |
-          pip install --quiet jinja2
+          pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
           python3 ops/ansible/roles/goat-zenoh/files/acl-evaluate.py --self-test
 
       # And the decisions themselves: a normal peer is refused `**` / `*/**` /

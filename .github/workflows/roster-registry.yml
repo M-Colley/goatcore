@@ -70,6 +70,7 @@ on:
       - 'ops/goat-zenoh-portal/internal/access/coalition.go'
       - 'ops/ansible/roles/ory/templates/ory/identity-schema.json.j2'
       - '.github/workflows/roster-registry.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
 
 # Supersede in-flight runs for the same ref. A push during review used to
 # leave the previous run going to completion, so a branch pushed three
@@ -92,7 +93,7 @@ jobs:
       - name: Validate roster.json (well-formed + consistent + no identity leak)
         run: python3 ops/ci/check-roster-registry.py
       - name: Install validator deps
-        run: pip install --quiet pyyaml jsonschema
+        run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: Affiliation backfill catalog and identity tests
         run: python3 ops/identity/test_backfill_aff_trait.py
       - name: Org-catalog drift guard tests

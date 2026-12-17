@@ -12,6 +12,7 @@ on:
       - ops/ansible/change-journal-deploy.yml
       - ops/pins/fleet-pins.yaml
       - .github/workflows/change-journal.yml
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
   workflow_dispatch:
 
 permissions:
@@ -53,7 +54,7 @@ jobs:
       - name: Install ansible-core
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 
       - name: The change-journal role

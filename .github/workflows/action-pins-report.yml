@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - name: the report's own tests
         run: |
-          python3 -m pip install -q pytest
+          python3 -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
           python3 -m pytest -q ops/ci/test_action_pins_report.py
       - name: every pin in the organization's public repositories
         env:

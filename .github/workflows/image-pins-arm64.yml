@@ -18,6 +18,7 @@ on:
       - 'ops/ansible/group_vars/all/**'
       - 'ops/ci/check-image-pins-arm64.py'
       - '.github/workflows/image-pins-arm64.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   push:
     branches: [main]
     paths:
@@ -29,6 +30,7 @@ on:
       - 'ops/ansible/group_vars/all/**'
       - 'ops/ci/check-image-pins-arm64.py'
       - '.github/workflows/image-pins-arm64.yml'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
@@ -52,7 +54,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install PyYAML
-        run: pip install --quiet pyyaml
+        run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: The rule fails a single-platform manifest
         run: python3 ops/ci/check-image-pins-arm64.py --self-test
       - name: Every pinned image lists linux/amd64 and linux/arm64

@@ -20,6 +20,7 @@ on:
       - 'ops/ansible/tasks/**'
       - 'ops/ansible/pkg-minimize.yml'
       - 'ops/ci/pkg-minimize-keep-list.py'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
       - '.github/workflows/pkg-minimize.yml'
   workflow_dispatch:
 
@@ -60,7 +61,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" != pull_request ] || git diff --name-only HEAD^1 HEAD | grep -qE \
-              '^(ops/ansible/roles/pkg-minimize/|ops/ansible/pkg-minimize\.yml$|\.github/workflows/pkg-minimize\.yml$)'; then
+              '^(ops/ansible/roles/pkg-minimize/|ops/ansible/pkg-minimize\.yml$|\.github/workflows/pkg-minimize\.yml$|ops/ci/pip/requirements-ci-ansible-2\.20\.11\.txt$)'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -71,7 +72,7 @@ jobs:
         if: steps.role.outputs.changed == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
           echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
 

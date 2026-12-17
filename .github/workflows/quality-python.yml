@@ -35,7 +35,7 @@ jobs:
           python-version: '3.12'
       - name: tools and test dependencies
         timeout-minutes: 8
-        run: python3 -m pip install -q -r ops/quality/python/requirements.txt pyyaml jsonschema ansible-core jinja2 yamllint
+        run: python3 -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-quality-python.txt
       - name: the tools' own tests
         run: python3 -m pytest -q ops/quality/python
       - name: every test under coverage
@@ -83,7 +83,7 @@ jobs:
           python-version: '3.12'
       - name: tools and test dependencies
         timeout-minutes: 8
-        run: python3 -m pip install -q -r ops/quality/python/requirements.txt pyyaml jsonschema ansible-core jinja2 yamllint
+        run: python3 -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-quality-python.txt
       - name: mutate the scope's shard
         timeout-minutes: 135
         env:

@@ -21,6 +21,8 @@ on:
       - 'ops/ansible/standup-bundle-sources.yml'
       - 'tests/test_standup_bundle_sources.py'
       - '.github/workflows/site-bundle-apt.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
+      - 'ops/ci/pip/requirements-ci-python.txt'
   workflow_dispatch:
 
 permissions:
@@ -40,7 +42,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: the test reads the pinned image with PyYAML, and bundle-packages.py renders conditions with Jinja2
-        run: python -m pip install -q pyyaml jinja2
+        run: python -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: every Ubuntu release a family's model runs has a pinned container
         run: python tests/test_bundle_ubuntu_releases.py -v
       - name: the mirror installs its packages with no network
@@ -49,7 +51,7 @@ jobs:
         run: python tests/test_bundle_apt.py -v
       - name: the play drives a host container, with Ansible and community.docker
         run: |
-          python -m pip install -q ansible-core
+          python -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
           ansible-galaxy collection install community.docker
       - name: a host with no network installs from the bundle the play lists
         env:

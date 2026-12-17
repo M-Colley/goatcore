@@ -27,6 +27,7 @@ on:
       - 'tests/test_netbird_role_realign_hub_only.py'
       - 'ops/scripts/test_external_service_finish.py'
       - '.github/workflows/netbird-class5-hub-only.yml'
+      - 'ops/ci/pip/requirements-ci-ansible-2.20.11.txt'
   workflow_dispatch:
 
 permissions:
@@ -46,7 +47,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: ansible-core, PyYAML and pytest
-        run: python -m pip install -q 'ansible-core==2.20.11' pyyaml pytest
+        run: python -m pip install -q --require-hashes --no-deps -r ops/ci/pip/requirements-ci-ansible-2.20.11.txt
       - name: ansible-playbook is on PATH, so no test below skips
         run: command -v ansible-playbook && ansible-playbook --version
       - name: the cutover and the bootstrap create or delete only at a replicating hub (N15, N16)
