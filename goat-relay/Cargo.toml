@@ -53,9 +53,9 @@ bytes = "1"
 # set_reuseaddr / set_reuseport so the WS listener doesn't need socket2.
 # Block 33C.1 lever L8.
 # `all` feature unlocks `set_reuse_port` (gated behind the feature
-# in socket2 0.5 because the underlying setsockopt isn't on every
+# in socket2 because the underlying setsockopt isn't on every
 # target — Windows doesn't have it; we cfg-guard the call site too).
-socket2 = { version = "0.5", features = ["all"] }
+socket2 = { version = "0.6", features = ["all"] }
 
 # kTLS hand-off — Linux-only per ADR 0709 D8. macOS dev builds without
 # this dep; Linux production builds with it. See goat-relay/src/listener/
