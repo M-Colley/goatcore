@@ -51,13 +51,21 @@ At a pin change, before the deploy that uses it, goatbuilder:
    upstream (with a short-lived read token goatbuilder mints for the run) or,
    with `--bundle`, from the bundle's `images/` layout, and tags it
    by its pinned digest (not by the layout's own index);
-3. for an image goatcore builds, stores its signed attestations (ADR 1318) as
-   referrers of its digest (a copy by digest does not carry them);
+3. for every image goatcore builds, whether or not step 2 copied it this
+   time, stores any of its signed attestations (ADR 1318) the registry lacks
+   as referrers of its digest (a copy by digest does not carry them);
 4. refuses any copy whose digest differs, naming the image;
-5. records the pin set it filled; digests named by neither this set nor the
-   previous one are removed.
+5. records the pin set it filled, and removes each digest named by none of:
+   this set, the previous one, and the `prior_ref` of each host's newest
+   rollback-ledger row (`/var/lib/goat/<component>/deploy-history.jsonl`, the
+   image `ops/scripts/rollback.sh` goes back to). A deploy refused
+   before its play writes a row leaves that row's `prior_ref` in force, so the
+   fill keeps it until the host's deployment moves past it.
 
-A fill of a registry that already holds every digest copies nothing.
+A fill of a registry that already holds every digest and every attestation
+copies nothing. A fill is recorded only when every pinned digest and every
+goatcore image's attestations are present, so an image copied by a fill that
+then failed gets its attestations from the next one.
 
 Offline, the signatures and attestations come from the bundle. A copy by
 digest carries none. For each image goatcore builds, `goatbuilder bundle`, on
@@ -67,9 +75,9 @@ online, ADR 1318) into the bundle, listed by the image digest in
 `manifest.json`. The manifest is an index, not a trust root (ADR 1279
 decision 2): each attestation is trusted only through its own Sigstore
 signature, checked against the digest the pin names. The fill stores them in
-the registry as referrers of the image digest. The deploy's check verifies them
-from the registry as it does online: the signature, the signer identity (the
-release workflow) and the transparency-log proof each Sigstore bundle carries,
+the registry as referrers of the image digest. ADR 1318's check (proposed, not
+built) is to verify them from the registry as it would online: the
+signature, the signer identity (the release workflow) and the transparency-log proof each Sigstore bundle carries,
 so nothing is fetched. The fill refuses a goatcore image whose attestations are
 missing from the bundle. Upstream images, outside ADR 1318, are checked by
 digest, offline as online.
@@ -116,7 +124,7 @@ login for the outside registry is not written.
 | Host without a valid client certificate | The pull is refused at the TLS handshake; the preflight names the certificate path |
 | Fill copy changes a digest | The fill stops before any host changes, naming the image |
 | Offline: a goatcore image's attestations are missing from the bundle | The fill refuses that image, naming it; the bundle is rebuilt on a connected machine |
-| Roll back the registry | Unset `image_registry` and render: pins return to their upstream references |
+| Roll back the registry | Unset `image_registry` and render: pins return to their upstream references. Connected, hosts pull them from upstream. Offline, upstream is unreachable: each affected host first loads the pinned images from the site bundle, which names each image by its pin so `docker load` registers it under the upstream reference (the load `standup --bundle` and `join-node --bundle` run before the pre-pull, [`site-bundle.md`](site-bundle.md)); then the deploy uses them without a pull |
 
 ## 7. Proof
 

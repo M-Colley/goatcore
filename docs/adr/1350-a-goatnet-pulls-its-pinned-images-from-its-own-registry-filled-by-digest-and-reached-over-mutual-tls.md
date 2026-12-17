@@ -7,7 +7,7 @@
 | Repo scope | goat core (goatbuilder, the pin renderer, the site-cache host roles, the `docker-engine` role) |
 | Supersedes | — |
 | Superseded by | — |
-| Related | [ADR 1277](1277-one-signed-site-bundle-is-the-cold-start-artifact.md) decision 6 (the bundle fills the site cache) · [ADR 0703](0703-pinned-digests-and-pin-regression-ci.md) (pinned digests) · [ADR 0407](0407-internal-x509-ca-for-service-tls.md) (internal X.509 CA) · [ADR 1318](1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md) (provenance checked before use) · [`pluggable-dependencies.md`](../design/pluggable-dependencies.md) row 13 (goatlite's `image_registry`) |
+| Related | [ADR 1277](1277-one-signed-site-bundle-is-the-cold-start-artifact.md) decision 6 (the bundle fills the site cache) · [ADR 0703](0703-pinned-digests-and-pin-regression-ci.md) (pinned digests) · [ADR 0407](0407-internal-x509-ca-for-service-tls.md) (internal X.509 CA) · [ADR 1318](1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md) (provenance for goatcore's own images; proposed, its check before use not built) · [`pluggable-dependencies.md`](../design/pluggable-dependencies.md) row 13 (goatlite's `image_registry`) |
 
 ## TL;DR (for a layperson)
 
@@ -50,8 +50,9 @@ pointed at a mirror for goat's images without changing the image references.
    uses the pin.** From upstream on a connected goatnet; from the site bundle's
    image layout on a goatnet with no route out. A copy that changes a digest is
    refused. The fill copies each image's signature and attestations with it.
-   There is no timer. Digests no pin names are removed after the next fill, so
-   the previous pin set stays available for a rollback.
+   There is no timer. Digests no pin names are removed after the next fill,
+   except the previous pin set and every image a host's newest rollback-ledger
+   row names as its `prior_ref`, so a rollback can always reach its image.
    Offline, signatures and attestations come from the same bundle. For each
    image goatcore builds, `goatbuilder bundle`, on the connected machine that
    builds the bundle, writes the image's signed provenance and SBOM
@@ -59,11 +60,11 @@ pointed at a mirror for goat's images without changing the image references.
    into the bundle. The bundle's `manifest.json` lists each one by its image
    digest; the manifest is an index, not a trust root, and nothing is trusted
    because it lists it (ADR 1279 decision 2). The fill stores them in the
-   registry as referrers of that digest, and the deploy's check verifies them there with
-   no network, as it verifies them online: signature, signer identity and the
-   transparency-log proof inside each Sigstore bundle. A goatcore image whose
-   attestations are missing from the bundle is refused at the fill. Upstream
-   images, which ADR 1318 leaves out, are checked by digest, offline as online.
+   registry as referrers of that digest, so that ADR 1318's check, once built,
+   verifies them there with no network, as it would online: signature, signer
+   identity and the transparency-log proof inside each Sigstore bundle. A
+   goatcore image whose attestations are missing from the bundle is refused
+   at the fill. Upstream images, which ADR 1318 leaves out, are checked by digest, offline as online.
    The registry's own image is a pin in the pin table like any other, so
    `goatbuilder bundle` carries it in the site bundle. On a goatnet with no
    route out, the fill loads it by digest from the bundle's image layout into
@@ -85,8 +86,11 @@ pointed at a mirror for goat's images without changing the image references.
    with a short-lived read token goatbuilder mints for the run, never a
    long-lived one. When `image_registry` is set, consumer hosts hold no login
    for an outside registry.
-7. **Integrity does not move.** The pin's digest and the provenance checks of
-   ADR 1318 decide what runs; the registry only serves bytes.
+7. **Integrity does not move.** The pin's digest decides what runs; the
+   registry only serves bytes. ADR 1318 proposes a provenance check before
+   use, not built; it covers only an image whose pin names an
+   `image_workflow` in a repository whose image workflows attest. When it is
+   built it applies unchanged to an image pulled from the registry.
 
 ## Alternatives considered
 
@@ -115,9 +119,9 @@ Supports configuration management and least functionality (CM-2, CM-7):
 hosts can pull only pinned images, from one place. Supports identification
 and authentication of devices (IA-3) through per-host certificates from the
 goatnet's CA, and removes a stored shared credential from every host (IA-5).
-Supports supply-chain controls (SR-3, SR-4) by keeping digest pins and
-provenance checks unchanged across the copy. Residual risk: compromise of the
-site-cache host lets an attacker deny pulls, not substitute content, because
+Supports supply-chain controls (SR-3, SR-4) by keeping digest pins, and the
+attestations ADR 1318's check will read, unchanged across the copy. Residual
+risk: compromise of the site-cache host lets an attacker deny pulls, not substitute content, because
 pins are by digest.
 
 ## Trigger conditions for revisit
