@@ -389,3 +389,15 @@ audit_subscriber_memory_limit: 28224M  # the audit-subscriber container
 # group_vars, so `goatbuilder endstate` reports the site's own statement that
 # its fabric has no audit, not this default.
 audit_subscriber_spool_enabled: false
+
+# Service profile (docs/design/container-service-profiles.md). On, the container
+# has no Linux capabilities, cannot gain privileges, has a read-only root
+# filesystem with an in-memory /tmp, and has a process limit. Off, the compose
+# file is what it was before the switch. Turned on per host, after its go.
+audit_subscriber_service_profile: false
+# Process limit: 4 times the peak measured with the profile on, never below 128.
+# Peak 39 on a 32-vCPU machine (Docker-in-Docker, the pinned image, a plain-TCP
+# router, a meter publishing every second, batches to a MinIO); the count
+# follows the CPU count, so a smaller host peaks lower.
+audit_subscriber_service_profile_pids_limit:
+  audit-subscriber: 156

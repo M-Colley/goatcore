@@ -179,3 +179,15 @@ mesh_health_registry_token: "{{ lookup('env', ((join_founder_site | default(site
 # client saw it. Default off; enabled per goatnet in group_vars.
 mesh_health_peer_summary_enabled: false
 mesh_health_peer_summary_dir: "/var/lib/mesh-peer-summary"
+
+# Service profile (docs/design/container-service-profiles.md). On, the container
+# has no Linux capabilities, cannot gain privileges, has a read-only root
+# filesystem with an in-memory /tmp, and has a process limit. Off, the compose
+# file is what it was before the switch. Turned on per host, after its go.
+mesh_health_service_profile: false
+# Process limit: 4 times the peak measured with the profile on, never below 128.
+# Peak 38 on a 32-vCPU machine (Docker-in-Docker, the pinned image, a plain-TCP
+# router, publishing every 2 s); the count follows the CPU count, so a smaller
+# host peaks lower.
+mesh_health_service_profile_pids_limit:
+  mesh-health: 152

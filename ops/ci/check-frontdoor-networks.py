@@ -54,14 +54,16 @@ def load_compose(path: Path) -> dict:
     """Parse a compose file or template, keeping every Jinja branch.
 
     Block tags are dropped, so both arms of an if are kept (a service named in
-    either arm is checked). A `{{ var }}` the role's defaults give a plain string
+    either arm is checked). A line that is only an expression is dropped too: it
+    renders whole YAML lines (a filter writing service keys), not a value. A `{{ var }}` the role's defaults give a plain string
     is replaced by it; any other expression becomes a placeholder.
     """
     text = path.read_text()
     if path.suffix == ".j2" or "{{" in text or "{%" in text:
         defaults = role_defaults(path)
         text = re.sub(r"\{#.*?#\}", "", text, flags=re.S)
-        text = "\n".join(l for l in text.splitlines() if not re.match(r"^\s*\{%.*%\}\s*$", l))
+        text = "\n".join(l for l in text.splitlines()
+                          if not re.match(r"^\s*(\{%.*%\}|\{\{.*\}\})\s*$", l))
         text = re.sub(r"\{%.*?%\}", "", text)
 
         def sub(m: re.Match) -> str:

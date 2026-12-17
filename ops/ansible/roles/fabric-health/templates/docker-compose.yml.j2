@@ -9,12 +9,18 @@ services:
   fabric-health:
     image: {{ fabric_health_image }}
     container_name: fabric-health
+{% if fabric_health_service_profile | bool %}
+{{ 'fabric-health' | container_service_profile }}
+{% endif %}
     # Memory ceiling: 4x the 7-day peak working set, floor 512M. An unbounded
     # leak on a shared host takes the identity plane down with it.
     deploy:
       resources:
         limits:
           memory: "{{ fabric_health_memory_limit }}"
+{% if fabric_health_service_profile | bool %}
+{{ 'fabric-health' | container_service_profile_pids(fabric_health_service_profile_pids_limit) }}
+{% endif %}
     restart: unless-stopped
     networks:
       # Reaches the router over the goat-zenoh compose network.
@@ -55,8 +61,12 @@ services:
     image: {{ fabric_health_spiffe_helper_image | default('TODO_PIN_spiffe_helper_image') }}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+{% if fabric_health_service_profile | bool %}
+{{ 'fabric-health-spiffe-helper' | container_service_profile }}
+{% else %}
     cap_drop:
       - NET_RAW
+{% endif %}
     container_name: fabric-health-spiffe-helper
     # Memory ceiling: 4x the 7-day peak working set, floor 512M. An unbounded
     # leak on a shared host takes the identity plane down with it.
@@ -64,6 +74,9 @@ services:
       resources:
         limits:
           memory: "{{ fabric_health_spiffe_helper_memory_limit }}"
+{% if fabric_health_service_profile | bool %}
+{{ 'fabric-health-spiffe-helper' | container_service_profile_pids(fabric_health_service_profile_pids_limit) }}
+{% endif %}
     restart: unless-stopped
     # Run as the meter's nonroot UID so the SVID key it writes (0600) is owned
     # by — and readable by — the meter. (spiffe-helper 0.10.1 ignores

@@ -4,7 +4,7 @@ A service profile is a set of per-container settings in a role's compose file th
 
 The daemon-wide settings that apply to every container on a host are in [container-runtime-settings.md](container-runtime-settings.md); a profile adds the settings that are chosen per service.
 
-Status: the settings and variable names are designed; the renderer and the CI check below are built; no role carries a profile on main yet.
+Status: the settings and variable names are designed; the renderer and the CI check below are built. Five roles carry a profile, each with its switch off by default: time-health, presence-health, mesh-health, fabric-health and audit-subscriber. Every other role, spire among them, is not converted yet.
 
 ## Settings
 

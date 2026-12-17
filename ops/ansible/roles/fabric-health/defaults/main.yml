@@ -88,3 +88,17 @@ fabric_health_spire_uid: 65532
 # in group_vars. ops/ci/check-compose-memory-is-variable.sh refuses a literal.
 fabric_health_memory_limit: 512M  # the fabric-health container
 fabric_health_spiffe_helper_memory_limit: 512M  # its spiffe-helper container
+
+# Service profile (docs/design/container-service-profiles.md). On, both
+# containers have no Linux capabilities, cannot gain privileges, have a read-only
+# root filesystem with an in-memory /tmp, and have a process limit. Off, the
+# compose file is what it was before the switch. Turned on per host, after its go.
+fabric_health_service_profile: false
+# Process limit: 4 times the peak measured with the profile on, never below 128.
+# Peaks 38 (meter) and 8 (spiffe-helper, retrying with no SPIRE agent) on a
+# 32-vCPU machine (Docker-in-Docker, the pinned images, a plain-TCP router,
+# publishing every 2 s); the meter's count follows the CPU count, so a smaller
+# host peaks lower. The helper's 4 times 8 is below the floor.
+fabric_health_service_profile_pids_limit:
+  fabric-health: 152
+  fabric-health-spiffe-helper: 128

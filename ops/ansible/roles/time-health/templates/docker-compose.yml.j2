@@ -9,12 +9,18 @@ services:
   time-health:
     image: {{ time_health_image }}
     container_name: time-health
+{% if time_health_service_profile | bool %}
+{{ 'time-health' | container_service_profile }}
+{% endif %}
     # Memory ceiling: 4x the 7-day peak working set, floor 512M. An unbounded
     # leak on a shared host takes the identity plane down with it.
     deploy:
       resources:
         limits:
           memory: "{{ time_health_memory_limit }}"
+{% if time_health_service_profile | bool %}
+{{ 'time-health' | container_service_profile_pids(time_health_service_profile_pids_limit) }}
+{% endif %}
     restart: unless-stopped
     networks:
       # Reaches the router over the zenoh compose network.

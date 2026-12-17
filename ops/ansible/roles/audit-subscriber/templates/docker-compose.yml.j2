@@ -13,8 +13,12 @@ services:
     image: {{ audit_subscriber_image }}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+{% if audit_subscriber_service_profile | bool %}
+{{ 'audit-subscriber' | container_service_profile }}
+{% else %}
     cap_drop:
       - NET_RAW
+{% endif %}
     container_name: audit-subscriber
     # Memory ceiling: 4x the 7-day peak working set, floor 512M. An unbounded
     # leak on a shared host takes the identity plane down with it.
@@ -22,6 +26,9 @@ services:
       resources:
         limits:
           memory: "{{ audit_subscriber_memory_limit }}"
+{% if audit_subscriber_service_profile | bool %}
+{{ 'audit-subscriber' | container_service_profile_pids(audit_subscriber_service_profile_pids_limit) }}
+{% endif %}
     restart: unless-stopped
 {% if audit_subscriber_v2_enabled | bool %}
     # Allow the binary's 60-second drain deadline before Docker kills it.

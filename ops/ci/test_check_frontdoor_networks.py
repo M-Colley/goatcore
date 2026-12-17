@@ -167,3 +167,23 @@ def test_a_listed_role_file_that_left_mgmt_must_come_off_the_list(tree):
 def test_the_tree_passes():
     record = yaml.safe_load(check.RECORD.read_text())
     assert check.check(record, check.candidate_files(record)) == []
+
+
+def test_a_line_that_is_only_an_expression_is_set_aside(tmp_path, monkeypatch):
+    # A filter that writes whole service keys, beside the else arm it replaces.
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    t = tmp_path / "ops/ansible/roles/thing/templates/docker-compose.yml.j2"
+    t.parent.mkdir(parents=True)
+    t.write_text(
+        "services:\n"
+        "  thing:\n"
+        "    image: x\n"
+        "{% if thing_service_profile | bool %}\n"
+        "{{ 'thing' | container_service_profile }}\n"
+        "{% else %}\n"
+        "    cap_drop:\n"
+        "      - NET_RAW\n"
+        "{% endif %}\n"
+        "    networks: [front]\n"
+    )
+    assert check.load_compose(t)["services"]["thing"]["networks"] == ["front"]

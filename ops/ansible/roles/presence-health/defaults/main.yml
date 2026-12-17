@@ -56,3 +56,15 @@ presence_health_rust_log: "goat_presence_health=info,zenoh=warn"
 # when they were written into the compose template; a small host lowers them
 # in group_vars. ops/ci/check-compose-memory-is-variable.sh refuses a literal.
 presence_health_memory_limit: 512M  # the presence-health container
+
+# Service profile (docs/design/container-service-profiles.md). On, the container
+# has no Linux capabilities, cannot gain privileges, has a read-only root
+# filesystem with an in-memory /tmp, and has a process limit. Off, the compose
+# file is what it was before the switch. Turned on per host, after its go.
+presence_health_service_profile: false
+# Process limit: 4 times the peak measured with the profile on, never below 128.
+# Peak 38 on a 32-vCPU machine (Docker-in-Docker, the pinned image, a plain-TCP
+# router, publishing every 2 s); the count follows the CPU count, so a smaller
+# host peaks lower.
+presence_health_service_profile_pids_limit:
+  presence-health: 152

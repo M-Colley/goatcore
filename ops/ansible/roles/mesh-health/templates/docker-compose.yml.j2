@@ -10,6 +10,13 @@ services:
   mesh-health:
     image: {{ mesh_health_image }}
     container_name: mesh-health
+{% if mesh_health_service_profile | bool %}
+{{ 'mesh-health' | container_service_profile }}
+    deploy:
+      resources:
+        limits:
+{{ 'mesh-health' | container_service_profile_pids(mesh_health_service_profile_pids_limit) }}
+{% endif %}
     restart: unless-stopped
     networks:
       # Reaches the router over the zenoh compose network.
