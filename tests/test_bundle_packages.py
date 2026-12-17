@@ -13,6 +13,7 @@ installs it. --sources prints the apt sources other than the archive
 (ops/goatbuilder/apt-sources.yaml) whose packages are in the set, each with the
 sha256 its role pins for the source's signing key."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,17 @@ def gated(root):
     write(root, "ops/ansible/group_vars/vpnsite_hosts/main.yml", "vpn_installed: true\n")
 
 
+def breakglass_and_docker(root):
+    """The repository's docker-engine and breakglass-node roles (defaults and tasks)
+    and its apt sources, reached by one playbook goatbuilder names."""
+    for role in ("docker-engine", "breakglass-node"):
+        for part in ("defaults", "tasks"):
+            shutil.copytree(ROOT / "ops/ansible/roles" / role / part, root / "ops/ansible/roles" / role / part)
+    write(root, "ops/goatbuilder/apt-sources.yaml", (ROOT / "ops/goatbuilder/apt-sources.yaml").read_text())
+    write(root, "crates/goatbuilder/src/phases.rs", 'const PLAY: &str = "site.yml";\n')
+    write(root, "ops/ansible/site.yml", "- hosts: all\n  roles: [docker-engine, breakglass-node]\n")
+
+
 def run(root, *args):
     return subprocess.run([sys.executable, str(SCRIPT), "--repo", str(root), *args], capture_output=True, text=True)
 
@@ -127,6 +139,9 @@ class BundlePackages(unittest.TestCase):
         got = set(r.stdout.split())
         self.assertIn("chrony", got)
         self.assertIn("openssh-server", got)
+        # The playbooks goatbuilder runs reach the roles the breakglass test copies.
+        self.assertIn("docker-ce", got)
+        self.assertIn("tailscale", got)
 
 
     def test_with_no_site_every_list_is_in_the_set(self):
@@ -183,21 +198,25 @@ class BundlePackages(unittest.TestCase):
 
     def test_a_site_without_the_breakglass_flag_gets_docker_and_not_tailscale(self):
         # The zero-SaaS lab's site sets no breakglass flag: Docker's packages are in
-        # its set and Docker's source is carried; tailscale's are not.
+        # its set and Docker's source is carried; tailscale's are not. The tree holds
+        # the repository's two roles that decide this and its apt sources, reached by
+        # one playbook, so the run reads a few files and not the whole repository.
         with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "repo"
+            breakglass_and_docker(root)
             v = Path(d) / "site.yml"
             v.write_text("site_id: zagros\n")
-            got = run(ROOT, "--vars", str(v)).stdout.split()
+            got = run(root, "--vars", str(v)).stdout.split()
             self.assertIn("docker-ce", got)
             self.assertNotIn("tailscale", got)
-            sources = {s["name"]: s for s in json.loads(run(ROOT, "--vars", str(v), "--sources").stdout)}
+            sources = {s["name"]: s for s in json.loads(run(root, "--vars", str(v), "--sources").stdout)}
             self.assertEqual(sorted(sources), ["docker"])
             self.assertEqual(sources["docker"]["key_sha256"], "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570")
             self.assertEqual(sorted(sources["docker"]["packages"]),
                              ["containerd.io", "docker-buildx-plugin", "docker-ce", "docker-ce-cli", "docker-compose-plugin"])
             v.write_text("breakglass_tailscale_installed: true\n")
-            self.assertIn("tailscale", run(ROOT, "--vars", str(v)).stdout.split())
-            self.assertIn("tailscale", [s["name"] for s in json.loads(run(ROOT, "--vars", str(v), "--sources").stdout)])
+            self.assertIn("tailscale", run(root, "--vars", str(v)).stdout.split())
+            self.assertIn("tailscale", [s["name"] for s in json.loads(run(root, "--vars", str(v), "--sources").stdout)])
 
     def test_each_declared_source_names_its_role_s_key_pin_and_package_list(self):
         decl = yaml.safe_load((ROOT / "ops/goatbuilder/apt-sources.yaml").read_text())["sources"]
