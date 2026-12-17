@@ -85,7 +85,19 @@ EOF
   printf 'OTHER_SETTING=kept\nPOSTGRES_SPOCK_IMAGE=%s\n' "$LOW" > "$W/h$1/.env"
 }
 
-waithealthy() { for _ in $(seq 1 90); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = healthy ] && return 0; sleep 2; done; echo "$1 not healthy"; return 1; }
+# waithealthy <container>: wait until it reports healthy, then until postgres accepts
+# TCP connections. On a new data directory the image's entrypoint runs a temporary
+# server that listens on the Unix socket only and then stops, so the healthcheck, which
+# asks over the socket, can pass before the real server is up; TCP answers only on the
+# real server.
+waithealthy() {
+  for _ in $(seq 1 90); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = healthy ] \
+      && docker exec "$1" pg_isready -q -h 127.0.0.1 -p 5432 -U postgres 2>/dev/null && return 0
+    sleep 2
+  done
+  echo "$1 not healthy, or not accepting TCP connections"; return 1
+}
 psql_in() { local c=$1; shift; docker exec "$c" psql -X -q -At -U postgres "$@"; }
 img() { docker inspect -f '{{.Config.Image}}' "$1"; }
 started() { docker inspect -f '{{.State.StartedAt}}' "$1"; }
