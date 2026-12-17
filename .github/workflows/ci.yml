@@ -1235,7 +1235,9 @@ jobs:
   # failure, and a run cancelled by hand files no issue.
   report:
     needs: [changes, rust-build, rust-test, go, python-and-ansible, rpi-dracut-tang, python-tests-shards, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Development happens in the private repository; the public one is its mirror
+    # (GOAT_PUBLISH is 'true' only there). This runs in the private one only.
+    if: always() && vars.GOAT_PUBLISH != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       actions: read  # the run's failed jobs, by name

@@ -36,7 +36,9 @@ jobs:
 
   report:
     needs: initramfs
-    if: always() && github.ref == 'refs/heads/main'
+    # Development happens in the private repository; the public one is its mirror
+    # (GOAT_PUBLISH is 'true' only there). This runs in the private one only.
+    if: always() && vars.GOAT_PUBLISH != 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

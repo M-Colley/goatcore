@@ -469,6 +469,17 @@ A person whose token may write commit statuses can run the script directly; the 
 
 Requiring the status is a ruleset change, made by an organization admin: add `review-verdict` to the `main-protection` ruleset's required status checks, with GitHub Actions as its only allowed source, so that a status a person posts with their own token does not satisfy it. Designed, not built.
 
+## Jobs that run in one repository only
+
+**Status:** built. Development happens in a private copy of this repository; the public `USAREUR-AF/goatcore` receives every merge to `main` and every tag from the mirror bot, and only it sets the Actions variable `GOAT_PUBLISH` to `true`. Both run the same workflows, so a job with an effect beyond its own run is gated to one of them.
+
+| Runs where | Condition | Jobs |
+|---|---|---|
+| private (development) | `vars.GOAT_PUBLISH != 'true'` | `ci.yml` `report`, `ceremonies.yml` `report`, `rpi-dracut-tang-nightly.yml` `report`, `zizmor-nightly.yml`, `weekly-path-filtered.yml`, `action-pins-report.yml` |
+| public | `vars.GOAT_PUBLISH == 'true'` | `built-vs-pinned.yml` (reads the attestations of the images the public repository publishes), `scorecard.yml` (scorecard.dev accepts results from a public repository only), `perf-relay.yml` `record` and its push, schedule and dispatch measurements |
+
+Issues about red runs open where development happens. Tags reach the public repository from the mirror bot, so each release workflow's nominator accepts the actor named by the Actions variable `MIRROR_BOT_LOGIN` (set on the public repository only) as well as a repository admin; the admin check for those tags is made where they are created, by the private repository's release-tags ruleset. The check that the tagged commit is on `main` runs for every tag. Reads of release assets and of the `perf-results` history go to the public repository, `<owner>/<MIRROR_TARGET_NAME>`, since releases and that branch exist only there. `MIRROR_TARGET_NAME` is set in the private repository only; where it is unset the reads go to the repository the workflow runs in. The weekly `perf-results` row comes from `perf-relay.yml`'s own schedule on the public repository, since the weekly path-filtered run is private only.
+
 ## Not built
 
 - Wiring the allowlisted guards. Each needs the fix or the environment its section names.

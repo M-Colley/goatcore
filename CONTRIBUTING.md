@@ -133,7 +133,7 @@ A required check, `contributor-trust`, asks who wrote each pull request ([ADR 12
 | Author | Security review needed |
 |---|---|
 | Maintainer (organisation member or collaborator) | No |
-| Known: registered in a goat community environment with a linked GitHub account, or with an earlier merged pull request here | Only if the change touches a path in [`.github/contributor-trust/sensitive-paths.txt`](.github/contributor-trust/sensitive-paths.txt) |
+| Known: registered in a goat community environment with a linked GitHub account, or with an earlier merged pull request in this repository or any public repository of this organisation, or a commit on this repository's default branch | Only if the change touches a path in [`.github/contributor-trust/sensitive-paths.txt`](.github/contributor-trust/sensitive-paths.txt) |
 | Anyone else | Yes |
 
 When a review is needed, an owner reads the change against this list and, if it holds, applies the `security-reviewed` label:
@@ -148,7 +148,7 @@ A new push removes the label. The approval that merges the pull request comes fr
 
 ### What you can expect from the maintainers
 
-- **Once you are validated, the maintainers aim to reply within one working day.** This is an aim, not a guarantee. You are validated when you are registered in a goat community environment with a linked GitHub account, or have an earlier merged pull request here: the "Known" row in the table above. Validation takes work from both sides and has no fixed time. The reply is in words: who has it, and what happens next.
+- **Once you are validated, the maintainers aim to reply within one working day.** This is an aim, not a guarantee. You are validated when you are registered in a goat community environment with a linked GitHub account, or have an earlier merged pull request in this repository or any public repository of this organisation, or a commit on this repository's default branch: the "Known" row in the table above. Validation takes work from both sides and has no fixed time. The reply is in words: who has it, and what happens next.
 - **Your pull request is labeled `community`.** The same check that asks who wrote a pull request applies the label to every one from outside the maintainers. Maintainers work that list first: [open community pull requests](https://github.com/usareur-af/goatcore/pulls?q=is%3Apr+is%3Aopen+label%3Acommunity).
 - **Maintainers carry the rebase.** `main` moves many times a day. A pull request does not have to be up to date with `main` to merge. When yours conflicts, a maintainer rebases it; leave "Allow edits from maintainers" on so they can push to your branch.
 - **Your work is not replaced without a word.** If a maintainer's pull request carries the same change, it says so in yours before yours is closed, and credits your commits.
@@ -157,7 +157,9 @@ The decision is ADR 1231 (`docs/adr/`).
 
 ## Merging
 
-Development happens in this repository. A pull request merged to `main` is the change; there is no other upstream. A deployment picks it up by moving the commit it pins, in its own overlay repository.
+Development happens in a private repository. This public repository is its mirror: every merge to the private `main` and every tag is pushed here unchanged, and this repository builds and publishes the images and releases. A deployment picks a change up by moving the commit it pins, in its own overlay repository.
+
+Outside contributions still open as pull requests on this public repository, and are reviewed here as described in [Outside contributions](#outside-contributions). An accepted pull request is applied in the private repository with its authorship and `Signed-off-by` lines kept, and reaches this repository's `main` through the mirror. The maintainer then closes the public pull request with a link to the commit on `main`.
 
 `main` changes many times a day. To build on goat, pin a whole-tree release, the tag `goatcore/vX.Y.Z`, or follow the branch `stable`, which always points at the newest one. `stable` takes no pull requests: every contribution goes to `main` ([the design](docs/design/community-and-stable-line.md)).
 

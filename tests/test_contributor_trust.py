@@ -1,6 +1,7 @@
 """Tests for .github/contributor-trust/check.py (ADR 1221)."""
 import importlib.util
 import sys
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,6 +64,32 @@ def test_roster_not_configured_reads_as_unknown_not_registered():
 def test_known_by_registration_or_prior_merge():
     assert ct.tier_of(facts(registered=True))[0] == "known"
     assert ct.tier_of(facts(merged_prs=2))[0] == "known"
+
+
+def test_known_by_a_commit_on_a_default_branch():
+    # An accepted outside pull request is applied privately and closed, not merged.
+    tier, why = ct.tier_of(facts(authored_commits=1))
+    assert tier == "known"
+    assert any("commit(s) on this repository's default branch" in w for w in why)
+
+
+def test_commit_search_is_scoped_to_this_repository(monkeypatch):
+    # A commit in another organisation repository (imported upstream history
+    # in a fork, say) must not make its author known here.
+    seen = []
+
+    def fake_api(path, token, **kw):
+        seen.append(path)
+        return 200, {"total_count": 3}
+    monkeypatch.setattr(ct, "api", fake_api)
+    assert ct.authored_commit_count("acme/widgets", "someone", "t") == 3
+    q = urllib.parse.unquote(seen[0].split("q=", 1)[1].split("&", 1)[0])
+    assert q.split() == ["author:someone", "repo:acme/widgets"]
+
+
+def test_commit_search_counts_none_for_an_unsearchable_account(monkeypatch):
+    monkeypatch.setattr(ct, "api", lambda path, token, **kw: (422, {}))
+    assert ct.authored_commit_count("acme/widgets", "ghost", "t") == 0
 
 
 def test_known_passes_outside_sensitive_paths_and_needs_review_inside():

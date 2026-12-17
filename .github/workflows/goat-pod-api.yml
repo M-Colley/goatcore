@@ -86,13 +86,22 @@ jobs:
       - name: Probe
         run: bash tests/probe.sh /tmp/goat-pod-api
       - name: Negative control, release v0.1.0 (built without the module)
+        # A fork pull request in the private repository gets no Actions variables,
+        # so it cannot name the public repository that holds the release, and the
+        # private one has none: the step is skipped there. The same change pushed
+        # to a branch of the private repository runs it.
+        if: vars.MIRROR_TARGET_NAME != '' || !github.event.repository.private
         env:
           GH_TOKEN: ${{ github.token }}
+          # Releases exist on the public repository only. The private development
+          # repository names it in MIRROR_TARGET_NAME (same owner); unset on the
+          # public repository, which reads its own.
+          RELEASES_REPO: ${{ vars.MIRROR_TARGET_NAME && format('{0}/{1}', github.repository_owner, vars.MIRROR_TARGET_NAME) || github.repository }}
           # SHA256SUMS of release goat-pod-api/v0.1.0.
           V010_SHA256: 342ab1e9a7094dd44fb8d97fa15083f19882bebee769c22a8962d047b2678b1b
         run: |
           set -euo pipefail
-          gh release download goat-pod-api/v0.1.0 -R "$GITHUB_REPOSITORY" -p goat-pod-api-linux-amd64 -D /tmp/v010
+          gh release download goat-pod-api/v0.1.0 -R "$RELEASES_REPO" -p goat-pod-api-linux-amd64 -D /tmp/v010
           echo "$V010_SHA256  /tmp/v010/goat-pod-api-linux-amd64" | sha256sum -c -
           chmod +x /tmp/v010/goat-pod-api-linux-amd64
           set +e

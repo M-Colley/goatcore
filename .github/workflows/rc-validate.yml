@@ -57,12 +57,22 @@ jobs:
         id: nominator
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The bot that pushes main and each tag from the private development
+          # repository to the public one (goatcore-mirror[bot] on the public
+          # repository; unset elsewhere). The admin check for its tags happens
+          # where they are created: only admins may create a release tag in the
+          # private repository (its release-tags ruleset).
+          MIRROR_BOT_LOGIN: ${{ vars.MIRROR_BOT_LOGIN }}
         run: |
           # Nomination is a repository-role question, answered by GitHub's own
           # permission model with the token every workflow already has: only
           # the admin role may cut a release candidate (decided
           # 2026-09-09: the repository's direct admins, nobody else). No org
           # read, no secret, no team lookup.
+          if [ -n "${MIRROR_BOT_LOGIN}" ] && [ "${GITHUB_ACTOR}" = "${MIRROR_BOT_LOGIN}" ]; then
+            echo "${GITHUB_ACTOR} is the mirror; the tag was created by an admin in the private repository."
+            exit 0
+          fi
           role=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${GITHUB_ACTOR}/permission" --jq .role_name 2>/dev/null || echo unknown)
           echo "${GITHUB_ACTOR} holds role: ${role}"
           case "$role" in

@@ -12,7 +12,12 @@ The author is placed in one tier:
   automation  a bot this repository runs (Dependabot)
   known       registered in a community environment (a collaborator of the
               roster repository named by CONTRIBUTOR_ROSTER_REPO), or the
-              author of at least one merged pull request in the organisation
+              author of at least one merged pull request in the organisation,
+              or of at least one commit on this repository's default branch
+              (an accepted outside pull request is applied in the private
+              development repository with its authorship kept, reaches the
+              public main through the mirror, and its pull request is closed,
+              not merged)
   unknown     neither
 
 A pull request needs a security review when its author is unknown, or when
@@ -111,6 +116,7 @@ class Facts:
     label_actor: str | None = None
     label_actor_permission: str | None = None
     repo_permission: str | None = None  # the author's own permission on this repository
+    authored_commits: int = 0  # commits by the author on this repository's default branch
 
 
 @dataclass
@@ -135,11 +141,13 @@ def tier_of(f: Facts) -> tuple[str, list[str]]:
         reasons.append("registered in a community environment")
     if f.merged_prs > 0:
         reasons.append(f"{f.merged_prs} merged pull request(s) in this organisation")
+    if f.authored_commits > 0:
+        reasons.append(f"{f.authored_commits} commit(s) on this repository's default branch")
     if reasons:
         return "known", reasons
     why = ["not registered in a community environment" if f.registered is False
            else "registration could not be checked (roster not configured)",
-           "no merged pull request in this organisation"]
+           "no merged pull request in this organisation and no commit on this repository's default branch"]
     return "unknown", why
 
 
@@ -256,6 +264,17 @@ def merged_pr_count(org: str, author: str, token: str) -> int:
     return 0 if status == 422 else int(body.get("total_count", 0))
 
 
+def authored_commit_count(repo: str, author: str, token: str) -> int:
+    # Commit search covers default branches only, so a commit counted here
+    # reached main. Scoped to this repository: an organisation-wide search
+    # would also count authors whose commits sit in history imported into
+    # another organisation repository, such as a fork of an upstream project.
+    # 422: GitHub will not search this account; count none.
+    q = urllib.parse.quote(f"author:{author} repo:{repo}")
+    status, body = api(f"/search/commits?q={q}&per_page=1", token, ok=(200, 422))
+    return 0 if status == 422 else int(body.get("total_count", 0))
+
+
 def apply_community_label(repo: str, pr: int, tier: str, token: str) -> str:
     """Label an outside contribution. Returns what happened, for the log; never raises."""
     try:
@@ -333,6 +352,7 @@ def main() -> int:
             repo_permission=perm,
             registered=None if quick else is_registered(roster_repo, roster_token, author),
             merged_prs=0 if quick else merged_pr_count(repo.split("/")[0], author, token),
+            authored_commits=0 if quick else authored_commit_count(repo, author, token),
             changed=changed_paths(repo, pr, token),
             label_present=False,
         )

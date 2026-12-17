@@ -106,11 +106,21 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - name: The pusher holds the admin role
+      - name: The pusher holds the admin role, or is the mirror
         env:
           GH_TOKEN: ${{ github.token }}
+          # The bot that pushes main and each tag from the private development
+          # repository to the public one (goatcore-mirror[bot] on the public
+          # repository; unset elsewhere). The admin check for its tags happens
+          # where they are created: only admins may create a release tag in the
+          # private repository (its release-tags ruleset).
+          MIRROR_BOT_LOGIN: ${{ vars.MIRROR_BOT_LOGIN }}
         run: |
           set -euo pipefail
+          if [ -n "${MIRROR_BOT_LOGIN}" ] && [ "${GITHUB_ACTOR}" = "${MIRROR_BOT_LOGIN}" ]; then
+            echo "${GITHUB_ACTOR} is the mirror; the tag was created by an admin in the private repository."
+            exit 0
+          fi
           role=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${GITHUB_ACTOR}/permission" --jq .role_name 2>/dev/null || echo unknown)
           echo "${GITHUB_ACTOR} holds role: ${role}"
           if [ "$role" != admin ]; then

@@ -23,6 +23,9 @@ concurrency:
 
 jobs:
   report:
+    # It reads the attestations of the images the public repository publishes
+    # (GOAT_PUBLISH is 'true' only there), so it runs there only.
+    if: vars.GOAT_PUBLISH == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

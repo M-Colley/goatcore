@@ -14,6 +14,10 @@ Reports are private and accessible to repository administrators, organization ow
 
 Include: a description of the issue and its impact; reproduction steps or a proof of concept; the affected versions, commits or deployment surfaces; whether you have shared it elsewhere.
 
+### Where development happens
+
+goat is developed in a private repository, and this public repository is its mirror. Reports still go to this repository's private vulnerability reporting, above. Fixes are written and tested privately and reach this repository when they are disclosed.
+
 ## What to expect
 
 | Step | Target |

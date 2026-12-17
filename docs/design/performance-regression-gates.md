@@ -43,7 +43,7 @@ The variables and their defaults are in the driver's header.
 | Trigger | Measures | Writes |
 |---|---|---|
 | push to `main` changing `goat-relay/**`, `goat-relay-protocol/**`, `Cargo.toml`, `Cargo.lock`, `ops/ci/perf_compare.py` or the workflow | yes | rows on `perf-results` |
-| `workflow_dispatch` on `main`; `weekly-path-filtered.py` dispatches it once a week | yes | rows on `perf-results` |
+| the weekly schedule (Mondays 05:43 UTC), or `workflow_dispatch` on `main`, on the public repository | yes | rows on `perf-results` |
 | pull request changing the driver, the comparison, its tests or the workflow | yes | the run summary only |
 
 Job `measure` has `contents: read`. Job `record` runs only on `main` outside pull requests and is the only job with `contents: write`. It fetches `perf-results`, runs the comparison against that history, appends, and pushes without force; a refused push starts again from the new head, up to five times.
