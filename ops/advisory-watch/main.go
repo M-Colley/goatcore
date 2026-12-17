@@ -84,6 +84,10 @@ func configFrom(getenv func(string) string) (Config, error) {
 func main() {
 	dry := flag.Bool("dry-run", false, "read and decide, print the alerts and issues, send nothing")
 	flag.Parse()
+	if err := requireFIPS(); err != nil {
+		fmt.Fprintln(os.Stderr, "advisory-watch:", err)
+		os.Exit(2)
+	}
 	cfg, err := configFrom(os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "advisory-watch:", err)

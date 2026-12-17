@@ -1,0 +1,111 @@
+# The advisory-watch image (ADR 1340 decision 4): built and attested on every change to
+# ops/advisory-watch, published from main. The role advisory-watch runs it on a timer.
+name: advisory-watch-image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/advisory-watch/**'
+      - '.github/workflows/advisory-watch-image.yml'
+    tags: ['advisory-watch/v*']
+  pull_request:
+    paths:
+      - 'ops/advisory-watch/**'
+      - '.github/workflows/advisory-watch-image.yml'
+  workflow_dispatch:
+
+# Supersede in-flight runs for the same ref. A push during review used to
+# leave the previous run going to completion, so a branch pushed three
+# times paid three times for an answer only the last one needed. Keyed on
+# the workflow plus the ref, and NEVER cancels on main — a merge-commit run
+# is the one whose result is recorded.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  detect-relevant-changes:
+    # Guard against redundant re-fires on PR syncs (merge commits, rebases
+    # that touched zero relevant files). GitHub's native path-filter
+    # evaluates against the PR's full diff every sync; this job evaluates
+    # against the latest push's delta (parent..HEAD) — so a merge of main
+    # into a PR that brings in workflow-irrelevant files no longer re-fires
+    # the build. See docs/design/ci-redundant-rebuild-guard.md for why we
+    # use raw `git diff` instead of dorny/paths-filter (dorny v3 ignores
+    # `base` overrides on pull_request events).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - id: filter
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && format('{0}^', github.event.pull_request.head.sha) || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # Push events (branch main + release tags) are already gated by this
+          # workflow's native on.push.paths filter — the run only STARTS when a
+          # relevant path changed, so on push we ALWAYS build. The manual
+          # parent..HEAD delta below silently false-skipped a real main-push
+          # image build (panoscope #1807) despite its changed-file list clearly
+          # containing relevant paths; on push that is pure downside (a lost
+          # deployable image), since native on.push.paths already did the
+          # filtering. The delta dedup is only useful — and only harmless, since
+          # PR builds never publish images — on pull_request syncs. See
+          # docs/design/ci-redundant-rebuild-guard.md.
+          if [ "${GITHUB_EVENT_NAME:-}" = "push" ]; then
+            echo "push event — native on.push.paths already gated this run to a relevant-path change; building"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "No base ref (new branch / initial push) — failing open"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "$BASE_SHA" 2>/dev/null; then
+            git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null || {
+              echo "Could not fetch base $BASE_SHA — failing open"
+              echo "relevant=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            }
+          fi
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          echo "Files changed in latest push ($BASE_SHA..$HEAD_SHA):"
+          echo "$CHANGED" | sed 's/^/  /'
+          if echo "$CHANGED" | grep -qE '^ops/advisory-watch/|^\.github/workflows/advisory-watch-image\.yml$'; then
+            echo "→ relevant changes present; running downstream jobs"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "→ no relevant changes; skipping downstream jobs"
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  image:
+    needs: detect-relevant-changes
+    if: needs.detect-relevant-changes.outputs.relevant == 'true' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+      # _image-build.yml's attest job signs the image's provenance and SBOMs (ADR 1318).
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      image_name: goat-advisory-watch
+      tag_prefix: advisory-watch
+      context: ops/advisory-watch
+      description: "Pages on published advisories that affect a component goat ships (ADR 1340)"
+

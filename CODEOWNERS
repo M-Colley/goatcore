@@ -65,6 +65,7 @@
 /.github/workflows/_image-build.yml                         @USAREUR-AF/goat-owners
 /.github/workflows/_release-binary.yml                      @USAREUR-AF/goat-owners
 /.github/workflows/admit-audit-image.yml                    @USAREUR-AF/goat-owners
+/.github/workflows/advisory-watch-image.yml                 @USAREUR-AF/goat-owners
 /.github/workflows/agent-references.yml                     @USAREUR-AF/goat-owners
 /.github/workflows/ansible-collections.yml                  @USAREUR-AF/goat-owners
 /.github/workflows/commit-identity.yml                      @USAREUR-AF/goat-owners

@@ -1,0 +1,11 @@
+# Rendered by ops/ansible/roles/advisory-watch. Do not edit on the host.
+[Unit]
+Description=Advisory watcher every {{ advisory_watch_interval_min }} minutes (ADR 1340)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ advisory_watch_interval_min }}min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

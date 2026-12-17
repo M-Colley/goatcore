@@ -1,0 +1,12 @@
+galaxy_info:
+  role_name: advisory_watch
+  author: goat-maintainer
+  description: ADR 1340 decision 4, the advisory watcher on a systemd timer on the observability host
+  license: Apache-2.0
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+dependencies: []

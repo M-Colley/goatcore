@@ -1,0 +1,147 @@
+---
+# ADR 1340 decision 4: install the advisory watcher's timer, or take it off the host.
+
+- name: advisory-watch | take it off the host when disabled
+  when: not (advisory_watch_enabled | bool)
+  block:
+    - name: advisory-watch | stop and disable the timer and service
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop: [advisory-watch.timer, advisory-watch.service]
+      register: _aw_stop
+      failed_when: _aw_stop is failed and 'could not be found' not in (_aw_stop.msg | default(''))
+
+    # Each path is a fixed file under a directory this role owns, or one built on a
+    # directory variable that must be an absolute path of at least two levels.
+    - name: advisory-watch | units, environment, token, metric and rules
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/advisory-watch.timer
+        - /etc/systemd/system/advisory-watch.service
+        - /etc/goat/advisory-watch.env
+        - /etc/goat/advisory-watch/github-token
+        - "{{ advisory_watch_textfile_dir }}/advisory_watch.prom"
+        - "{{ advisory_watch_rules_dir }}/advisory-watch.rules.yml"
+      when: item is match('^/[^/]+/.+/[^/]+$')
+      # Prometheus keeps a deleted rules file loaded until it reloads: without the
+      # reload, AdvisoryWatchNotReporting pages for a watcher turned off on purpose.
+      notify: reload prometheus rules
+
+    - name: advisory-watch | reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+- name: advisory-watch | install
+  when: advisory_watch_enabled | bool
+  block:
+    - name: advisory-watch | refuse to install unconfigured
+      ansible.builtin.assert:
+        that:
+          - advisory_watch_image is match('^[^@\s]+@sha256:[0-9a-f]{64}$')
+          - advisory_watch_repo is match('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+          - advisory_watch_github_token | length > 0
+          - advisory_watch_alertmanager_url is match('^https?://')
+          - advisory_watch_textfile_dir is match('^/.+')
+          - advisory_watch_interval_min | int > 0
+        fail_msg: >-
+          advisory-watch needs advisory_watch_image pinned by digest (fleet-pins component
+          advisory-watch), advisory_watch_repo as owner/name, advisory_watch_github_token
+          (Contents read, Security advisories read, Issues read and write),
+          advisory_watch_alertmanager_url, advisory_watch_textfile_dir and a positive
+          advisory_watch_interval_min.
+        quiet: true
+
+    - name: advisory-watch | directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /etc/goat, group: root, mode: "0755"}
+        # The image runs as distroless nonroot (uid and gid 65532); it reads the token only.
+        - {path: /etc/goat/advisory-watch, group: "65532", mode: "0750"}
+
+    - name: advisory-watch | token
+      ansible.builtin.copy:
+        content: "{{ advisory_watch_github_token }}\n"
+        dest: /etc/goat/advisory-watch/github-token
+        owner: root
+        group: "65532"
+        mode: "0440"
+      no_log: true
+      diff: false
+
+    - name: advisory-watch | environment
+      ansible.builtin.template:
+        src: advisory-watch.env.j2
+        dest: /etc/goat/advisory-watch.env
+        owner: root
+        group: root
+        mode: "0600"
+      diff: false
+      notify: restart advisory-watch timer
+
+    - name: advisory-watch | service and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [advisory-watch.service, advisory-watch.timer]
+      notify: restart advisory-watch timer
+
+    - name: advisory-watch | reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: advisory-watch | enable and start the timer
+      ansible.builtin.systemd:
+        name: advisory-watch.timer
+        enabled: true
+        state: started
+
+    - name: advisory-watch | is there a Prometheus rules directory
+      ansible.builtin.stat:
+        path: "{{ advisory_watch_rules_dir }}"
+      register: _aw_rules_dir
+
+    - name: advisory-watch | refuse a host with no Prometheus rules directory
+      ansible.builtin.assert:
+        that: _aw_rules_dir.stat.isdir | default(false)
+        fail_msg: >-
+          {{ advisory_watch_rules_dir }} is not a directory. The watcher's own alerts
+          (AdvisoryWatchNotReporting, AdvisoryWatchStale) load where it runs: install it
+          on the observability host, or set advisory_watch_rules_dir.
+        quiet: true
+
+    - name: advisory-watch | the watcher's alert rules
+      ansible.builtin.template:
+        src: advisory-watch.rules.yml.j2
+        dest: "{{ advisory_watch_rules_dir }}/advisory-watch.rules.yml"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: reload prometheus rules
+
+    - name: advisory-watch | run once now
+      ansible.builtin.command: systemctl start --wait advisory-watch.service
+      changed_when: true
+      when: advisory_watch_run_now | bool
+
+    - name: advisory-watch | last run's output
+      ansible.builtin.command: journalctl -u advisory-watch.service -n 3 --no-pager -o cat
+      register: _aw_journal
+      changed_when: false
+      when: advisory_watch_run_now | bool
+
+    - name: advisory-watch | show it
+      ansible.builtin.debug:
+        msg: "{{ _aw_journal.stdout_lines }}"
+      when: advisory_watch_run_now | bool

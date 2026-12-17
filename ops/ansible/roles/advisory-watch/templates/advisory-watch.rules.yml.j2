@@ -1,0 +1,31 @@
+# Rendered by ops/ansible/roles/advisory-watch. Do not edit on the host.
+# Ships from the role, so these alerts exist only where the watcher is installed.
+# A watcher that stopped is as urgent as what it watches for: while it is blind, no
+# advisory pages anyone.
+groups:
+  - name: advisory-watch
+    rules:
+      - alert: AdvisoryWatchNotReporting
+        expr: absent(goat_advisory_watch_last_success_seconds)
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "The advisory watcher has never completed a run on this host"
+          description: >-
+            goat_advisory_watch_last_success_seconds is absent: the timer is not running,
+            every run has failed, or node_exporter does not read
+            {{ advisory_watch_textfile_dir }}. `systemctl list-timers advisory-watch.timer`,
+            then `journalctl -u advisory-watch -n 50`.
+
+      - alert: AdvisoryWatchStale
+        expr: time() - goat_advisory_watch_last_success_seconds > 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The advisory watcher has not completed a run in an hour"
+          description: >-
+            Runs are failing: a source (GitHub, OSV, the known exploited list) or
+            Alertmanager does not answer, or the token is refused. Until a run completes,
+            no advisory pages. `journalctl -u advisory-watch -n 50`.

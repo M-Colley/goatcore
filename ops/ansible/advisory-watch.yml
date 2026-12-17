@@ -1,0 +1,14 @@
+---
+# ADR 1340 decision 4: install the advisory watcher on the observability host.
+#
+#   ansible-playbook -i <inventory> -e target=<obs host group> advisory-watch.yml
+#
+# Values come from the deployment's group_vars: advisory_watch_enabled, advisory_watch_image
+# (fleet-pins component advisory-watch), advisory_watch_repo, advisory_watch_github_token.
+# With advisory_watch_enabled false the play takes the watcher off the host.
+- name: advisory watcher (ADR 1340)
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+  roles:
+    - role: advisory-watch

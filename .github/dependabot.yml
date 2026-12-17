@@ -15,6 +15,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /ops/admit-audit
+      - /ops/advisory-watch
       - /ops/base-images/go-build
       - /ops/base-images/runtime-cc
       - /ops/base-images/runtime-shell

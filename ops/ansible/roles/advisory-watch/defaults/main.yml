@@ -1,0 +1,33 @@
+---
+# ADR 1340 decision 4: run ops/advisory-watch every few minutes on the observability host,
+# where Alertmanager listens on loopback. docs/design/rapid-vulnerability-response.md §5.
+
+# Off until a deployment turns it on and supplies the values below.
+advisory_watch_enabled: false
+
+# The image, pinned by digest: ops/pins/fleet-pins.yaml, component advisory-watch.
+advisory_watch_image: ""
+
+# owner/name of the repository whose main branch the goatnet runs.
+advisory_watch_repo: ""
+
+# A fine-grained GitHub token for that repository: Contents read, Security advisories
+# read, Issues read and write. Nothing else. From the deployment's secrets.
+advisory_watch_github_token: ""
+
+# The observability host's own Alertmanager (it binds loopback).
+advisory_watch_alertmanager_url: "http://127.0.0.1:9093"
+
+# How often a run starts, and how long its alerts stand without a newer run. The alert
+# lifetime is three intervals, so one failed run does not resolve a page.
+advisory_watch_interval_min: 5
+advisory_watch_alert_ttl: "15m"
+
+# node_exporter's textfile directory: the unit writes its last success time there.
+advisory_watch_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
+
+# Prometheus rules directory on the observability host; the watcher's own alerts go there.
+advisory_watch_rules_dir: "/opt/{{ site_id | default('') }}-obs/prometheus/rules"
+
+# Run once at the end of the play and show the result.
+advisory_watch_run_now: true

@@ -1,0 +1,14 @@
+---
+- name: restart advisory-watch timer
+  ansible.builtin.systemd:
+    name: advisory-watch.timer
+    state: restarted
+    daemon_reload: true
+  when: advisory_watch_enabled | bool
+
+- name: reload prometheus rules
+  # SIGHUP, not a restart: a rules change must not interrupt scraping on the host.
+  ansible.builtin.shell: |
+    set -e
+    for cid in $(docker ps -q --filter "name=prometheus$"); do docker kill -s HUP "$cid" >/dev/null; echo reloaded; done
+  changed_when: true

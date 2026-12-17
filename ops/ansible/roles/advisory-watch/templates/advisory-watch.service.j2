@@ -1,0 +1,18 @@
+# Rendered by ops/ansible/roles/advisory-watch. Do not edit on the host.
+# ADR 1340 decision 4: one run of the advisory watcher. A run that cannot read a source
+# fails and sends nothing; the stale-success alert in advisory-watch.rules.yml reports it.
+[Unit]
+Description=Advisory watcher: page on advisories that affect a shipped component (ADR 1340)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=600
+ExecStart=/usr/bin/docker run --rm --name advisory-watch --network host --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --env-file /etc/goat/advisory-watch.env \
+  -v /etc/goat/advisory-watch/github-token:/run/secrets/github-token:ro \
+  {{ advisory_watch_image }}
+ExecStartPost=/bin/sh -c 'printf "# HELP goat_advisory_watch_last_success_seconds Unix time of the last advisory-watch run that read every source.\\n# TYPE goat_advisory_watch_last_success_seconds gauge\\ngoat_advisory_watch_last_success_seconds %%s\\n" "$$(date +%%s)" > {{ advisory_watch_textfile_dir }}/advisory_watch.prom.tmp && mv {{ advisory_watch_textfile_dir }}/advisory_watch.prom.tmp {{ advisory_watch_textfile_dir }}/advisory_watch.prom'
