@@ -384,11 +384,15 @@
   ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-a-hba.yml"
   when: admit_audit_db_socket | default(false)
 
+# --no-deps: this role brings up admit-audit alone. Without it, Compose also
+# recreates any service admit-audit depends on whose definition in these files
+# differs from the running container: postgres-a, on a host whose
+# docker-compose.yml has changed since mgmt-host.yml last brought it up.
 - name: docker compose up -d admit-audit (overlay-aware, service-scoped)
   ansible.builtin.command:
     cmd: >-
       docker compose -f {{ _admit_audit_compose_files | join(' -f ') }}
-      up -d admit-audit
+      up -d --no-deps admit-audit
     chdir: "{{ compose_dir }}"
   changed_when: true
 
