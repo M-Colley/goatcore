@@ -59,6 +59,7 @@ class Record(unittest.TestCase):
     def record(self, scopes, diff_floor, scope, score):
         import tempfile
         m = load_mutants()
+        m.unfinished = lambda scope, outs: None
         m.tally = lambda outs: {"total": 10, "caught": 5, "missed": 5, "timeout": 0, "unviable": 0,
                                 "score": score, "missed_mutants": []}
         with tempfile.TemporaryDirectory() as d:
@@ -172,6 +173,21 @@ class Shards(unittest.TestCase):
         rc, out = self.check(self.shard(0, 1, caught=0, missed=0))
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT SCORED: s: no mutant was caught or missed", out)
+
+    def test_record_refuses_what_check_does_not_score(self):
+        baseline = self.dir / "baseline.json"
+        baseline.write_text(json.dumps(self.m.load()))
+        before = baseline.read_text()
+        for why, shard in (("unfinished shards: 1/2", lambda: self.shard(0, 2, caught=10, missed=0)),
+                          ("no mutant was caught or missed", lambda: self.shard(0, 1, caught=0, missed=0)),
+                          ("no shard finished", lambda: str(self.dir / "none"))):
+            outs = [shard()]
+            with mock.patch.object(self.m, "BASELINE", baseline), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                rc = self.m.cmd_record(argparse.Namespace(scope="s", out=outs))
+            self.assertEqual(rc, 1, out.getvalue())
+            self.assertIn(f"refused: s is not scored: {why}", out.getvalue())
+            self.assertEqual(baseline.read_text(), before)
 
 
 class Ratchet(unittest.TestCase):

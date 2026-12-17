@@ -12,7 +12,9 @@
                                                a scope with an unfinished or missing shard is
                                                NOT SCORED and fails too
   mutants.py record --scope NAME OUT...        write a scope's measured numbers into
-                                               baseline.json; refuses a lower score
+                                               baseline.json; refuses a lower score, and a scope
+                                               with an unfinished or missing shard or no mutant
+                                               caught or missed
   mutants.py ratchet [--base REF]              compare this tree's baseline.json with the one at
                                                merge-base(REF, HEAD) (default origin/main): fail
                                                when a scope score or diff_floor is lower, a scope
@@ -324,7 +326,11 @@ def cmd_record(a) -> int:
     show(t)
     b = load()
     s = b["mutants"]["scopes"][a.scope]
-    if s.get("score") is not None and t["score"] is not None and t["score"] + 1e-9 < s["score"]:
+    why = unfinished(a.scope, a.out) or ("no mutant was caught or missed" if t["score"] is None else None)
+    if why:
+        print(f"refused: {a.scope} is not scored: {why}")
+        return 1
+    if s.get("score") is not None and t["score"] + 1e-9 < s["score"]:
         print(f"refused: {t['score']:.2%} is lower than the recorded {s['score']:.2%}")
         return 1
     head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
