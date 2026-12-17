@@ -119,16 +119,57 @@ pub(super) fn lite_secrets_row(c: Check) -> Check {
     c
 }
 
+/// The oldest ansible-core goatbuilder supports, `major.minor`. Before 2.19 a
+/// template turns an unset value (`default(none)`) into an empty string, so a role
+/// that tells unset from false reads it wrong: `goat-peering-spire` refuses a
+/// founder's SPIRE server host whose `goatnet_founder` is unset (GB-493). federate's
+/// phase 1 and `ansible-preflight.sh` read the same file (GB-694).
+const ANSIBLE_CORE_MIN: &str = include_str!("../../../../ops/ansible/ansible-core-min.txt");
+
+/// `major.minor` at the start of a version (`2.20.11`, `2.19.0rc1`).
+fn major_minor(version: &str) -> Option<(u32, u32)> {
+    let mut parts = version.split(|c: char| !c.is_ascii_digit());
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// The release in `ansible-playbook --version`'s first line: `ansible-playbook
+/// [core 2.20.11]`, or `ansible-playbook 2.10.8` as releases before 2.11 print it.
+fn ansible_core_release(first_line: &str) -> Option<(u32, u32)> {
+    let rest = first_line.strip_prefix("ansible-playbook ")?;
+    major_minor(rest.strip_prefix("[core ").unwrap_or(rest))
+}
+
 /// ansible-core supports only some Python releases as its controller: 2.20 runs
 /// on 3.12 to 3.14 and stops with a traceback on 3.15, which is what Homebrew's
 /// `python` formula installs. On PATH is therefore not enough; the row runs
-/// `ansible-playbook --version` and names the interpreter it reports.
+/// `ansible-playbook --version` and names the interpreter it reports. An
+/// ansible-core older than `ANSIBLE_CORE_MIN`, or a release it cannot read, is
+/// refused (GB-694).
 pub(super) fn ansible_row(out: std::io::Result<std::process::Output>) -> Check {
     const FIX: &str = "ansible-core 2.20 runs on Python 3.12 to 3.14: recreate the venv with one (macOS: brew install python@3.14, then python3.14 -m venv --clear ~/.venvs/goatlite) and reinstall its modules (docs/tutorials/00-goatlite.md section 1)";
     match out {
         Ok(o) if o.status.success() => {
             let text = String::from_utf8_lossy(&o.stdout);
             let core = text.lines().next().unwrap_or("").trim().to_string();
+            const INSTALL: &str = "install ansible-core 2.20.11 in the Python environment ansible-playbook runs from (docs/tutorials/00-goatlite.md section 1)";
+            let min = ANSIBLE_CORE_MIN.trim();
+            match ansible_core_release(&core) {
+                Some(v) if major_minor(min).is_some_and(|m| v >= m) => {}
+                Some(_) => {
+                    return refused(
+                        "tool:ansible-playbook",
+                        format!("GB-694 {core} is too old: ansible-core {min} is the oldest goatbuilder supports"),
+                        INSTALL,
+                    )
+                }
+                None => {
+                    return refused(
+                        "tool:ansible-playbook",
+                        format!("GB-694 no release can be read from the first line of ansible-playbook --version ({core:?}): ansible-core {min} is the oldest goatbuilder supports"),
+                        INSTALL,
+                    )
+                }
+            }
             let py = text
                 .lines()
                 .find_map(|l| l.trim().strip_prefix("python version = "))
@@ -1300,6 +1341,54 @@ mod tests {
         );
         let gone = ansible_row(Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
         assert!(!gone.ok);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ansible_core_older_than_the_minimum_is_refused() {
+        let row = |first: &str| {
+            let text = format!("{first}\n  python version = 3.12.3 (main) [GCC]\n");
+            ansible_row(Ok(output(0, &text, "[WARNING]: a warning on stderr\n")))
+        };
+        // Ubuntu 20.04, Ubuntu 22.04, Debian 12 and Ubuntu 24.04 packages, then pip.
+        for old in [
+            "ansible-playbook 2.9.6",
+            "ansible-playbook 2.10.8",
+            "ansible-playbook [core 2.14.18]",
+            "ansible-playbook [core 2.16.3]",
+            "ansible-playbook [core 2.18.20]",
+        ] {
+            let r = row(old);
+            assert!(
+                !r.ok
+                    && r.detail.contains("GB-694")
+                    && r.detail.contains(old)
+                    && r.detail.contains("2.19"),
+                "{r:?}"
+            );
+            assert!(
+                r.fix
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("ansible-core 2.20.11"),
+                "{r:?}"
+            );
+        }
+        for new in ["2.19.0", "2.19.0rc1", "2.20.11", "2.21.3", "3.0.0"] {
+            assert!(row(&format!("ansible-playbook [core {new}]")).ok, "{new}");
+        }
+        for unreadable in [
+            "",
+            "ansible-playbook",
+            "ansible-playbook [core devel]",
+            "a wrapper 2.20.11",
+        ] {
+            let r = row(unreadable);
+            assert!(
+                !r.ok && r.detail.contains("GB-694") && r.detail.contains("no release can be read"),
+                "{r:?}"
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -18,7 +18,7 @@ peers (50 per site). Attempt-1's nested-container swarm is retired.
 **Prerequisites:**
 
 - `aws-vault` profile `legacy` active.
-- `terraform` ≥ 1.6, `ansible` ≥ 2.16, `community.aws` collection.
+- `terraform` ≥ 1.6, `ansible-core` ≥ 2.19, `community.aws` collection.
 - One 32-byte pg superuser password (the playbook uses it on both sites) + one 32-byte netbird DataStoreEncryptionKey, exported so the play can read them from its environment. **The netbird key MUST be generated with `openssl rand -base64 32`, not `-hex 32`** — netbird-mgmt's boot path base64-decodes the value and asserts decoded length == 32; hex-32 produces 64 chars which decode to 48 bytes and FATL the mgmt-plane.
 
   ```bash

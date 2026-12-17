@@ -123,6 +123,8 @@ address, or set `goat_federation_probe_rest_ip` to that address.
    the checkout; a build from the checkout runs the peering but is not this row's measurement.
 
    The machine that runs `goatbuilder` needs, besides the binary:
+   - **ansible-core 2.19 or later**, which runs every later phase's plays; without it, `plan`
+     refuses (GB-694).
    - **A docker client.** Phases 1 and 3 read the core router with `docker` over SSH
      (`DOCKER_HOST=ssh://<user>@<core>`); without the `docker` command, `plan` refuses
      (GB-138). The SSH user must also be in the core host's `docker` group.

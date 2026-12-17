@@ -180,7 +180,7 @@ pub fn run(
         Some((
             "ansible-playbook",
             "the push converger",
-            "pip install ansible (or pipx)",
+            "install ansible-core 2.20.11 in a Python environment on PATH (docs/tutorials/00-goatlite.md section 1)",
         )),
         Some((
             "aws-vault",

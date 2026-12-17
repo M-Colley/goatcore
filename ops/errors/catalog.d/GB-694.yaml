@@ -1,0 +1,16 @@
+code: GB-694
+tool: goatbuilder
+title: ansible-core on this machine is older than the oldest release goatbuilder supports
+what: "The machine that runs the plays has an ansible-core older than the release in `ops/ansible/ansible-core-min.txt`, or the first line of `ansible-playbook --version` does not name a release that can be read. `goatbuilder doctor` (row tool:ansible-playbook), `federate` phase 1, `ops/scripts/ansible-preflight.sh` before it starts a play and the goat-peering-spire role each refuse it, so a run does not stop halfway. Before ansible-core 2.19 a template turns an unset value into an empty string, and a role that tells unset from false reads it wrong. The step that refuses has changed nothing."
+causes:
+  - "Ansible was installed from the distribution's packages: Ubuntu 24.04 ships ansible-core 2.16.3, Debian 12 ships 2.14, Ubuntu 22.04 ships Ansible 2.10.8"
+  - "an older ansible-playbook comes first on PATH, before the one in the Python environment set up for goatbuilder"
+  - "the ansible-playbook on PATH does not start, or is a wrapper that prints something else first"
+fixes:
+  - "python3 -m venv ~/.venvs/goatlite && ~/.venvs/goatlite/bin/pip install ansible-core==2.20.11"
+  - "put that environment's bin directory first on PATH and install the other modules of docs/tutorials/00-goatlite.md section 1"
+  - "then: ansible-playbook --version"
+read: docs/tutorials/00-goatlite.md
+exit: 1
+matches:
+  - "GB-694[ :)]"

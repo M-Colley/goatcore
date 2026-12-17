@@ -54,6 +54,58 @@ class DockerPreflight(unittest.TestCase):
                                     text=True, timeout=15)
 
 
+class AnsiblePreflight(unittest.TestCase):
+    """Phase 1 refuses an ansible-core the plays do not run on (GB-694)."""
+    LABEL = "ansible-core on this machine"
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("preflight_ansible", Path(__file__).with_name("preflight.py"))
+        self.preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.preflight)
+
+    def check(self, first="", rc=0, stderr="[WARNING]: a warning first\n", binary="ansible-playbook", error=None):
+        self.preflight.problems.clear()
+        out = io.StringIO()
+        result = subprocess.CompletedProcess([], rc, f"{first}\n  python version = 3.12.3\n" if first else "", stderr)
+        with mock.patch("shutil.which", return_value=binary), \
+                mock.patch("subprocess.run", return_value=result, side_effect=error), \
+                contextlib.redirect_stdout(out):
+            self.preflight.check_local_ansible()
+        return out.getvalue()
+
+    def test_older_releases_are_refused_in_the_form_each_prints(self):
+        # Ubuntu 20.04, Ubuntu 22.04, Debian 12 and Ubuntu 24.04 packages, then pip.
+        for first in ("ansible-playbook 2.9.6", "ansible-playbook 2.10.8", "ansible-playbook [core 2.14.18]",
+                      "ansible-playbook [core 2.16.3]", "ansible-playbook [core 2.18.20]"):
+            with self.subTest(first=first):
+                out = self.check(first)
+                self.assertEqual(self.preflight.problems, [self.LABEL])
+                self.assertIn(f"{first} is too old", out)
+                self.assertIn("GB-694", out)
+
+    def test_the_minimum_and_newer_pass(self):
+        for v in ("2.19.0", "2.19.0rc1", "2.20.11", "3.0.0"):
+            with self.subTest(v=v):
+                self.assertIn(v, self.check(f"ansible-playbook [core {v}]"))
+                self.assertEqual(self.preflight.problems, [])
+
+    def test_an_unreadable_release_is_refused_and_named(self):
+        for first in ("ansible-playbook", "ansible-playbook [core devel]", "a wrapper 2.20.11"):
+            with self.subTest(first=first):
+                self.assertIn(f"({first})", self.check(first))
+                self.assertEqual(self.preflight.problems, [self.LABEL])
+        self.assertIn("(AttributeError: x)", self.check(rc=1, stderr="Traceback\nAttributeError: x\n"))
+        self.assertEqual(self.preflight.problems, [self.LABEL])
+
+    def test_a_missing_or_failing_binary_is_refused(self):
+        self.assertIn("no ansible-playbook", self.check(binary=None))
+        self.assertEqual(self.preflight.problems, [self.LABEL])
+        for error in (subprocess.TimeoutExpired("ansible-playbook", 60), OSError("cannot execute")):
+            with self.subTest(error=error):
+                self.check(error=error)
+                self.assertEqual(self.preflight.problems, [self.LABEL])
+
+
 class SharedInventoryNames(unittest.TestCase):
     def setUp(self):
         spec = importlib.util.spec_from_file_location("preflight_inv", Path(__file__).with_name("preflight.py"))

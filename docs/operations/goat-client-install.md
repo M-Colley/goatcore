@@ -29,7 +29,7 @@ It does NOT do:
 
 | Required | What | Why |
 |---|---|---|
-| ✅ | Ansible ≥ 2.16 (`pip install ansible`) | Driver |
+| ✅ | `ansible-core` ≥ 2.19 (`pip install ansible`) | Driver |
 | ✅ | sudo password | Phase 4 + 6 install binaries to `/usr/local/bin` |
 | — | ~~Go toolchain~~ | No longer needed. Phase 6 used to build the GUI from source, because the v0.1.0 archive shipped the daemon alone; every release since v0.1.1 carries both binaries, and rebuilding threw away the cosign signature Phase 3 had just verified. |
 | 🟡 | `cosign` ([sigstore.dev](https://docs.sigstore.dev/cosign/installation/)) | Phase 3 verifies the Sigstore signature. SHA256 verification still runs without it; the playbook prints a warning and continues. |

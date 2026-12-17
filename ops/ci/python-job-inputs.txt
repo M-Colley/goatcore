@@ -375,6 +375,7 @@ tests/agent-references-commits.bats
 tests/agent-references.bats
 tests/ansible-collections.bats
 tests/ansible-galaxy-install.bats
+tests/ansible-preflight-ansible-core.bats
 tests/ansible-preflight-assembled-overlay.bats
 tests/ansible-preflight-ghcr-parity.bats
 tests/ansible-preflight-ladder-gate.bats

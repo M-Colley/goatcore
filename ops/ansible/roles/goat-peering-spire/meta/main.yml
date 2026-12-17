@@ -3,7 +3,7 @@ galaxy_info:
   role_name: goat_peering_spire
   author: goat-maintainer
   license: Apache-2.0
-  min_ansible_version: "2.14"
+  min_ansible_version: "2.19"
   platforms:
     - name: Ubuntu
       versions:

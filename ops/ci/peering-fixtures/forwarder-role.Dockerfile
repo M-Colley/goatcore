@@ -12,5 +12,5 @@ RUN if [ -n "$UBUNTU_MIRROR" ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ];
 RUN printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' > /etc/apt/apt.conf.d/80-ci-network
 RUN apt-get update -o APT::Update::Error-Mode=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       systemd systemd-sysv sudo python3 python3-pip python3-apt wireguard-tools nftables iproute2 \
- && pip3 install --break-system-packages -q 'ansible-core>=2.16,<2.21'
+ && pip3 install --break-system-packages -q 'ansible-core>=2.19,<2.21'
 CMD ["/sbin/init"]

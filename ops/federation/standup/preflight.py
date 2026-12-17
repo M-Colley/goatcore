@@ -162,6 +162,47 @@ def check_local_docker():
         ok(label, result.stdout.strip().splitlines()[0])
 
 
+ANSIBLE_CORE_MIN_FILE = Path(__file__).resolve().parents[2] / "ansible/ansible-core-min.txt"
+
+
+def ansible_core_release(first_line):
+    """(major, minor) from the first line of `ansible-playbook --version`:
+    `ansible-playbook [core 2.20.11]`, or `ansible-playbook 2.10.8` as releases
+    before 2.11 print it. None when it names no release."""
+    m = re.match(r"ansible-playbook (?:\[core )?(\d+)\.(\d+)", first_line)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def check_local_ansible():
+    """Refuse an ansible-core the later phases' plays do not run on (GB-694)."""
+    import shutil
+    import subprocess
+
+    label = "ansible-core on this machine"
+    fix = ("Install ansible-core 2.20.11 in the Python environment ansible-playbook\n"
+           "runs from (docs/tutorials/00-goatlite.md section 1).")
+    minimum = ANSIBLE_CORE_MIN_FILE.read_text().strip()
+    if not shutil.which("ansible-playbook"):
+        bad(label, "no ansible-playbook on PATH", fix, "GB-694")
+        return
+    try:
+        result = subprocess.run(["ansible-playbook", "--version"],
+                                capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        bad(label, str(exc), fix, "GB-694")
+        return
+    first = (result.stdout.splitlines() or [""])[0].strip()
+    release = ansible_core_release(first) if result.returncode == 0 else None
+    if release is None:
+        said = first or (result.stderr.strip().splitlines() or ["nothing"])[-1]
+        bad(label, f"no release can be read from ansible-playbook --version ({said}); "
+                   f"ansible-core {minimum} is the oldest goatbuilder supports", fix, "GB-694")
+    elif release < tuple(int(n) for n in minimum.split(".")):
+        bad(label, f"{first} is too old: ansible-core {minimum} is the oldest goatbuilder supports", fix, "GB-694")
+    else:
+        ok(label, first)
+
+
 def group_hosts(inv_text, group):
     """Hosts listed directly under [group]."""
     want, hosts = False, []
@@ -229,7 +270,8 @@ def list_checks():
     print("phase-1 checks (--only takes the ids in the second group):")
     for name in ("declaration", "profile certificate", "CA root bundle", "signing key", "peering directory",
                  "working directory", "edge inventory", "republisher inventory", "one inventory name per peering", "declared",
-                 "core certificate SANs (phase 8)", "docker compose plugin (phase 12)"):
+                 "core certificate SANs (phase 8)", "ansible-core on this machine",
+                 "docker compose plugin (phase 12)"):
         print(f"  always  {name}")
     for cid, label, code in live.CHECKS:
         print(f"  --only  {cid:<15} {label} ({code})")
@@ -716,6 +758,8 @@ def main(argv=None):
                     "The edge dials those; the core certificate must name them.", "GB-145")
             else:
                 ok("core certificate SANs (phase 8)", san)
+        # Every later phase that changes a host runs a play from this machine.
+        check_local_ansible()
         # Phase 12 deploys with `docker compose`, and the module's error when the
         # plugin is absent arrives only after the config has been written.
         if env.get("FED_SKIP_LOCAL_DOCKER_CHECK", "") != "1":

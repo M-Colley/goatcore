@@ -588,6 +588,34 @@ goat_ladder_gate "$@"
 goat_rehearsal_gate "$@"
 goat_lock_gate "$@"
 
+# GB-694: refuse an ansible-core older than ops/ansible/ansible-core-min.txt, the
+# file goatbuilder doctor and federate's phase 1 read too. Called with the command
+# prefix the play starts with, so it asks the ansible-playbook that would run it.
+# Releases before 2.11 print `ansible-playbook 2.10.8`, without `[core `. Only
+# stdout is read: stderr can carry warnings first.
+goat_ansible_core_gate() {
+  local min first why="" re='^ansible-playbook (\[core )?([0-9]+)\.([0-9]+)'
+  min="$(cat "$REPO_ROOT/ops/ansible/ansible-core-min.txt" 2>/dev/null)" || min=""
+  if ! [[ "$min" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+    echo "ansible-preflight: GB-694 REFUSE — ops/ansible/ansible-core-min.txt names no release, so ansible-core cannot be checked; nothing was run." >&2
+    exit 1
+  fi
+  local min_major="${BASH_REMATCH[1]}" min_minor="${BASH_REMATCH[2]}"
+  first="$("$@" ansible-playbook --version 2>/dev/null | sed -n 1p)" || first=""
+  if ! [[ "$first" =~ $re ]]; then
+    why="no release can be read from the first line of ansible-playbook --version (${first:-it printed nothing})"
+  elif [ "${BASH_REMATCH[2]}" -lt "$min_major" ] \
+    || { [ "${BASH_REMATCH[2]}" -eq "$min_major" ] && [ "${BASH_REMATCH[3]}" -lt "$min_minor" ]; }; then
+    why="$first is too old"
+  fi
+  [ -z "$why" ] && return 0
+  {
+    echo "ansible-preflight: GB-694 REFUSE — $why; ansible-core $min is the oldest goatbuilder supports; nothing was run."
+    echo "  Install ansible-core 2.20.11 in the Python environment ansible-playbook runs from (docs/tutorials/00-goatlite.md section 1)."
+  } >&2
+  exit 1
+}
+
 # Every ansible-playbook start goes through here. On the one-role route it starts
 # with only the environment the copy names (one_role.py env: a fixed base, LC_*,
 # secret-store settings and references, the route's own settings, and the names
@@ -600,8 +628,10 @@ goat_exec_ansible() {
       echo "ansible-preflight: GB-537 REFUSE — the one-role route could not build its environment (ops/scripts/lib/one_role.py env); nothing was run." >&2
       exit 1
     fi
+    goat_ansible_core_gate env -i "${keep[@]}"
     exec env -i "${keep[@]}" ansible-playbook "$@"
   fi
+  goat_ansible_core_gate env
   exec ansible-playbook "$@"
 }
 

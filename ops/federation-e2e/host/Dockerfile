@@ -17,7 +17,7 @@ RUN apt-get -o Acquire::Retries=5 update \
       curl openssl jq git ca-certificates util-linux \
       python3-apt unzip \
  && env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy \
-      python3 -m pip install --quiet --break-system-packages 'ansible-core>=2.16,<2.21' \
+      python3 -m pip install --quiet --break-system-packages 'ansible-core>=2.19,<2.21' \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -s /bin/bash -G docker goat \
  && echo 'goat ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/goat \

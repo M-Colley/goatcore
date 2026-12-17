@@ -13,7 +13,7 @@ RUN printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquir
 RUN apt-get update -o APT::Update::Error-Mode=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       systemd systemd-sysv sudo openssh-server openssh-client python3 python3-pip python3-yaml \
       nftables iproute2 iputils-ping sshpass \
- && pip3 install --break-system-packages -q 'ansible-core>=2.16,<2.21' \
+ && pip3 install --break-system-packages -q 'ansible-core>=2.19,<2.21' \
  && useradd -m -s /bin/bash ops && echo 'ops ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ops \
  && echo 'ops:fixture-password-only' | chpasswd \
  && systemctl enable ssh

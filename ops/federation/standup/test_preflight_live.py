@@ -849,7 +849,11 @@ class WholeRun(unittest.TestCase):
         (self.repo / "ops/goatbuilder/endstate/edges.py").symlink_to(REPO / "ops/goatbuilder/endstate/edges.py")
         key = root / "signing.key"
         key.write_text("0" * 64)
-        self.env = {"PATH": os.environ.get("PATH", ""), "HOME": str(root), "FED_SIGNING_KEY": str(key),
+        stubs = root / "bin"
+        stubs.mkdir()
+        (stubs / "ansible-playbook").write_text("#!/bin/sh\necho 'ansible-playbook [core 2.20.11]'\n")
+        (stubs / "ansible-playbook").chmod(0o755)
+        self.env = {"PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}", "HOME": str(root), "FED_SIGNING_KEY": str(key),
                     "FED_NO_DIRECTORY": "1", "FED_SKIP_LOCAL_DOCKER_CHECK": "1", "FED_CA_CERT": "",
                     "FED_ROUTER_DOCKER_HOST": "ssh://goat@192.0.2.20"}
 

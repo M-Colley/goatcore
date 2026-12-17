@@ -43,6 +43,14 @@ directory values (GB-147), the working directory (GB-148), the inventory groups
 (GB-143), C1 (GB-149), the core certificate's SANs (GB-145) and the local
 `docker compose` (GB-146).
 
+The machine's own ansible-core is checked too (built): phase 1 refuses with GB-694
+when `ansible-playbook --version` names a release older than the one in
+`ops/ansible/ansible-core-min.txt`, or none that can be read, because every later
+phase that changes a host runs a play from this machine. `goatbuilder doctor` and
+`ops/scripts/ansible-preflight.sh`, which a stand-up and a deploy start their plays
+with, read the same file, and
+the goat-peering-spire role asserts the same release for a play started by hand.
+
 ## Outcomes
 
 Every check reports one word: PASS, FAIL, BLOCKED (an input it needs is
@@ -244,7 +252,7 @@ where no one machine reaches both hosts. Each live check has a side in `prefligh
 |---|---|---|
 | edge | `edge-ports` | the edge inventory (phases 2 and 11 to 13 run the edge's plays there) |
 | core | `core-ports`, `slot-anchors`, `core-router`, `ingress-stores`, `signing-ca`, `spire-bundle` | the declaration, the profile certificate and CA roots, the signing key, the peering directory, the republisher inventory, the core certificate's names (`FED_CORE_SAN`) |
-| both | `inputs`, `clock` (each side reads the clocks of its own group's hosts) | the working directory, one inventory name per peering, declared first, the local `docker compose` |
+| both | `inputs`, `clock` (each side reads the clocks of its own group's hosts) | the working directory, one inventory name per peering, declared first, the local ansible-core and `docker compose` |
 
 Each side asks only for the inputs its own checks need: the edge side never asks for the CA,
 the signing key, the core certificate's names or the declaration (`federation.toml`, which only

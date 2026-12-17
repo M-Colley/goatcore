@@ -5,6 +5,23 @@
 # says. Checked before any task reaches that host; the edge half never reaches it and
 # is not judged. A host not in this inventory is refused too: its values cannot be
 # read. tests/test_peering_spire_server_host_site.py runs this file alone.
+#
+# GB-694 comes first, for a play started without ops/scripts/ansible-preflight.sh:
+# before ansible-core 2.19 default(none) below becomes an empty string, and a
+# founder's host with goatnet_founder unset reads as a joining site. The release
+# here is the one in ops/ansible/ansible-core-min.txt; tests/test_ansible_core_min.py
+# compares the two.
+- name: peering-spire | ansible-core is a release goatbuilder supports (GB-694)
+  ansible.builtin.assert:
+    that:
+      - ansible_version.full is version('2.19', '>=')
+    fail_msg: >-
+      GB-694: ansible-core {{ ansible_version.full }} is too old: 2.19 is the oldest
+      goatbuilder supports. Install ansible-core 2.20.11 in the Python environment
+      ansible-playbook runs from (docs/tutorials/00-goatlite.md section 1).
+      This role changed nothing.
+    quiet: true
+
 - name: peering-spire | our SPIRE server host is in this inventory (GB-493)
   ansible.builtin.assert:
     that:

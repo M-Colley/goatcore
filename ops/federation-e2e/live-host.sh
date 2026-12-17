@@ -92,7 +92,7 @@ prereqs)
   modprobe wireguard || die "no wireguard kernel module on $(uname -r)"
   if [ ! -x /opt/goat-ansible/bin/ansible-playbook ]; then
     python3 -m venv /opt/goat-ansible
-    /opt/goat-ansible/bin/pip install -q 'ansible-core>=2.16,<2.21' pyyaml jinja2
+    /opt/goat-ansible/bin/pip install -q 'ansible-core>=2.19,<2.21' pyyaml jinja2
   fi
   for b in /opt/goat-ansible/bin/ansible*; do ln -sf "$b" "/usr/local/bin/$(basename "$b")"; done
   for attempt in 1 2 3 4 5; do

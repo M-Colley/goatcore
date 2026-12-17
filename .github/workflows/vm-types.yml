@@ -16,6 +16,7 @@ on:
     paths:
       - 'ops/e2e/vm/**'
       - 'ops/goatbuilder/targets/**'
+      - 'ops/ansible/ansible-core-min.txt'
       - 'ops/ansible/mgmt-host-baseline.yml'
       - 'ops/ansible/wireguard-kmod.yml'
       - 'ops/ansible/breakglass-nodes.yml'

@@ -8,6 +8,7 @@
 # tracked file the job opens while it runs. It fails the job when no line
 # matches a file the job opened, printing the lines to add, or when a line
 # matches no tracked file.
+ops/ansible/ansible-core-min.txt
 ops/ansible/ansible.cfg
 ops/ansible/callback_plugins/*
 ops/ansible/filter_plugins/*

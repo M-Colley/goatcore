@@ -320,6 +320,8 @@ class WorktreeCredentials(unittest.TestCase):
         scripts.mkdir(parents=True)
         for name in ("newsite-secrets.sh", "newsite-secret-store.py", "ansible-preflight.sh", "fresh-source.sh", "with-secrets"):
             shutil.copy(ROOT / "ops/scripts" / name, scripts / name)
+        (self.main / "ops/ansible").mkdir(exist_ok=True)
+        shutil.copy(ROOT / "ops/ansible/ansible-core-min.txt", self.main / "ops/ansible/ansible-core-min.txt")
         self.worktree = self.directory / "worktree"
         subprocess.run(["git", "-C", str(self.main), "worktree", "add", "-q", "--no-checkout",
                         "--detach", str(self.worktree), "HEAD"], check=True)
@@ -333,7 +335,9 @@ class WorktreeCredentials(unittest.TestCase):
         self.executable("ansible-playbook", r"""#!/usr/bin/env python3
 import json, os, sys
 value = os.environ.get("FIXTURE_SITE_PG_PASS", "")
-if "--list-tasks" in sys.argv:
+if "--version" in sys.argv:
+    print(os.environ.get("FIXTURE_ANSIBLE", "ansible-playbook [core 2.20.11]"))
+elif "--list-tasks" in sys.argv:
     print("      fixture task TAGS: [fixture]" if value == "fixture-resolved" else "  play #1 TAGS: [fixture]")
 else:
     print(json.dumps({"present": bool(value), "resolved": value == "fixture-resolved",
@@ -397,6 +401,18 @@ json.dump({name: prefix + "fixture/item/" + name for name in payload["secrets"]}
         self.generate()
         self.env["GOAT_SKIP_ANSIBLE_PREFLIGHT"] = "1"
         self.assertTrue(self.consumer()["resolved"])
+
+    def test_an_old_ansible_core_is_refused_also_on_the_staleness_bypass(self):
+        self.generate()
+        self.env["FIXTURE_ANSIBLE"] = "ansible-playbook [core 2.16.3]"
+        for bypass in ("", "1"):
+            with self.subTest(bypass=bypass):
+                self.calls.unlink(missing_ok=True)
+                self.env["GOAT_SKIP_ANSIBLE_PREFLIGHT"] = bypass
+                result = self.preflight()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("GB-694 REFUSE", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_task_listing_guard_receives_resolved_values(self):
         self.generate()

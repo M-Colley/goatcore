@@ -84,6 +84,7 @@ jobs:
             ops/bootstrap/hardware-classes.yaml
             ops/bootstrap/machine-names.yaml
             ops/federation/vectors/**
+            ops/ansible/ansible-core-min.txt
             ops/ansible/roles/goat-zenoh/templates/docker-compose.yml.j2
             ops/release/ladder_gate.py
             ops/scripts/pr-land.sh

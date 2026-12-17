@@ -228,7 +228,9 @@ is the sovereign-federation runbook
    record.
 6. **What phase 1 runs on your laptop.** Phase 1
    (`ops/federation/standup/preflight.py`) changes nothing on any machine, but
-   it runs three things from the laptop that drives the run:
+   it runs four things from the laptop that drives the run:
+   - `ansible-playbook --version`, because the later phases run their plays from
+     this laptop; an ansible-core older than 2.19 is refused (GB-694).
    - `docker compose version`, with the laptop's own `docker` client, because
      phase 12 deploys the edge router with `docker compose`.
      `FED_SKIP_LOCAL_DOCKER_CHECK=1` turns this check off.

@@ -581,6 +581,7 @@ e2e_clone() {
   ROLE_BLOB="$(git -C "$E/repo" rev-parse HEAD:ops/ansible/roles/deadman-watch/tasks/main.yml)"
   cat > "$E/bin/ansible-playbook" <<'SH'
 #!/bin/sh
+[ "$1" = --version ] && { echo "ansible-playbook [core 2.20.11]"; exit 0; }
 o="$(dirname "$0")/playbook.out"
 { echo "cwd=$(pwd -P)"; echo "role=$(git hash-object roles/deadman-watch/tasks/main.yml)"
   echo "zz=$(ls group_vars/all/__pycache__ 2>/dev/null)"; env | sed 's/^/env:/'; } > "$o"
