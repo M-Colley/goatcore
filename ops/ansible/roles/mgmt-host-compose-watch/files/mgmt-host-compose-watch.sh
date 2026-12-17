@@ -163,6 +163,18 @@ trap 'log "SIGTERM received; exiting"; exit 0' TERM INT
 emit_metrics() {
   mkdir -p "$METRICS_DIR" 2>/dev/null || return 0
   local tmp="${METRICS_FILE}.tmp.$$"
+  # The read every compose_service_running series comes from (why raw `docker
+  # ps` and not `docker compose ps`: see below). Read first and its status
+  # tested: when Docker cannot be read, this cycle writes nothing, so the last
+  # file stays, its run timestamp ages and ComposeWatcherStale fires. Written
+  # anyway, it would carry a fresh timestamp and no service series, and the
+  # alerts for a stopped service could not fire.
+  local ps_out
+  if ! ps_out=$(docker ps -a --filter "label=com.docker.compose.project" \
+      --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.State}}' 2>/dev/null); then
+    log "WARN: docker ps failed; metrics left as the last completed cycle wrote them"
+    return 0
+  fi
   {
     echo "# HELP compose_service_running 1 if the compose service is in 'running' state, 0 otherwise."
     echo "# TYPE compose_service_running gauge"
@@ -188,8 +200,7 @@ emit_metrics() {
     # alerting surface — exactly the failure mode 78E is supposed to
     # CATCH. Using raw docker labels makes the metric-emit independent
     # of compose env state.
-    docker ps -a --filter "label=com.docker.compose.project" \
-      --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.State}}' 2>/dev/null | \
+    printf '%s\n' "$ps_out" | \
       awk -v site="$SITE_LABEL" -v oneshot="$WATCHER_ONESHOT_PATTERN" -v ephemeral="$WATCHER_EPHEMERAL_PATTERN" '
         $1 != "" && $2 != "" {
           if ($2 ~ oneshot || $2 ~ ephemeral) next

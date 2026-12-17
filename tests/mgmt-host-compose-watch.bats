@@ -53,6 +53,8 @@ kratos-migrate exited cid-migrate
 EOF
     ;;
   *"ps -a --filter label=com.docker.compose.project --format"*)
+    # TEST_PS_FAIL: the daemon or its socket cannot be read
+    [ "${TEST_PS_FAIL:-0}" != 1 ] || exit 1
     cat <<'EOF'
 mgmt-host dashboard running
 mgmt-host goat-get running
@@ -200,4 +202,29 @@ SLEEP_STUB
   [ "$status" -eq 0 ]
   grep -qx 'up management-a' "$TEST_REVIVE_LOG"
   grep -qx 'example/management:new' "$TEST_IMAGE_LOG"
+}
+
+# A cycle whose Docker read failed is not a completed cycle: the file the last
+# good cycle wrote stays, so its run timestamp ages (ComposeWatcherStale) and
+# its service series stay for the stopped-service alerts.
+
+@test "a failed docker ps leaves the last metrics file, timestamp included" {
+  printf '%s\n' \
+    'compose_service_running{service="dashboard",site="testsite",state="exited",project="mgmt-host"} 0' \
+    'compose_watch_last_run_timestamp_seconds{site="testsite"} 1000' > "$metrics_file"
+  export TEST_PS_FAIL=1
+  run timeout 10 bash "$SUBJECT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"docker ps failed"* ]]
+  grep -qx 'compose_watch_last_run_timestamp_seconds{site="testsite"} 1000' "$metrics_file"
+  grep -q '^compose_service_running{service="dashboard"' "$metrics_file"
+  [ -z "$(ls -A "$metrics_dir" | grep -v '^compose_service_running.prom$')" ]
+}
+
+@test "after a good read the timestamp advances" {
+  printf '%s\n' 'compose_watch_last_run_timestamp_seconds{site="testsite"} 1000' > "$metrics_file"
+  run timeout 10 bash "$SUBJECT"
+  [ "$status" -eq 0 ]
+  ts=$(sed -n 's/^compose_watch_last_run_timestamp_seconds{site="testsite"} //p' "$metrics_file")
+  [ "$ts" -gt 1000 ]
 }
