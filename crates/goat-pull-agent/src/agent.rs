@@ -594,6 +594,19 @@ mod tests {
         assert!(extra_vars("portal", "_portal_image2", NEW).is_ok());
     }
 
+    /// What the unit's journal says of a tick that read an intent it may apply.
+    #[test]
+    fn an_applied_a_repeated_and_a_failed_tick_each_name_what_happened() {
+        assert_eq!(Tick::Applied(7).to_string(), "applied serial 7");
+        assert_eq!(
+            Tick::AlreadyApplied(7).to_string(),
+            "serial 7 is already applied"
+        );
+        let failed = Tick::Failed("portal: exit 2".into());
+        assert_eq!(failed.to_string(), "failed: portal: exit 2");
+        assert_eq!(failed.exit_code(), 1);
+    }
+
     #[test]
     fn a_new_serial_runs_each_component_s_play_and_writes_applied() {
         let w = World::new();
