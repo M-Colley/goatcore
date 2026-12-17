@@ -219,26 +219,25 @@
         - "{{ idrt_approvers }}"
         - []
 
-    - name: The role refuses an approver without an email, and says what to write
-      block:
-        - name: Check a list whose second entry has no email
-          ansible.builtin.include_tasks: "{{ playbook_dir }}/../../id-admin-console/tasks/require-rebuild-approvers.yml"
-          vars:
-            goatnet_rebuild_approvers: "{{ [idrt_approvers[0], {'handle': 'ben', 'ssh_key': 'k'}] }}"
-        - name: Record that the entry was accepted
-          ansible.builtin.set_fact:
-            idrt_accepted: true
-      rescue:
-        - name: Record the refusal
-          ansible.builtin.set_fact:
-            idrt_refusal: "{{ ansible_failed_result.results | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='msg') | join(' ') }}"
-
-    - name: The refusal names the entry and the missing email
-      ansible.builtin.assert:
-        that:
-          - idrt_accepted is not defined
-          - "'entry 2 (ben) needs a handle and an email' in idrt_refusal"
-        fail_msg: "accepted={{ idrt_accepted | default(false) }} refusal={{ idrt_refusal | default('none') }}"
+    # One case per run of the role's check, so each refusal is proved alone.
+    - name: The role refuses an approver list the console cannot use
+      ansible.builtin.include_tasks: approver-refused.yml
+      loop:
+        - {why: no email, list: [{handle: ana, email: ana@example.org}, {handle: ben}], says: entry 2 (ben) needs a handle and an email}
+        - {why: no handle, list: [{email: ben@example.org}], says: entry 1 (no handle) needs}
+        - {why: a display name, list: [{handle: ben, email: "Ben <ben@example.org>"}], says: entry 1 (ben) needs}
+        - {why: no domain, list: [{handle: ben, email: ben@}], says: entry 1 (ben) needs}
+        - {why: no at sign, list: [{handle: ben, email: ben}], says: entry 1 (ben) needs}
+        - {why: two addresses, list: [{handle: ben, email: "ben@example.org,eve@example.org"}], says: entry 1 (ben) needs}
+        - {why: an empty label, list: [{handle: ben, email: ben@example..org}], says: entry 1 (ben) needs}
+        - {why: a $ in the handle, list: [{handle: b$en, email: ben@example.org}], says: entry 1 (b$en) needs}
+        - {why: an = in the handle, list: [{handle: b=en, email: ben@example.org}], says: entry 1 (b=en) needs}
+        - {why: a comma in the handle, list: [{handle: "b,en", email: ben@example.org}], says: "entry 1 (b,en) needs"}
+        - {why: a space in the handle, list: [{handle: b en, email: ben@example.org}], says: entry 1 (b en) needs}
+        - {why: a list with no value, list: null, says: goatnet_rebuild_approvers is set with no value}
+      loop_control:
+        loop_var: idrt_case
+        label: "{{ idrt_case.why }}"
 
     # The compose overlay: the switch off renders the overlay unchanged; on,
     # goat-id-console runs as the console's uid with postgres-a's socket

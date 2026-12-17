@@ -1,0 +1,22 @@
+---
+# Run the id-admin-console role's approver check on idrt_case.list, and require
+# the refusal to say idrt_case.says. Included by render-test.yml.
+- name: Clear the last case's result
+  ansible.builtin.set_fact:
+    idrt_refusal: ""
+
+- name: Check a list the role must refuse
+  block:
+    - name: Run the role's check
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../../id-admin-console/tasks/require-rebuild-approvers.yml"
+      vars:
+        goatnet_rebuild_approvers: "{{ idrt_case.list }}"
+  rescue:
+    - name: Record the refusal
+      ansible.builtin.set_fact:
+        idrt_refusal: "{{ (ansible_failed_result.results | default([ansible_failed_result])) | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='msg') | join(' ') }}"
+
+- name: The refusal says what is wrong
+  ansible.builtin.assert:
+    that: idrt_case.says in idrt_refusal
+    fail_msg: "{{ idrt_case.why }}: refusal={{ idrt_refusal | default('none, the list was accepted', true) }}"

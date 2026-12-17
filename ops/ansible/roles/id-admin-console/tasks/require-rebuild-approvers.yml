@@ -3,17 +3,37 @@
 # with: the console compares it with the session that approves a recovery code
 # for a privileged person. goatbuilder extract reads the same list and needs
 # only handle and ssh_key, so an entry can be complete there and not here.
+#
+# The role writes the list as handle=email pairs separated by commas, in a file
+# where Compose replaces $NAME. So a handle holds none of those characters, and
+# an email is one plain address, as config.ParseRebuildApprovers requires when
+# the console starts.
+- name: Require a list in goatnet_rebuild_approvers when it is set
+  ansible.builtin.assert:
+    that: goatnet_rebuild_approvers is not none
+    fail_msg: >-
+      goatnet_rebuild_approvers is set with no value. Write the approvers in the
+      goatnet's group_vars, or [] for none, then run again.
+    quiet: true
+  when: goatnet_rebuild_approvers is defined
+
 - name: Require a handle and an email in each goatnet_rebuild_approvers entry
   ansible.builtin.assert:
     that:
-      - item.handle | default('', true) | trim | length > 0
-      - item.email | default('', true) | trim | length > 0
+      - item.handle | default('', true) | trim is match(rebuild_approver_handle)
+      - item.email | default('', true) | trim is match(rebuild_approver_email)
     fail_msg: >-
       goatnet_rebuild_approvers entry {{ idx + 1 }}
       ({{ item.handle | default('no handle', true) }}) needs a handle and an email.
+      The handle has no space, comma, quote, backslash, = or $; the email is the address alone,
+      like ana@example.org, without a display name.
       Write it in the goatnet's group_vars as {handle: <name>, ssh_key: "<sk-... public key>",
       email: <the address they sign in with>}, then run again.
     quiet: true
+  vars:
+    rebuild_approver_handle: '[^\s,=$"''\\]+\Z'
+    rebuild_approver_atom: '[^\s.,:;@<>()"\[\]\\]+'
+    rebuild_approver_email: '{{ rebuild_approver_atom }}(\.{{ rebuild_approver_atom }})*@{{ rebuild_approver_atom }}(\.{{ rebuild_approver_atom }})*\Z'
   loop: "{{ goatnet_rebuild_approvers | default([], true) }}"
   loop_control:
     index_var: idx

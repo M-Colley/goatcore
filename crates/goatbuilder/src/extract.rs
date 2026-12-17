@@ -307,7 +307,7 @@ pub(crate) fn approvers_from(
             || h.contains("{{")
             || key_words(k).is_none()
         {
-            return Err(coded("GB-652", format!("goatnet_rebuild_approvers holds an entry that is not {{handle: <name without spaces>, ssh_key: \"<type> <base64>\"}}: {}", serde_yaml::to_string(e).unwrap_or_default().trim())));
+            return Err(coded("GB-652", format!("goatnet_rebuild_approvers holds an entry that is not {{handle: <name without spaces>, ssh_key: \"<type> <base64>\", email: <the address they sign in with>}}: {}", serde_yaml::to_string(e).unwrap_or_default().trim())));
         }
         out.push((h.to_string(), k.to_string()));
     }
