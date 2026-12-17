@@ -175,6 +175,33 @@ ts_wait_replicating() { # ts_wait_replicating <db>...
   done
 }
 
+# SQL for the end of the last WAL record, given SQL for a WAL insert position.
+# When the last record ends exactly on a page boundary, the insert position is
+# past the next page's header: 40 bytes on a segment's first page, 24 on any
+# other. No record can end right after a header, so a position there means the
+# page's start. The position is read once; the sizes are the server's.
+ts_record_end_sql() { # ts_record_end_sql <sql for one pg_lsn>
+  echo "SELECT CASE
+      WHEN mod(lsn - '0/0', seg) = 40 THEN lsn - 40::numeric
+      WHEN mod(lsn - '0/0', page) = 24 THEN lsn - 24::numeric
+      ELSE lsn END
+    FROM (SELECT $1 AS lsn,
+      pg_size_bytes(current_setting('wal_segment_size'))::numeric AS seg,
+      current_setting('wal_block_size')::numeric AS page OFFSET 0) w"
+}
+
+# Wait until every slot of <db> at <site> has confirmed everything written
+# there so far, for at most <seconds>; non-zero if one has not. It waits for the
+# end of the site's last WAL record and writes nothing itself: a commit made
+# here would be held back by a replication delay (replication-delay.sh) and
+# cost each wait the whole delay. With no position given, wait_slot_confirm_lsn
+# takes the WAL insert position, which on a page boundary no slot gets to until
+# something else is written, so an idle site waited until the timeout (#2807).
+ts_wait_confirmed() { # ts_wait_confirmed <site a|b> <db> <seconds>
+  q "$1" "$2" "SET statement_timeout = '${3}s';
+    SELECT spock.wait_slot_confirm_lsn(NULL, ($(ts_record_end_sql 'pg_current_wal_insert_lsn()')));" >/dev/null
+}
+
 # Partition = both subscriptions disabled; heal = both enabled.
 ts_cut() { # ts_cut <db>...
   local db

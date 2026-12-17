@@ -512,7 +512,7 @@ sync_all() {
   for _ in 1 2; do
     for db in "${DBS[@]}"; do
       for s in a b; do
-        q "$s" "$db" "SET statement_timeout = '90s'; SELECT spock.wait_slot_confirm_lsn(NULL, NULL);" >/dev/null && continue
+        ts_wait_confirmed "$s" "$db" 90 && continue
         [[ "$failed" == 1 ]] || sync_diag "$s" "$db"
         failed=1
         [[ -n "$keep_going" ]] || return 1

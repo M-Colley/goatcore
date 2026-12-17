@@ -72,7 +72,7 @@ rd_settle() { # rd_settle <db>...
     done
     limit=$((secs + margin))
     for s in a b; do
-      q "$s" "$db" "SET statement_timeout = '${limit}s'; SELECT spock.wait_slot_confirm_lsn(NULL, NULL);" >/dev/null && continue
+      ts_wait_confirmed "$s" "$db" "$limit" && continue
       if [[ "${RD_SETTLE_QUIET:-}" == 1 ]]; then rc=1; continue; fi
       what="rd_settle: the wait for site $s's slots to confirm in database $db did not finish in ${limit}s (the ${secs}s delay + ${margin}s)"
       if declare -F sync_diag >/dev/null; then sync_diag "$s" "$db" "$what"; else echo "::error::$what" >&2; fi

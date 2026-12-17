@@ -21,6 +21,7 @@
 # it is applied once, with no exception. A settle that cannot finish (one
 # subscription off) names the site and the database and hands them to the
 # caller's sync_diag within RD_SETTLE_MARGIN, and settles once it is back on.
+# A site whose WAL ends on a page boundary settles like any other.
 # Without IMAGE or Docker, part 2 is reported as skipped.
 #
 # Usage: ops/postgres/spock/tests/lib/test-replication-delay.sh
@@ -154,6 +155,13 @@ else
     fi
   done
 
+  # Both sites level, the delay still on: a settle writes nothing the delay
+  # would hold back, so several together take less than one delay.
+  t0=$(date +%s); rc=0
+  for _ in 1 2 3; do rd_settle postgres || rc=$?; done
+  t=$(( $(date +%s) - t0 ))
+  if (( rc == 0 && t < SECS )); then ok "three settles of level sites inside the delay: ${t}s"; else fail "three settles of level sites: ${t}s of a ${SECS}s delay, exit $rc"; fi
+
   # The same key at both sites inside the window: each site accepts its own.
   q a postgres "INSERT INTO rd_t VALUES (10, 'a');"
   if q b postgres "INSERT INTO rd_t VALUES (10, 'b');" 2>/dev/null; then
@@ -181,6 +189,42 @@ else
   else
     fail "cleared with a change still held: row 30 at b: $(q b postgres "SELECT count(*) FROM rd_t WHERE id = 30;"), exception_log rows $before -> $after"
   fi
+
+  # The position a settle waits for, on fixed insert positions: past a page's
+  # header, past a segment's first page's header, and after a record.
+  while read -r pos want; do
+    got="$(q a postgres "$(ts_record_end_sql "'$pos'::pg_lsn");")"
+    if [[ "$got" == "$want" ]]; then ok "insert position $pos: the last record ends at $want"; else fail "insert position $pos: got '$got', want $want"; fi
+  done <<'EOF'
+0/4E90018 0/4E90000
+0/5000028 0/5000000
+0/4E90028 0/4E90028
+EOF
+
+  # A site whose WAL ends exactly on a page boundary, with nothing more being
+  # written, still settles (#2807). pg_switch_wal leaves the WAL there: the
+  # insert position is then past the next page's header, ahead of the write
+  # position. Any later write moves the WAL off the boundary and would end a
+  # stuck wait, so the background writer, which logs a snapshot every 15 s, is
+  # paused, and the switch is repeated until the WAL has stayed there for 3 s
+  # (an apply worker's progress row or an auto-analyze can still come first).
+  for s in a b; do
+    bgw="$(q "$s" postgres "SELECT pid FROM pg_stat_activity WHERE backend_type = 'background writer';")"
+    docker exec "$PFX-$s" bash -c "kill -STOP $bgw"
+    for _ in $(seq 1 20); do
+      q "$s" postgres "SELECT pg_switch_wal();" >/dev/null
+      sleep 3
+      at="$(q "$s" postgres "SELECT pg_current_wal_insert_lsn() > pg_current_wal_lsn();")"
+      [[ "$at" == t ]] && break
+    done
+    rc=0; RD_SETTLE_MARGIN=10 rd_settle postgres || rc=$?
+    docker exec "$PFX-$s" bash -c "kill -CONT $bgw"
+    if [[ "$at" == t && $rc -eq 0 ]]; then
+      ok "$s's WAL on a page boundary: the settle finishes"
+    else
+      fail "$s's WAL on a page boundary (stayed there before the settle: $at): settle exit $rc"
+    fi
+  done
 
   # A settle that cannot finish: a's subscription off, so b's slot never
   # confirms b's newest change. rd_settle stops at the margin, names b and

@@ -15,7 +15,7 @@ after_heal() {
   done
   # One direction only: A's slots are read by B; B's slot for A now has no reader.
   for db in "${DBS[@]}"; do
-    q a "$db" "SET statement_timeout = '90s'; SELECT spock.wait_slot_confirm_lsn(NULL, NULL);" >/dev/null
+    ts_wait_confirmed a "$db" 90
   done
   apply_directives b
   xid > "$SCRATCH/key"
