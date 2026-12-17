@@ -720,8 +720,16 @@ func (i *Identity) OwnerSite() string {
 // aliases so the console keeps working against older Kratos builds. Recovery
 // must be enabled in kratos.yaml (ory_recovery_enabled) or every path 400s
 // with "Recovery is not allowed because it was disabled".
-func (c *Client) MintRecoveryLink(ctx context.Context, identityID string) (*RecoveryLink, error) {
+//
+// expiresIn is sent as expires_in (ADR 1319 decision 11: ory_recovery_lifespan,
+// 24 hours). Without it Kratos v1.3.1 gives the code the code method's own
+// lifespan (strategy_recovery_admin.go, SelfServiceCodeMethodLifespan), not
+// the recovery lifespan; zero sends none.
+func (c *Client) MintRecoveryLink(ctx context.Context, identityID string, expiresIn time.Duration) (*RecoveryLink, error) {
 	body := map[string]interface{}{"identity_id": identityID}
+	if expiresIn > 0 {
+		body["expires_in"] = expiresIn.String()
+	}
 	candidates := []string{
 		"/admin/recovery/code",            // v1.3.x code strategy (current)
 		"/admin/recovery/link/code/admin", // alias on some builds

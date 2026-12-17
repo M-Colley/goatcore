@@ -149,5 +149,6 @@ part is designed, not built.
 | 3a | `GOATNET_REBUILD_APPROVERS` in the console's configuration (`config.ParseRebuildApprovers`) | built |
 | 3b | The console's role renders it from `goatnet_rebuild_approvers`, each entry carrying `email` beside `handle` and `ssh_key`, and `RECOVERY_LIFESPAN` from `ory_recovery_lifespan` (`roles/id-admin-console/templates/id-admin-console.env.j2`) | built |
 | 4 | The queue page (`GET /recovery-requests`, `recovery_requests.html`; "Recovery requests" in the console's menu) | built |
+| 3c | Every mint sends `expires_in` = `RECOVERY_LIFESPAN` to Kratos (`kratos.Client.MintRecoveryLink`); without it Kratos v1.3.1 gives the code the code method's lifespan | built |
 | 4a | The notice of every mint (§4a), to the current address | built; to the previous address for 30 days after a change: designed, not built |
 | 5 | The import's request for a released person (§4) | designed, not built |

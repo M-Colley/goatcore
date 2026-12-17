@@ -37,7 +37,7 @@ func (s *Server) mintRecoveryApproved(r *http.Request, cli *kratos.Client, ident
 	if s.Onboard == nil {
 		return nil, errNoMintRecord
 	}
-	rl, err := cli.MintRecoveryLink(ctx, identityID)
+	rl, err := cli.MintRecoveryLink(ctx, identityID, s.recoveryLifespan())
 	if err != nil {
 		return nil, err
 	}
