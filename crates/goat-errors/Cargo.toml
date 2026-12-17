@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 # Localized prose for the entries (docs/design/goat-cli-i18n.md §"The error
 # catalog"): the same Fluent stack goat-cli uses, embedded, no runtime files.
-fluent-bundle = "0.15"
+fluent-bundle = "0.16"
 unic-langid = "0.9"
 # deterministic-timestamps: the embedded catalogs carry no checkout times (ADR 1316).
 rust-embed = { version = "8", features = ["deterministic-timestamps"] }
