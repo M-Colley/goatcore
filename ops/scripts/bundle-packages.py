@@ -18,6 +18,7 @@ its task file: the site never installs it. Without them every list is in.
 (ops/goatbuilder/apt-sources.yaml) whose package list is in the set, with the
 sha256 its role pins for the source's signing key."""
 import argparse
+import functools
 import glob
 import json
 import re
@@ -37,7 +38,11 @@ ROLE_MODULES = ("include_role", "import_role", "ansible.builtin.include_role", "
 NESTED = ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always")
 
 
+@functools.lru_cache(maxsize=None)
 def load(path):
+    """The parsed YAML of path, or None. Cached: a role's task files are read once
+    for the role graph and again for each package list, both by the same string
+    path (a Path is another key); callers never change the result."""
     try:
         with open(path) as fh:
             return yaml.load(fh, Loader=Loader)
@@ -49,12 +54,34 @@ def run_playbooks(root):
     """Top-level playbooks goatbuilder runs: those named in its sources and scripts."""
     ansible = root / "ops/ansible"
     names = {p.name for p in ansible.glob("*.yml")}
-    text = ""
+    parts = []
     for pattern in ("crates/goatbuilder/src/**/*.rs", "ops/scripts/goat-standup.sh", "ops/goatbuilder/**/*.yaml"):
         for f in glob.glob(str(root / pattern), recursive=True):
             if Path(f).is_file():
-                text += Path(f).read_text(errors="replace")
-    return sorted(ansible / n for n in names if re.search(r"(?<![\w.-])" + re.escape(n) + r"\b", text))
+                parts.append(Path(f).read_text(errors="replace"))
+    text = "".join(parts)
+    return sorted(ansible / n for n in names if mentioned(text, n))
+
+
+def word_char(c):
+    """A character the regular expression class \\w matches."""
+    return c.isalnum() or c == "_"
+
+
+def mentioned(text, name):
+    """name occurs in text as a whole name: not preceded by a word character, a dot
+    or a hyphen, and not followed by a word character, the same test as the
+    pattern (?<![\\w.-])<name>\\b for a name that ends in a word character, as
+    every *.yml does. str.find makes this one pass over text per name; the
+    lookbehind-led regular expression tried a match at every position."""
+    i = text.find(name)
+    while i != -1:
+        end = i + len(name)
+        if (i == 0 or not (word_char(text[i - 1]) or text[i - 1] in ".-")) and \
+                (end == len(text) or not word_char(text[end])):
+            return True
+        i = text.find(name, i + 1)
+    return False
 
 
 def role_name(ref):
@@ -164,7 +191,7 @@ def switched_off(role_dir, var, ctx):
     """Every task of the role that uses var runs under a condition ctx makes false:
     its own, a block's, or one on every include of its task file."""
     tasks = role_dir / "tasks"
-    files = {str(f.relative_to(tasks)): load(f) for f in sorted(tasks.rglob("*.yml"))}
+    files = {str(f.relative_to(tasks)): load(str(f)) for f in sorted(tasks.rglob("*.yml"))}
     gates = {}
     for doc in files.values():
         for task, when in conditions(doc, [], []):
