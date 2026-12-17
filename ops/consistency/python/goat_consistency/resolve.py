@@ -127,6 +127,84 @@ def group_components(placement, member):
     return comps or None
 
 
+# A goatnet whose row names `image_registry: <host>:<port>/<namespace>` pulls
+# every image pin from its own registry (ADR 1350,
+# docs/design/goat-image-registry.md section 4): the pin keeps its upstream name
+# and digest under the namespace, `ghcr.io/o/x@sha256:d` becoming
+# `<registry>/ghcr.io/o/x@sha256:d`, so one namespace holds images from any
+# upstream without two of them colliding. load_tables records the registry on
+# each image component under REGISTRY_KEY, which no table may write itself;
+# resolve() rewrites the value it returns. Unset, nothing moves. The port is
+# required unless the host is loopback: Docker reads a first path part with no
+# dot or port as a Docker Hub namespace, and the docker-engine role's certs.d
+# directory is named <host>:<port>.
+REGISTRY_KEY = "_image_registry"
+IMAGE_REGISTRY_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+")
+LOOPBACK_V4_RE = re.compile(r"127(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}")
+
+
+def registry_host(registry):
+    """The <host>:<port> of an image_registry value: the certs.d directory name."""
+    return registry.split("/", 1)[0]
+
+
+def registry_is_loopback(registry):
+    """Docker reaches a loopback registry over plain HTTP with no certs.d entry:
+    localhost, or an IPv4 address in 127.0.0.0/8."""
+    host = registry_host(registry).split(":", 1)[0]
+    return host == "localhost" or LOOPBACK_V4_RE.fullmatch(host) is not None
+
+
+def image_registry_problem(reg):
+    """Why `reg` is not a usable image_registry value, or None."""
+    if not isinstance(reg, str) or not IMAGE_REGISTRY_RE.fullmatch(reg):
+        return "must be <host>:<port>/<namespace>"
+    host = registry_host(reg)
+    if ":" in host:
+        port = int(host.split(":", 1)[1])
+        if not 1 <= port <= 65535:
+            return "names port %d, outside 1-65535" % port
+    elif not registry_is_loopback(reg):
+        return "names no port; a registry that is not loopback must be <host>:<port>/<namespace>"
+    return None
+
+
+def served_from(ref, registry):
+    """`ref` as `registry` serves it: the fully qualified upstream name and the
+    digest under the registry's namespace. A Docker Hub short name is qualified
+    first (`postgres@...` is `docker.io/library/postgres@...`)."""
+    first = ref.split("/", 1)[0]
+    if "/" not in ref or not ("." in first or ":" in first or first == "localhost"):
+        ref = "docker.io/" + (ref if "/" in ref else "library/" + ref)
+    return "%s/%s" % (registry, ref)
+
+
+def apply_image_registry(goatnets, components):
+    """Record on each image component the goatnets whose row names an
+    `image_registry`, and refuse a malformed one. Idempotent."""
+    regs = {}
+    for gn, gspec in goatnets.items():
+        if "image_registry" not in (gspec or {}):
+            continue
+        reg = gspec["image_registry"]
+        why = image_registry_problem(reg)
+        if why:
+            die("goatnet '%s': `image_registry:` '%s' %s, such as "
+                "registry.example.internal:5443/goat (docs/design/goat-image-registry.md)"
+                % (gn, reg, why))
+        regs[gn] = reg
+    for spec in components.values():
+        if isinstance(spec, dict):
+            spec.pop(REGISTRY_KEY, None)
+            if regs and (spec.get("artifact_type") or DEFAULT_ARTIFACT_TYPE) == "image":
+                spec[REGISTRY_KEY] = dict(regs)
+
+
+def image_registry_of(goatnets, goatnet):
+    """The goatnet's image_registry, or "" when its row names none."""
+    return str(((goatnets.get(goatnet) or {}).get("image_registry")) or "")
+
+
 def carries(placement, cname, spec, member):
     """Whether `member` carries `cname` (opted_out is checked by the caller)."""
     comps = group_components(placement, member)
@@ -465,10 +543,12 @@ def load_tables(path=None, lite_path=None):
     if not isinstance(components, dict) or not components:
         die("fleet-pins.yaml: `components:` must be a non-empty mapping")
     for cname, spec in components.items():
-        if isinstance(spec, dict) and OPTED_KEY in spec:
-            die("component '%s': `%s:` is not a key a table may set" % (cname, OPTED_KEY))
+        for private in (OPTED_KEY, REGISTRY_KEY):
+            if isinstance(spec, dict) and private in spec:
+                die("component '%s': `%s:` is not a key a table may set" % (cname, private))
     lite = load_lite(lite_path, goatnets, components)
     apply_opt_in(goatnets, components)
+    apply_image_registry(goatnets, components)
     # A checkout whose only goatnet is a goatlite (an open-source export) declares
     # none in fleet-pins.yaml and one in the sidecar; the merged table must not be empty.
     if not goatnets:
@@ -486,6 +566,7 @@ def load_table(path=None):
 def validate(goatnets, components):
     """Schema + policy validation. Returns member -> goatnet."""
     apply_opt_in(goatnets, components)
+    apply_image_registry(goatnets, components)
     member_of = {}
     for gn, spec in goatnets.items():
         members = (spec or {}).get("members") or []
@@ -598,7 +679,79 @@ def validate(goatnets, components):
         die(null_pins_refusal(missing))
     check_placement(components)
     check_member_over(goatnets, components, member_of)
+    check_image_registry(goatnets, components)
     return member_of
+
+
+# What a member host needs to reach a non-loopback image_registry: the
+# docker-engine role's certs.d files (ADR 1350 decision 5). A goatnet that names
+# a registry its hosts cannot authenticate to would fail every pull at deploy.
+REGISTRY_TRUST_VARS = ("docker_engine_image_registry_ca_src",
+                       "docker_engine_image_registry_client_cert_src",
+                       "docker_engine_image_registry_client_key_src")
+
+
+def _nonempty_str(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def check_image_registry(goatnets, components):
+    """A goatnet's image_registry holds digests only, and a non-loopback one
+    needs every member's client-certificate settings."""
+    all_scope = None
+    for gn, gspec in goatnets.items():
+        registry = image_registry_of(goatnets, gn)
+        if not registry:
+            continue
+        members = (gspec or {}).get("members") or []
+        for cname, spec in components.items():
+            if REGISTRY_KEY not in (spec or {}):
+                continue
+            for m in members:
+                value, _dev = resolve(spec, m, gn)
+                if value is None:
+                    continue
+                if not DIGEST_RE.search(str(value)):
+                    die("component '%s' resolves to '%s' for '%s', a tag: goatnet '%s' names "
+                        "`image_registry:`, which is filled by digest only. Pin the deviation "
+                        "by digest (@sha256:...)" % (cname, value, m, gn))
+                upstream = str(value)[len(registry) + 1:]
+                first = upstream.split("/", 1)[0]
+                if first == registry_host(registry):
+                    die("component '%s' names '%s' for '%s', already under goatnet '%s''s "
+                        "`image_registry: %s`: the table names the upstream reference, and "
+                        "the render puts it under the registry" % (cname, upstream, m, gn, registry))
+                if ":" in first:
+                    die("component '%s' names '%s' for '%s', an upstream registry with a "
+                        "port: under goatnet '%s''s `image_registry:` it would not be a valid "
+                        "image reference" % (cname, upstream, m, gn))
+        rendered = "" if registry_is_loopback(registry) else registry_host(registry)
+        for m in members:
+            for path in sorted(glob.glob(os.path.join(GROUP_VARS, m, "*.yml"))):
+                if os.path.basename(path) == GENERATED_BASENAME:
+                    continue
+                data = read_yaml(path)
+                if "docker_engine_image_registry" in data and \
+                        str(data["docker_engine_image_registry"] or "") != rendered:
+                    die("%s sets docker_engine_image_registry: '%s', but goatnet '%s' names "
+                        "`image_registry: %s`, which renders %s in %s: the hosts would trust "
+                        "one registry and pull from another. Remove the line from %s"
+                        % (rel(path), data["docker_engine_image_registry"] or "", gn, registry,
+                           ("'%s'" % rendered) if rendered else "none", GENERATED_BASENAME,
+                           rel(path)))
+        if registry_is_loopback(registry):
+            continue
+        if all_scope is None:
+            all_scope = all_scope_vars()
+        for m in members:
+            scope = scope_vars(os.path.join(GROUP_VARS, m))
+            unset = [v for v in REGISTRY_TRUST_VARS
+                     if not _nonempty_str((scope.get(v) or all_scope.get(v) or (None,))[0])]
+            if unset:
+                die("goatnet '%s' names `image_registry: %s`, and member '%s' sets no %s in "
+                    "%s/%s/ or group_vars/all.yml: its hosts could not present a client "
+                    "certificate to the registry (docs/design/goat-image-registry.md section 5)"
+                    % (gn, registry, m, ", ".join(unset), rel(GROUP_VARS), m))
 
 
 # The one-core-host example site's absent list, the block a new goatnet copies.
@@ -803,13 +956,16 @@ def resolve(spec, member, goatnet):
     if opted_out(spec, goatnet):
         return None, None
     devs = spec.get("deviations") or {}
+    registry = (spec.get(REGISTRY_KEY) or {}).get(goatnet)
     for scope in (member, goatnet):
         if scope in devs:
             dev = devs[scope] or {}
             if dev.get("absent"):
                 return None, dev
-            return dev["value"], dev
-    return spec.get("fleet"), None
+            value = dev["value"]
+            return (served_from(value, registry) if registry and isinstance(value, str) else value), dev
+    fleet = spec.get("fleet")
+    return (served_from(fleet, registry) if registry and isinstance(fleet, str) else fleet), None
 
 
 def deviation_scope(spec, member, goatnet):

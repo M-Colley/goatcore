@@ -1,0 +1,28 @@
+# A site registry, and no member sets the client certificate settings.
+# expect: 2 could not present a client certificate
+goatnets:
+  zagros:
+    description: the synthetic example goatnet
+    members: [zagros_a_hosts, zagros_b_hosts]
+    image_registry: registry.example.internal:5443/goat
+components:
+  signal-server:
+    owns_state: false
+    rollback: pin-revert
+    var: signal_server_image
+    fleet: ghcr.io/example/signal-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    deviations:
+      zagros_b_hosts:
+        value: ghcr.io/example/signal-server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        reason: the b site runs a candidate
+        over: "ghcr.io/example/signal-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  example-cache:
+    owns_state: false
+    rollback: pin-revert
+    var: example_cache_image
+    fleet: redis@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  example-proxy:
+    owns_state: false
+    rollback: pin-revert
+    var: example_proxy_image
+    fleet: docker.io/example/proxy@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee

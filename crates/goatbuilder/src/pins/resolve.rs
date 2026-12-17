@@ -8,6 +8,11 @@ pub fn resolve(spec: &Value, member: &str, goatnet: &str) -> (Option<Value>, Opt
     if opted_out(spec, goatnet) {
         return (None, None);
     }
+    let registry = registry_for(spec, goatnet);
+    let serve = |v: Value| match (registry, &v) {
+        (Some(r), Value::String(s)) => Value::String(served_from(s, r)),
+        _ => v,
+    };
     let devs = deviations(spec);
     for scope in [member, goatnet] {
         if let Some(dev) = devs.get(scope) {
@@ -20,11 +25,18 @@ pub fn resolve(spec: &Value, member: &str, goatnet: &str) -> (Option<Value>, Opt
                 return (None, Some(dev));
             }
             let v = get(&dev, "value").cloned().unwrap_or(Value::Null);
-            return (Some(v), Some(dev));
+            return (Some(serve(v)), Some(dev));
         }
     }
     let fleet = get(spec, "fleet").cloned().unwrap_or(Value::Null);
-    (if fleet.is_null() { None } else { Some(fleet) }, None)
+    (
+        if fleet.is_null() {
+            None
+        } else {
+            Some(serve(fleet))
+        },
+        None,
+    )
 }
 
 /// The goatnet whose table leaves `cname` off member group `member`: the

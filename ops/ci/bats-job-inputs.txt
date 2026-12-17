@@ -26,6 +26,7 @@ docs/design/container-service-profiles.md
 docs/design/data-access-cop.md
 docs/design/deployment-e2e.md
 docs/design/environment-parity.md
+docs/design/goat-image-registry.md
 docs/design/goatlite.md
 docs/design/lan-front-door.md
 docs/design/pluggable-dependencies.md

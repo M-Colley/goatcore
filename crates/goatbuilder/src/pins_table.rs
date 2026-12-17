@@ -215,10 +215,12 @@ pub fn table_from_values(
         _ => return die("fleet-pins.yaml: `components:` must be a non-empty mapping".into()),
     };
     for (cname, spec) in &components {
-        if get(spec, OPTED_KEY).is_some() {
-            return die(format!(
-                "component '{cname}': `{OPTED_KEY}:` is not a key a table may set"
-            ));
+        for private in [OPTED_KEY, REGISTRY_KEY] {
+            if get(spec, private).is_some() {
+                return die(format!(
+                    "component '{cname}': `{private}:` is not a key a table may set"
+                ));
+            }
         }
     }
     let lite = match lite()? {
@@ -226,6 +228,7 @@ pub fn table_from_values(
         None => BTreeSet::new(),
     };
     apply_opt_in(&goatnets, &mut components)?;
+    apply_image_registry(&goatnets, &mut components)?;
     // A checkout whose only goatnet is a goatlite (an open-source export) declares
     // none in fleet-pins.yaml and one in the sidecar; the merged table must not be empty.
     if goatnets.is_empty() {
@@ -301,6 +304,149 @@ pub fn apply_opt_in(
         }
     }
     Ok(())
+}
+
+/// A goatnet whose row names `image_registry: <host>:<port>/<namespace>` pulls
+/// every image pin from its own registry (ADR 1350; resolve.py
+/// `apply_image_registry`, same words): the pin keeps its fully qualified
+/// upstream name and digest under the namespace. The loader records the
+/// registry on each image component under this key, which no table may write
+/// itself; `resolve` rewrites the value it returns. The port is required unless
+/// the host is loopback: Docker reads a first path part with no dot or port as a
+/// Docker Hub namespace, and the docker-engine role's certs.d directory is named
+/// `<host>:<port>`.
+pub const REGISTRY_KEY: &str = "_image_registry";
+
+fn image_registry_shape_ok(reg: &str) -> bool {
+    regex::Regex::new(r"^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$")
+        .unwrap()
+        .is_match(reg)
+}
+
+/// Why `reg` is not a usable image_registry value, or `None` (resolve.py
+/// `image_registry_problem`, same words).
+pub fn image_registry_problem(reg: &str) -> Option<String> {
+    if !image_registry_shape_ok(reg) {
+        return Some("must be <host>:<port>/<namespace>".into());
+    }
+    match registry_host(reg).split_once(':') {
+        Some((_, port)) => {
+            let port: u32 = port.parse().unwrap_or(0);
+            if !(1..=65535).contains(&port) {
+                return Some(format!("names port {port}, outside 1-65535"));
+            }
+        }
+        None if !registry_is_loopback(reg) => {
+            return Some(
+                "names no port; a registry that is not loopback must be <host>:<port>/<namespace>"
+                    .into(),
+            )
+        }
+        None => {}
+    }
+    None
+}
+
+/// The `<host>:<port>` of an image_registry value: the certs.d directory name.
+pub fn registry_host(registry: &str) -> &str {
+    registry.split('/').next().unwrap_or(registry)
+}
+
+/// Docker reaches a loopback registry over plain HTTP with no certs.d entry:
+/// localhost, or an IPv4 address in 127.0.0.0/8.
+pub fn registry_is_loopback(registry: &str) -> bool {
+    let host = registry_host(registry).split(':').next().unwrap_or("");
+    host == "localhost"
+        || regex::Regex::new(r"^127(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$")
+            .unwrap()
+            .is_match(host)
+}
+
+/// `reference` with `registry`'s prefix taken off, when it is under it: the
+/// upstream reference a pin table names (`goatbuilder adopt` reads running refs
+/// that a registry goatnet writes under its registry).
+pub fn upstream_of(reference: &str, registry: &str) -> String {
+    if registry.is_empty() {
+        return reference.to_string();
+    }
+    match reference.strip_prefix(&format!("{registry}/")) {
+        Some(rest) => rest.to_string(),
+        None => reference.to_string(),
+    }
+}
+
+/// `reference` as `registry` serves it: the fully qualified upstream name and
+/// the digest under the registry's namespace (a Docker Hub short name is
+/// qualified first: `postgres@...` is `docker.io/library/postgres@...`).
+pub fn served_from(reference: &str, registry: &str) -> String {
+    let first = reference.split('/').next().unwrap_or("");
+    let qualified = if !reference.contains('/')
+        || !(first.contains('.') || first.contains(':') || first == "localhost")
+    {
+        if reference.contains('/') {
+            format!("docker.io/{reference}")
+        } else {
+            format!("docker.io/library/{reference}")
+        }
+    } else {
+        reference.to_string()
+    };
+    format!("{registry}/{qualified}")
+}
+
+/// The goatnet's image_registry, or "" when its row names none.
+pub fn image_registry_of(goatnets: &Map<String, Value>, goatnet: &str) -> String {
+    match goatnets.get(goatnet).and_then(|g| get(g, "image_registry")) {
+        None | Some(Value::Null) => String::new(),
+        Some(v) => py_str(v),
+    }
+}
+
+pub fn apply_image_registry(
+    goatnets: &Map<String, Value>,
+    components: &mut Map<String, Value>,
+) -> Result<()> {
+    let mut regs = Map::new();
+    for (gn, gspec) in goatnets {
+        let Some(reg) = get(gspec, "image_registry") else {
+            continue;
+        };
+        let why = match reg.as_str() {
+            Some(r) => image_registry_problem(r),
+            None => Some("must be <host>:<port>/<namespace>".into()),
+        };
+        match why {
+            None => {
+                regs.insert(gn.clone(), reg.clone());
+            }
+            Some(why) => {
+                return die(format!(
+                    "goatnet '{gn}': `image_registry:` '{}' {why}, such as registry.example.internal:5443/goat (docs/design/goat-image-registry.md)",
+                    py_str(reg)
+                ))
+            }
+        }
+    }
+    for spec in components.values_mut() {
+        let image = match get(spec, "artifact_type") {
+            None | Some(Value::Null) => true,
+            Some(v) => v.as_str() == Some("image") || v.as_str() == Some(""),
+        };
+        if let Some(o) = spec.as_object_mut() {
+            o.remove(REGISTRY_KEY);
+            if !regs.is_empty() && image {
+                o.insert(REGISTRY_KEY.into(), Value::Object(regs.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The image_registry `goatnet` serves `spec` from, when it names one.
+pub fn registry_for<'a>(spec: &'a Value, goatnet: &str) -> Option<&'a str> {
+    get(spec, REGISTRY_KEY)
+        .and_then(|m| get(m, goatnet))
+        .and_then(|v| v.as_str())
 }
 
 /// True when `spec` is an opt-in component that `goatnet` did not opt in to.
@@ -410,7 +556,90 @@ pub fn merge_lite(
 
 #[cfg(test)]
 mod tests {
-    use super::template_matches;
+    use super::{
+        image_registry_problem, registry_is_loopback, served_from, template_matches, upstream_of,
+    };
+
+    const REG: &str = "registry.example.internal:5443/goat";
+
+    #[test]
+    fn loopback_is_localhost_or_an_address_in_127_0_0_0_8() {
+        for r in [
+            "127.0.0.1:5000/goat",
+            "127.1.2.254:5000/goat",
+            "localhost:5000/goat",
+        ] {
+            assert!(registry_is_loopback(r), "{r}");
+        }
+        for r in [
+            REG,
+            "127.example.internal:5443/goat",
+            "127.0.0.256:5443/goat",
+            "127.0.0:5443/goat",
+            "localhost.example.internal:5443/goat",
+        ] {
+            assert!(!registry_is_loopback(r), "{r}");
+        }
+    }
+
+    #[test]
+    fn an_image_registry_names_its_port_unless_loopback() {
+        for bad in [
+            "https://r.example.internal/goat",
+            "r.example.internal",
+            "registry.example.internal:5443/goat\n",
+        ] {
+            assert_eq!(
+                image_registry_problem(bad).as_deref(),
+                Some("must be <host>:<port>/<namespace>"),
+                "{bad:?}"
+            );
+        }
+        for bad in [
+            "registry/goat",
+            "registry.example.internal/goat",
+            "127.example.internal/goat",
+        ] {
+            assert!(
+                image_registry_problem(bad)
+                    .unwrap()
+                    .contains("names no port"),
+                "{bad}"
+            );
+        }
+        for bad in [
+            "registry.example.internal:99999/goat",
+            "registry.example.internal:0/goat",
+        ] {
+            assert!(
+                image_registry_problem(bad)
+                    .unwrap()
+                    .contains("outside 1-65535"),
+                "{bad}"
+            );
+        }
+        for ok in [
+            "localhost/goat",
+            "127.0.0.1/goat",
+            REG,
+            "registry.example.internal:65535/goat",
+        ] {
+            assert_eq!(image_registry_problem(ok), None, "{ok}");
+        }
+    }
+
+    #[test]
+    fn adopt_names_the_upstream_reference_of_a_running_ref_under_the_registry() {
+        let d = "@sha256:aaaa";
+        let up = format!("ghcr.io/o/x{d}");
+        assert_eq!(upstream_of(&served_from(&up, REG), REG), up);
+        assert_eq!(
+            upstream_of(&served_from(&format!("redis{d}"), REG), REG),
+            format!("docker.io/library/redis{d}")
+        );
+        assert_eq!(upstream_of(&up, REG), up);
+        assert_eq!(upstream_of(&up, ""), up);
+    }
 
     #[test]
     fn a_template_matches_only_with_a_non_empty_site() {

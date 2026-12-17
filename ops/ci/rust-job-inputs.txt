@@ -61,6 +61,7 @@ docs/design/goat-cli-mesh-download.md
 docs/design/goat-cli-onboarding-and-delight.md
 docs/design/goat-cli-tui.md
 docs/design/goat-client.md
+docs/design/goat-image-registry.md
 docs/design/goatbuilder-build-targets.md
 docs/design/goatbuilder-conformance.md
 docs/design/goatbuilder-distribution.md

@@ -142,6 +142,18 @@ def render(member, goatnet, goatnets, components, placement=()):
         'consistency_member_group: "%s"' % member,
         "",
     ]
+    # The goatnet's own image registry (ADR 1350): every image pin below names
+    # it, and docker-engine trusts it with this host's client certificate.
+    # Rendered from the goatnet row, so the certs.d directory and the pins
+    # cannot name two registries (check_image_registry refuses a member file
+    # that sets another value). A loopback registry needs no certs.d entry.
+    registry = resolve.image_registry_of(goatnets, goatnet)
+    if registry and not resolve.registry_is_loopback(registry):
+        lines += [
+            "# --- image registry: the goatnet row's image_registry (ADR 1350) ---",
+            'docker_engine_image_registry: "%s"' % resolve.registry_host(registry),
+            "",
+        ]
 
     # CF-4: the declared render watch-sets, keyed by LEDGER component (the
     # /var/lib/goat/<key>/ directory the manifest lives under). Rendered, not

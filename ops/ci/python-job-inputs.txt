@@ -51,6 +51,7 @@ docs/design/federation-acceptance.md
 docs/design/fleet-management.md
 docs/design/ghcr-private-pull.md
 docs/design/goat-cli-error-codes.md
+docs/design/goat-image-registry.md
 docs/design/goatbuilder-hardware-measurement.md
 docs/design/goatbuilder-legibility.md
 docs/design/goatbuilder-v1-gate.md

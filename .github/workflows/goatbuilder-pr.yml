@@ -490,6 +490,10 @@ jobs:
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
         run: ops/goatbuilder/parity-pins-opt-in.sh crates/target/debug/goatbuilder
+      - name: Parity gate — both avenues serve a goatnet's image pins from its own registry, and refuse the same tables (ADR 1350)
+        if: env.FULL == 'true'
+        working-directory: ${{ github.workspace }}
+        run: ops/goatbuilder/parity-pins-image-registry.sh crates/target/debug/goatbuilder
       - name: Every input a standup reaches is set — the scan finds the fixture's gaps in one pass
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}

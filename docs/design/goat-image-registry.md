@@ -1,6 +1,6 @@
 # A goatnet's own image registry
 
-**Status:** built in part, off by default: the registry role and the host trust (section 2 and section 5, build step 2). Designed, not built: the pin rewrite, the registry image in the pin table, and the fill (steps 3 to 5). Decision: [ADR 1350](../adr/1350-a-goatnet-pulls-its-pinned-images-from-its-own-registry-filled-by-digest-and-reached-over-mutual-tls.md).
+**Status:** built in part, off by default: the registry role and the host trust (section 2 and section 5, build step 2), and the pin rewrite for every image in the pin table (section 4, build step 3). Designed, not built: role-default image pins, the registry image in the pin table, and the fill (steps 3 to 5). Decision: [ADR 1350](../adr/1350-a-goatnet-pulls-its-pinned-images-from-its-own-registry-filled-by-digest-and-reached-over-mutual-tls.md).
 
 Each site of a goatnet runs one registry on its site-cache host. It holds
 exactly the images the goatnet's pin table names, by digest. goatbuilder fills
@@ -17,7 +17,7 @@ how it is built.
 | the site bundle: every pinned image by digest in one OCI image layout | `crates/goatbuilder/src/bundle.rs`, [`site-bundle.md`](site-bundle.md) | the offline fill source (ADR 1277 decision 6) |
 | the site-cache host: package cache and a Docker Hub pull-through cache | `roles/apt-cacher-ng`, `roles/docker-registry-mirror`, `roles/site-cache-client` | where the registry runs |
 | the internal X.509 CA and `cert-sign` (`serverAuth`, `clientAuth`) | [`internal-tls-ca.md`](internal-tls-ca.md), `ops/enrollment/cmd/cert-sign/` | the registry's server certificate and each host's client certificate |
-| the per-host pull preflight | `ops/ansible/tasks/ghcr-pull-preflight.yml` | reads each pinned image from the registry before a deploy changes a host |
+| the per-host pull preflight | `ops/ansible/tasks/ghcr-pull-preflight.yml` | reads each pinned image from the registry before a deploy changes a host (designed, build step 5; today it reads only `ghcr.io/<org>` references and skips a rewritten pin) |
 
 The per-site registry with a cloud sync timer (`ops/oci-substrate/`,
 `roles/oci-substrate-*`) is switched off and is not used or changed here.
@@ -99,13 +99,49 @@ the host pulls it from upstream by digest, as for any pinned image.
 
 ## 4. The pins
 
-A goatnet-level `image_registry` (`<host>[:<port>]/<namespace>`) in its
-goatbuilder configuration rewrites every pinned image, goat's and
-third-party, to the registry, keeping name and digest. The rewritten pins are
-the goatnet's deviations in its pin table, signed as deviations are
-([`environment-parity.md`](environment-parity.md) section 3). The renderer
-refuses `image_registry` on a non-loopback address without the CA and client
-certificate settings of section 5. Unset, the render is byte-identical.
+A goatnet's row in its pin table (`ops/pins/fleet-pins.yaml`, `goatnets:`)
+names the registry:
+
+```yaml
+goatnets:
+  zagros:
+    members: [zagros_a_hosts, zagros_b_hosts]
+    image_registry: registry.zagros.internal:5443/goat
+```
+
+Every image pin of that goatnet's members then resolves under the registry,
+keeping its fully qualified upstream name and digest:
+`ghcr.io/o/x@sha256:d` becomes `<registry>/ghcr.io/o/x@sha256:d`, and a Docker
+Hub short name `redis@sha256:d` becomes `<registry>/docker.io/library/redis@sha256:d`.
+One namespace holds images from any upstream without two of them colliding,
+and the fill reads the upstream reference back from the path. Fleet values,
+goatnet deviations and member deviations are all rewritten; an `over:` line
+still names the upstream reference. Components whose `artifact_type` is not
+`image` do not move. The rewritten values reach each member's `pins.yml` and
+the goatnet's signed intent, so a registry change is a new generation.
+
+The renderer (`ops/pins/generate-pins.py` and `goatbuilder pins`, held equal by
+`ops/goatbuilder/parity-pins-image-registry.sh`) also writes
+`docker_engine_image_registry: "<host>:<port>"` into each member's `pins.yml`,
+so the pins and the `certs.d` directory of section 5 cannot name two
+registries: a member file that sets another value is refused. It refuses:
+
+| Table | Refusal |
+|---|---|
+| `image_registry` not `<host>:<port>/<namespace>` (the port may be left out only for a loopback host), or a port outside 1-65535 | names the expected shape |
+| a member's group_vars file other than `pins.yml` setting `docker_engine_image_registry` to a value other than the rendered one | names the file |
+| an image value already under the goatnet's registry (`goatbuilder adopt` takes the registry prefix off a running reference it declares) | names the component; the table names the upstream reference |
+| an image whose upstream reference names a registry with a port (`localhost:5000/x`) | names the component; under the registry it is not a valid reference |
+| a non-loopback registry, and a member whose group_vars set no `docker_engine_image_registry_ca_src`, `_client_cert_src` or `_client_key_src` | names the member and the missing settings |
+| an image of that goatnet pinned by tag | names the component and member; the registry is filled by digest |
+
+A loopback registry (an IPv4 address in `127.0.0.0/8`, or `localhost`) gets no `certs.d` entry.
+Unset, nothing is rewritten and the render is byte-identical.
+
+Built: the rewrite and the refusals above, for every image component of the pin
+table. Not built: images pinned only in a role's defaults and not in the pin
+table; leaving out the host's login for the outside registry once its pins name
+the registry.
 
 ## 5. Host trust
 
@@ -124,16 +160,16 @@ certificates (`<role>_tls_*_src`). `daemon.json` is not changed.
 Built: `docker_engine_image_registry` (`<host>:<port>`) and
 `docker_engine_image_registry_ca_src`, `_client_cert_src`, `_client_key_src`
 in the `docker-engine` role (`tasks/image-registry-trust.yml`, tag
-`image-registry-trust`); empty, nothing is written. Not built: leaving out the
-host's login for the outside registry once its pins name the registry
-(step 3).
+`image-registry-trust`); empty, nothing is written. The renderer sets
+`docker_engine_image_registry` from the goatnet row (section 4); the three
+certificate settings are the member's own group_vars.
 
 ## 6. Failure and rollback
 
 | Case | What happens |
 |---|---|
-| Registry down | Hosts keep running; images already held by digest are not pulled. A deploy that needs a new image fails its preflight in seconds, naming the registry |
-| Host without a valid client certificate | The pull is refused at the TLS handshake; the preflight names the certificate path |
+| Registry down | Hosts keep running; images already held by digest are not pulled. Designed (build step 5): a deploy that needs a new image fails its preflight in seconds, naming the registry. Built today: the preflight skips a rewritten pin, so the deploy fails closed at the pull, after its play has begun |
+| Host without a valid client certificate | The pull is refused at the TLS handshake. Designed (build step 5): the preflight names the certificate path first |
 | Fill copy changes a digest | The fill stops before any host changes, naming the image |
 | Offline: a goatcore image's attestations are missing from the bundle | The fill refuses that image, naming it; the bundle is rebuilt on a connected machine |
 | Roll back the registry | Unset `image_registry` and render: pins return to their upstream references. Connected, hosts pull them from upstream. Offline, upstream is unreachable: each affected host first loads the pinned images from the site bundle, which names each image by its pin so `docker load` registers it under the upstream reference (the load `standup --bundle` and `join-node --bundle` run before the pre-pull, [`site-bundle.md`](site-bundle.md)); then the deploy uses them without a pull |
@@ -149,6 +185,7 @@ host's login for the outside registry once its pins name the registry
 | A `ghcr.io` mirror in `hosts.toml`, Docker 29.1.3, containerd image store | not used |
 | Mutual TLS: `docker pull`, `docker compose pull`, `community.docker.docker_image`, with a client certificate from the CA; without one; with one from another CA | pulled; refused; refused |
 | The role and the trust task applied with Ansible, then the same three pulls through them | pulled with the host's certificate, refused without one and with a foreign one; a second run of the role changes nothing; the fill password is not in the play output; both containers run with a read-only root, no capabilities, `no-new-privileges`, a process limit of 128 and a memory limit, log no write or permission errors, and serve the filled image after a restart |
+| A pin table naming `image_registry`, rendered by `generate-pins.py` and by `goatbuilder pins` (7 fixture tables: unset, loopback, site registry with and without client certificate settings, a tag deviation, a malformed value, the loader's own key) | the same `pins.yml` and intent on both; goat, Docker Hub and other third-party pins rewritten with digests kept; the same refusals in the same words |
 
 ## 8. Build order
 
@@ -156,6 +193,6 @@ host's login for the outside registry once its pins name the registry
 |---|---|---|
 | 1 | this page and ADR 1350 | — |
 | 2 | `goat-registry` role and the `docker-engine` `certs.d` task (built) | off |
-| 3 | renderer: goatnet-level `image_registry` for every pinned image; no outside-registry login on a host whose pins name the registry | unset |
+| 3 | renderer: goatnet-level `image_registry` for every image in the pin table (built); role-default image pins and no outside-registry login on a host whose pins name the registry (not built) | unset |
 | 4 | the registry image (`goat_registry_image`) as a component of the pin table, so the site bundle carries it | — |
 | 5 | `goatbuilder bundle` carries each goatcore image's attestations; goatbuilder fill from upstream and from a bundle, loading the registry image from the bundle first on a goatnet with no route out, with garbage collection of unpinned digests; preflight reads the registry | off |

@@ -71,6 +71,18 @@ pub fn render_pins(member: &str, goatnet: &str, t: &Table) -> String {
         format!("consistency_member_group: \"{member}\""),
         String::new(),
     ];
+    // The goatnet's own image registry (ADR 1350; generate-pins.py, same lines):
+    // every image pin below names it, and docker-engine trusts it with this
+    // host's client certificate. A loopback registry needs no certs.d entry.
+    let registry = image_registry_of(&t.goatnets, goatnet);
+    if !registry.is_empty() && !registry_is_loopback(&registry) {
+        lines.push("# --- image registry: the goatnet row's image_registry (ADR 1350) ---".into());
+        lines.push(format!(
+            "docker_engine_image_registry: \"{}\"",
+            registry_host(&registry)
+        ));
+        lines.push(String::new());
+    }
     let mut watch: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (cname, spec) in &t.components {
         let paths: Vec<String> = match get(spec, "render_watch") {

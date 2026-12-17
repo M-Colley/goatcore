@@ -1593,7 +1593,14 @@ fn proposals(env: &str, rows: &[Drift], org: Option<&str>) -> (Vec<Proposal>, Ve
 pub fn adopt(repo: &Path, env: &str, yes: bool) -> Result<Report> {
     let (rows, transport) = collect(repo, env, None)?;
     let org = crate::settings::ghcr_org(repo);
-    let (props, conflicts) = proposals(env, &rows, org.as_deref());
+    let (mut props, conflicts) = proposals(env, &rows, org.as_deref());
+    // A goatnet with an image_registry runs refs under it; the table names the
+    // upstream reference and the render puts it under the registry (ADR 1350).
+    let table = crate::pins::load_table(&repo.join("ops/pins/fleet-pins.yaml"))?;
+    let registry = crate::pins::image_registry_of(&table.goatnets, env);
+    for p in &mut props {
+        p.running = goatbuilder::pins_table::upstream_of(&p.running, &registry);
+    }
     let mut checks = vec![ok(
         &format!("{}/transport", env.replace('_', "-")),
         format!("read via {transport}"),

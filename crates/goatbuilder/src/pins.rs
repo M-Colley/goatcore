@@ -40,7 +40,8 @@ use crate::{Check, Report, EXIT_REFUSED};
 // links it (src/pins_table.rs).
 use goatbuilder::pins_table::{die, get, members_of, obj, parse_yaml, table_from_values};
 pub use goatbuilder::pins_table::{
-    opted_out, py_str, yaml_to_json, Placement, Table, LITE_BASENAME,
+    image_registry_of, opted_out, py_str, registry_for, registry_host, registry_is_loopback,
+    served_from, yaml_to_json, Placement, Table, LITE_BASENAME,
 };
 
 // The release pin and signer checks, text in, live in the library target, so
