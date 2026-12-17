@@ -35,6 +35,8 @@ Supersedes, Superseded by and Related; an ADR that changes part of an earlier on
 layperson), Context, Decision, Alternatives considered, Consequences, Assessor view
 (SCA-R), Trigger conditions for revisit.
 
+When an ADR draws on a conversation, follow [Writing from chat](../../../AGENTS.md#writing-from-chat).
+
 - **Status leads with one of four tokens:** `Proposed`, `Accepted`, `Superseded`,
   `Deprecated`. Prose may follow (`Accepted — built in ops/…`); build state never replaces
   the token.

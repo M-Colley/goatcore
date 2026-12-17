@@ -44,6 +44,10 @@ A tool or image built from this repository is the same for every deployment that
 4. **Design documents move with the code.** A change to behaviour, data flow, topology or an integration point updates its `docs/design/` document in the same pull request, using the status words built, measured, designed and not built exactly.
 5. **ADRs are never rewritten.** A new decision supersedes an old one, and its row goes into `docs/adr/INDEX.md` in the same change.
 
+## Writing from chat
+
+When writing an ADR, design doc, or ops guidance from chat, state requirements and decisions in the document's own voice and in plain language. Do not quote the conversation. Keep session-only context out of the repository, even when paraphrased. Correct spelling and grammar, expand shorthand, and drop conversational filler. Preserve technical terms, scope, timing, and meaning. If a short reply approves an option, name the option.
+
 ## Before you push
 
 Run the CI gates your change faces, here, before every push:
