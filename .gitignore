@@ -265,3 +265,7 @@ ops/oss/substitutions.yaml
 
 # Tools the deploy builds on the operator machine (ops/scripts/controller-builds.sh).
 ops/enrollment/bin/
+
+# pkg-minimize reports: one per host, named by its inventory name (role default
+# pkg_minimize_report_dir). They stay on the controller and are never committed.
+/.pkg-minimize/

@@ -1,0 +1,174 @@
+---
+# pkg-minimize apply — only the decision a person reviewed. Included from main.yml after
+# the simulation of this run passed its refusals.
+
+- name: pkg-minimize | this run's simulation is the one that was reviewed
+  ansible.builtin.assert:
+    that:
+      - pkg_minimize_approved_sha256 | length == 64
+      - pkg_minimize_approved_sha256 == _pm_plan.sha256
+    fail_msg: >-
+      pkg-minimize refuses to apply on {{ inventory_hostname }}: the approved hash
+      '{{ pkg_minimize_approved_sha256 }}' is not this run's simulation
+      ({{ _pm_plan.sha256 }}). The host's packages, or the lists, changed since the review:
+      review {{ pkg_minimize_report_dir }}/{{ inventory_hostname }}-{{ _pm_plan.sha256[:12] }}.json
+      and approve that hash. Nothing was changed.
+
+- name: pkg-minimize | units failed before the purge
+  ansible.builtin.command:
+    argv: [systemctl, list-units, --state=failed, --plain, --no-legend, --no-pager]
+  changed_when: false
+  register: _pm_failed_before
+
+- name: pkg-minimize | containers running before the purge
+  ansible.builtin.shell: |
+    set -eu
+    command -v docker >/dev/null 2>&1 || exit 0
+    docker ps --format '{% raw %}{{.Names}}{% endraw %}' | sort
+  args:
+    executable: /bin/sh
+  become: true
+  changed_when: false
+  register: _pm_containers_before
+
+- name: pkg-minimize | state directory
+  ansible.builtin.file:
+    path: "{{ pkg_minimize_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  become: true
+
+- name: pkg-minimize | record the approved simulation on the host
+  ansible.builtin.copy:
+    content: "{{ _pm_plan | to_nice_json(sort_keys=true) }}\n"
+    dest: "{{ pkg_minimize_state_dir }}/{{ _pm_plan.sha256[:12] }}-plan.json"
+    owner: root
+    group: root
+    mode: "0640"
+  become: true
+
+- name: pkg-minimize | record every package pinned here (earlier purges and this one)
+  ansible.builtin.copy:
+    content: "{{ _pm_plan.decision.pin_never_install | to_nice_json }}\n"
+    dest: "{{ pkg_minimize_state_dir }}/purged.json"
+    owner: root
+    group: root
+    mode: "0640"
+  become: true
+
+# The pins are written before the purge, so a purge that stops part-way leaves every
+# package it took pinned, and the next run's plan keeps those pins. A pin at -1 does not
+# stop apt from removing a package. The pin list is the reviewed decision's: the earlier
+# pins read from this file, less any package now on the keep list (decision.unpin), plus
+# this purge. So a package added to the keep list after it was purged can be installed
+# again by the role that needs it.
+- name: pkg-minimize | a purged package is never installed again
+  ansible.builtin.copy:
+    content: |
+      # Managed by goat's pkg-minimize role. Every package it purged on this host, pinned so
+      # apt never installs it again. To allow one back, add it to the keep list
+      # (pkg_minimize_keep_extra, with its reason), simulate, review and apply.
+      Package: {{ _pm_plan.decision.pin_never_install | join(' ') }}
+      Pin: release *
+      Pin-Priority: -1
+    dest: "{{ pkg_minimize_pin_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: _pm_plan.decision.pin_never_install | length > 0
+
+- name: pkg-minimize | no pin file when nothing is pinned
+  ansible.builtin.file:
+    path: "{{ pkg_minimize_pin_file }}"
+    state: absent
+  become: true
+  when: _pm_plan.decision.pin_never_install | length == 0
+
+- name: pkg-minimize | mark the packages the purge orphans manually installed
+  ansible.builtin.command:
+    argv: "{{ ['apt-mark', 'manual'] + _pm_plan.decision.mark_manual }}"
+  become: true
+  when: _pm_plan.decision.mark_manual | length > 0
+
+- name: pkg-minimize | purge the reviewed packages (no autoremove)
+  ansible.builtin.command:
+    argv: >-
+      {{ ['apt-get', '-y', '-o', 'Dpkg::Options::=--force-confold', 'purge', '--no-auto-remove']
+         + (_pm_plan.decision.purge | map(attribute='package') | list) }}
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  become: true
+  timeout: "{{ pkg_minimize_purge_timeout | int }}"
+  when: _pm_plan.decision.purge | length > 0
+
+- name: pkg-minimize | simulate again (reads only)
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ lookup('ansible.builtin.file', 'pkg-minimize-plan.py') }}"]
+    stdin: "{{ _pm_spec | to_json }}"
+  become: false
+  changed_when: false
+  # rc 1 is a refusal with its report on stdout; no report at all is a failure of the
+  # script itself, shown here with its stderr rather than as a JSON parse error.
+  failed_when: _pm_after_raw.rc not in [0, 1] or _pm_after_raw.stdout | trim | length == 0
+  register: _pm_after_raw
+
+- name: pkg-minimize | nothing named is left, and every kept package is still installed
+  vars:
+    _pm_after: "{{ _pm_after_raw.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - _pm_after.decision.purge | length == 0
+      - _pm_plan.keep_installed | difference(_pm_after.keep_installed) | length == 0
+    fail_msg: >-
+      pkg-minimize on {{ inventory_hostname }}: after the purge,
+      still installed: {{ _pm_after.decision.purge | map(attribute='package') | join(', ') or 'none' }};
+      keep-list packages gone: {{ _pm_plan.keep_installed | difference(_pm_after.keep_installed) | join(', ') or 'none' }}.
+      Stop the rollout here and look at this host.
+
+- name: pkg-minimize | recommended packages stop installing
+  ansible.builtin.copy:
+    content: |
+      // Managed by goat's pkg-minimize role.
+      APT::Install-Recommends "false";
+      APT::Install-Suggests "false";
+    dest: "{{ pkg_minimize_recommends_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+
+- name: pkg-minimize | units failed after the purge
+  ansible.builtin.command:
+    argv: [systemctl, list-units, --state=failed, --plain, --no-legend, --no-pager]
+  changed_when: false
+  register: _pm_failed_after
+
+- name: pkg-minimize | containers running after the purge
+  ansible.builtin.shell: |
+    set -eu
+    command -v docker >/dev/null 2>&1 || exit 0
+    docker ps --format '{% raw %}{{.Names}}{% endraw %}' | sort
+  args:
+    executable: /bin/sh
+  become: true
+  changed_when: false
+  register: _pm_containers_after
+
+- name: pkg-minimize | the host is as healthy as before
+  vars:
+    _units_before: "{{ _pm_failed_before.stdout_lines | map('split') | map('first') | list }}"
+    _units_after: "{{ _pm_failed_after.stdout_lines | map('split') | map('first') | list }}"
+  ansible.builtin.assert:
+    that:
+      - _units_after | difference(_units_before) | length == 0
+      - _pm_containers_before.stdout_lines | difference(_pm_containers_after.stdout_lines) | length == 0
+    fail_msg: >-
+      pkg-minimize on {{ inventory_hostname }}: the host is less healthy after the purge.
+      Units failed since: {{ _units_after | difference(_units_before) | join(', ') or 'none' }};
+      containers stopped since:
+      {{ _pm_containers_before.stdout_lines | difference(_pm_containers_after.stdout_lines) | join(', ') or 'none' }}.
+      Stop the rollout here; the purged packages are in
+      {{ pkg_minimize_state_dir }}/{{ _pm_plan.sha256[:12] }}-plan.json.

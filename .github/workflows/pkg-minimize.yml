@@ -1,0 +1,90 @@
+# pkg-minimize — the package-removal role (docs/design/host-package-removal.md):
+#   keep-list   ops/ci/pkg-minimize-keep-list.py: every package a goat role installs
+#               is on the role's generated keep list (vars/role-installed.yml)
+#   container   ops/ansible/roles/pkg-minimize/tests/container-apply.sh: in an Ubuntu
+#               24.04 container, simulate, a refused apply, a reviewed apply and a
+#               second simulate; only when the role, its playbook or this file changed
+# The role's plan tests and syntax check run in ansible-syntax-check through
+# its tests/syntax-check.sh.
+#
+# Rollback: rm this file.
+
+name: pkg-minimize
+
+on:
+  pull_request:
+    paths:
+      # A role or playbook that adds a package must add it to the keep list.
+      - 'ops/ansible/roles/**'
+      - 'ops/ansible/*.yml'
+      - 'ops/ansible/tasks/**'
+      - 'ops/ansible/pkg-minimize.yml'
+      - 'ops/ci/pkg-minimize-keep-list.py'
+      - '.github/workflows/pkg-minimize.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pkg-minimize-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  keep-list:
+    name: every package a goat role installs is kept
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The generated keep list matches the roles
+        run: |
+          python3 ops/ci/pkg-minimize-keep-list.py --self-test
+          python3 ops/ci/pkg-minimize-keep-list.py
+
+  container:
+    name: simulate, refuse, apply, simulate (Ubuntu 24.04 container)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      # The workflow's paths take every role, for the keep-list job. The container job
+      # proves the role itself, so it runs only when the role, its playbook or this
+      # workflow changed (the checkout is the merge commit: its first parent is the base).
+      - name: Did the role change?
+        id: role
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ] || git diff --name-only HEAD^1 HEAD | grep -qE \
+              '^(ops/ansible/roles/pkg-minimize/|ops/ansible/pkg-minimize\.yml$|\.github/workflows/pkg-minimize\.yml$)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The pkg-minimize role, its playbook and this workflow are unchanged: no container run."
+          fi
+
+      - name: Install ansible-core
+        if: steps.role.outputs.changed == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core>=2.16,<2.21'
+          "$RUNNER_TEMP/ansible-venv/bin/ansible-playbook" --version
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install ansible collections (community.docker drives the container)
+        if: steps.role.outputs.changed == 'true'
+        timeout-minutes: 8
+        run: |
+          ops/ci/ansible-collections.sh install
+          ansible-galaxy collection list | grep -E 'community\.docker'
+
+      - name: pkg-minimize simulates, refuses an unreviewed hash and applies a reviewed one
+        if: steps.role.outputs.changed == 'true'
+        # The script runs apt only inside the throwaway container; the step's own limit
+        # bounds an apt mirror stall there (F-368).
+        timeout-minutes: 10
+        run: bash ops/ansible/roles/pkg-minimize/tests/container-apply.sh ubuntu:24.04

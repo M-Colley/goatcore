@@ -1,0 +1,206 @@
+---
+# Defaults for `pkg-minimize` — remove the packages a host does not need, and keep
+# every package goat needs. Design: docs/design/host-package-removal.md.
+#
+# Two phases. `simulate` (the default) reads the host and changes nothing on it: it
+# simulates the exact purge the apply phase would run and writes the report on the
+# controller. `apply` runs only when pkg_minimize_approved_sha256 equals the hash of
+# the simulation a person reviewed for this host in this state.
+#
+# The keep list has three parts. The first two are below; the third, every package a
+# goat role or playbook installs, is generated into vars/role-installed.yml by
+# ops/ci/pkg-minimize-keep-list.py, and CI fails when it is stale. A package on the keep
+# list is never purged. Apply marks manually installed the packages the purge orphans
+# and the keep-list packages autoremove would take (never an old kernel's), so a later
+# autoremove takes nothing more because of the purge and nothing on the keep list.
+# Patterns are shell globs on the package name.
+
+pkg_minimize_phase: simulate          # simulate | apply
+
+# The hash printed by the simulate phase for this host, after a person reviewed it.
+# Set per host (host_vars, or -e with --limit to one host). Empty refuses apply.
+pkg_minimize_approved_sha256: ""
+
+# --- keep list, part 1: always kept --------------------------------------------------
+pkg_minimize_keep_always:
+  # access
+  - openssh-server
+  - openssh-client
+  - openssh-sftp-server
+  - sudo
+  # goat itself and the engine it runs on
+  - python3
+  - python3-minimal
+  - python3-apt
+  - netbird
+  - docker-ce
+  - docker-ce-cli
+  - docker-ce-rootless-extras
+  - containerd.io
+  - docker-compose-plugin
+  - docker-buildx-plugin
+  # time, audit, integrity, firewall, trust
+  - chrony
+  - auditd
+  - libauparse0*
+  - aide
+  - aide-common
+  - nftables
+  - ca-certificates
+  # disk unlock (LUKS, TPM2, Tang, FIDO2, dropbear in the initramfs)
+  - cryptsetup*
+  - clevis*
+  - tpm2-tools
+  - tpm-udev
+  - dropbear-initramfs
+  - busybox-initramfs
+  - initramfs-tools*
+  # the running kernel, its meta packages and firmware
+  - "linux-image-{{ ansible_facts.kernel }}"
+  - "linux-modules-{{ ansible_facts.kernel }}"
+  - "linux-modules-extra-{{ ansible_facts.kernel }}"
+  - linux-generic*
+  - linux-image-generic*
+  - linux-raspi*
+  - linux-image-raspi*
+  - linux-firmware*
+  - raspi-firmware
+  - flash-kernel
+  - u-boot*
+  - grub*
+  - shim-signed
+  # runtime libraries a compiler package's name resembles
+  - gcc-*-base
+  - libgcc-s1
+  - libstdc++6
+  # boot, network, package management
+  - systemd*
+  - netplan.io
+  - apt
+  - dpkg
+  # held back: git until no goat role is confirmed to use it on a host;
+  # unattended-upgrades until patching runs on a schedule
+  - git
+  - unattended-upgrades
+  # what a host may boot or reach its network through without any goat role knowing:
+  # its root or data volume (an md array, multipath, iSCSI), a cellular uplink, and
+  # snaps, whose purge removes every installed snap, which the report does not list
+  - mdadm
+  - multipath-tools
+  - open-iscsi
+  - modemmanager
+  - snapd
+
+# --- keep list, part 2: the diagnostic list ------------------------------------
+# The everyday tools the runbooks use. Kept when installed; pkg-minimize installs nothing.
+pkg_minimize_keep_diagnostic:
+  - bind9-dnsutils      # dig
+  - tcpdump
+  - strace
+  - lsof
+  - ethtool
+  - curl
+  - wget
+  - jq
+  - parted
+  - iproute2            # ip, ss
+  - iputils-ping
+  - iputils-tracepath
+  - mtr-tiny
+  - netcat-openbsd      # nc
+  - socat
+  - iperf3
+  - net-tools           # netstat
+  - openssl
+  - rsync
+  - less
+  - vim-tiny            # the editor that stays: nano is removed with the conveniences
+  - sqlite3
+  - procps
+  - psmisc
+  - util-linux          # lsblk
+  - usbutils            # lsusb
+  - pciutils
+  - nvme-cli
+  - smartmontools
+
+# Per-host or per-group additions to the keep list, each with its reason, for
+# example {name: btrfs-progs, reason: "this host's data volume is btrfs"}.
+pkg_minimize_keep_extra: []
+
+# --- the purge groups ----------------------------------------------------------------
+# Only installed packages are purged. A package named here that is also on the keep
+# list refuses the run.
+pkg_minimize_purge_groups:
+  first-boot-and-phone-home:
+    - apport
+    - apport-symptoms
+    - python3-apport
+    - landscape-common
+    - pollinate
+    - motd-news-config
+    - update-notifier-common
+    - sosreport
+  conveniences-and-docs:
+    - byobu
+    - screen
+    - tmux
+    - htop
+    - nano
+    - command-not-found
+    - python3-commandnotfound
+    - man-db
+    - manpages
+    - info
+    - install-info
+  unused-storage-stacks:
+    - btrfs-progs
+    - xfsprogs
+    - ntfs-3g
+  cleartext-clients-and-compilers:
+    - telnet
+    - inetutils-telnet
+    - ftp
+    - tnftp
+    - libc6-dev
+    - build-essential
+    - gcc
+    - gcc-[0-9]           # the compiler itself (gcc-13), never gcc-13-base
+    - gcc-[0-9][0-9]
+    - make
+  desktop-plumbing:
+    - packagekit
+    - packagekit-tools
+    - polkitd
+    - upower
+    - software-properties-common
+  scan-finding-leftovers:
+    - python2.7*
+    - python3-pip
+  # PROPOSED for the sign-off: this group is not in the hardening plan's list of groups.
+  # On a stock Ubuntu server the purge of the groups above also takes these, because they
+  # depend on a purged package; without them every simulation refuses. Removing a meta
+  # package removes nothing else: what it alone pulled in stays installed, marked
+  # manually installed by apply, so a later autoremove does not take it either.
+  dependants-of-the-groups:
+    - ubuntu-server
+    - ubuntu-server-minimal
+    - ubuntu-server-raspi
+    - ubuntu-standard
+    - ubuntu-release-upgrader-core
+    - update-manager-core
+    - python3-update-manager
+    - apport-core-dump-handler
+  radios:
+    - bluez
+    - pi-bluetooth
+    - wpasupplicant
+
+# Where the reports go, on the controller.
+pkg_minimize_report_dir: "{{ playbook_dir }}/../../.pkg-minimize"
+
+# On the host: the record of every package this role purged (it grows), and the apt files.
+pkg_minimize_state_dir: /var/lib/goat/pkg-minimize
+pkg_minimize_pin_file: /etc/apt/preferences.d/goat-pkg-minimize.pref
+pkg_minimize_recommends_file: /etc/apt/apt.conf.d/90goat-no-recommends
+pkg_minimize_purge_timeout: 1800

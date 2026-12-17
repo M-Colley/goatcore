@@ -1,0 +1,106 @@
+---
+# pkg-minimize — simulate the purge on the host, report it on the controller, and apply
+# it only when the reviewed simulation's hash is given. Design:
+# docs/design/host-package-removal.md.
+#
+# The simulate phase reads the host and writes nothing to it: the plan script runs as
+# the connecting user (no become) from the command line, and calls only dpkg-query,
+# apt-mark showmanual and apt-get -s (the purge, the purge with --auto-remove, and
+# autoremove), and reads the role's pin file.
+
+- name: pkg-minimize | the phase is simulate or apply
+  ansible.builtin.assert:
+    that:
+      - pkg_minimize_phase in ['simulate', 'apply']
+    fail_msg: >-
+      pkg-minimize refuses: pkg_minimize_phase is '{{ pkg_minimize_phase }}'; it is
+      simulate (the default) or apply. Nothing was changed.
+
+- name: pkg-minimize | the packages goat's roles install (generated)
+  ansible.builtin.include_vars:
+    file: role-installed.yml
+
+- name: pkg-minimize | every host addition to the keep list carries its reason
+  ansible.builtin.assert:
+    that:
+      - pkg_minimize_keep_extra is sequence
+      - pkg_minimize_keep_extra | rejectattr('name', 'defined') | list | length == 0
+      - pkg_minimize_keep_extra | rejectattr('reason', 'defined') | list | length == 0
+      - pkg_minimize_keep_extra | selectattr('reason', 'defined') | map(attribute='reason')
+        | map('trim') | reject | list | length == 0
+    fail_msg: >-
+      pkg-minimize refuses: every entry of pkg_minimize_keep_extra is
+      {name: <package>, reason: "<why this host keeps it>"}. Nothing was changed.
+
+- name: pkg-minimize | the keep list and the purge groups
+  ansible.builtin.set_fact:
+    _pm_spec:
+      keep: >-
+        {{ (pkg_minimize_keep_always + pkg_minimize_keep_diagnostic
+            + (pkg_minimize_keep_role_installed.values() | flatten)
+            + (pkg_minimize_keep_extra | map(attribute='name') | list))
+           | unique | sort }}
+      candidates: "{{ pkg_minimize_purge_groups }}"
+      pin_file: "{{ pkg_minimize_pin_file }}"
+
+- name: pkg-minimize | simulate the purge (reads only)
+  ansible.builtin.command:
+    argv: [python3, -c, "{{ lookup('ansible.builtin.file', 'pkg-minimize-plan.py') }}"]
+    stdin: "{{ _pm_spec | to_json }}"
+  become: false
+  check_mode: false
+  changed_when: false
+  # rc 1 is a refusal with its report on stdout; no report at all is a failure of the
+  # script itself, shown here with its stderr rather than as a JSON parse error.
+  failed_when: _pm_plan_raw.rc not in [0, 1] or _pm_plan_raw.stdout | trim | length == 0
+  register: _pm_plan_raw
+
+- name: pkg-minimize | the simulation
+  ansible.builtin.set_fact:
+    _pm_plan: "{{ _pm_plan_raw.stdout | from_json }}"
+
+- name: pkg-minimize | report directory on the controller
+  ansible.builtin.file:
+    path: "{{ pkg_minimize_report_dir }}"
+    state: directory
+    mode: "0750"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  run_once: true
+
+- name: pkg-minimize | write the report on the controller
+  ansible.builtin.copy:
+    content: "{{ _pm_plan | combine({'inventory_hostname': inventory_hostname}) | to_nice_json(sort_keys=true) }}\n"
+    dest: "{{ pkg_minimize_report_dir }}/{{ inventory_hostname }}-{{ _pm_plan.sha256[:12] }}.json"
+    mode: "0640"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+
+- name: pkg-minimize | what the purge would do
+  ansible.builtin.debug:
+    msg:
+      - "host: {{ _pm_plan.host.os }}, kernel {{ _pm_plan.host.kernel }}, {{ _pm_plan.host.installed_count }} packages"
+      - "purge ({{ _pm_plan.decision.purge | length }}): {{ _pm_plan.decision.purge | map(attribute='package') | join(', ') or 'nothing' }}"
+      - "mark manually installed (the purge orphans them): {{ _pm_plan.decision.mark_manual | join(', ') or 'nothing' }}"
+      - "pinned never to install: {{ _pm_plan.decision.pin_never_install | join(', ') or 'nothing' }}"
+      - "pins dropped, now on the keep list: {{ _pm_plan.decision.unpin | join(', ') or 'none' }}"
+      - "refusals: {{ _pm_plan.refusals | join(' | ') or 'none' }}"
+      - "report: {{ pkg_minimize_report_dir }}/{{ inventory_hostname }}-{{ _pm_plan.sha256[:12] }}.json"
+      - "to apply after review: -e pkg_minimize_phase=apply -e pkg_minimize_approved_sha256={{ _pm_plan.sha256 }} --limit {{ inventory_hostname }}"
+
+- name: pkg-minimize | the purge takes only what the groups name
+  ansible.builtin.assert:
+    that:
+      - _pm_plan.refusals | length == 0
+    fail_msg: >-
+      pkg-minimize refuses on {{ inventory_hostname }}: {{ _pm_plan.refusals | join(' | ') }}.
+      Name the package in a purge group, or add it to the keep list (pkg_minimize_keep_extra
+      with a reason), then simulate again. Nothing was changed.
+
+- name: pkg-minimize | apply the reviewed simulation
+  ansible.builtin.include_tasks: apply.yml
+  when:
+    - pkg_minimize_phase == 'apply'
+    - not ansible_check_mode

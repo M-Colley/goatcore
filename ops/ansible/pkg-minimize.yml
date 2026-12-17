@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Package removal: purge the packages a host does not need, keep every package goat
+# needs (ops/ansible/roles/pkg-minimize; docs/design/host-package-removal.md).
+# One host at a time, and the play stops at the first host that refuses or comes back
+# less healthy.
+#
+#   1. Simulate. Changes nothing on the host; the report lands on the controller.
+#        ansible-playbook -i <inventory> pkg-minimize.yml -e target=<host>
+#   2. A person reviews the report and approves its hash for that host.
+#   3. Apply that reviewed simulation.
+#        ansible-playbook -i <inventory> pkg-minimize.yml -e target=<host> \
+#          -e pkg_minimize_phase=apply -e pkg_minimize_approved_sha256=<hash>
+#      Any change to the host's packages or to the lists since the review gives a new
+#      hash, and apply refuses until that one is reviewed.
+#
+# Roll back: `apt-get install <package>` after taking it out of
+# /var/lib/goat/pkg-minimize/purged.json and the pin file
+# /etc/apt/preferences.d/goat-pkg-minimize.pref; the purged list for each run is in
+# /var/lib/goat/pkg-minimize/<hash>-plan.json. Configuration files of purged packages
+# are gone; a reinstall brings the packaged defaults.
+
+- name: package removal with a keep list and a reviewed simulation
+  hosts: "{{ target | mandatory }}"
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: true
+  roles:
+    - role: pkg-minimize

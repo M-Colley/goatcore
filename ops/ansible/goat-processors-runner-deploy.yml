@@ -116,6 +116,10 @@
         # The pin chooses the version, a rollback's included: an older one is installed
         # as the pin says, never refused because a later one is there.
         allow_downgrade: true
+      vars:
+        # The package this .deb installs, for pkg-minimize's keep list
+        # (ops/ci/pkg-minimize-keep-list.py).
+        pkg_minimize_keep: [goat-processors]
       register: _gp_installed
 
     - name: goat-processors runner | 2 the version installed is the package's
