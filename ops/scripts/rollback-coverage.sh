@@ -61,7 +61,16 @@ deployed_here() { echo "$LEDGERS" | grep -qxF "$1"; }
 wired() {
   local dh="$ROLES_DIR/$1/deploy-history.yml"
   [ -f "$dh" ] || return 1
-  command grep -q "$HOST" "$dh"
+  # The whole value of a host: line, so 192.0.2.1 is not found in 192.0.2.10
+  # and an address in a comment is not an entry.
+  WANT="$HOST" awk '
+    /^[[:space:]]*(-[[:space:]]+)?host:[[:space:]]/ {
+      sub(/^[[:space:]]*(-[[:space:]]+)?host:[[:space:]]+/, "")
+      sub(/[[:space:]]+#.*$/, ""); sub(/[[:space:]]+$/, "")
+      gsub(/^["\047]|["\047]$/, "")
+      if ($0 "" == ENVIRON["WANT"] "") found = 1
+    }
+    END { exit !found }' "$dh"
 }
 
 printf "%-30s %-12s %-7s %s\n" "ROLE" "deployed?" "wired?" "targetable?"

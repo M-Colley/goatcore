@@ -50,10 +50,10 @@ cat > "$W/bin/ssh" <<'SH'
 exit "$SSH_RC"
 SH
 chmod +x "$W/bin/ssh"
-report() { # <ssh exit status> <ssh output>; sets rc
+report() { # <ssh exit status> <ssh output> [host]; sets rc
   rc=0
   SSH_RC="$1" SSH_OUT="$2" PATH="$W/bin:$PATH" \
-    bash "$W/tree/ops/scripts/rollback-coverage.sh" zagros 192.0.2.10 > "$W/out" 2>&1 || rc=$?
+    bash "$W/tree/ops/scripts/rollback-coverage.sh" zagros "${3:-192.0.2.10}" > "$W/out" 2>&1 || rc=$?
 }
 
 # 255: ssh could not connect. 2: ssh connected and ls could not read the directory.
@@ -70,6 +70,22 @@ if [ "$rc" -eq 0 ] && grep -q '^host ledger read: ' "$W/out" && grep -q ' 0 depl
 report 0 listform
 if [ "$rc" -eq 0 ] && grep -q ' 1 deployed-but-unwired' "$W/out" && grep -qx '  listform' "$W/out"; then
   ok "a role deployed on the host without a hosts entry is the gap, named"; else bad "a role deployed on the host without a hosts entry is the gap, named (rc=$rc)"; fi
+
+# The hosts entry is 192.0.2.10. 192.0.2.1 is only the start of it, and
+# 192.0.2.77 is only in a comment.
+cat > "$W/tree/ops/ansible/roles/listform/deploy-history.yml" <<'YAML'
+hosts:
+  - host: 192.0.2.10  # first box; 192.0.2.77 is its spare
+    site: zagros
+YAML
+report 0 listform
+if [ "$rc" -eq 0 ] && grep -q ' 1 targetable; 0 deployed-but-unwired' "$W/out"; then
+  ok "a role with a hosts entry for this host is wired"; else bad "a role with a hosts entry for this host is wired (rc=$rc)"; fi
+for h in 192.0.2.1 192.0.2.77; do
+  report 0 listform "$h"
+  if [ "$rc" -eq 0 ] && grep -q ' 1 deployed-but-unwired' "$W/out" && grep -qx '  listform' "$W/out"; then
+    ok "a hosts entry for 192.0.2.10 does not wire $h"; else bad "a hosts entry for 192.0.2.10 does not wire $h (rc=$rc)"; fi
+done
 
 echo "rollback-coverage: $pass passed, $failn failed"
 (( failn == 0 ))

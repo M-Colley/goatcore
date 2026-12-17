@@ -126,7 +126,7 @@ Deploy-rollback is part of how we stand up and run every goatnet, not a one-off.
 ops/scripts/rollback-coverage.sh <site> <host> [ssh_user]
 ```
 
-It cross-references each deploying role's on-host ledger (deployed-here) against its `deploy-history.yml` hosts-map (wired) and prints the **deployed-but-unwired** set — the exact components to add a hosts entry for. A goatnet is rollback-complete when that set is empty.
+It cross-references each deploying role's on-host ledger (deployed-here) against its `deploy-history.yml` hosts-map (wired) and prints the **deployed-but-unwired** set — the exact components to add a hosts entry for. A goatnet is rollback-complete when that set is empty. When the host cannot be read, the script prints `UNKNOWN: host ledger unreadable`, gives no report and exits 2: coverage was not checked, so fix the connection and run it again.
 
 **Ledger-file gap closed repo-side, 2026-08-03 (PR #2058).** Until then, 22 of the 68 deploying roles carried the meta-dependency but shipped **no `deploy-history.yml` at all**, which made them a different and worse problem than an unwired host: `wired()` returns false when the file is absent and `rollback.sh` refuses outright, so no `hosts:` entry could make them targetable on any goatnet. All 68 now have a ledger. Roles that run on no goatnet ship `hosts: []` with their container name and compose path pre-filled in a comment, so standup supplies only host and site. This closes only the **repo half** — per-goatnet wiring at standup is unchanged and still required.
 
