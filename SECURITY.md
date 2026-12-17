@@ -46,7 +46,7 @@ When one confirmed issue cannot wait for the next security release, its fix is r
 | The build is private and nothing about the fix is public before disclosure | kept |
 | Advance notice, and the disclosure date agreed with the reporter | kept, as described below |
 
-A person starts the urgent form; nothing starts it automatically. A component that cannot be rolled back by redeploying its previous version is updated only after its owner confirms that its declared restore point is current. After the advisory is published, the release's record is added to this repository and the fix goes through the release ladder like any other change.
+A person starts the urgent form; nothing starts it automatically. A component that cannot be rolled back by redeploying its previous version is updated only after its owner confirms that its declared restore point is current. The release's record stays private, because it names people and hosts. After the advisory is published, the fix goes through the release ladder like any other change.
 
 ### A defect in an upstream project
 
