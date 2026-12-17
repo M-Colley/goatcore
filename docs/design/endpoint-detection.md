@@ -29,7 +29,7 @@ Detection, alerting and response all complete inside one site. No part of it rea
 | Alert rules and the Endpoint dashboard | `EdrFindingPage` pages an active rule's high or critical finding, once per new finding. `EdrAdapterStalled` pages a host whose `goat-edr` has stopped rewriting its metrics textfile. `EdrSensorStopped` pages a sensor whose unit has not been active for five minutes, and `EdrSensorCheckStalled` a sensor whose health timer has stopped writing. Alertmanager delivers them at once, grouped by site, peer and host. The Endpoint detection dashboard shows findings, each sensor's last event, and every host without runtime detection with its tier | the site's monitoring hosts: `ops/compose/goat-obs/prometheus/rules/endpoint-detection.yml`, the obs-host Alertmanager route, `gen-dashboards.py` | Built: `EdrAdapterStalled`, `EdrSensorStopped`, `EdrSensorCheckStalled` and the dashboard's sensor, tier and coverage panels, whose series come from `goat-edr` and its deploy role, the sensor roles' health timers (auditd, Falco and osquery) and the tier measurement. `EdrFindingPage` and the findings panels are built as rules and panels and read `goat_edr_findings_total`, which the rule engine writes: designed, not built, so until then they show no finding |
 | Response ladder | Page, isolate, revoke, through the response interface | the site's management plane | Page path: built ([ADR 1168](../adr/1168-self-hosted-paging-and-automatic-oncall-enrolment.md)). Isolation move: built as `goat admin members move`, or a warrant `hold: quarantine` entry on a governed goatnet. Revoke of one peer: built as `goat admin peer cut`, then `spire-server agent ban` and `entry delete` on the site's SPIRE server; the owner's other peers are untouched. Revoking a principal everywhere is a separate decision outside the ladder: `goat admin onboard --revoke` ([ADR 1031](../adr/1031-credential-revocation-mesh-first-offboarding.md)). The [containment runbook](../operations/edr-containment-runbook.md): built. The interface and its commands: designed, not built |
 | Scenario library and harness | Replayable attacks, run against each sensor set, with the detections compared | `tests/edr-scenarios/` | Designed, not built |
-| Controlled exercises | Prove each detection works end to end: a platform admin starts a short run of harmless scenarios on named hosts, and a report shows each one seen or missed at every hop. On demand only, never scheduled ([ADR 1338 amendment 1](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md#amendment-1-2026-12-15--detection-is-proven-by-controlled-exercises-started-on-demand-only)) | the starter's workstation (runner), the site's monitoring hosts (verifier, report), the named hosts (scenarios) | Designed, not built |
+| Controlled exercises | Prove each detection works end to end: a platform admin starts a short run of harmless scenarios on named hosts, and a report shows each one seen or missed at every hop. On demand only, never scheduled ([ADR 1338 amendment 1](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md#amendment-1-2026-12-15--detection-is-proven-by-controlled-exercises-started-on-demand-only)) | the starter's workstation (runner), the site's monitoring hosts (verifier, report), the named hosts (scenarios) | Manifest, tag, window and run admission: built as a library (`crates/goat-edr/src/exercise.rs`). The runner, the verifier service, the routing, the scenarios and the panel: designed, not built |
 | SPIFFE-tagging component | Stamps the SPIFFE ID on events inside the kernel | every Linux host, `crates/goat-edr-sensor/` | Both halves: built, with a SPIFFE map file as their source; `tests/live.sh` runs them as root on one kernel. The SPIRE source, the deploy role and the harness runs on each supported kernel: designed, not built. See [The SPIFFE-tagging component](#the-spiffe-tagging-component) |
 | Tetragon | In-kernel enforcement on named services | named hosts | Not built; decided in its own ADR |
 
@@ -328,7 +328,7 @@ Results are written as one JSON document per run under `docs/measurements/`, wit
 
 ## Controlled exercises
 
-A controlled exercise checks that detection works on a real goatnet. A platform admin starts a short run of harmless scenarios on named hosts. At the end, a report says for each scenario whether it reached the sensor, the goat event store, the finding, the dashboard and the page. A quiet dashboard then means "nothing happened", not "nothing could be seen". Exercises start only when a person starts one, and nothing else in the window is treated as an exercise. The rules are in [ADR 1338 amendment 1](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md#amendment-1-2026-12-15--detection-is-proven-by-controlled-exercises-started-on-demand-only). Status: designed, not built.
+A controlled exercise checks that detection works on a real goatnet. A platform admin starts a short run of harmless scenarios on named hosts. At the end, a report says for each scenario whether it reached the sensor, the goat event store, the finding, the dashboard and the page. A quiet dashboard then means "nothing happened", not "nothing could be seen". Exercises start only when a person starts one, and nothing else in the window is treated as an exercise. The rules are in [ADR 1338 amendment 1](../adr/1338-endpoint-detection-runs-existing-sensors-behind-goat-contracts-and-a-goat-rust-sensor-replaces-them-on-measured-parity.md#amendment-1-2026-12-15--detection-is-proven-by-controlled-exercises-started-on-demand-only). Status: the manifest, the tag, the window and the verifier's admission of a run are built as a library in `crates/goat-edr/src/exercise.rs`, which no command calls yet; the runner, the verifier service, the routing, the scenarios and the panel are designed, not built (see the parts table below).
 
 **A run, step by step.**
 
@@ -396,16 +396,17 @@ The runner refuses a window over 125 minutes, the setuid scenario's need on the 
 
 **The dashboard.** The Endpoint detection dashboard gets a panel of exercises sent and seen per sensor and per hop, from `goat_edr_exercise_expected` and the report's `goat_edr_exercise_seen{run, sensor, hop}`. Each sensor also shows the time of its last complete exercise.
 
-**The parts**, all designed, not built:
+**The parts:**
 
-| Part | Home |
-|---|---|
-| `goat edr exercise run`: manifest, signing, the SSH runner | `crates/goat-edr/` |
-| Verifier: manifest check, expected series, per-finding routing of tagged findings, report | `crates/goat-edr/`, on the site's monitoring hosts |
-| The `tagged` label on `goat_edr_findings_total`; `EdrFindingPage` on untagged findings; the verifier's per-finding alerts; `EdrTaggedFindingUnrouted`; the exercise route | `ops/compose/goat-obs/prometheus/rules/endpoint-detection.yml`, the obs-host Alertmanager route |
-| `goatnet_edr_exercise_starters` | the goatnet's configuration |
-| The exercise set | `tests/edr-scenarios/` |
-| Sent-and-seen panel | `gen-dashboards.py` |
+| Part | Home | Status |
+|---|---|---|
+| The manifest, the tag and the search for a tag-shaped value, the window from the scenarios' holds, and the verifier's admission of a run (signature by `ssh-keygen -Y verify` in the `goat-edr-exercise` namespace for the manifest's starter, window at most 125 minutes and not ended, run id new in the verifier's ledger) | `crates/goat-edr/src/exercise.rs` | Built as a library, with tests that sign with a generated key; no command calls it yet |
+| `goat edr exercise run`: the SSH runner and the starter's signing step | `crates/goat-edr/` | Designed, not built |
+| Verifier service: expected series, per-finding routing of tagged findings, report | `crates/goat-edr/`, on the site's monitoring hosts | Designed, not built |
+| The `tagged` label on `goat_edr_findings_total`; `EdrFindingPage` on untagged findings; the verifier's per-finding alerts; `EdrTaggedFindingUnrouted`; the exercise route | `ops/compose/goat-obs/prometheus/rules/endpoint-detection.yml`, the obs-host Alertmanager route | Designed, not built |
+| `goatnet_edr_exercise_starters` | the goatnet's configuration | Designed, not built |
+| The exercise set | `tests/edr-scenarios/` | Designed, not built |
+| Sent-and-seen panel | `gen-dashboards.py` | Designed, not built |
 
 ## Replacement, one area at a time
 
