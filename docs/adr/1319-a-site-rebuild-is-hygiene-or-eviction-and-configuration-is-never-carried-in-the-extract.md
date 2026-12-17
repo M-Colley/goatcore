@@ -356,6 +356,15 @@ more. A recovery code is then the one way into an account that needs no passkey,
 can take the account over; the record, the notice to the holder and the second person for administrators
 make every mint visible, and no single person can take over an existing account or an administrator.
 
+## Amendment 1 (2026-12-17) — a recovery code's sessions end one at a time, each judged against its own time
+
+Decision 11's Recovery code row says: "Two parts end the sessions the code opened (`DELETE /admin/identities/{id}/sessions`): a Kratos web hook on settings after WebAuthn (`selfservice.flows.settings.after.webauthn.hooks`) calls the console as soon as the passkey is registered, and a console sweeper revokes, every minute, the sessions of any identity whose code was used more than one hour ago and which holds no passwordless WebAuthn credential." This amendment changes which sessions end and when; the rest of the row stands.
+
+1. **Which sessions end.** Each session the code opened, one at a time (`DELETE /admin/sessions/{id}`), in place of all of the identity's sessions. A session the code opened is one whose authentication methods include `code_recovery`.
+2. **When.** Such a session ends when a passwordless WebAuthn credential was added after its `code_recovery` method completed (the credential's `added_at` against that method's `completed_at`), or one hour after that completion, whichever comes first. The hook applies this to the identity it names; the sweeper applies it every minute to each identity with a code minted within the recovery lifespan plus one hour plus Kratos's session lifespan. A code used at the end of its lifespan opens a session that is due to end one hour later, so the extra session lifespan keeps the identity in view for as long as that session can live, a console outage included.
+3. **Why.** Under the row as written the sweeper spares any identity that holds a passwordless credential, so a passkey registered before the code was used, the person's own or one added by someone else, keeps the code's session open with no end. Judged against the session's own time, only a passkey added after the code signed the person in ends the session early, and nothing keeps it past the hour.
+4. **Where it is built.** The hook's route and the rule: goatcore #3292. The sweeper: goatcore #3296. The Kratos `web_hook`, its network and its token are designed, not built ([`recovery-code-approval.md`](../design/recovery-code-approval.md) §4b, step 4b2); goatcore #3295 designs their deployment.
+
 ## Changes to ADR 1237
 
 ADR 1237 is not rewritten. Its D2, D3 and D7 stand unchanged, and so do D1, D4, D5, D6 and D8 except
