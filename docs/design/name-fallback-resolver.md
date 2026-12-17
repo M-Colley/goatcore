@@ -442,7 +442,10 @@ philosophy as the snapshot itself.
    drop claims (denial, bounded by the observed tier) but never forge one.
 3. **Cache + serve:** the existing hourly client refresh fetches
    `claims.json` opportunistically into the shared store (§4.1, third
-   file); the forwarder and goat-cli serve valid claims between live DNS
+   file). On a device without the daemon, `goat status` and `goat doctor`
+   fetch it whenever the served snapshot verifies and its serial is not
+   lower than the cached one, so a renewed claim arrives while the snapshot
+   is unchanged. The forwarder and goat-cli serve valid claims between live DNS
    and the snapshot, labeled `self-claim, age M`. The observed tier is
    demoted to gap-fill-only for names that carry no valid claim.
 

@@ -1102,16 +1102,20 @@ async fn refresh_inner(profile: &Profile) -> Option<()> {
         .zip(std::fs::read(sig_path(profile)).ok())
         .and_then(|(j, s)| load_verified_with_any(&j, &s, &keys).ok())
         .map(|s| s.serial);
-    if !should_accept(fetched.serial, cached_serial) {
+    // An older snapshot is a replay, or a server that is behind: take nothing
+    // that came with it.
+    if cached_serial.is_some_and(|cached| fetched.serial < cached) {
         tracing::debug!(
-            "name-snapshot refresh: fetched serial {} not newer than cached {:?} — kept cache",
+            "name-snapshot refresh: fetched serial {} older than cached {:?} — kept cache",
             fetched.serial,
             cached_serial
         );
         return None;
     }
     // Claims ride the same tier, best-effort, no serial semantics (each
-    // claim is individually leaf-signed, verified at read).
+    // claim is individually leaf-signed, verified at read). Peers renew them
+    // while the snapshot stays the same, so they are fetched before the
+    // strictly-newer check below.
     if let Ok(resp) = client
         .get(format!("{}/{}", base.trim_end_matches('/'), CLAIMS_FILE))
         .send()
@@ -1124,6 +1128,14 @@ async fn refresh_inner(profile: &Profile) -> Option<()> {
                 }
             }
         }
+    }
+    if !should_accept(fetched.serial, cached_serial) {
+        tracing::debug!(
+            "name-snapshot refresh: fetched serial {} not newer than cached {:?} — kept cache",
+            fetched.serial,
+            cached_serial
+        );
+        return None;
     }
     // Write sig first, snapshot last — a torn write leaves an unverifiable
     // pair, which load_verified refuses (fail closed), never a mismatched
