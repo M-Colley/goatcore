@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-12-07). Designed and being built: no hop or component this decision covers has changed yet; [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) holds the build, one pull request per component, and each row's state. Validation and deployment follow goatbuilder 1.0, as the first rows of its fast-follow list |
+| Status | Accepted (2026-12-07). Built in part and measured in part; the rest designed, not built. [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) holds the build, one pull request per component, and each row's state, including which goatnets run a built component. Validation and deployment of the rest follow goatbuilder 1.0, as the first rows of its fast-follow list |
 | Date | 2026-12-07 |
 | Repo scope | goat core: `ops/compose/`, `ops/ansible/roles/` (every role that starts a service), `ops/ansible/templates/traefik-acme/`, `ops/grant-crypto/`, `ops/simple-bn/`, `ops/zenoh/pqc-image/`, `ops/postgres/`; design [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) |
 | Supersedes | — |

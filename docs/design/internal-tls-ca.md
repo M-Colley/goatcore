@@ -249,9 +249,8 @@ tls:
     default:
       minVersion: VersionTLS13
       cipherSuites:
-        # FIPS 140-3-aligned, per ADR 0708 inheritance:
+        # AES-GCM only: ADR 1302 decision 1 removes ChaCha20-Poly1305
         - TLS_AES_256_GCM_SHA384
-        - TLS_CHACHA20_POLY1305_SHA256
   certificates:
     - certFile: /etc/goat/tls/mgmt-a/cert.pem
       keyFile: /etc/goat/tls/mgmt-a/key.pem
@@ -541,7 +540,15 @@ echo "ceremony complete: root ca/root-cert.pem, leaf state/mgmt-a-cert.pem"
 
 - **Not workload identity.** SPIFFE/SPIRE per
   ADR 0412 is a
-  separate layer for short-lived workload SVIDs (Phase 3+).
+  separate layer for short-lived workload SVIDs. ADR 1302 decision 4 makes it
+  a required service on every site that carries that decision's line, deployed
+  by the site playbooks. That is designed, not built (row 6 of
+  [`validated-encryption-every-hop.md`](validated-encryption-every-hop.md)): no
+  site playbook deploys SPIRE yet, and where a goatnet runs it today
+  `ops/ansible/spire-deploy.yml` and
+  `ops/ansible/spire-agent-deploy.yml` deploy it. Workload hops take
+  SPIFFE certificates, and this CA issues a hop certificate only where SPIRE
+  cannot run.
   This doc covers platform-service TLS (long-lived per-service
   certs).
 - **Not threshold signing.** Block 43 FROST K-of-N over
