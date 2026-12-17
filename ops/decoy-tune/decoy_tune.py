@@ -588,12 +588,21 @@ RUN_TOOL_SCHEMA = {"type": "object", "properties": {"command": {"type": "string"
 HTTP_TIMEOUT_S = 300
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: a followed redirect would resend the key header to the host it names. The
+    redirect answer is returned as an HTTP error, which the adapters refuse as any status other than 200."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _http_post(url, headers, body):
-    """POST a JSON body; return (status, parsed JSON or None, text). Standard library only."""
+    """POST a JSON body; return (status, parsed JSON or None, text). Standard library only. Redirects are
+    not followed."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"content-type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as r:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=HTTP_TIMEOUT_S) as r:
             status, text = r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         status, text = e.code, e.read().decode("utf-8", "replace")

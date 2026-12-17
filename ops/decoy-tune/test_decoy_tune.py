@@ -1371,3 +1371,51 @@ def test_a_meter_write_that_makes_no_progress_is_a_cap_refusal():
     with pytest.raises(dt.Refused) as e:
         dt._write_all(0, b"abc\n", write=lambda fd, b: 0)
     assert e.value.code == dt.E_CAP
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_http_post_does_not_follow_redirects(code, monkeypatch):
+    """A redirect answer is returned, not followed: the key header never reaches the host it names."""
+    import http.server
+    import threading
+
+    for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    sink = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _answer(self):
+            length = int(self.headers.get("content-length") or 0)
+            if length:
+                self.rfile.read(length)
+            if self.path == "/start":
+                self.send_response(code)
+                self.send_header("location", f"http://127.0.0.1:{self.server.server_port}/sink")
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
+            sink.append(dict(self.headers))
+            out = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, body, _ = dt._http_post(f"http://127.0.0.1:{server.server_port}/start",
+                                        {"api-key": "k-secret", "authorization": "Bearer k-secret"}, {"x": 1})
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+    assert sink == []
+    assert status == code and body is None
