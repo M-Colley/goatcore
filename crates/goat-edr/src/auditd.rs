@@ -153,55 +153,65 @@ fn header(line: &str) -> Option<(String, i64, u32, String, &str)> {
     ))
 }
 
+/// The mapped system calls of x86-64 (`arch=c000003e`).
+const X86_64_SYSCALLS: &[(u32, &str)] = &[
+    (2, "open"),
+    (59, "execve"),
+    (82, "rename"),
+    (84, "rmdir"),
+    (85, "creat"),
+    (87, "unlink"),
+    (90, "chmod"),
+    (91, "fchmod"),
+    (92, "chown"),
+    (93, "fchown"),
+    (94, "lchown"),
+    (101, "ptrace"),
+    (105, "setuid"),
+    (113, "setreuid"),
+    (117, "setresuid"),
+    (175, "init_module"),
+    (257, "openat"),
+    (260, "fchownat"),
+    (263, "unlinkat"),
+    (264, "renameat"),
+    (268, "fchmodat"),
+    (313, "finit_module"),
+    (316, "renameat2"),
+    (322, "execveat"),
+    (437, "openat2"),
+    (452, "fchmodat2"),
+];
+
+/// The mapped system calls of arm64 (`arch=c00000b7`).
+const AARCH64_SYSCALLS: &[(u32, &str)] = &[
+    (35, "unlinkat"),
+    (38, "renameat"),
+    (52, "fchmod"),
+    (53, "fchmodat"),
+    (54, "fchownat"),
+    (55, "fchown"),
+    (56, "openat"),
+    (105, "init_module"),
+    (117, "ptrace"),
+    (145, "setreuid"),
+    (146, "setuid"),
+    (147, "setresuid"),
+    (221, "execve"),
+    (273, "finit_module"),
+    (276, "renameat2"),
+    (281, "execveat"),
+    (437, "openat2"),
+];
+
 /// A mapped system call's name, by architecture and number.
 pub fn syscall_name(arch: &str, nr: u32) -> Option<&'static str> {
-    let name = match (arch, nr) {
-        ("c000003e", 2) => "open",
-        ("c000003e", 59) => "execve",
-        ("c000003e", 82) => "rename",
-        ("c000003e", 84) => "rmdir",
-        ("c000003e", 85) => "creat",
-        ("c000003e", 87) => "unlink",
-        ("c000003e", 90) => "chmod",
-        ("c000003e", 91) => "fchmod",
-        ("c000003e", 92) => "chown",
-        ("c000003e", 93) => "fchown",
-        ("c000003e", 94) => "lchown",
-        ("c000003e", 101) => "ptrace",
-        ("c000003e", 105) => "setuid",
-        ("c000003e", 113) => "setreuid",
-        ("c000003e", 117) => "setresuid",
-        ("c000003e", 175) => "init_module",
-        ("c000003e", 257) => "openat",
-        ("c000003e", 260) => "fchownat",
-        ("c000003e", 263) => "unlinkat",
-        ("c000003e", 264) => "renameat",
-        ("c000003e", 268) => "fchmodat",
-        ("c000003e", 313) => "finit_module",
-        ("c000003e", 316) => "renameat2",
-        ("c000003e", 322) => "execveat",
-        ("c000003e", 437) => "openat2",
-        ("c000003e", 452) => "fchmodat2",
-        ("c00000b7", 35) => "unlinkat",
-        ("c00000b7", 38) => "renameat",
-        ("c00000b7", 52) => "fchmod",
-        ("c00000b7", 53) => "fchmodat",
-        ("c00000b7", 54) => "fchownat",
-        ("c00000b7", 55) => "fchown",
-        ("c00000b7", 56) => "openat",
-        ("c00000b7", 105) => "init_module",
-        ("c00000b7", 117) => "ptrace",
-        ("c00000b7", 145) => "setreuid",
-        ("c00000b7", 146) => "setuid",
-        ("c00000b7", 147) => "setresuid",
-        ("c00000b7", 221) => "execve",
-        ("c00000b7", 273) => "finit_module",
-        ("c00000b7", 276) => "renameat2",
-        ("c00000b7", 281) => "execveat",
-        ("c00000b7", 437) => "openat2",
+    let calls = match arch {
+        "c000003e" => X86_64_SYSCALLS,
+        "c00000b7" => AARCH64_SYSCALLS,
         _ => return None,
     };
-    Some(name)
+    calls.iter().find(|(n, _)| *n == nr).map(|(_, name)| *name)
 }
 
 /// The `audit` action for a goat-auditd rule key.
@@ -894,5 +904,8 @@ mod tests {
         assert_eq!(syscall_name("c000003e", 84), Some("rmdir"));
         assert_eq!(syscall_name("c00000b7", 221), Some("execve"));
         assert_eq!(syscall_name("40000003", 11), None);
+        // 59 is execve on x86-64 only, 221 on arm64 only.
+        assert_eq!(syscall_name("c00000b7", 59), None);
+        assert_eq!(syscall_name("c000003e", 221), None);
     }
 }
