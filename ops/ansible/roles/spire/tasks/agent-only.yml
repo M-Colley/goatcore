@@ -59,9 +59,22 @@
     group: "{{ item.owner }}"
     mode: "{{ item.mode }}"
   loop:
-    - { path: "{{ spire_data_dir }}/agent", owner: "{{ spire_container_uid }}", mode: "0700" }
-    - { path: "{{ spire_socket_dir }}", owner: "{{ spire_container_uid }}", mode: "0755" }
+    # The agent runs as uid 0 with no capabilities (docker-compose.spire-agent.yml),
+    # so it writes only where root owns: its data dir and the socket dir.
+    - { path: "{{ spire_data_dir }}/agent", owner: "root", mode: "0700" }
+    - { path: "{{ spire_socket_dir }}", owner: "root", mode: "0755" }
     - { path: "{{ spire_config_dir }}", owner: "root", mode: "0755" }
+
+# Everything the agent keeps under data/agent (agent-data.json, keys.json, the
+# pinned bundle, any file an agent run as another uid wrote, mode 0600) must be
+# root's too: the agent has no CAP_DAC_OVERRIDE to read a file another uid owns.
+- name: spire agent-only | the agent's data, root-owned throughout
+  ansible.builtin.file:
+    path: "{{ spire_data_dir }}/agent"
+    state: directory
+    recurse: true
+    owner: root
+    group: root
 
 # ---- trust bundle: minted on the server, pinned here ------------------------
 
@@ -86,8 +99,8 @@
   ansible.builtin.copy:
     content: "{{ spire_bundle_export.stdout }}\n"
     dest: "{{ spire_agent_trust_bundle_path }}"
-    owner: "{{ spire_container_uid }}"
-    group: "{{ spire_container_uid }}"
+    owner: root
+    group: root
     mode: "0644"
 
 # ---- join token: single-use, minted on the server for THIS node -------------

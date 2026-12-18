@@ -80,10 +80,19 @@ services:
     # Tag-only dev default; deploy overrides SPIRE_AGENT_IMAGE with a digest
     # from group_vars (allowlisted in ops/ci/check-pin-compat.sh, ADR 0412).
     image: ${SPIRE_AGENT_IMAGE:-ghcr.io/usareur-af/goat-spire-agent-fips@sha256:525c4f9be356c5b237b17e29e3ebf7c32101c2a6cdee266eb7025a989c979b66}
-    # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
-    # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
+    # uid 0 with no capabilities. The agent needs none: it reads the Docker
+    # API over the root-owned socket and a caller's /proc/<pid>/mountinfo,
+    # /proc/<pid>/cgroup and /proc/<pid>/stat (mode 0444, no ptrace check),
+    # and writes only its data and socket directories, which the spire role
+    # makes root-owned. user is set so an image built for another uid still
+    # runs as the owner of those directories.
+    # With an empty capability set the kernel's ptrace check refuses the agent
+    # /proc/<pid>/root, /proc/<pid>/environ and /proc/<pid>/mem of any process
+    # that runs as another uid or holds a capability; it still allows them for
+    # uid-0 processes that hold none.
+    user: "0:0"
     cap_drop:
-      - NET_RAW
+      - ALL
     container_name: spire-agent
     restart: unless-stopped
     command: ["-config", "/run/spire/config/agent.conf", "-expandEnv"]

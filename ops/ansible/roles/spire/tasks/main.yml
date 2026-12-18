@@ -80,34 +80,47 @@
     group: root
     mode: "0755"
 
-# The upstream ghcr.io/spiffe/spire-{server,agent} images run as nonroot
-# UID:GID 1000:1000. The server writes keys.json +
-# datastore artefacts under data/server, the agent persists its SVID under
-# data/agent, and the agent creates its Workload API socket under the socket
-# dir — all must be owned by the container UID or the process crash-loops with
-# "permission denied". (First-boot fix: the dirs were root-owned, UID 1000 EACCES.)
-- name: spire | ensure data dirs (owned by the SPIRE nonroot UID, private)
+# The server image runs as nonroot UID:GID 1000:1000 and writes keys.json +
+# datastore artefacts under data/server, so that dir is owned by
+# spire_container_uid. The agent images (upstream ghcr.io/spiffe/spire-agent
+# and goat-spire-agent-fips) run as uid 0 with every capability dropped
+# (docker-compose.spire.yml): without CAP_DAC_OVERRIDE, root writes only where
+# it owns, so the agent's data dir and the socket dir below are root-owned.
+# The agent persists its SVID under data/agent and creates its Workload API
+# socket under the socket dir.
+- name: spire | ensure data dirs (server's owned by the SPIRE nonroot UID, agent's by root; private)
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ item.path }}"
     state: directory
-    owner: "{{ spire_container_uid }}"
-    group: "{{ spire_container_uid }}"
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
     mode: "0750"
   loop:
-    - "{{ spire_data_dir }}/server"
-    - "{{ spire_data_dir }}/agent"
+    - { path: "{{ spire_data_dir }}/server", owner: "{{ spire_container_uid }}" }
+    - { path: "{{ spire_data_dir }}/agent", owner: "root" }
+
+# Everything the agent keeps under data/agent (agent-data.json, keys.json, any
+# file an agent run as another uid wrote, mode 0600) must be root's too: the
+# agent has no CAP_DAC_OVERRIDE to read a file another uid owns.
+- name: spire | the agent's data, root-owned throughout
+  ansible.builtin.file:
+    path: "{{ spire_data_dir }}/agent"
+    state: directory
+    recurse: true
+    owner: root
+    group: root
 
 # The Workload API socket dir must be WORLD-TRAVERSABLE (0755): the socket
 # itself is 0777 (any local UID may connect — attestation is by workload
-# selector, not socket perms), but a sidecar running as a non-1000 UID (e.g. the
+# selector, not socket perms), but a sidecar running as another UID (e.g. the
 # fabric-health spiffe-helper at 65532) can only reach the socket if it can
-# traverse this dir. Owner stays the agent UID so the agent creates the socket.
-- name: spire | ensure Workload API socket dir (world-traversable for non-1000 sidecars)
+# traverse this dir. Owned by root, the agent's UID, so the agent creates the socket.
+- name: spire | ensure Workload API socket dir (world-traversable for sidecars)
   ansible.builtin.file:
     path: "{{ spire_socket_dir }}"
     state: directory
-    owner: "{{ spire_container_uid }}"
-    group: "{{ spire_container_uid }}"
+    owner: root
+    group: root
     mode: "0755"
 
 # --- Datastore: own logical DB + role on postgres-a (idempotent) -----------

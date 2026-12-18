@@ -194,7 +194,7 @@ spire_agent_health_retries: 12
 spire_agent_health_delay_s: 5
 spire_agent_health_timeout_s: 10   # each try's limit; SPIRE's healthcheck call has none of its own
 spire_bin_dir: "/opt/spire/bin"          # in-image binary path (for healthcheck + exec)
-spire_container_uid: 1000                # ghcr.io/spiffe/spire-* run as nonroot 1000:1000; data + socket dirs must be owned by it
+spire_container_uid: 1000                # spire-server images run as nonroot 1000:1000; owns data/server (the agent runs as uid 0, its dirs are root-owned)
 
 # Datastore — own logical DB on postgres-a (mirrors Ory's pattern).
 spire_db_name: "spire"
