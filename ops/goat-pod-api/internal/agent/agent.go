@@ -869,11 +869,49 @@ func parseSource(s string) (slot, cn string, err error) {
 	if generation.ValidSlot(s) {
 		return s, "", nil
 	}
-	if i := strings.LastIndex(s, ".g"); i > 0 && generation.ValidSlot(s[:i]) && generation.ValidCN(s) {
+	if i := strings.LastIndex(s, ".g"); i > 0 && generation.OwnCN(s[:i], s) {
 		return s[:i], s, nil
 	}
 	return "", "", Err(400, "invalid_request", fmt.Sprintf("Source %q is neither a slot nor a certificate name <slot>.g<N>.", s),
 		"", "Give the device's slot, or the common name of its goat certificate.")
+}
+
+// checkBound refuses principals that no enrollment ties to slot. Local authority changes
+// carriage, never identity (ADR 1251): a local rule may admit the slot's own certificate
+// <slot>.g<N>, or a certificate a rule signed by the portal names for that slot (a keyless
+// source's declared adapters), from the held generation or an earlier one this pod keeps. Local
+// rules never vouch for a principal, so a ledger record cannot widen what a later change admits.
+func (a *Agent) checkBound(slot string, principals []string) error {
+	a.mu.Lock()
+	gen, archive := a.gen, a.archive
+	a.mu.Unlock()
+	signed := map[string]bool{}
+	if gen != nil {
+		for _, s := range gen.Sources {
+			if s.Slot == slot {
+				for _, p := range s.Principals {
+					signed[p] = true
+				}
+			}
+		}
+	}
+	for _, ar := range archive {
+		if ar.Source.Slot == slot {
+			for _, p := range ar.Source.Principals {
+				signed[p] = true
+			}
+		}
+	}
+	for _, p := range principals {
+		if generation.OwnCN(slot, p) || signed[p] {
+			continue
+		}
+		return Err(403, "carriage_principal_not_bound",
+			fmt.Sprintf("%q is not a certificate of source %s, and no signed rule this pod holds names it for that source.", p, slot),
+			"Local authority changes which sources a pod carries, not which certificate speaks for a source; that is set at enrollment.",
+			"Give the source as <slot>.g<N>, the common name on the device's own goat certificate. For a keyless source, declare the adapter on the source's enrollment record; the pod admits it from its next signed rules.")
+	}
+	return nil
 }
 
 // Result of a local change.
@@ -918,6 +956,9 @@ func (a *Agent) Allow(ctx context.Context, who generation.Authority, c Change) (
 			}
 		}
 	}
+	if err := a.checkBound(slot, principals); err != nil {
+		return Result{}, err
+	}
 	id, err := newRuleID()
 	if err != nil {
 		return Result{}, err
@@ -947,6 +988,12 @@ func (a *Agent) Extend(ctx context.Context, who generation.Authority, id string,
 	case r.Kind == "org":
 		return Result{}, Err(409, "conflict", "Rule "+id+" is an org rule and has no end date.", "", "")
 	}
+	if r.Origin == "local" {
+		// A ledger record naming an unbound principal is not prolonged.
+		if err := a.checkBound(r.Source, r.Principals); err != nil {
+			return Result{}, err
+		}
+	}
 	return a.record(ctx, ledger.Entry{Action: ledger.ActionExtend, RuleID: id, SourceSlot: r.Source,
 		Until: c.Until.UTC().Format(time.RFC3339), Reason: c.Reason, Authority: who}, ledger.Local{})
 }
@@ -974,6 +1021,11 @@ func (a *Agent) Reactivate(ctx context.Context, who generation.Authority, id str
 		return Result{}, Err(409, "carriage_beyond_reactivation_window",
 			fmt.Sprintf("Rule %s ended %s, outside the %d-day reactivation window.", id, r.EndedAt.Format(time.RFC3339), a.cfg.ReactivationDays),
 			"An old rule is approved again like a new one.", "Allow the source as a new local rule.")
+	}
+	if r.Origin == "local" {
+		if err := a.checkBound(r.Source, r.Principals); err != nil {
+			return Result{}, err
+		}
 	}
 	return a.record(ctx, ledger.Entry{Action: ledger.ActionReactivate, RuleID: id, SourceSlot: r.Source,
 		Until: c.Until.UTC().Format(time.RFC3339), Reason: c.Reason, Authority: who}, ledger.Local{})

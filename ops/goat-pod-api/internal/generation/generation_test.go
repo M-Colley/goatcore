@@ -118,3 +118,21 @@ func TestWithinSlot(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnCN(t *testing.T) {
+	uuid := "fedcba98-7654-3210-fedc-ba9876543210"
+	for _, ok := range [][2]string{{src, src + ".g1"}, {src, src + ".g42"}, {uuid, uuid + ".g2"}} {
+		if !OwnCN(ok[0], ok[1]) {
+			t.Errorf("OwnCN(%q, %q) = false", ok[0], ok[1])
+		}
+	}
+	for _, bad := range [][2]string{
+		{src, "lead.g1"}, {src, pod + ".g1"}, {src, src}, {src, src + ".g"}, {src, src + ".g1.lead"},
+		{src, src + ".g1@lead"}, {src, src + ".gx"}, {src, "x" + src + ".g1"}, {src, src + ".g1234567890"},
+		{"lead", "lead.g1"}, {"", ".g1"},
+	} {
+		if OwnCN(bad[0], bad[1]) {
+			t.Errorf("OwnCN(%q, %q) = true", bad[0], bad[1])
+		}
+	}
+}

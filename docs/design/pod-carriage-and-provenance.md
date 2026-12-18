@@ -173,7 +173,7 @@ dialled, so the CLI checks that the leaf chains to the context's CA roots and th
 codes (`ops/errors/catalog.yaml`): `E_CARRIAGE_EXPIRED` (`carriage_rule_expired`, `carriage_rule_archived`,
 `local_rule_expired`), `E_CARRIAGE_WINDOW_PASSED` (`carriage_beyond_reactivation_window`), `E_CARRIAGE_TOO_LONG`
 (`carriage_until_required`, `carriage_over_max_length`), `E_CARRIAGE_END_INVALID` (`carriage_until_past`,
-`carriage_org_rule_no_end`, `carriage_exclusion_no_end`), `E_CARRIAGE_NOT_AUTHORIZED` (`carriage_not_authorized` or any 403),
+`carriage_org_rule_no_end`, `carriage_exclusion_no_end`), `E_CARRIAGE_NOT_AUTHORIZED` (`carriage_not_authorized`, `carriage_principal_not_bound` or any 403),
 `E_CARRIAGE_STATE_CONFLICT` (`carriage_not_archived`, `carriage_already_reactivated`, `carriage_not_proposed`,
 `local_rule_not_pending`, `carriage_pod_org_mismatch`, `carriage_source_revoked`, `ledger_conflict`) and
 `E_CARRIAGE_UNKNOWN` (`not_found`, `pod_not_registered`, `source_not_live`, `pod_slot_not_live`). The pod's own refusals map the same way, plus `conflict` (`E_CARRIAGE_STATE_CONFLICT`),
@@ -314,6 +314,8 @@ keys and must keep `prov` unchanged. Pods and routers forward the attachment as 
   port, publishes each frame under the keyless source's slot, and signs `adapter-attested` provenance.
 - The core admits the adapter's writes to the keyless source's slot through a carriage rule (phase 4) or, at a pod, through
   `principals` in the generation.
+- A local rule cannot name an adapter the signed rules do not: a pod's local authority changes carriage, not which
+  certificate speaks for a source (§7.4, built).
 
 ### 7.4 Pod local API and ledger
 
@@ -349,15 +351,15 @@ Built in goatcore `ops/goat-pod-api` (pod side; operator page
 |---|---|---|
 | `GET /v1/status` | — | `state` (`connected`, `cut off`, `no portal`), `connected`, `cut_off_since`, `generation`, `generation_issued_at`, `generation_age_seconds`, `sources_carried` (what the running router admits; `null` when a restart failed and that is not known), `sources_wanted` (what the rules carry now), `change_pending` (the running router does not enforce the current rules yet), `suspended`, `state_error` (the held generation is not saved, or the saved one is older than one the pod applied and is refused; absent otherwise), `sources` (per source: `slot`, `carried` by the running router, `change` adding, removing or changing while it differs from the rules, `carriage` ok, expiring (or being removed) or refused, `state`, `origin`, `rule_id`, `until`, `principals`), `pending`, `lapsed`, `ledger_unsent`, `local_authority`, `you` (`identity`, `cert_cn`, `may_change`), `max_rule_days`, `max_rule_hours`, `reactivation_days`, last pull, apply and upload errors. `sources_connected` and `sources[].connected` are `null`: which carried devices hold a session now is not measured |
 | `GET /v1/rules` | — | `rules`: every rule the pod knows (central from the held generation, central rules from earlier generations as `archived`, local rules), each with `id`, `source` and `source_slot`, `kind`, `origin`, `state` (active, expired, revoked, archived), `until`, `local_until`, `ended_at`, `principals`, `write`, `authority`, `ratification` (pending, ratified, lapsed, or null for a central rule no local change touched); `revocations`: local revokes in force |
-| `POST /v1/rules` | `{source, until, reason, principals?}` | `201 {rule, entry}`. `source` (or `source_slot`) is a slot, or a certificate name `<slot>.g<N>` that becomes the principal; a bare slot is accepted only for a source the pod has carried before (its principals are reused) |
-| `POST /v1/rules/{id}/extend` | `{until, reason}` | `200 {rule, entry}`; active named, temporary or local rules only (an org rule has no end date) |
-| `POST /v1/rules/{id}/reactivate` | `{until, reason}` | `200 {rule, entry}`; an archived, expired or revoked rule that ended inside the reactivation window and that the portal has not decided |
+| `POST /v1/rules` | `{source, until, reason, principals?}` | `201 {rule, entry}`. `source` (or `source_slot`) is a slot, or a certificate name `<slot>.g<N>` that becomes the principal; a bare slot is accepted only for a source the pod has carried before (its principals are reused). Every principal of a local rule must be the slot's own certificate name `<slot>.g<N>` (`N` digits only) or a name that a signed rule for that slot, in the held generation or an earlier one the pod keeps, lists in `principals`; a local rule never vouches for a principal. Any other name, the caller's own certificate included, is refused with `carriage_principal_not_bound` and nothing is recorded (built) |
+| `POST /v1/rules/{id}/extend` | `{until, reason}` | `200 {rule, entry}`; active named, temporary or local rules only (an org rule has no end date). A local rule whose recorded principals fail the `POST /v1/rules` check is refused with `carriage_principal_not_bound` (built) |
+| `POST /v1/rules/{id}/reactivate` | `{until, reason}` | `200 {rule, entry}`; an archived, expired or revoked rule that ended inside the reactivation window and that the portal has not decided. A local rule whose recorded principals fail the `POST /v1/rules` check is refused with `carriage_principal_not_bound` (built) |
 | `POST /v1/sources/{slot}/revoke` | `{reason}` | `200 {rule: null, entry}`; the source is cut off when the pod router has restarted, which the answer waits for (timing in §6), and stays cut off until a later local allow or reactivate, or until the portal decides the revoke, which frees central rules only (below). A revoke takes no `until` |
 | `GET /v1/pending` | — | `{pending: [...]}`: every local change the portal has not ratified, each ledger entry with `uploaded`, `portal_state` (from the upload answer) and `ratification` (pending or lapsed) |
 
 - Errors are `{"error": {code, message, what, why, fix}}`. Codes: `carriage_until_required`, `carriage_until_past`,
   `carriage_over_max_length`, `carriage_reason_required`, `invalid_request` (400); `not_signed_in` (401);
-  `carriage_not_authorized` (403); `not_found` (404); `carriage_rule_expired`, `carriage_rule_archived`,
+  `carriage_not_authorized`, `carriage_principal_not_bound` (403); `not_found` (404); `carriage_rule_expired`, `carriage_rule_archived`,
   `carriage_beyond_reactivation_window`, `carriage_not_archived`, `conflict` (409). A change the router refuses is still
   recorded: `202 {rule, entry, warning}`, and the `warning` says what
   runs instead (§6, "When the pod router rejects a change").

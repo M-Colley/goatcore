@@ -365,7 +365,9 @@ func TestEndToEnd(t *testing.T) {
 
 	// A change the router refuses is recorded, rolled back and reported.
 	before := e.liveConfig()
-	code, out = e.call(lead, "POST", "/v1/rules", map[string]any{"source": "cccccccccccccccccccccccccccccccc", "principals": []string{"broken.g1"}, "until": time.Now().Add(time.Hour), "reason": "x"})
+	e.rt.fail = func(conf string) bool { return strings.Contains(conf, "cccccccccccccccccccccccccccccccc.g1") }
+	code, out = e.call(lead, "POST", "/v1/rules", map[string]any{"source": "cccccccccccccccccccccccccccccccc.g1", "until": time.Now().Add(time.Hour), "reason": "x"})
+	e.rt.fail = nil
 	if code != http.StatusAccepted || out["warning"] == nil {
 		t.Fatalf("refused change: %d %v", code, out)
 	}

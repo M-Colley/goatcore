@@ -77,6 +77,21 @@ func ValidCN(s string) bool { return cnRe.MatchString(s) }
 // ValidKeyExpr reports whether s is a key expression the renderer accepts.
 func ValidKeyExpr(s string) bool { return keyRe.MatchString(s) && !strings.Contains(s, "//") }
 
+// OwnCN reports whether cn is a certificate name of slot itself: <slot>.g<N>, N a certificate
+// generation number. The goatnet CA issues such a name only to the device enrolled as slot.
+func OwnCN(slot, cn string) bool {
+	n, ok := strings.CutPrefix(cn, slot+".g")
+	if !ok || !ValidSlot(slot) || n == "" || len(n) > 9 {
+		return false
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // WithinSlot reports whether a write expression stays inside the source's own namespace:
 // <slot>, <slot>/..., volatile/<slot>, volatile/<slot>/....
 func WithinSlot(expr, slot string) bool {
