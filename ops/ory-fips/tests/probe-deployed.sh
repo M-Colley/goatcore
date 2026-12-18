@@ -16,10 +16,9 @@
 #      image is the image the pin names.
 #   2. The module. Each container's binary was built with
 #      GOFIPS140=v1.0.0-c2097c7c (the snapshot CMVP certificate 5247 covers),
-#      and its serving process, PID 1, runs with GODEBUG=fips140=only
-#      (Kratos) or fips140=on (Hydra), read from the process's own
-#      environment, so nothing in the compose file or its .env overrides the
-#      image's setting.
+#      and its serving process, PID 1, runs with GODEBUG=fips140=on, read
+#      from the process's own environment, so nothing in the compose file or
+#      its .env overrides the image's setting.
 #   3. Each serving process answers its readiness check in that mode, so
 #      migrations and serving run with the module in approved mode.
 #   4. The TLS hops and sign-in, on these same images: probe.sh runs against
@@ -64,7 +63,7 @@ HC="${HYDRA_CONTAINER:-$(container_of hydra)}"
 
 for c in kratos hydra; do
     case "$c" in
-        kratos) ctr="$KC"; pin="$KRATOS_IMAGE"; mode=only; ready="http://127.0.0.1:4434/admin/health/ready" ;;
+        kratos) ctr="$KC"; pin="$KRATOS_IMAGE"; mode=on; ready="http://127.0.0.1:4434/admin/health/ready" ;;
         hydra) ctr="$HC"; pin="$HYDRA_IMAGE"; mode=on; ready="http://127.0.0.1:4445/health/ready" ;;
     esac
     name="$(docker inspect --format '{{.Name}}' "$ctr" | sed 's#^/##')"

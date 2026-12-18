@@ -10,16 +10,18 @@
 #   GOFIPS140=v1.0.0-c2097c7c  links the frozen, validated module snapshot that
 #                              ships with the Go toolchain (lib/fips140/), not the
 #                              toolchain's own crypto tree.
-#   GODEBUG=fips140=only       (Kratos) runs the module in approved mode and makes
-#                              every non-approved call in the standard library's
-#                              crypto fail instead of going ahead.
-#   GODEBUG=fips140=on         (Hydra) runs the module in approved mode; TLS
-#                              negotiates only approved versions, suites and key
-#                              exchanges. Hydra v2.3.0 cannot run under `only`: it
-#                              encrypts its stored signing keys with AES-GCM under
-#                              a nonce it chooses itself (aead/aesgcm.go), which
-#                              `only` refuses. The design document's section 5
-#                              records this.
+#   GODEBUG=fips140=on         runs the module in approved mode; TLS negotiates
+#                              only approved versions, suites and key exchanges.
+#                              `only` would also make every non-approved call in
+#                              the standard library's crypto fail, and neither
+#                              program works under it. Kratos v1.3.1 serves but
+#                              cannot check an authenticator-app code, which
+#                              RFC 6238 computes with HMAC-SHA-1; `only` panics
+#                              on SHA-1.
+#                              Hydra v2.3.0 encrypts its stored signing keys with
+#                              AES-GCM under a nonce it chooses itself
+#                              (aead/aesgcm.go), which `only` refuses. The design
+#                              document's section 5 records both.
 #                              The probe (tests/probe.sh) proves each at runtime.
 #
 # Source is the upstream release tag, checked against its commit: Kratos v1.3.1
@@ -41,8 +43,9 @@
 # Database password (dsn_password.go, compiled into each main package): in
 # FIPS mode both programs refuse to start when the Postgres password in DSN is
 # shorter than 14 bytes. SCRAM-SHA-256 uses it as an HMAC key, and the module
-# approves HMAC keys of 112 bits or more; without the check Kratos panics in
-# crypto/hmac at its first connection and Hydra goes ahead outside approved use.
+# approves HMAC keys of 112 bits or more; without the check both programs go
+# ahead outside approved use (under fips140=only crypto/hmac would panic at the
+# first connection).
 
 # Client certificates (row 7; client_auth.go and client_auth_hook.go, compiled
 # into each main package): with GOAT_TLS_CLIENT_CA_FILE and
@@ -143,7 +146,7 @@ LABEL io.goat.fips140.module="Go Cryptographic Module v1.0.0-c2097c7c" \
 USER 65532:65532
 
 FROM runtime AS kratos
-ENV GODEBUG=fips140=only
+ENV GODEBUG=fips140=on
 COPY --from=kratos-build /out/kratos /usr/bin/kratos
 EXPOSE 4433 4434
 ENTRYPOINT ["kratos"]

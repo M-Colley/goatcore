@@ -8,8 +8,8 @@
 #   1. The module. Each binary was built with GOFIPS140=v1.0.0-c2097c7c (the
 #      snapshot CMVP certificate 5247 covers), and the serving process runs
 #      the module in approved mode, read from the process's own environment:
-#      Kratos with GODEBUG=fips140=only, Hydra with GODEBUG=fips140=on (Hydra
-#      v2.3.0 stops under `only`; see the Dockerfile).
+#      both with GODEBUG=fips140=on (under `only` Hydra cannot serve and Kratos
+#      cannot check an authenticator-app code; see the Dockerfile).
 #   2. The hop accepts an approved handshake. Kratos and Hydra serve TLS on
 #      their public and admin ports; TLS 1.3 with TLS_AES_256_GCM_SHA384 and
 #      ECDHE P-256 connects, and the server certificate verifies.
@@ -21,7 +21,10 @@
 #   4. Sign-in still works end to end in those modes: a Kratos password
 #      login, then a Hydra authorization-code flow for that identity, the ID
 #      token's RS256 signature verified against Hydra's published keys, and
-#      the access token introspected as active.
+#      the access token introspected as active. Then the second factors
+#      (tests/secondfactor): for an authenticator app, a backup code and a
+#      security key, an identity enrols it, the password alone no longer signs
+#      in, a wrong one is refused and the right one completes the sign-in.
 #   5. The key-exchange group (ADR 1305 decision 7). A TLS client in FIPS
 #      mode (tests/tlsgroup, built with GOFIPS140 and run with
 #      GODEBUG=fips140=only in the Dockerfile's Go image) connects to each of
@@ -130,7 +133,7 @@ chmod 0644 ory/tls.key ory/tls.crt
 
 # --- configuration ----------------------------------------------------------
 cat > ory/identity.schema.json <<'EOF'
-{"$id":"probe","$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"traits":{"type":"object","properties":{"email":{"type":"string","format":"email","ory.sh/kratos":{"credentials":{"password":{"identifier":true}}}}},"required":["email"],"additionalProperties":false}}}
+{"$id":"probe","$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"traits":{"type":"object","properties":{"email":{"type":"string","format":"email","ory.sh/kratos":{"credentials":{"password":{"identifier":true},"webauthn":{"identifier":true}}}}},"required":["email"],"additionalProperties":false}}}
 EOF
 
 cat > ory/kratos.yaml <<EOF
@@ -157,6 +160,17 @@ selfservice:
     password:
       enabled: true
       config: { haveibeenpwned_enabled: false }
+    totp:
+      enabled: true
+      config: { issuer: probe }
+    lookup_secret: { enabled: true }
+    webauthn:
+      enabled: true
+      config:
+        passwordless: false
+        rp: { display_name: probe, id: localhost, origins: ["https://localhost"] }
+session:
+  whoami: { required_aal: highest_available }
 identity:
   default_schema_id: probe
   schemas:
@@ -272,7 +286,7 @@ pass "kratos and hydra ready over TLS"
 
 # --- 1. the module ----------------------------------------------------------
 for c in kratos hydra; do
-    case "$c" in kratos) mode=only ;; hydra) mode=on ;; esac
+    mode=on
     bin="$WORK/$c.bin"
     docker cp -q "$TAG-$c:/usr/bin/$c" "$bin"
     if grep -a -q -F "$(printf '\tGOFIPS140=%s' "$MODULE")" "$bin"; then
@@ -381,6 +395,30 @@ SESSION="$(printf '%s' "$LOGIN" | json session_token)"
 WHO="$("${C[@]}" -H "X-Session-Token: $SESSION" "https://127.0.0.1:${KP}/sessions/whoami" | json identity.id)"
 [ "$WHO" = "$IDENT_ID" ] && pass "kratos password login returns a session for the identity" \
     || fail "kratos whoami returned '$WHO', expected '$IDENT_ID'"
+
+# The client runs on the host's network: Kratos's base_url, and so every cookie
+# and form action, names 127.0.0.1 and the published port.
+SECOND_OUT="$(docker run --rm --network host \
+    -v "$HERE/secondfactor:/src:ro" -v "$WORK/ca.pem:/ca.pem:ro" \
+    -e GOTOOLCHAIN=local -e CGO_ENABLED=0 "$GO_IMAGE" sh -c "
+        go build -trimpath -o /tmp/secondfactor /src/main.go || exit 3
+        /tmp/secondfactor -ca /ca.pem -public https://127.0.0.1:${KP} -admin https://127.0.0.1:${KA} \
+            -rp localhost -origin https://localhost" 2>&1)" && SECOND_RC=0 || SECOND_RC=$?
+SEEN=0
+while IFS= read -r line; do
+    case "$line" in
+        "PASS "*) SEEN=$((SEEN + 1)); pass "kratos second factor, ${line#PASS }" ;;
+        "FAIL "*) SEEN=$((SEEN + 1)); fail "kratos second factor, ${line#FAIL }" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done <<EOF
+$SECOND_OUT
+EOF
+# Three factors, four checks each: a client that stops early leaves checks missing.
+SECOND_WANT=12
+[ "$SEEN" -eq "$SECOND_WANT" ] \
+    || fail "the second-factor client reported $SEEN checks, expected $SECOND_WANT"
+[ "$SECOND_RC" -eq 0 ] || fail "the second-factor client exited $SECOND_RC"
 
 REDIRECT="https://127.0.0.1:9/cb"
 CLIENT="$("${C[@]}" -X POST -H 'Content-Type: application/json' "https://127.0.0.1:${HA}/admin/clients" \

@@ -3,9 +3,10 @@ ory-deploy.yml touches a host, and the SPIRE datastore password before the spire
 role creates its role.
 
 Kratos, Hydra and the SPIRE server log in with them over SCRAM-SHA-256, which keys
-an HMAC with the password, and the Go FIPS module refuses an HMAC key under 112
-bits: Kratos on its FIPS image (fips140=only) does not start on a shorter one (design
-validated-encryption-every-hop.md §6.1). Each case runs the file's own assert task
+an HMAC with the password. An HMAC key under 112 bits is refused under
+GODEBUG=fips140=only and a non-approved use of the Go FIPS module under fips140=on,
+the mode of Kratos, Hydra and the SPIRE server (design validated-encryption-every-hop.md
+§6.1). Each case runs the file's own assert task
 on localhost: with that component's FIPS image pinned, 13 characters are refused
 and 14 and 43 pass; on the upstream image, or with none pinned, the check does not
 apply and 13 passes; the value never appears in ansible's output. mgmt-host.yml

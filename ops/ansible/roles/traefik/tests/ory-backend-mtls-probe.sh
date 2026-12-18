@@ -26,7 +26,7 @@
 # Checks, printed in the shared probe format with an id (om-k<N> for Kratos,
 # om-h<N> for Hydra):
 #   module    1, 2 the binary carries GOFIPS140 and runs the module in approved
-#             mode (Kratos GODEBUG=fips140=only, Hydra fips140=on)
+#             mode (GODEBUG=fips140=on for both)
 #   approved  3 a request through Traefik reaches the listener (Kratos
 #             /health/ready, Hydra's OpenID discovery); 4 the hop carried TLS
 #             1.3 with AES-GCM; 5 the listener completes TLS 1.3 AES-256-GCM
@@ -483,7 +483,7 @@ $name: $out"
         && pass "group: om-${k}14 a FIPS client offering SecP256r1MLKEM768 first ends on it at $name's $port" \
         || fail "group: om-${k}14 a FIPS client offering SecP256r1MLKEM768 first ended on '${got}' at $name's $port"
 }
-listener k kratos "$TAG-kratos" 4433 "$KP" "$KRATOS_ID" "$KRATOS_HOST" /health/ready '"status":"ok"' fips140=only
+listener k kratos "$TAG-kratos" 4433 "$KP" "$KRATOS_ID" "$KRATOS_HOST" /health/ready '"status":"ok"' fips140=on
 listener h hydra "$TAG-hydra" 4444 "$HP" "$HYDRA_ID" "$HYDRA_HOST" /.well-known/openid-configuration \
     "\"issuer\":\"https://$HYDRA_HOST/\"" fips140=on
 

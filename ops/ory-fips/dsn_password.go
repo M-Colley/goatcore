@@ -6,9 +6,9 @@
 // (pgx, inside Kratos and Hydra) runs PBKDF2 with the password as the HMAC
 // key. The Go Cryptographic Module approves an HMAC key of 112 bits or more,
 // so a password shorter than 14 bytes is a non-approved use: under
-// GODEBUG=fips140=only (Kratos) crypto/hmac panics deep inside the first
-// database connection, and under fips140=on (Hydra) it goes ahead outside
-// approved use.
+// GODEBUG=fips140=on, the mode of both images, it goes ahead outside approved
+// use, and under fips140=only crypto/hmac panics deep inside the first
+// database connection.
 //
 // This stops either program at startup, before any connection, with a
 // message that names the rule, when the module is in FIPS mode and the
