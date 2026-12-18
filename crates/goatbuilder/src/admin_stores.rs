@@ -1545,6 +1545,32 @@ mod tests {
     }
 
     #[test]
+    fn a_drill_record_that_cannot_take_the_downtime_is_refused_and_left_as_it_is() {
+        let d = tmp("drill-unreadable");
+        let record = d.join("record.json");
+        let refused = |why: &str| {
+            let e = write_drill_downtime(&record, &Journal::default()).unwrap_err();
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some("GB-597"),
+                "{e}"
+            );
+            assert!(format!("{e:#}").contains(why), "no \"{why}\" in: {e:#}");
+        };
+        refused("cannot read the drill record");
+        assert!(!record.exists());
+        for (text, why) in [
+            ("{not json", "is not readable JSON"),
+            ("[]", "is not a JSON object"),
+        ] {
+            std::fs::write(&record, text).unwrap();
+            refused(why);
+            assert_eq!(std::fs::read_to_string(&record).unwrap(), text);
+        }
+    }
+
+    #[test]
     fn a_failed_flag_stops_the_site_before_any_deploy() {
         let d = tmp("flag");
         let mut f = Fake {
