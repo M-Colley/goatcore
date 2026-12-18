@@ -3,8 +3,10 @@ package measure
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -198,50 +200,64 @@ func detectGateway(ctx context.Context) string {
 	return parseDefaultGatewayIP(runtime.GOOS, string(out))
 }
 
-// detectPublicIP queries an external service for public IP and ASN info.
-// Uses ip-api.com which returns JSON with IP, ASN, and org in one call.
-func detectPublicIP(ctx context.Context) (ip, asn, org string) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+// publicIPLookupURL answers with the caller's public address and its network
+// operator ("org": "AS14593 SpaceX Services, Inc.").
+const publicIPLookupURL = "https://ipinfo.io/json"
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://ip-api.com/json/?fields=query,as,org", nil)
-	if err != nil {
+// detectPublicIP asks publicIPLookupURL for the public IP and ASN.
+func detectPublicIP(ctx context.Context) (ip, asn, org string) {
+	return lookupPublicIP(ctx, publicIPLookupURL, &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext:         (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+			TLSHandshakeTimeout: 3 * time.Second,
+		},
+	})
+}
+
+// lookupPublicIP fetches lookupURL with client and parses the reply. Only an
+// https:// URL is fetched, and the client verifies the server's certificate
+// against the system trust store: what comes back is reported to the
+// collector, so it must come from the service named. Any failure returns
+// empty strings.
+func lookupPublicIP(ctx context.Context, lookupURL string, client *http.Client) (ip, asn, org string) {
+	u, err := url.Parse(lookupURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", "", ""
 	}
 
-	client := &http.Client{
-		Timeout: 5 * time.Second,
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
-		},
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", "", ""
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", "", ""
 	}
 	defer resp.Body.Close()
-
-	var result struct {
-		Query string `json:"query"`
-		AS    string `json:"as"` // "AS14593 SpaceX Services, Inc."
-		Org   string `json:"org"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if resp.StatusCode != http.StatusOK {
 		return "", "", ""
 	}
 
-	ip = result.Query
-	org = result.Org
+	var result struct {
+		IP  string `json:"ip"`
+		Org string `json:"org"` // "AS14593 SpaceX Services, Inc."
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result); err != nil {
+		return "", "", ""
+	}
 
-	// Parse ASN from "AS14593 SpaceX Services, Inc." → "AS14593"
-	if parts := strings.Fields(result.AS); len(parts) > 0 {
+	// Split "AS14593 SpaceX Services, Inc." into "AS14593" and the name.
+	if parts := strings.Fields(result.Org); len(parts) > 0 {
 		asn = parts[0]
+		if len(parts) > 1 {
+			org = strings.Join(parts[1:], " ")
+		}
 	}
-	if org == "" && len(strings.Fields(result.AS)) > 1 {
-		org = strings.Join(strings.Fields(result.AS)[1:], " ")
-	}
-
-	return ip, asn, org
+	return result.IP, asn, org
 }
 
 // StatusFunc returns netbird peer status. The default calls `netbird status --json`.
