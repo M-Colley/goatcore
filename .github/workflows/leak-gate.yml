@@ -72,6 +72,15 @@ jobs:
             git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags --quiet origin "${HEAD_SHA}"
           fi
 
+      # The commits' authors, committers and person trailers (sign-offs,
+      # co-author lines): the public mirror publishes them and refuses a
+      # commit when one names a deployment, so the queue refuses it first.
+      # --messages leaves person trailers out of what it scans, so each line
+      # here is marked "- " to keep it in. A line that main's history already
+      # shows reveals nothing and is left out, as the mirror leaves it out: the
+      # names of the project's own people are on the list. A message is split
+      # at every character Python's splitlines() breaks a line at, so a trailer
+      # after one is found as the scanner would see it.
       - name: scan the added lines, the messages and the text
         env:
           GOAT_LEAK_NEEDLES: ${{ secrets.GOAT_LEAK_NEEDLES }}
@@ -81,5 +90,19 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
+          # Identities, and the person trailers --messages leaves out (signed-off-by,
+          # co-authored-by, reviewed-by, acked-by, reported-by), wherever they stand.
+          lines() {
+            { git log --format='%an <%ae>%n%cn <%ce>' "$@"
+              git log --format='%B' "$@" | LC_ALL=C tr '\r\v\f\034\035\036' '\n\n\n\n\n\n' \
+                | LC_ALL=C sed 's/\xc2\x85/\n/g; s/\xe2\x80[\xa8\xa9]/\n/g' \
+                | { grep -aiE '^(signed-off-by|co-authored-by|reviewed-by|acked-by|reported-by):' || [ $? = 1 ]; }
+            }
+          }
+          lines "${BASE_SHA}" | LC_ALL=C sort -u > "${RUNNER_TEMP:-/tmp}/seen"
+          COMMIT_LINES="$(lines "${BASE_SHA}..${HEAD_SHA}" | { LC_ALL=C grep -avxF -f "${RUNNER_TEMP:-/tmp}/seen" || [ $? = 1 ]; } \
+            | sed '/^$/d; s/^/- /')"
+          export COMMIT_LINES
           python3 .github/leak-gate/scan-diff.py --base "${BASE_SHA}" --head "${HEAD_SHA}" --messages \
-            --text-env "PR_TITLE=title" --text-env "PR_BODY=body" --text-env "PR_BRANCH=branch name"
+            --text-env "PR_TITLE=title" --text-env "PR_BODY=body" --text-env "PR_BRANCH=branch name" \
+            --text-env "COMMIT_LINES=commit authors, committers and person trailers"

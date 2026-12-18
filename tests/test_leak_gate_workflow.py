@@ -29,7 +29,7 @@ class LeakGateWorkflow(unittest.TestCase):
         self.git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", message)
         return self.git(repo, "rev-parse", "HEAD").stdout.strip()
 
-    def run_workflow(self, source=None, needles=True, merge_group=False):
+    def run_workflow(self, source=None, needles=True, merge_group=False, author=None, trailer=None):
         with tempfile.TemporaryDirectory(prefix="leak-workflow-") as temporary:
             folder = Path(temporary)
             # Isolate Git configuration and use only local repositories.
@@ -69,7 +69,13 @@ class LeakGateWorkflow(unittest.TestCase):
                 NEEDLE if source == "diff" else "Synthetic input\n",
                 encoding="utf-8",
             )
-            head = self.commit(seed, NEEDLE if source == "message" else "Synthetic change")
+            message = NEEDLE if source == "message" else "Synthetic change"
+            if trailer:
+                message += f"\n\n{trailer}"
+            if author:
+                self.env.update({"GIT_AUTHOR_NAME": author, "GIT_AUTHOR_EMAIL": "someone@example.org"})
+            head = self.commit(seed, message)
+            self.env.update({"GIT_AUTHOR_NAME": "Synthetic contributor", "GIT_AUTHOR_EMAIL": "contributor@example.org"})
             self.git(seed, "checkout", "-q", "main")
             scanner.write_bytes((ROOT / SCANNER).read_bytes())
             trusted = self.commit(seed, "Synthetic trusted scanner update")
@@ -136,6 +142,25 @@ class LeakGateWorkflow(unittest.TestCase):
                 self.assertEqual(code, 1, output)
                 self.assertIn("hits=1", output)
                 self.assertNotIn(NEEDLE, output)
+
+    def test_commit_identities_and_person_trailers_are_scanned(self):
+        cases = {"author": dict(author=f"A {NEEDLE}"),
+                 "sign-off": dict(trailer=f"Signed-off-by: A {NEEDLE} <a@example.org>"),
+                 "co-author": dict(trailer=f"Co-authored-by: {NEEDLE} <b@example.org>")}
+        for name, kw in cases.items():
+            for merge_group in (False, True):
+                with self.subTest(case=name, merge_group=merge_group):
+                    code, output = self.run_workflow(merge_group=merge_group, **kw)
+                    self.assertEqual(code, 1, output)
+                    self.assertIn("hits=1", output)
+                    self.assertNotIn(NEEDLE, output)
+
+    def test_an_identity_main_already_shows_is_not_scanned_again(self):
+        # The base commit's author is "Synthetic contributor"; a sign-off by the same
+        # person is in main's history already, so it passes even were it on the list.
+        code, output = self.run_workflow(trailer="Signed-off-by: Synthetic contributor <contributor@example.org>")
+        self.assertEqual(code, 0, output)
+        self.assertIn("hits=0", output)
 
     def test_missing_needle_list_still_fails_closed(self):
         code, output = self.run_workflow(needles=False)

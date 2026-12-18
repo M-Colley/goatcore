@@ -52,7 +52,7 @@ Every required check and required workflow must report on the queue's commit, or
 
 | Check | Workflow | What it does in the merge group |
 |---|---|---|
-| `leak-gate` | `leak-gate.yml` | Scans that entry's own diff and commit messages (merge group base to head) with the scanner from `main`. The queue's commit is fetched as data and never checked out. |
+| `leak-gate` | `leak-gate.yml` | Scans that entry's own diff, commit messages, authors, committers and person trailers (merge group base to head) with the scanner from `main`, as the public mirror judges each commit it publishes. The queue's commit is fetched as data and never checked out. |
 | `contributor-trust` | `contributor-trust.yml` | Reads the pull request number from the queue's branch name (`gh-readonly-queue/main/pr-<N>-<sha>`) and decides again for that pull request, with the check from `main`. A `security-reviewed` label removed while the pull request is queued still stops it. |
 | `commit-identity` | `commit-identity.yml` | Sets its status on the merge group's head commit. |
 | `review-verdict` | `review-verdict.yml` | Posts success on the merge group's head commit: the queue admits a pull request only when its required statuses passed on its head. Not a required check yet; see "Cross-review verdict". |
@@ -287,7 +287,7 @@ Since 2 December 2026, GitHub blocks `pull_request_target` workflows in public r
 | `contributor-trust.yml` | the author and the changed paths, from the API |
 | `credential-scan.yml` | the added commits, fetched as git objects and read by gitleaks |
 | `dco.yml` | each added commit's author and message, from the API. Designed: an owner adds it to the policy; until then GitHub does not run it |
-| `leak-gate.yml` | the added lines, the commit messages, the title, the body and the branch name |
+| `leak-gate.yml` | the added lines, the commit messages, the commits' authors, committers and person trailers (sign-off, co-author and the like) that `main`'s history does not already show, the title, the body and the branch name |
 | `stable-guard.yml` | nothing: it closes a pull request opened against `stable` |
 | `verified-commits.yml` | each commit's signature verification, from the API |
 
