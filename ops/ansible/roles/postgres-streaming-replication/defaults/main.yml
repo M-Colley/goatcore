@@ -22,10 +22,13 @@
 # this role chowns post-basebackup. Same image works against any
 # postgres-spock {major} server.
 # Its major MUST match the server's: postgres:14-alpine cannot
-# pg_basebackup against a 16.x server (incompatible_protocol). Pinned by
-# digest for major 16 (ADR 0703); an environment on another major sets
-# this to that major's image, pinned the same way.
-postgres_basebackup_client_image: "postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf"
+# pg_basebackup against a 16.x server (incompatible_protocol). One image per
+# major, each pinned by digest (ADR 0703), chosen by postgres_major.
+postgres_major: 16
+postgres_basebackup_client_images:
+  "16": "postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf"
+  "18": "postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58"
+postgres_basebackup_client_image: "{{ postgres_basebackup_client_images[postgres_major | string] }}"
 
 # UID:GID expected on pgdata-a by the postgres-spock runtime.
 # RHEL-family postgres user is UID 26.
@@ -34,7 +37,8 @@ postgres_spock_gid: 26
 
 # Docker volume name for the postgres-a state. Matches docker-compose
 # project name + service-name convention.
-postgres_data_volume: "mgmt-host_pgdata-a"
+# On 18 the cluster lives in its own volume (docs/design/postgres-18.md section 5).
+postgres_data_volume: "mgmt-host_{{ 'pgdata-a' if (postgres_major | int) == 16 else 'pgdata-a-' ~ postgres_major }}"
 # Volume path derives from the active Docker data-root. Production
 # Orins set `docker_engine_data_root: /opt/docker-data/docker` (per
 # F-093 closure see docs/design/os-baseline-and-luks.md
@@ -159,7 +163,7 @@ postgres_max_connections: 300
 
 # Path inside postgres-a container (postgres-spock RHEL layout) for
 # data dir validation queries.
-postgres_container_data_path: "/var/lib/pgsql/16/data"
+postgres_container_data_path: "/var/lib/pgsql/{{ postgres_major }}/data"
 # The Postgres container on each host (the same name on A and B) and the port
 # B reaches A's Postgres on. Defaults are the mgmt-host compose stack's.
 # postgres_primary_container is the older name for the container and still

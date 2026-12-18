@@ -64,7 +64,7 @@ flip true) but the default is the canonical-safe path.
 
 - VIP failover: ~3-5 seconds (VRRP master_down_interval).
 - Postgres failover: minutes to hours (operator response time +
-  sanity checks + `pg_ctl promote -D /var/lib/pgsql/16/data`).
+  sanity checks + `pg_ctl promote -D "$PGDATA"`, the container's own data directory).
 - **Zero false-promote risk.**
 
 **Patroni upgrade path:** if a future site needs sub-second postgres-

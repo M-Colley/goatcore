@@ -71,6 +71,48 @@
     label: "{{ item.item }}"
   when: not ((item.stdout | from_json).absent | default(false))
 
+# A pin on another PostgreSQL major than the one this host runs is not an image
+# move: the image's data directory is /var/lib/pgsql/<major>/data, so the new
+# server would not find the cluster on the volume, and an 18 server cannot open
+# a 16 cluster in any case. The move between majors is the per-site upgrade
+# (docs/design/postgres-18.md section 5). The pin's major is the PG_MAJOR its
+# pgEdge base sets in the image's environment.
+- name: postgres-spock-plan | the pin's PostgreSQL major
+  ansible.builtin.shell: |
+    set -euo pipefail
+    # A pin that cannot be pulled is refused by name in the next step; a pull
+    # that fails once is never retried past this guard.
+    if ! docker pull -q {{ postgres_spock_image | quote }} >/dev/null; then echo not-pulled; exit 0; fi
+    docker image inspect -f '{{ '{{' }}range .Config.Env{{ '}}' }}{{ '{{' }}println .{{ '}}' }}{{ '{{' }}end{{ '}}' }}' {{ postgres_spock_image | quote }} \
+      | sed -n 's/^PG_MAJOR=//p'
+  args:
+    executable: /bin/bash
+  register: _pgp_pin_major
+  changed_when: false
+  # A pulled pin whose environment cannot be read fails here: the guard below
+  # never skips for it.
+  become: "{{ postgres_spock_become }}"
+
+- name: postgres-spock-plan | the pin can be pulled here before its major is read
+  ansible.builtin.assert:
+    that:
+      - (_pgp_pin_major.stdout | trim) != 'not-pulled'
+    fail_msg: >-
+      {{ inventory_hostname }} cannot pull {{ postgres_spock_image }}, so its PostgreSQL
+      major cannot be checked. Nothing moved. Check the digest is published for this
+      host's architecture and the registry is reachable from it, then run the deploy again.
+
+- name: postgres-spock-plan | refuse a pin on another PostgreSQL major
+  ansible.builtin.assert:
+    that:
+      - _pgp_pin_major.stdout | trim | length > 0
+      - (_pgp_pin_major.stdout | trim | int) == ((_pgp_self_raw.stdout | from_json).major | int)
+    fail_msg: >-
+      {{ inventory_hostname }} runs PostgreSQL {{ (_pgp_self_raw.stdout | from_json).major }};
+      the pin {{ postgres_spock_image }} is PostgreSQL {{ (_pgp_pin_major.stdout | trim) or 'of no stated major (no PG_MAJOR in its environment)' }}.
+      An image move keeps the major. Nothing moved. A move to another major is the
+      per-site upgrade in docs/design/postgres-18.md section 5, not a pin change.
+
 - name: postgres-spock-plan | pull the pin and read its limits
   ansible.builtin.shell: |
     set -euo pipefail

@@ -7,5 +7,6 @@ fi
 q() { docker exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' "$c" psql -X -q -At -U postgres "$@"; }
 img=$(docker inspect -f '{{ '{{' }}.Config.Image{{ '}}' }}' "$c")
 rec=$(q -c 'select pg_is_in_recovery()')
+major=$(q -c 'select current_setting($$server_version_num$$)::int / 10000')
 lim=$(q -c "select coalesce(json_object_agg(name, setting::bigint), '{}') from pg_settings where name in ({% for p in postgres_spock_limit_params %}'{{ p }}'{{ ', ' if not loop.last else '' }}{% endfor %})")
-printf '{"image": "%s", "recovery": "%s", "settings": %s}\n' "$img" "$rec" "$lim"
+printf '{"image": "%s", "recovery": "%s", "major": %s, "settings": %s}\n' "$img" "$rec" "$major" "$lim"

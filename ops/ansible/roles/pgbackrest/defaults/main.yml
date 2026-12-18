@@ -28,7 +28,9 @@ pgbackrest_retired_runner_container: pgbackrest-runner
 # PGDATA path INSIDE the postgres container — matches Red Hat / pgedge
 # layout (NOT the Debian /var/lib/postgresql/data path). See
 # ops/compose/mgmt-host/docker-compose.yml volume comment.
-pgbackrest_pg1_path: /var/lib/pgsql/16/data
+# The major is postgres_major's (group_vars/all.yml).
+postgres_major: 16
+pgbackrest_pg1_path: "/var/lib/pgsql/{{ postgres_major }}/data"
 
 # Stanza naming convention — "<site>-netbird". site_name per host is
 # "<cluster>-a" on Router-A and "<cluster>-b" on Router-B, so stanzas

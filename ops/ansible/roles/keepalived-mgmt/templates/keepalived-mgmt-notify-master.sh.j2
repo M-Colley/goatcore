@@ -18,7 +18,9 @@ in_recovery=$(docker exec postgres-a psql -U postgres -tA -c "SELECT pg_is_in_re
 
 if [ "$in_recovery" = "t" ]; then
     logger -t keepalived-mgmt-notify "postgres-a in recovery; running pg_ctl promote"
-    docker exec postgres-a pg_ctl promote -D /var/lib/pgsql/16/data 2>&1 | logger -t keepalived-mgmt-notify
+    # The container's own PGDATA (/var/lib/pgsql/<major>/data), so the promote
+    # follows the image's major.
+    docker exec postgres-a sh -c 'pg_ctl promote -D "$PGDATA"' 2>&1 | logger -t keepalived-mgmt-notify
     for i in {1..30}; do
         in_recovery=$(docker exec postgres-a psql -U postgres -tA -c "SELECT pg_is_in_recovery();" 2>/dev/null | tr -d '[:space:]')
         if [ "$in_recovery" = "f" ]; then

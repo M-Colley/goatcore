@@ -56,7 +56,8 @@ postgres_encoding_migrate_become: true
 
 # The Postgres container and its data directory inside it.
 postgres_encoding_migrate_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
-postgres_encoding_migrate_pgdata: /var/lib/pgsql/16/data
+postgres_major: 16
+postgres_encoding_migrate_pgdata: "/var/lib/pgsql/{{ postgres_major }}/data"
 
 # The compose volume holding PGDATA. Empty = read from the container's mount
 # of postgres_encoding_migrate_pgdata.

@@ -35,7 +35,7 @@ services:
     volumes:
       # See mgmt-host/docker-compose.yml comment — pgedge image uses the
       # Red Hat PGDATA path; mounting elsewhere = ephemeral in-container data.
-      - pgdata-b:/var/lib/pgsql/16/data
+      - pgdata-b:/var/lib/pgsql/${POSTGRES_MAJOR:-16}/data
       # pgBackRest local repo + log + spool for the B-side stanza. Distinct
       # host paths from postgres-a (which binds /opt/docker-data/pgbackrest)
       # so the two stanzas never collide on one host. When this compose

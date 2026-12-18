@@ -90,9 +90,9 @@ Status: WIP — gate: the live canary's rollback step passes through the door of
 
 | Component | Play | Why not a flip |
 |---|---|---|
-| postgres-spock | `postgres-spock-deploy.yml` | a pair's standby and primary must move in the order the image's limits allow (standbys first when they rise, the primary first when they fall), and each host's replication and limits are checked before the next |
+| postgres-spock | `postgres-spock-deploy.yml` | a pair's standby and primary must move in the order the image's limits allow (standbys first when they rise, the primary first when they fall), and each host's replication and limits are checked before the next; a pin on another PostgreSQL major than the host runs is refused before any host moves, since that move is the per-site upgrade ([`postgres-18.md`](postgres-18.md) section 5) |
 
-Tests: `play_rollback.rs` unit tests; `tests/deploy-component-group-scope.bats` (the script avenue's dispatch, dry run and GB-554); `ops/ansible/roles/postgres-spock-image/tests/run.sh` case 9 (a lower recorded as a rollback, in the order Postgres reports).
+Tests: `play_rollback.rs` unit tests; `tests/deploy-component-group-scope.bats` (the script avenue's dispatch, dry run and GB-554); `ops/ansible/roles/postgres-spock-image/tests/run.sh` case 9 (a lower recorded as a rollback, in the order Postgres reports) and case 11 (a pin on PostgreSQL 18 refused on hosts running 16, nothing moved).
 
 ## CI coverage ratchet — fail-closed
 

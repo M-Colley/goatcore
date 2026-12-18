@@ -55,7 +55,7 @@ context.
 
 | Var | Default | Notes |
 |---|---|---|
-| `postgres_basebackup_client_image` | `postgres:16-alpine@sha256:…` | The basebackup client. Its major MUST match the server's (`postgres:14-alpine` cannot basebackup against postgres-spock 16.x — incompatible_protocol; surfaced). Pinned by digest; an environment on another major sets this to that major's image, pinned. |
+| `postgres_basebackup_client_image` | `postgres_basebackup_client_images[postgres_major]` (16 and 18, each `postgres:<major>-alpine@sha256:…`) | The basebackup client. Its major MUST match the server's, so it follows `postgres_major` (group_vars/all.yml). |
 | `postgres_streaming_force_rebuild` | `false` | Force a destructive rebuild even if the standby is healthy. |
 | `postgres_streaming_synchronous` | `true` | Sync replication for stronger failover durability; small write-latency cost. |
 

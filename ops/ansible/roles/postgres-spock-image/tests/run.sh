@@ -23,6 +23,14 @@
 #   8  the new image never reports healthy -> the env file restored, postgres-a back up, healthy, on the old image
 #   9  router_role says the reverse of Postgres, a lower recorded as a rollback -> the real primary first; rollback rows
 #  10  a site with one host and the pair flag -> moves alone, no stream required
+#  11  a pin on another PostgreSQL major (pgEdge's 18 base) -> refused in the plan, nothing moved
+#  12  a pin that pulls but whose environment cannot be read -> the plan fails, nothing moved
+#  12b the first pull of a pin on another major fails, a later one would succeed -> the plan
+#      fails at that first pull, its major is never skipped, nothing moved
+#  13  tasks/postgres-major-agrees.yml, which mgmt-host.yml and site-bootstrap.yml run before
+#      their .env render: postgres_major against the pin's PG_MAJOR and the running server's
+#      major, both directions refused; agreement, and a stopped server on the new major, pass;
+#      an unpullable pin fails; both plays import it before the render
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +38,8 @@ ANS=$(cd "$HERE/../../.." && pwd)
 LOW="ghcr.io/usareur-af/postgres-spock@sha256:631aa34faf92c41dfe2867fc4e7af3e463f64fec6e2bdfc75f833418a9001b4f"
 HIGH="ghcr.io/usareur-af/postgres-spock@sha256:6c37ed66bab3ac2a8c1087b88a29eeff141876125852d2f2a06a0c6c0c499b92"
 BOGUS="ghcr.io/usareur-af/postgres-spock@sha256:$(printf '0%.0s' $(seq 1 64))"
+# PostgreSQL 18 (pgEdge's minimal 18.7 base, which sets PG_MAJOR=18): another major.
+OTHER_MAJOR="ghcr.io/pgedge/pgedge-postgres@sha256:0084071c1be4617dc07df3080ea25e4a9b9c89b665ceb81a1bcbe17ca4238713"
 W=$(mktemp -d)
 NET=pgs-test-net
 pass=0; failn=0
@@ -148,6 +158,8 @@ inventory "$W/inventory-swapped.ini" B A
 
 play() { local inv=$1 pin=$2; shift 2; ANSIBLE_ROLES_PATH="$ANS/roles" ANSIBLE_STDOUT_CALLBACK=default ansible-playbook -i "$inv" "$ANS/postgres-spock-deploy.yml" -e target=pair -e "postgres_spock_image=$pin" "$@" > "$W/play.log" 2>&1; }
 I="$W/inventory.ini"
+# failed_at <task name fragment>: the play log shows that task failing
+failed_at() { awk -v t="$1" '/^TASK \[/ { on = index($0, t) > 0 } on && /^fatal:/ { f = 1 } END { exit !f }' "$W/play.log"; }
 
 # 0 a host without the disk its slot WAL cap needs (the floor set beyond any disk)
 if ! play "$I" "$HIGH" -e postgres_spock_min_free_gib=1000000 && grep -q "GiB free under PGDATA" "$W/play.log" \
@@ -174,6 +186,62 @@ if ! play "$I" "$BOGUS" && grep -q "cannot pull" "$W/play.log" \
    && [ "$(img pgs-test-a)" = "$HIGH" ] && [ "$(img pgs-test-b)" = "$HIGH" ] \
    && grep -q "^POSTGRES_SPOCK_IMAGE=$HIGH$" "$W/hb/.env" && ! deployed "$W/ledger-b" "$BOGUS"; then
   ok "3 an unpullable pin is refused in the plan; nothing moved"; else bad "3"; fi
+
+# 11 a pin on another PostgreSQL major
+if ! play "$I" "$OTHER_MAJOR" && grep -q "An image move keeps the major" "$W/play.log" \
+   && [ "$(img pgs-test-a)" = "$HIGH" ] && [ "$(img pgs-test-b)" = "$HIGH" ] \
+   && grep -q "^POSTGRES_SPOCK_IMAGE=$HIGH$" "$W/hb/.env" && ! deployed "$W/ledger-a" "$OTHER_MAJOR"; then
+  ok "11 a pin on another PostgreSQL major is refused in the plan; nothing moved"; else bad "11"; fi
+
+# 12 a pin that pulls but whose environment cannot be read (a docker on PATH
+#    that fails `image inspect` for LOW): the plan fails, it does not skip its guard
+mkdir -p "$W/shim"
+printf '%s\n' '#!/bin/sh' \
+  "if [ \"\$1\" = image ] && [ \"\$2\" = inspect ]; then for a; do [ \"\$a\" = '$LOW' ] && exit 1; done; fi" \
+  "exec $(command -v docker) \"\$@\"" > "$W/shim/docker"
+chmod +x "$W/shim/docker"
+if ! PATH="$W/shim:$PATH" play "$I" "$LOW" && failed_at "the pin's PostgreSQL major" \
+   && [ "$(img pgs-test-a)" = "$HIGH" ] && [ "$(img pgs-test-b)" = "$HIGH" ] && ! deployed "$W/ledger-a" "$LOW"; then
+  ok "12 a pulled pin whose environment cannot be read fails the plan; nothing moved"; else bad "12"; fi
+
+# 12b the first `docker pull` of OTHER_MAJOR fails, later ones succeed: the plan stops at
+#     that first pull and never reads the pin's config without checking its major
+mkdir -p "$W/shim-pull"
+printf '%s\n' '#!/bin/sh' \
+  "if [ \"\$1\" = pull ] && [ ! -e '$W/shim-pull/once' ]; then for a; do [ \"\$a\" = '$OTHER_MAJOR' ] && { : > '$W/shim-pull/once'; exit 1; }; done; fi" \
+  "exec $(command -v docker) \"\$@\"" > "$W/shim-pull/docker"
+chmod +x "$W/shim-pull/docker"
+if ! PATH="$W/shim-pull:$PATH" play "$I" "$OTHER_MAJOR" && [ -e "$W/shim-pull/once" ] \
+   && failed_at "the pin can be pulled here before its major is read" \
+   && [ "$(img pgs-test-a)" = "$HIGH" ] && [ "$(img pgs-test-b)" = "$HIGH" ] && ! deployed "$W/ledger-a" "$OTHER_MAJOR"; then
+  ok "12b a first pull that fails stops the plan before the major check could skip; nothing moved"; else bad "12b"; fi
+
+# 13 the plays' check (pgs-test-a runs HIGH, PostgreSQL 16, here)
+printf '%s\n' '- hosts: localhost' '  connection: local' '  gather_facts: false' '  tasks:' \
+  "    - ansible.builtin.import_tasks: $ANS/tasks/postgres-major-agrees.yml" > "$W/agrees.yml"
+agrees() {  # agrees <postgres_major> <pin> [container]
+  ANSIBLE_STDOUT_CALLBACK=default ansible-playbook -i localhost, "$W/agrees.yml" \
+    -e "ansible_python_interpreter=$(command -v python3)" -e "postgres_major=$1" -e "pgm_image=$2" \
+    -e "pgm_container=${3:-pgs-test-a}" > "$W/play.log" 2>&1
+}
+if ! agrees 18 "$HIGH" && grep -q "They must agree" "$W/play.log" \
+   && ! agrees 16 "$OTHER_MAJOR" && grep -q "is PostgreSQL 18" "$W/play.log" \
+   && ! agrees 18 "$OTHER_MAJOR" && grep -q "runs PostgreSQL 16" "$W/play.log"; then
+  ok "13a postgres_major against a pin on 16, a pin on 18, and a running 16 server: each refused"; else bad "13a"; fi
+if agrees 16 "$HIGH" && agrees 18 "$OTHER_MAJOR" pgs-test-none; then
+  ok "13b agreement passes; so does the first start on 18 with postgres-a stopped"; else bad "13b"; fi
+if ! agrees 16 "$BOGUS" && failed_at "read the pin's PostgreSQL major" && ! grep -q "They must agree" "$W/play.log"; then
+  ok "13c an unpullable pin fails the check; it never skips"; else bad "13c"; fi
+# before <play> <the .env render's task name>: the play imports the check before it
+before() { python3 -c 'import sys; s = open(sys.argv[1]).read(); i = s.find("tasks/postgres-major-agrees.yml"); sys.exit(0 if 0 <= i < s.find(sys.argv[2]) else 1)' "$1" "$2"; }
+if before "$ANS/mgmt-host.yml" "- name: Render this play's .env keys" \
+   && before "$ANS/site-bootstrap.yml" "- name: render minimal .env for postgres-spock-only"; then
+  ok "13d mgmt-host.yml and site-bootstrap.yml run the check before their .env render"; else bad "13d"; fi
+mkdir -p "$W/shim-ps"
+printf '%s\n' '#!/bin/sh' "[ \"\$1\" = ps ] && exit 1" "exec $(command -v docker) \"\$@\"" > "$W/shim-ps/docker"
+chmod +x "$W/shim-ps/docker"
+if ! PATH="$W/shim-ps:$PATH" agrees 16 "$HIGH" && failed_at "read the pin's PostgreSQL major" && ! grep -q "They must agree" "$W/play.log"; then
+  ok "13e a docker that cannot list its containers fails the check"; else bad "13e"; fi
 
 # 4 a re-run on the pin
 sa=$(started pgs-test-a); sb=$(started pgs-test-b)

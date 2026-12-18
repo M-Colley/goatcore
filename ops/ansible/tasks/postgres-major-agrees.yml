@@ -1,0 +1,63 @@
+---
+# postgres_major sets postgres-a's data path and volume (POSTGRES_MAJOR and
+# POSTGRES_DATA_VOLUME in .env); the pinned image sets the server's major. When
+# the two differ, the server finds no cluster at its own PGDATA and initdbs an
+# empty one in the container's layer, healthy, while the site's volume sits
+# unmounted. So before the .env render, and so before anything changes:
+#   - the image the render names must carry PG_MAJOR equal to postgres_major;
+#   - a postgres-a that runs must run that major too.
+# A move between majors is the per-site upgrade (docs/design/postgres-18.md
+# section 5), which stops postgres-a before the first start on the new major.
+#
+# Vars:
+#   pgm_image      the postgres-spock image the .env render names; empty when
+#                  it names none (compose then refuses on its own)
+#   pgm_container  postgres-a's container name
+#
+# A pin that cannot be pulled or inspected fails here: the check never skips.
+
+- name: postgres_major | read the pin's PostgreSQL major and the running server's
+  ansible.builtin.shell: |
+    set -euo pipefail
+    img={{ pgm_image | quote }}
+    pin=none
+    if [ -n "$img" ]; then
+      docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null
+      pin=$(docker image inspect -f '{{ '{{' }}range .Config.Env{{ '}}' }}{{ '{{' }}println .{{ '}}' }}{{ '{{' }}end{{ '}}' }}' "$img" | sed -n 's/^PG_MAJOR=//p')
+      [ -n "$pin" ] || pin=unstated
+    fi
+    c={{ pgm_container | quote }}
+    run=none
+    names=$(docker ps --filter "name=^${c}$" --filter status=running --format '{{ '{{' }}.Names{{ '}}' }}')
+    if [ "$names" = "$c" ]; then
+      # The server's own answer; a server that does not answer (still starting)
+      # is read from its container's PG_MAJOR, the binaries it runs.
+      run=$(docker exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c role=none' "$c" \
+              psql -X -q -At -U postgres -c 'select current_setting($$server_version_num$$)::int / 10000' 2>/dev/null) \
+        || run=$(docker inspect -f '{{ '{{' }}range .Config.Env{{ '}}' }}{{ '{{' }}println .{{ '}}' }}{{ '{{' }}end{{ '}}' }}' "$c" | sed -n 's/^PG_MAJOR=//p')
+      [ -n "$run" ] || run=unstated
+    fi
+    printf '%s %s\n' "$pin" "$run"
+  args:
+    executable: /bin/bash
+  register: _pgm_read
+  changed_when: false
+  check_mode: false
+
+- name: postgres_major | refuse a pin or a running server on another major
+  vars:
+    _pgm_want: "{{ postgres_major | default(16) | string }}"
+    _pgm_pin: "{{ (_pgm_read.stdout | trim).split(' ')[0] }}"
+    _pgm_run: "{{ (_pgm_read.stdout | trim).split(' ')[1] }}"
+  ansible.builtin.assert:
+    that:
+      - _pgm_pin in ['none', _pgm_want]
+      - _pgm_run in ['none', _pgm_want]
+    fail_msg: >-
+      {{ inventory_hostname }}: postgres_major is {{ _pgm_want }}, the pin {{ pgm_image }} is
+      PostgreSQL {{ 'of no stated major (no PG_MAJOR in its environment)' if _pgm_pin == 'unstated' else _pgm_pin }}
+      and {{ pgm_container }} {{ 'is not running' if _pgm_run == 'none' else ('runs PostgreSQL ' ~ _pgm_run) }}.
+      They must agree: otherwise postgres-a starts on an empty cluster with the site's volume
+      unmounted. Nothing changed. A move to another major is the per-site upgrade in
+      docs/design/postgres-18.md section 5, not a pin or postgres_major change.
+    quiet: true

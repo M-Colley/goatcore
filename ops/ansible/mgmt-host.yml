@@ -531,6 +531,17 @@
               same value, in group_vars.
             quiet: true
 
+        # postgres_major sets postgres-a's data path; the pin sets its server's
+        # major. Refused before .env is written when they, or the server
+        # postgres-a runs now, disagree (docs/design/postgres-18.md C1).
+        - name: Assert postgres_major agrees with the postgres-spock pin and the running server
+          ansible.builtin.import_tasks: tasks/postgres-major-agrees.yml
+          vars:
+            pgm_image: >-
+              {{ postgres_spock_image | default('', true)
+                 or dict(_mgmt_env_image_lines.stdout_lines | default([]) | map('split', ' ', 1) | list).get('POSTGRES_SPOCK_IMAGE', '') }}
+            pgm_container: postgres-a
+
         # postgres-a's TLS (design row 5, tasks/postgres-a-tls.yml). Refused
         # before .env is written, so a wrong value recreates nothing.
         - name: Assert postgres_tls is off, on or required, and names its certificate
@@ -635,6 +646,8 @@
               {% if postgres_spock_image is defined and postgres_spock_image %}
               POSTGRES_SPOCK_IMAGE={{ postgres_spock_image }}
               {% endif %}
+              POSTGRES_MAJOR={{ postgres_major | default(16) }}
+              POSTGRES_DATA_VOLUME={{ 'pgdata-a' if (postgres_major | default(16) | int) == 16 else 'pgdata-a-' ~ postgres_major }}
               {% if netbird_mgmt_image is defined and netbird_mgmt_image %}
               NETBIRD_MGMT_IMAGE={{ netbird_mgmt_image }}
               {% endif %}

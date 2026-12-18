@@ -12,6 +12,11 @@
 domain: legacy.example
 netbird_domain: "netbird.{{ domain }}"
 
+# The PostgreSQL major postgres-a runs: 16 or 18, the PG_MAJOR of the pinned
+# postgres-spock image (docs/design/postgres-18.md section 4). A site moves to
+# 18 by the per-site upgrade, never by this value alone.
+postgres_major: 16
+
 # Container registry namespace. Consumers pin images as
 # ghcr.io/{{ ghcr_org }}/<image>@<digest>. There is one namespace, usareur-af,
 # the usareur-af org's. Previously this was derived from the deploying

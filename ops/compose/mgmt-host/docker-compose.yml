@@ -117,7 +117,12 @@ services:
       # (/var/lib/postgresql/data) used by the Docker Official postgres image.
       # Mounting at the wrong path means the container silently runs on
       # ephemeral intra-container storage — data is lost on every restart.
-      - pgdata-a:/var/lib/pgsql/16/data
+      # POSTGRES_MAJOR (16 or 18) and POSTGRES_DATA_VOLUME (pgdata-a on 16,
+      # pgdata-a-18 on 18) are rendered into .env from postgres_major. The
+      # major must be the pinned image's PG_MAJOR; the 18 cluster lives in its
+      # own volume, so the 16 volume stays as the upgrade left it
+      # (docs/design/postgres-18.md section 5).
+      - ${POSTGRES_DATA_VOLUME:-pgdata-a}:/var/lib/pgsql/${POSTGRES_MAJOR:-16}/data
       # pgBackRest local repo + log + spool. pgbackrest runs inside
       # postgres-a via docker exec (simplest architecture: local socket,
       # local PGDATA, local repo). The sidecar-container approach was
@@ -698,6 +703,7 @@ services:
 
 volumes:
   pgdata-a:
+  pgdata-a-18:
   management-a-data:
   postgres-a-run:
 

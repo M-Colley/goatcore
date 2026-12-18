@@ -545,6 +545,15 @@
           ansible.builtin.import_tasks: tasks/pgbackrest-config-preflight.yml
           tags: [always]
 
+        # postgres_major sets postgres-a's data path; the pin sets its server's
+        # major. Refused before .env is written when they, or the server
+        # postgres-a runs now, disagree (docs/design/postgres-18.md C1).
+        - name: postgres_major agrees with the postgres-spock pin and the running server
+          ansible.builtin.import_tasks: tasks/postgres-major-agrees.yml
+          vars:
+            pgm_image: "{{ postgres_spock_image | default('', true) }}"
+            pgm_container: postgres-a
+
         - name: copy base docker-compose.yml (only postgres-a will be up'd below)
           ansible.builtin.copy:
             src: ../compose/mgmt-host/docker-compose.yml
@@ -594,6 +603,8 @@
               {% if _pg_args | length > 0 %}
               POSTGRES_A_MEMORY_ARGS={{ _pg_args }}
               {% endif %}
+              POSTGRES_MAJOR={{ postgres_major | default(16) }}
+              POSTGRES_DATA_VOLUME={{ 'pgdata-a' if (postgres_major | default(16) | int) == 16 else 'pgdata-a-' ~ postgres_major }}
 
         - name: pull postgres-spock image
           # files/pull-needed.py: no registry question for a digest the host holds.
