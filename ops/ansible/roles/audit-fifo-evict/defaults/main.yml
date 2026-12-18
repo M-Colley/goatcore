@@ -20,9 +20,8 @@
 # low-water mark, then write a record of what it deleted back into the bucket
 # so the eviction itself is auditable.
 #
-# WHAT IT DOES NOT DO. It never touches the cold-storage tier, which is
-# COMPLIANCE-locked and where evidence-grade preservation lives. Eviction is a
-# working-tier policy only.
+# WHAT IT DOES NOT DO. It never touches the cold-storage tier, where datasets
+# are kept for their own retention. Eviction is a working-tier policy only.
 
 # Bucket under management, and the alias the mc client uses for it.
 audit_fifo_evict_bucket: audit-integrity

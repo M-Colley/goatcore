@@ -20,13 +20,14 @@
         -e cold_storage_dataset_id=<dataset-id>
       e.g. cold_storage_dataset_id=nova-1.0
 
-- name: cold-storage | preflight — Object Lock mode is recognized
+- name: cold-storage | preflight — GOVERNANCE is the only Object Lock mode (ADR 1355)
   ansible.builtin.assert:
     that:
-      - "cold_storage_object_lock in ['COMPLIANCE', 'GOVERNANCE']"
+      - "cold_storage_object_lock == 'GOVERNANCE'"
     fail_msg: >-
-      cold_storage_object_lock must be COMPLIANCE or GOVERNANCE.
-      Got: {{ cold_storage_object_lock }}
+      cold_storage_object_lock must be GOVERNANCE, got
+      {{ cold_storage_object_lock }}. No identity can remove an object under a
+      COMPLIANCE lock before the lock ends, so a full disk could not be freed.
 
 - name: cold-storage | preflight — minio container exists + running
   ansible.builtin.command:

@@ -132,8 +132,8 @@ scrape_configs:
       - targets: ["process-exporter:9256"]
 
   # goat-audit-subscriber — external Zenoh subscriber capturing publishes
-  # to MinIO `audit-integrity` bucket with Object-Lock COMPLIANCE 1y per
-  # ADR 0811. Replaces the in-process audit-logger plugin per ADR 0858 +
+  # to MinIO `audit-integrity` bucket with Object-Lock GOVERNANCE 30d per
+  # ADR 0811 and ADR 1355. Replaces the in-process audit-logger plugin per ADR 0858 +
   # docs/design/zenoh-audit-external-subscriber.md. Metric shape:
   # goat_audit_samples_total{vendor,key_pattern},
   # goat_audit_sample_bytes_total{vendor},

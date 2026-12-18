@@ -104,7 +104,7 @@ audit_subscriber_s3_endpoint: "{{ minio_s3_endpoint | default('') if (minio_tls_
 audit_subscriber_observe_only: false
 
 # MinIO bucket. Per ADR 0811 the production target is a bucket with
-# Object-Lock COMPLIANCE; bucket *creation* (mc mb --with-lock) is an
+# Object Lock; bucket *creation* (mc mb --with-lock) is an
 # operator-driven step before first non-observe-only deploy, but the
 # *lifecycle policy* (retention horizon + noncurrent-version cleanup
 # per F-171) is now applied by this role on every apply — see
@@ -132,7 +132,7 @@ audit_subscriber_s3_bucket: "audit-integrity"
 # created yet).
 audit_subscriber_apply_lifecycle: true
 
-# How long Object Lock COMPLIANCE retention is set on newly-PUT objects.
+# How long Object Lock retention is set on newly-PUT objects.
 # Note: the audit-subscriber binary writes objects with per-object
 # retention via PutObjectRetention; this knob is the *bucket default*
 # applied by the lifecycle policy as a floor for any object PUT

@@ -178,7 +178,7 @@ service provides the schema. Schema-enforcer validates at flush time.
 
 **Retention.** FDR snapshots stay 30 days at `/var/lib/goat/fdr/`,
 then archive to MinIO under `audit-integrity/fdr/<site>/<service>/`
-under Object-Lock COMPLIANCE 90 d (joining the audit retention
+under Object Lock (GOVERNANCE) for 90 d (joining the audit retention
 profile). Forensic recoverability through 90 d; PII redaction via the
 domain-specific schema.
 

@@ -67,7 +67,7 @@ with its own `goat_zenoh_audit_retention_days` TTL (**default 365d**). Zenoh wri
 to *every* storage whose key-expr covers it, so operator actions land in both the 7d `ops` store and this
 1y store; a GET on `ops/audit/operator/**` reads the full year back from the dedicated store (no CLI or
 emit change). Cheap on disk — operator actions are small, infrequent, encrypted protobufs. This is the
-*readable* retention floor; the audit-subscriber's MinIO tier (30d GOVERNANCE → cold COMPLIANCE) remains
+*readable* retention floor; the audit-subscriber's MinIO tier (30d online → cold storage, both under GOVERNANCE) remains
 the append-only WORM evidence record (ADR 0811). The `<env>` can override the TTL per group_vars.
 
 ## 4. Two layers: intent and effect

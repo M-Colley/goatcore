@@ -58,5 +58,5 @@ jobs:
           python-version: '3.12'
       - run: pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - run: python3 tests/test_audit_fifo_evict.py
-      - name: Real GOVERNANCE versions, pass bounds and COMPLIANCE cold tier
+      - name: Real GOVERNANCE versions, pass bounds and the locked cold tier
         run: bash tests/audit_fifo_source_integration.sh

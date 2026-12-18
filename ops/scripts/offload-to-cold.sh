@@ -37,7 +37,7 @@ TARGET_ALIAS="local"
 DATASET_ID=""
 BUCKET_SUFFIX="-cold-storage"
 RETENTION_DAYS=365
-OBJECT_LOCK="COMPLIANCE"
+OBJECT_LOCK="GOVERNANCE"
 OPERATOR=""
 REASON=""
 ALLOW_EXTEND=0
@@ -59,7 +59,7 @@ usage() {
   echo "  --target-alias      <mc-alias> (default: local)"
   echo "  --bucket-suffix     <s>        (default: -cold-storage)"
   echo "  --retention-days    <N>        (default: 365 — confirm before <365)"
-  echo "  --object-lock       <mode>     (default: COMPLIANCE — confirm before GOVERNANCE)"
+  echo "  --object-lock       <mode>     (GOVERNANCE, the only mode accepted)"
   echo "  --allow-extend                 (allow re-running on a dataset with new source data)"
   echo "  --dry-run                      (do everything except the final mirror + manifest PUT)"
   exit 1
@@ -94,6 +94,11 @@ for v in SSH_HOST SOURCE_BUCKET DATASET_ID OPERATOR REASON; do
     usage
   fi
 done
+
+if [ "${OBJECT_LOCK}" != "GOVERNANCE" ]; then
+  echo "--object-lock must be GOVERNANCE, got ${OBJECT_LOCK}: no identity can remove an object under any other lock before it ends (ADR 1355)" >&2
+  exit 2
+fi
 
 TARGET_BUCKET="${DATASET_ID}${BUCKET_SUFFIX}"
 echo "==> dataset      : ${DATASET_ID}"

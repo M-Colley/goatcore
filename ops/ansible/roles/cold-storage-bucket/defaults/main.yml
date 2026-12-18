@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Defaults for the cold-storage-bucket role — provisions a per-dataset
-# COMPLIANCE-locked bucket on a MinIO instance, ready to receive an
+# locked bucket on a MinIO instance, ready to receive an
 # `offload-to-cold.sh` mirror. See
 # docs/design/audit-cold-storage-offload.md (Block 95) for the substrate.
 #
@@ -35,12 +35,10 @@ cold_storage_target_alias: "local"
 # alias `local` is container-local and the root creds are container-env.
 cold_storage_minio_container: "minio"
 
-# Object Lock mode for the bucket. COMPLIANCE = locked-by-anyone-incl-root
-# until retention expires. GOVERNANCE = retention can be released by
-# users with bypass-governance permission. Per ADR 0811's audit-integrity
-# bar and the Block 95 design, COMPLIANCE is the canonical posture for
-# all audit-data cold-storage; lower postures need an explicit reason.
-cold_storage_object_lock: "COMPLIANCE"
+# Object Lock mode for the bucket. GOVERNANCE is the only mode the role
+# accepts (ADR 1355): the lock holds for every identity except one with
+# s3:BypassGovernanceRetention.
+cold_storage_object_lock: "GOVERNANCE"
 
 # Default object retention (days). Cold-storage retention reflects the
 # horizon the operator wants the data preserved at — usually longer

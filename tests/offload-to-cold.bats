@@ -286,3 +286,19 @@ for l in open(sys.argv[1]):
     [ -f "$(dirname "$SCRIPT")/$(basename "$s")" ] || { echo "named but missing: $s"; false; }
   done
 }
+
+@test "a lock mode other than GOVERNANCE is refused before any bucket is touched" {
+  seed_versioned_source
+  rmdir "$TARGET"
+  offload --object-lock COMPLIANCE
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--object-lock must be GOVERNANCE, got COMPLIANCE"* ]]
+  [ ! -e "$TARGET" ]
+}
+
+@test "the manifest records GOVERNANCE when no lock mode is given" {
+  seed_versioned_source
+  offload
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(manifest_field object_lock mode)" = GOVERNANCE ]
+}

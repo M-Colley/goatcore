@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | **Built in part.** Design of record as of 2026-05-31. Canonical for new deployments + the rollout pattern for existing ones. Built: the source-side lifecycle (`ops/ansible/roles/audit-subscriber/tasks/lifecycle.yml`), FIFO eviction (`ops/ansible/roles/audit-fifo-evict`), the bucket role (`ops/ansible/roles/cold-storage-bucket/`) and the offload op (`ops/scripts/offload-to-cold.sh`). Not built: cold storage on TSI v3 (§"Storage location"). |
-| ADR | [ADR 0811](../adr/0811-audit-log-integrity.md) — this doc names the concrete substrate for 0811's "1 year online + 6 years archive" tier split. |
+| ADR | [ADR 0811](../adr/0811-audit-log-integrity.md) — this doc names the concrete substrate for 0811's "1 year online + 6 years archive" tier split. [ADR 1355](../adr/1355-governance-is-the-only-object-lock-mode.md) — GOVERNANCE is the only lock mode, on every tier. |
 | Block | 95 (new — supersedes the implicit ADR 0811 single-tier model where it landed at all) |
 
 ## TL;DR
@@ -60,8 +60,9 @@ before eviction. Other partitions keep their own thresholds and retention rules.
 ## Quota pressure + FIFO-eviction (middle tier)
 
 The middle tier is **GOVERNANCE-mode Object Lock**, not COMPLIANCE.
-The substrate decision picks the more common operational case over
-the rarer adversarial case:
+GOVERNANCE is the only lock mode on any tier
+([ADR 1355](../adr/1355-governance-is-the-only-object-lock-mode.md)). It picks the
+more common operational case over the rarer adversarial case:
 
 | Scenario | Frequency | If middle tier is COMPLIANCE (refuse new writes) | If middle tier is GOVERNANCE (FIFO-evict oldest) |
 |---|---|---|---|
@@ -76,9 +77,8 @@ The attacker case is real but is layered-defense territory:
 - the FIFO-eviction service holds the bypass-governance permission
   on a separate identity, with its actions audit-logged into the same
   bucket (and ultimately into cold storage)
-- the cold-storage tier is COMPLIANCE — once a milestone offload has
-  run, that data is genuinely immutable for the dataset's full
-  retention horizon, no bypass possible
+- the cold-storage bucket is locked for the dataset's full retention, and
+  the FIFO-eviction service has no permission on it
 - a write-rate spike alert (`AuditAnomalousWriteRate`) catches the
   garbage-flood attacker shape before FIFO-eviction has dropped much
 
@@ -234,8 +234,7 @@ The three-tier shape:
   alert rules + F-171
   noncurrent-version expiration close the silent-fill modes. This is
   the hot+warm working tier — operators query the last 30 days here;
-  the COMPLIANCE-grade preservation bar lives in the cold-storage
-  tier instead.
+  longer preservation is the cold-storage tier's job.
 - **Cold-storage bucket (operator-triggered)** — terminal store for
   data that needs to outlive 30 days. The operator names a
   *dataset* (typically a deployment milestone like `trial-1.0`),
@@ -255,8 +254,11 @@ where `<dataset-id>` is operator-supplied, kebab-case, and references a
 deployment milestone the operator wants to preserve (`trial-1.0`,
 `site-handoff-2026-Q3`, `site-go-live`, etc.). One bucket per dataset.
 
-**Object Lock**: COMPLIANCE on each bucket. Default retention per dataset
-chosen by operator at create time. Recommended:
+**Object Lock**: GOVERNANCE on each bucket. The role and the offload script
+refuse any other mode (built). A bucket created under COMPLIANCE takes
+GOVERNANCE for new objects when the role next runs; an object already in it
+keeps its COMPLIANCE lock until its own retain-until date. Default retention per
+dataset chosen by operator at create time. Recommended:
 
 - Trial datasets: 1 year (bounded learning-data horizon).
 - Production milestones / compliance-cited events: 7 years
@@ -314,7 +316,7 @@ Each offload writes one manifest sidecar at
     "offload_completed": "2026-05-31T20:12:00Z"
   },
   "object_lock": {
-    "mode": "COMPLIANCE",
+    "mode": "GOVERNANCE",
     "retention_days": 365,
     "retain_until":  "2027-05-31T20:12:00Z"
   }
@@ -405,16 +407,20 @@ Steps:
 
 1. Verify target bucket exists with Object Lock enabled; create if absent
    (uses `mc mb --with-lock`).
-2. `mc mirror --preserve` source → target. (`--preserve` keeps the
-   per-object retention timestamps; objects under their original
-   COMPLIANCE retention stay under that retention in the archive.)
+2. `mc mirror --preserve` source → target. Where source and target
+   are different aliases, `--preserve` carries each object's lock mode
+   and end date across. Where both are the same alias, as in the
+   example above, MinIO copies on the server and each object takes the
+   target bucket's default retention instead (GOVERNANCE, for the
+   bucket's retention days). Both measured against the pinned MinIO
+   server and client.
 3. Walk the target, emit `<dataset-id>.objects.ndjson` with one row per
    object (sorted by key).
 4. Compute `sha256_of_manifest_of_objects` over the file.
 5. Emit `<dataset-id>.json` manifest.
 6. PUT the objects-list to `s3://<target>/manifests/` and apply
    object-lock retention to it (separate call — `mc retention set` for
-   COMPLIANCE + the named retention horizon).
+   GOVERNANCE + the named retention horizon).
 7. PUT the manifest to `s3://<target>/manifests/` and apply the same
    retention to it.
 
@@ -431,7 +437,7 @@ knob that re-verifies Object Lock settings without recreating).
 | `cold_storage_dataset_id` | (required) | The dataset name |
 | `cold_storage_target_alias` | `local` | `mc` alias of the destination MinIO |
 | `cold_storage_target_bucket_suffix` | `-cold-storage` | Suffix; bucket = `<dataset_id><suffix>` |
-| `cold_storage_object_lock` | `COMPLIANCE` | Lock mode |
+| `cold_storage_object_lock` | `GOVERNANCE` | Lock mode; the role refuses any other value |
 | `cold_storage_retention_days` | `365` | Default lock retention |
 | `cold_storage_minio_creds_envvars` | `[MINIO_ROOT_USER, MINIO_ROOT_PASSWORD]` | Source env vars for `mc alias set` |
 

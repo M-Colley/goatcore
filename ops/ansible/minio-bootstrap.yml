@@ -3,7 +3,7 @@
 #
 # Stand up MinIO on the host as the per-site object-storage substrate. First
 # consumer is goat-audit-subscriber (Block 82S) writing to the
-# audit-integrity bucket under Object-Lock COMPLIANCE 1y per ADR 0811.
+# audit-integrity bucket under Object Lock (ADR 0811, ADR 1355).
 # telemetry-otlp + runtime-detection-archive buckets are created at the
 # same time for forward-compat with Block 27 (OpenObserve) + Block 18G
 # (Falco/osquery/auditd) when those land on the host; consumers are not

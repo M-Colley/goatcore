@@ -117,24 +117,31 @@ def main():
             assert remaining == {row["versionId"] for row in backend.versions(target)}
             cold = "fixture/audit-cold-fixture"
             root.command("mb", "--with-lock", cold)
-            root.command("retention", "set", "--default", "COMPLIANCE", "30d", cold)
+            root.command("retention", "set", "--default", "GOVERNANCE", "30d", cold)
             with open(data, "rb") as stream:
                 root.command("pipe", "--quiet", cold + "/evidence.bin", stdin=stream)
             cold_before = root.used(cold)
             cold_version = root.versions(cold)[0]["versionId"]
-            for client in (backend, root):
+            # The evictor holds the bypass on the audit bucket only, so its own
+            # bypass delete is refused here, and so is root without the bypass.
+            attempts = (lambda: backend.remove(cold + "/evidence.bin", cold_version),
+                        lambda: root.command("rm", "--version-id", cold_version, cold + "/evidence.bin"))
+            for attempt in attempts:
                 try:
-                    client.remove(cold + "/evidence.bin", cold_version)
+                    attempt()
                 except engine.Failure:
                     pass
                 else:
-                    raise AssertionError("COMPLIANCE cold evidence was removable")
+                    raise AssertionError("a locked cold object was removable without the bypass")
             assert root.used(cold) == cold_before
+            # An identity that holds the bypass can free the space.
+            root.remove(cold + "/evidence.bin", cold_version)
+            assert root.used(cold) == 0
             print(json.dumps({"engine_sha256": hashlib.sha256(args.engine.read_bytes()).hexdigest(),
                               "used_before": used_before, "used_after": used_after,
                               "old_versions_removed": len(old_ids), "trail_delete_denied": True,
                               "oversized_next_hour_preserved": True,
-                              "measure_only_preserved_usage": True, "cold_compliance_preserved": True}, sort_keys=True))
+                              "measure_only_preserved_usage": True, "cold_lock_preserved": True, "cold_bypass_frees_space": True}, sort_keys=True))
         except Exception:
             logs = subprocess.run(["docker", "logs", "--tail", "20", name],
                                   capture_output=True, text=True)

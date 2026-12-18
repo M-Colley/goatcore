@@ -258,6 +258,11 @@ jobs:
           GOAT_TEST_REQUIRE_ANSIBLE: "1"
         run: python3 ops/ansible/tests/id-console-health-gate/test_id_console_health_gate.py
 
+      - name: GOVERNANCE is the only Object Lock mode a role accepts (stand-in docker)
+        env:
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: python3 ops/ansible/tests/object-lock-mode/test_object_lock_mode.py
+
       - name: node-exporter's textfile directory has one owner, group and mode
         run: python3 ops/ansible/tests/textfile-dir/test_textfile_dir_owner.py
 
