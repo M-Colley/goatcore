@@ -1656,6 +1656,33 @@ mod decision_tests {
     }
 
     #[test]
+    fn the_rung_handed_to_intent_sign_is_prod_when_any_member_says_prod() {
+        let d = gv_tree(&["m_a", "m_b"]);
+        let intent = d.join("intent.json");
+        put(&d, "intent.json", r#"{"members": ["m_a", "m_b"]}"#);
+        let rung = || sign::goatnet_rung(&d, &intent).unwrap();
+        assert_eq!(rung(), "", "no member and no all.yml declares one");
+        put(&d, "ops/ansible/group_vars/all.yml", "goatnet_rung: lab\n");
+        assert_eq!(rung(), "lab", "all.yml when no member declares one");
+        put(
+            &d,
+            "ops/ansible/group_vars/m_a/vars.yml",
+            "goatnet_rung: dev\n",
+        );
+        assert_eq!(rung(), "dev", "a member's own over all.yml");
+        put(
+            &d,
+            "ops/ansible/group_vars/m_b/vars.yml",
+            "goatnet_rung: prod\n",
+        );
+        assert_eq!(rung(), "prod", "one member on prod makes the goatnet prod");
+        let line = sign::sign_intent_cmd(&d, &intent, &intent, "k")
+            .unwrap()
+            .line_from(&d);
+        assert!(line.contains("GOATNET_RUNG=prod"), "{line}");
+    }
+
+    #[test]
     fn group_vars_load_alphabetically_and_the_later_file_wins() {
         let d = gv_tree(&["m"]);
         let p = Paths::new(&d);

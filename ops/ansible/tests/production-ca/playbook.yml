@@ -1,0 +1,17 @@
+---
+# Runs tasks/assert-production-ca.yml with the vars a case passes (-e).
+# Driven by run.sh.
+- name: production CA check
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: The check, as a play includes it
+      ansible.builtin.include_tasks: ../../tasks/assert-production-ca.yml
+      vars:
+        assert_production_ca_id: "{{ ca }}"
+        assert_production_ca_key_in_file: "{{ key_in_file | default(true) }}"
+        assert_production_ca_site_vars: "{{ site_vars | default('') }}"
+
+    - name: Report the rung the check applied
+      ansible.builtin.debug:
+        msg: "rung={{ _assert_production_ca_rung }}"

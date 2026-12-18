@@ -1833,6 +1833,9 @@ export GOATNETS=""
 # ops/relay/health/goatnet-summary-publish.sh
 export GOATNET_ID=""
 
+# ops/scripts/mint-site-certs.sh
+export GOATNET_RUNG=""
+
 # ops/relay/health/goatnet-summary-publish.sh
 export GOATNET_SUMMARY_STALE_AFTER_S=""
 

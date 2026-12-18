@@ -1,0 +1,58 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# assert-production-ca.yml: a goatnet that declares goatnet_rung: prod
+# (ADR 1282) signs with a production CA, never a development one (GB-696).
+#
+# The same rule the signing tools apply (ops/enrollment/ca/rung.go): on prod, a
+# CA is refused when its id starts with "dev-" (every CA `ca-init --mode dev`
+# makes) or when its private key is a file rather than a key held in hardware.
+# A goatnet_rung outside dev, preprod, prod and lab is refused too, so a
+# misspelled "prod" does not switch the check off. A goatnet that declares no
+# goatnet_rung is not checked.
+#
+# Inputs:
+#   assert_production_ca_id           the CA id the play signs with
+#   assert_production_ca_key_in_file  true when the play signs with a key file
+#                                     (an age-encrypted key: dev mode)
+#   goatnet_rung                      the goatnet's rung, as a host play sees it
+#   assert_production_ca_site_vars    optional: a site's group_vars vars.yml, read
+#                                     for goatnet_rung when the play does not see
+#                                     it (a play on localhost)
+
+- name: Production CA | read goatnet_rung from the site's group_vars
+  ansible.builtin.include_vars:
+    file: "{{ assert_production_ca_site_vars }}"
+    name: _assert_production_ca_site
+  when:
+    - goatnet_rung is not defined
+    - (assert_production_ca_site_vars | default('')) | length > 0
+    - assert_production_ca_site_vars is file
+
+- name: Production CA | the rung this check applies
+  ansible.builtin.set_fact:
+    _assert_production_ca_rung: >-
+      {{ (goatnet_rung if goatnet_rung is defined
+          else (_assert_production_ca_site | default({})).goatnet_rung | default(''))
+         | string | trim }}
+
+- name: Production CA | goatnet_rung is one of the four rungs
+  ansible.builtin.assert:
+    that:
+      - _assert_production_ca_rung in ['', 'dev', 'preprod', 'prod', 'lab']
+    fail_msg: >-
+      goatnet_rung is '{{ _assert_production_ca_rung }}', which is not one of dev, preprod,
+      prod or lab (ADR 1282). Correct it in the site's group_vars.
+    quiet: true
+
+- name: Production CA | a production goatnet refuses a development CA
+  ansible.builtin.fail:
+    msg: >-
+      GB-696: CA '{{ assert_production_ca_id }}' is a development CA
+      ({{ 'its id starts with dev-' if (assert_production_ca_id | string).startswith('dev-')
+          else 'its private key is a file, not a key held in hardware' }})
+      and this goatnet declares goatnet_rung: prod. Make a production CA
+      (ca-init --mode prod) and name it in the goatnet's configuration.
+  when:
+    - _assert_production_ca_rung == 'prod'
+    - (assert_production_ca_id | string).startswith('dev-') or (assert_production_ca_key_in_file | bool)

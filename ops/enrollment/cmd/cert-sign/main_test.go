@@ -62,7 +62,7 @@ func TestOrgFlagSetsTheLeafOrganization(t *testing.T) {
 			out := t.TempDir()
 			certPath := filepath.Join(out, "leaf-cert.pem")
 			auditLog := filepath.Join(out, "audit", "ca-audit.jsonl")
-			err := run(rootCert, rootKey, identityPath, "", "site-a", tc.org, "leaf.example.test",
+			err := run("", rootCert, rootKey, identityPath, "", "site-a", tc.org, "leaf.example.test",
 				24*time.Hour, "clientAuth", "auto", certPath, filepath.Join(out, "leaf-key.pem"),
 				auditLog, "", "", []string{"leaf.example.test"}, nil)
 			if err != nil {
@@ -94,5 +94,28 @@ func TestOrgFlagSetsTheLeafOrganization(t *testing.T) {
 				t.Errorf("audit entry does not name the leaf:\n%s", logged)
 			}
 		})
+	}
+}
+
+// TestAProductionGoatnetsLeafIsNotSignedByADevelopmentCA: on rung prod no leaf,
+// key or audit line is written; on rung dev the same call signs.
+func TestAProductionGoatnetsLeafIsNotSignedByADevelopmentCA(t *testing.T) {
+	work := t.TempDir()
+	rootCert, rootKey, identityPath := newTestCA(t, work)
+	sign := func(rung string) (string, error) {
+		out := t.TempDir()
+		return out, run(rung, rootCert, rootKey, identityPath, "dev-zagros-ca", "zagros", "", "leaf.example.test",
+			24*time.Hour, "clientAuth", "auto", filepath.Join(out, "leaf-cert.pem"), filepath.Join(out, "leaf-key.pem"),
+			filepath.Join(out, "ca-audit.jsonl"), "", "", []string{"leaf.example.test"}, nil)
+	}
+	out, err := sign("prod")
+	if err == nil || !strings.Contains(err.Error(), "GB-696") {
+		t.Fatalf("got %v, want a GB-696 refusal", err)
+	}
+	if left, _ := os.ReadDir(out); len(left) != 0 {
+		t.Errorf("the refused run wrote %v", left)
+	}
+	if _, err := sign("dev"); err != nil {
+		t.Errorf("on rung dev: %v", err)
 	}
 }

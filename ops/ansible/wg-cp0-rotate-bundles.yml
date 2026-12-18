@@ -322,6 +322,12 @@
             -e age_identity_path=<path-to-age-identity>
             -e wg_cp0_allowlist_file=<path-to-allowlist.json>
 
+    - name: "Pre-flight | the goatnet's CA is a production CA on prod (GB-696)"
+      ansible.builtin.include_tasks: tasks/assert-production-ca.yml
+      vars:
+        assert_production_ca_id: "{{ ca_id }}"
+        assert_production_ca_key_in_file: "{{ (ca_mode | default('dev')) != 'prod' }}"
+
     - name: "Pre-flight | required per-peer inventory vars"
       ansible.builtin.assert:
         that:
@@ -344,6 +350,8 @@
     # -------------------------------------------------------------------
     - name: "Bundle | issue {{ inventory_hostname }} bundle on controller"
       delegate_to: localhost
+      environment:
+        GOATNET_RUNG: "{{ _assert_production_ca_rung }}"
       ansible.builtin.command:
         argv:
           - "{{ bundle_create_bin }}"

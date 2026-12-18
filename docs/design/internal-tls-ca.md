@@ -144,9 +144,11 @@ cert-sign \
 
 Flags follow the established pattern of `ca-init` (which already
 takes `--mode dev|prod`, `--out`, etc.). The `--root-key` +
-`--age-identity` pair drives the dev-mode signer; production-mode
-signing reads `--yubikey-slot 9c` against ADR 0406's YubiKey
-backend when implemented.
+`--age-identity` pair drives the dev-mode signer. Production-mode
+signing, which reads `--yubikey-slot 9c` against ADR 0406's YubiKey
+backend, is designed, not built: `cert-sign` signs only with a key
+in an age file today, so on a production goatnet it refuses
+(section 4.4).
 
 Output written to two files; mode `0400 root:root` enforced by the
 CLI before exit. Audit-log line written before exit.
@@ -162,6 +164,37 @@ We extend `ca-init` with a `--gen-root-cert <path>` flag that
 generates a self-signed X.509 v3 root cert from the just-created
 key, validity 10 years, written to the given path. Existing
 ca-init invocations without the flag continue to work.
+
+### 4.4 A production goatnet refuses a development CA
+
+A goatnet whose site declares `goatnet_rung: prod` in
+`ops/ansible/group_vars/<site>_hosts/vars.yml` (ADR 1282) signs
+nothing with a development CA, and fails with GB-696. A CA is a
+development CA when its id starts with `dev-`, as every CA
+`ca-init --mode dev` makes, or when its private key is an
+age-encrypted file. A goatnet that declares no `goatnet_rung` is
+not checked; a value other than `dev`, `preprod`, `prod` or `lab` is
+refused, so a misspelled `prod` does not turn the check off. The
+refusal takes effect on a goatnet when its site declares the line.
+A joining site that declares none takes its founder's.
+
+| Where | What refuses | Status |
+|---|---|---|
+| `cert-sign`, `bundle-create`, `intent-sign`, `name-snapshot-sign` | refuse to sign with a development CA when given `--goatnet-rung prod` or `GOATNET_RUNG=prod` (`ops/enrollment/ca/rung.go`) | built |
+| `ca-init` | refuses `--mode dev` on prod | built |
+| `ops/scripts/mint-site-certs.sh` | reads the rung from group_vars, refuses on prod before any tool runs (it signs only with an age-file key), hands the rung to `cert-sign` | built |
+| goat-zenoh-portal role | refuses to deploy a portal that would sign with a development CA on prod; puts `GOATNET_RUNG` in the portal's env file, which its `cert-sign` inherits | built |
+| `operator-onboard.yml`, `operator-tier-onboard.yml`, `wg-cp0-rotate-bundles.yml` | `ops/ansible/tasks/assert-production-ca.yml` before they sign; the rung handed to the tool | built |
+| goatbuilder intent signing (`release`, `fastlane`) | hands `intent-sign` the rung of the goatnet's member groups; prod when any member says prod | built |
+| `goatbuilder standup` | stops at its certificate phase, where `mint-site-certs.sh` refuses | built |
+| `goatbuilder pins --check`, a standup check before the first phase | refuse a committed intent signed by a development CA on prod, and a founder's `dev-` CA before anything is changed | designed, not built |
+| production signing with a YubiKey in `cert-sign`, `intent-sign` and `name-snapshot-sign` | the signer a production goatnet uses | designed, not built |
+
+`goatnet_rung` is read from the site's group_vars. A site that
+declares it only in its inventory `.ini`, as
+`ops/bootstrap/examples/zagros-host-site.ini` does, is checked by a
+play on its hosts but not by `mint-site-certs.sh` or goatbuilder:
+declare it in the group_vars.
 
 ## 5. Trust distribution
 

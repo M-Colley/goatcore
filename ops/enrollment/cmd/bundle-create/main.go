@@ -104,6 +104,7 @@ func main() {
 	// Signing-mode selector + per-mode flags. Default `dev` until an
 	// operator explicitly switches to YubiKey (Block 22K.4 cutover).
 	mode := flag.String("mode", "dev", "Signing mode: dev (age-encrypted file) or prod (YubiKey PIV slot 9c per ADR 0406).")
+	rung := ca.RungFlag(flag.CommandLine)
 	caKeyPath := flag.String("ca-key", "", "Dev mode. Path to age-encrypted CA private key. Required when --mode=dev.")
 	ageIdentityPath := flag.String("age-identity", "", "Dev mode. Path to age identity file (decrypts --ca-key). Required when --mode=dev.")
 	pivSlotName := flag.String("piv-slot", "9c", "Prod mode. PIV slot for the CA key. Default 9c (Digital Signature). Hex string per PIV spec.")
@@ -187,6 +188,7 @@ func main() {
 		TaxonomyPath:                 *taxonomyPath,
 		CAID:                         *caID,
 		Mode:                         *mode,
+		GoatnetRung:                  *rung,
 		CAKeyPath:                    *caKeyPath,
 		AgeIdentityPath:              *ageIdentityPath,
 		PIVSlotName:                  *pivSlotName,
@@ -260,6 +262,7 @@ type runArgs struct {
 	portalHTTPClient         *http.Client
 	CAID                     string
 	Mode                     string // "dev" or "prod"
+	GoatnetRung              string // on prod a development CA is refused
 	CAKeyPath                string // dev mode
 	AgeIdentityPath          string // dev mode
 	PIVSlotName              string // prod mode
@@ -662,6 +665,9 @@ func validateArgs(a *runArgs) error {
 	}
 	if operatorBundle && (a.WGCP0Address != "") != (a.RelaysPath != "") {
 		return fmt.Errorf("--wg-cp0-address and --wg-cp0-relays must be set together (or both omitted in operator-bundle mode)")
+	}
+	if err := ca.RefuseDevelopmentCA(a.GoatnetRung, a.CAID, mode == "dev"); err != nil {
+		return err
 	}
 	if mode == "dev" {
 		if a.CAKeyPath == "" {

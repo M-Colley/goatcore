@@ -147,6 +147,14 @@
       portal is not replaced by one that cannot start.
   when: not (portal_cert_sign_fake | bool)
 
+- name: Refuse a development CA on a production goatnet (GB-696)
+  # The portal signs with the age-encrypted key in portal_ca_bundle_dir.
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/assert-production-ca.yml"
+  vars:
+    assert_production_ca_id: "{{ portal_cert_sign_ca_id | trim }}"
+    assert_production_ca_key_in_file: true
+  when: not (portal_cert_sign_fake | bool)
+
 # ---------------------------------------------------------------------------
 # ADR 1116 §9 mesh-prefix preflight (machine-enrollment.md §"The mesh half").
 # portal_mesh_site_prefix is DERIVED (site_id | upper), and the derivation only

@@ -2639,9 +2639,10 @@ fn c11_release() {
         text(&out)
     );
     assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("env GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign")),
+        lines.iter().any(
+            |l| l.starts_with("env GOFIPS140=v1.0.0-c2097c7c GOATNET_RUNG=")
+                && l.contains(" go run ./cmd/intent-sign ")
+        ),
         "{lines:?}\n{}",
         text(&out)
     );

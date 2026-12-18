@@ -1693,6 +1693,14 @@
         - onboard_action == 'enroll'
         - not ansible_check_mode
 
+    - name: "observer: the goatnet's CA is a production CA on prod (GB-696)"
+      ansible.builtin.include_tasks: tasks/assert-production-ca.yml
+      vars:
+        assert_production_ca_id: "{{ goat_cli_ca_id_map[zenoh_trial_site] }}"
+        assert_production_ca_key_in_file: true
+        assert_production_ca_site_vars: "{{ playbook_dir }}/group_vars/{{ zenoh_trial_site | replace('-', '_') }}_hosts/vars.yml"
+      when: *observer_when
+
     - name: "observer: build cert-sign + bundle-create"
       ansible.builtin.command:
         cmd: "go build -o {{ observer_tmp.path }}/{{ item }} ./cmd/{{ item }}"
@@ -1708,6 +1716,8 @@
     - name: "observer: mint read-only leaf via cert-sign"
       # CN observer-<handle> matches no vendor/operator ACL subject →
       # universal-read only. clientAuth + ecdsa-p256 per F-071/F-089.
+      environment:
+        GOATNET_RUNG: "{{ _assert_production_ca_rung }}"
       ansible.builtin.command:
         argv:
           - "{{ observer_tmp.path }}/cert-sign"
@@ -1774,6 +1784,8 @@
       when: *observer_when
 
     - name: "observer: mint signed observer CBOR bundle"
+      environment:
+        GOATNET_RUNG: "{{ _assert_production_ca_rung }}"
       ansible.builtin.command:
         argv:
           - "{{ observer_tmp.path }}/bundle-create"

@@ -114,16 +114,36 @@ CA_ID="$(yq -r '.ca.ca_id' "$MANIFEST")"
 # leaves the founder does not trust, so a joiner's manifest names the founder's
 # CA and no CA is ever minted for it.
 GROUP_VARS="$REPO_ROOT/ops/ansible/group_vars/${SITE//-/_}_hosts/vars.yml"
+founder=""
 if [ -f "$GROUP_VARS" ]; then
   founder_flag="$(yq -r '.goatnet_founder' "$GROUP_VARS")" || die "cannot read $GROUP_VARS as YAML"
-  FOUNDER="$(yq -r '.join_founder_site // ""' "$GROUP_VARS")" || die "cannot read $GROUP_VARS as YAML"
-  if [ "$founder_flag" = false ] && [ -n "$FOUNDER" ]; then
-    FOUNDER_ROOT="ops/enrollment/ca/$FOUNDER/root-cert.pem"
-    [ "$ROOT_CERT" = "$REPO_ROOT/$FOUNDER_ROOT" ] || die "GB-588: $SITE joins $FOUNDER's goatnet, and its manifest names the CA root $ROOT_CERT. A joining site's leaves are signed by its founder's CA, whose root the plays read at $FOUNDER_ROOT: copy the ca block of ops/enrollment/manifests/$FOUNDER-certs.yaml into $MANIFEST"
+  founder="$(yq -r '.join_founder_site // ""' "$GROUP_VARS")" || die "cannot read $GROUP_VARS as YAML"
+  if [ "$founder_flag" = false ] && [ -n "$founder" ]; then
+    founder_root="ops/enrollment/ca/$founder/root-cert.pem"
+    [ "$ROOT_CERT" = "$REPO_ROOT/$founder_root" ] || die "GB-588: $SITE joins $founder's goatnet, and its manifest names the CA root $ROOT_CERT. A joining site's leaves are signed by its founder's CA, whose root the plays read at $founder_root: copy the ca block of ops/enrollment/manifests/$founder-certs.yaml into $MANIFEST"
     if [ "$MINT_CA" = 1 ] && { [ ! -f "$ROOT_CERT" ] || [ ! -f "$ROOT_KEY" ]; }; then
-      die "GB-588: $SITE joins $FOUNDER's goatnet, and no CA is minted for a joining site: the founder's CA is not here (root $FOUNDER_ROOT, key $ROOT_KEY). Bring both from the founder's checkout and this machine's state directory, or create the founder's CA first (ops/scripts/mint-site-certs.sh $FOUNDER --mint-ca-only), then run again without --mint-ca-if-missing"
+      die "GB-588: $SITE joins $founder's goatnet, and no CA is minted for a joining site: the founder's CA is not here (root $founder_root, key $ROOT_KEY). Bring both from the founder's checkout and this machine's state directory, or create the founder's CA first (ops/scripts/mint-site-certs.sh $founder --mint-ca-only), then run again without --mint-ca-if-missing"
     fi
   fi
+fi
+
+# The goatnet's goatnet_rung (ADR 1282), from the site's group_vars, else, for a
+# joining site that declares none, from its founder's. cert-sign and ca-init
+# read it from GOATNET_RUNG and refuse a development CA on prod (GB-696). This
+# script signs only with a CA key held in an age file, which is a development
+# CA, so on prod it stops here, before any tool runs, a dry run included.
+rung=""
+[ -f "$GROUP_VARS" ] && rung="$(yq -r '.goatnet_rung // ""' "$GROUP_VARS")"
+if [ -z "$rung" ] && [ -n "$founder" ]; then
+  founder_vars="$REPO_ROOT/ops/ansible/group_vars/${founder//-/_}_hosts/vars.yml"
+  [ -f "$founder_vars" ] && rung="$(yq -r '.goatnet_rung // ""' "$founder_vars")"
+fi
+if [ -n "$rung" ] && [ -n "${GOATNET_RUNG:-}" ] && [ "$rung" != "$GOATNET_RUNG" ]; then
+  die "GB-696: GOATNET_RUNG is '$GOATNET_RUNG' and $SITE's group_vars declare goatnet_rung: $rung; unset GOATNET_RUNG or correct the group_vars"
+fi
+export GOATNET_RUNG="${rung:-${GOATNET_RUNG:-}}"
+if [ "$GOATNET_RUNG" = prod ]; then
+  die "GB-696: CA '$CA_ID' is a development CA (this script signs only with a CA key in an age file) and $SITE's goatnet declares goatnet_rung: prod. Make a production CA (ca-init --mode prod) and sign the site's leaves with it"
 fi
 # Where this machine keeps a project's local state when the manifest names no
 # out_dir: what the project declares (deploy.state_dir in

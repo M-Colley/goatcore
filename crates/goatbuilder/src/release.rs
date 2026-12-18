@@ -777,7 +777,7 @@ impl<'a> Run<'a> {
             }
             if self.o.dry_run {
                 // The command pins::sign_intent runs, from the checkout it runs in.
-                let line = pins::sign_intent_cmd(&self.wt, &i, &key).line_from(&self.wt);
+                let line = pins::sign_intent_cmd(&self.wt, &i, &src, &key)?.line_from(&self.wt);
                 self.cmd_line(line);
             } else {
                 pins::sign_intent(&self.wt, &i, &key)?;

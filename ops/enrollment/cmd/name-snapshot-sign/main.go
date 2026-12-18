@@ -51,6 +51,7 @@ func run() error {
 		pubkeyDir       = flag.String("pubkey-dir", "", "Dir holding <ca_id>.pem SPKI public keys (default: ops/enrollment/public-keys next to this repo's snapshot path)")
 		auditLog        = flag.String("audit-log", ca.DefaultAuditLogPath(), "Path to append-only JSON audit log")
 	)
+	rung := ca.RungFlag(flag.CommandLine)
 	flag.Parse()
 	switch {
 	case *snapshotPath == "":
@@ -79,6 +80,10 @@ func run() error {
 	}
 	if snap.CAID == "" {
 		return errors.New("snapshot has no ca_id")
+	}
+
+	if err := ca.RefuseDevelopmentCA(*rung, snap.CAID, true); err != nil {
+		return err
 	}
 
 	idFile, err := os.Open(*ageIdentityPath)

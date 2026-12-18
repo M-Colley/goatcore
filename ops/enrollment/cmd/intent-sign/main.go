@@ -57,6 +57,7 @@ func run() error {
 		pubkeyDir       = flag.String("pubkey-dir", "", "Dir holding <ca_id>.pem SPKI public keys (default: ops/enrollment/public-keys next to this repo's intent path)")
 		auditLog        = flag.String("audit-log", ca.DefaultAuditLogPath(), "Path to append-only JSON audit log")
 	)
+	rung := ca.RungFlag(flag.CommandLine)
 	flag.Parse()
 	switch {
 	case *intentPath == "":
@@ -85,6 +86,10 @@ func run() error {
 	}
 	if doc.CAID == "" {
 		return errors.New("intent has no ca_id — a goatnet whose intent resolves no CA cannot be signed (fail closed; fix the table's ca_id_var)")
+	}
+
+	if err := ca.RefuseDevelopmentCA(*rung, doc.CAID, true); err != nil {
+		return err
 	}
 
 	idFile, err := os.Open(*ageIdentityPath)

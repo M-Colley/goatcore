@@ -434,6 +434,7 @@ tests/mc_trust_rig.sh
 tests/mgmt-host-compose-watch.bats
 tests/mint-site-certs-joiner-ca.bats
 tests/mint-site-certs-out-dir.bats
+tests/mint-site-certs-production-ca.bats
 tests/moon-pod-conformance/run.sh
 tests/netbird-*
 tests/newsite-secrets.bats

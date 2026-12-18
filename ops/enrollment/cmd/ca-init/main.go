@@ -97,6 +97,7 @@ func main() {
 	mgmtKeyHex := flag.String("management-key", "", "Prod mode. PIV management key as hex (24 bytes). Empty = piv.DefaultManagementKey (only safe on a fresh / dedicated YubiKey).")
 	pinFlag := flag.String("pin", "", "Prod mode. YubiKey PIV PIN. If empty, reads from GOAT_CA_PIN env var, else prompts on stdin.")
 
+	rung := ca.RungFlag(flag.CommandLine)
 	flag.Parse()
 
 	if *verify {
@@ -106,6 +107,9 @@ func main() {
 
 	switch *mode {
 	case "dev":
+		if err := ca.RefuseDevelopmentCA(*rung, ca.DevelopmentIDPrefix+strings.TrimPrefix(*idFlag, ca.DevelopmentIDPrefix), true); err != nil {
+			fatal("%v", err)
+		}
 		runDev(*out, *recipientsFlag, *idFlag, *genRootCert, *ageIdentity, *genIntermediateCert, *intermediateOutKey, *intermediateOnly, *rootCN, *rootOU, *org, *intermediateCN, *pubKeyDir, *allowSingleRecipient)
 	case "prod":
 		runProd(*idFlag, *cardSelector, *pivSlotName, *mgmtKeyHex, *pinFlag, *genRootCert, *rootCN, *rootOU, *org, *slotCertSubject, *pubKeyDir)

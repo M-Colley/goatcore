@@ -227,6 +227,9 @@ jobs:
           GOAT_TEST_REQUIRE_ANSIBLE: "1"
         run: python3 ops/ansible/tests/netbird-pq-mlkem-floor/test_netbird_pq_mlkem_floor.py
 
+      - name: A production goatnet refuses a development CA (localhost only)
+        run: bash ops/ansible/tests/production-ca/run.sh
+
       - name: hub-authority's pin is the sha256 of hub-authority/kratos.sql
         shell: bash
         run: |

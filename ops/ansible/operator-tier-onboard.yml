@@ -163,8 +163,18 @@
       changed_when: true
       when: manifest.operator.zenoh_operator_cert | default(true)
 
+    - name: "O1.0b — the goatnet's CA is a production CA on prod (GB-696)"
+      ansible.builtin.include_tasks: tasks/assert-production-ca.yml
+      vars:
+        assert_production_ca_id: "{{ operator_tier.ca_id }}"
+        assert_production_ca_key_in_file: true
+        assert_production_ca_site_vars: "{{ playbook_dir }}/group_vars/{{ op_goatnet_group }}/vars.yml"
+      when: manifest.operator.zenoh_operator_cert | default(true)
+
     - name: "O1.1 — mint the operator-trial-peer leaf"
       # CN operator-trial-peer matches the `operator` ACL subject → writes ops/**.
+      environment:
+        GOATNET_RUNG: "{{ _assert_production_ca_rung }}"
       ansible.builtin.command:
         argv:
           - "{{ op_build_tmp.path }}/cert-sign"

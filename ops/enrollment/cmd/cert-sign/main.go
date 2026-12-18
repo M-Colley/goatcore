@@ -58,6 +58,7 @@ func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
 func main() {
 	requireFIPS()
+	rung := ca.RungFlag(flag.CommandLine)
 	var (
 		rootCertPath = flag.String("root-cert", "", "Path to PEM-encoded CA root cert (produced by `ca-init --gen-root-cert`)")
 		rootKeyPath  = flag.String("root-key", "", "Path to age-encrypted CA private key file")
@@ -87,12 +88,12 @@ func main() {
 	flag.Var(&uriSANs, "uri-san", "Optional URI Subject Alternative Name; repeat once per URI. Must be an absolute URI (e.g. urn:goat-galaxy:vendor=example-org). Used by per-peer identity schemes (trial X.509, ADR 0844 production).")
 	flag.Parse()
 
-	if err := run(*rootCertPath, *rootKeyPath, *ageIdentity, *caID, *siteID, *org, *cn, *validity, *ekuFlag, *keyType, *outCert, *outKey, *auditLog, *intermediateCertPath, *intermediateKeyPath, sans, uriSANs); err != nil {
+	if err := run(*rung, *rootCertPath, *rootKeyPath, *ageIdentity, *caID, *siteID, *org, *cn, *validity, *ekuFlag, *keyType, *outCert, *outKey, *auditLog, *intermediateCertPath, *intermediateKeyPath, sans, uriSANs); err != nil {
 		fatal("%v", err)
 	}
 }
 
-func run(rootCertPath, rootKeyPath, ageIdentityPath, caID, siteID, org, cn string, validity time.Duration, ekuFlag, keyTypeFlag, outCertPath, outKeyPath, auditLogPath, intermediateCertPath, intermediateKeyPath string, sans, uriSANs []string) error {
+func run(rung, rootCertPath, rootKeyPath, ageIdentityPath, caID, siteID, org, cn string, validity time.Duration, ekuFlag, keyTypeFlag, outCertPath, outKeyPath, auditLogPath, intermediateCertPath, intermediateKeyPath string, sans, uriSANs []string) error {
 	switch {
 	case rootCertPath == "":
 		return errors.New("--root-cert is required")
@@ -116,6 +117,9 @@ func run(rootCertPath, rootKeyPath, ageIdentityPath, caID, siteID, org, cn strin
 	}
 	if caID == "" {
 		caID = strings.TrimSuffix(filepath.Base(rootCertPath), ".pem")
+	}
+	if err := ca.RefuseDevelopmentCA(rung, caID, true); err != nil {
+		return err
 	}
 
 	// Load root cert.

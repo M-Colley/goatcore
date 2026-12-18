@@ -94,12 +94,15 @@ pub fn ca_key_for(intent: &Path, goatnet: &str) -> Result<(String, String, Strin
 /// The audit log is the project's (`settings::ca_audit_log_abs_global`), named
 /// on the call, so the entry lands in one file whatever the tool was built from.
 pub fn sign_intent(repo: &Path, intent: &Path, key: &str) -> Result<Vec<String>> {
-    let out = sign_intent_cmd(repo, intent, key).output().map_err(|e| {
-        goat_errors::coded(
+    let out =
+        sign_intent_cmd(repo, intent, intent, key)?
+            .output()
+            .map_err(|e| {
+                goat_errors::coded(
             "GB-320",
             format!("could not start env GOFIPS140=v1.0.0-c2097c7c go run ./cmd/intent-sign: {e}"),
         )
-    })?;
+            })?;
     if !out.status.success() {
         return Err(goat_errors::coded(
             "GB-022",
@@ -117,16 +120,63 @@ pub fn sign_intent(repo: &Path, intent: &Path, key: &str) -> Result<Vec<String>>
         .collect())
 }
 
+/// The goatnet_rung (ADR 1282) of the goatnet an intent is for: "prod" when
+/// any member group declares prod, else the first one a member declares, else
+/// the one group_vars/all.yml declares, else empty (not declared). intent-sign
+/// refuses a development CA on prod (GB-696).
+pub fn goatnet_rung(repo: &Path, intent: &Path) -> Result<String> {
+    let text = std::fs::read_to_string(intent).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", intent.display()),
+        ))
+    })?;
+    let doc: Value = serde_json::from_str(&text).map_err(|e| {
+        anyhow::Error::from(goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", intent.display()),
+        ))
+    })?;
+    let p = Paths::new(repo);
+    let rung_in = |vars: &BTreeMap<String, (Value, String)>| match vars.get("goatnet_rung") {
+        Some((Value::String(r), _)) if !r.trim().is_empty() => Some(r.trim().to_string()),
+        _ => None,
+    };
+    let mut declared = Vec::new();
+    for m in doc
+        .get("members")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        declared.extend(rung_in(&scope_vars(&p, &p.group_vars().join(m))?));
+    }
+    if declared.is_empty() {
+        declared.extend(rung_in(&all_scope_vars(&p)?));
+    }
+    Ok(if declared.iter().any(|r| r == "prod") {
+        "prod".to_string()
+    } else {
+        declared.into_iter().next().unwrap_or_default()
+    })
+}
+
 /// The command that signs one goatnet's intent with its CA key: what
-/// [`sign_intent`] runs, and what a dry run prints for it.
-pub fn sign_intent_cmd(repo: &Path, intent: &Path, key: &str) -> Cmd {
+/// [`sign_intent`] runs, and what a dry run prints for it. It hands
+/// intent-sign the goatnet's rung, read from `members_from` (the intent itself,
+/// or in a dry run, which writes no intent, the one it would replace), so a
+/// development CA is refused on prod.
+pub fn sign_intent_cmd(repo: &Path, intent: &Path, members_from: &Path, key: &str) -> Result<Cmd> {
     let home = std::env::var("HOME").unwrap_or_default();
     let audit = crate::settings::ca_audit_log_abs_global();
+    let rung = format!("GOATNET_RUNG={}", goatnet_rung(repo, members_from)?);
     // Through `env` so the build carries the Go Cryptographic Module
     // (docs/design/validated-encryption-every-hop.md row 8).
     let mut c = Cmd::new("env");
     c.current_dir(repo.join("ops/enrollment")).args([
         "GOFIPS140=v1.0.0-c2097c7c",
+        &rung,
         "go",
         "run",
         "./cmd/intent-sign",
@@ -139,7 +189,7 @@ pub fn sign_intent_cmd(repo: &Path, intent: &Path, key: &str) -> Cmd {
         "--audit-log",
         &audit,
     ]);
-    c
+    Ok(c)
 }
 
 /// A regenerated tree whose only difference from main is detached signatures

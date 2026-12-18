@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/go-piv/piv-go/v2/piv"
@@ -159,5 +160,37 @@ func TestValidateArgs_ProdModeDoesNotRequireAgeFlags(t *testing.T) {
 	}
 	if err := validateArgs(a); err != nil {
 		t.Errorf("prod mode should validate without --ca-key/--age-identity: %v", err)
+	}
+}
+
+// On a production goatnet a bundle is signed by a production CA only; --mode
+// dev is a key in a file whatever the CA is called.
+func TestValidateArgs_ProductionGoatnetRefusesADevelopmentCA(t *testing.T) {
+	for _, c := range []struct {
+		rung, caID, mode string
+		refused          bool
+	}{
+		{"prod", "dev-zagros-ca", "dev", true},
+		{"prod", "zagros-ca", "dev", true},
+		{"prod", "dev-zagros-ca", "prod", true},
+		{"prod", "prod-zagros-ca", "prod", false},
+		{"dev", "dev-zagros-ca", "dev", false},
+		{"", "dev-zagros-ca", "dev", false},
+	} {
+		a := &runArgs{
+			Site: "zagros", DeviceID: "x", WGCP0Address: "10.99.0.10/24",
+			RelaysPath: "/tmp/r", ACLGroupsRaw: "G",
+			CAID: c.caID, Mode: c.mode, GoatnetRung: c.rung,
+			CAKeyPath: "/tmp/k", AgeIdentityPath: "/tmp/i",
+			OutPath: "/tmp/o",
+			TTLDays: 90, ActivationDays: 14,
+		}
+		err := validateArgs(a)
+		if c.refused && (err == nil || !strings.Contains(err.Error(), "GB-696")) {
+			t.Errorf("%+v: got %v, want a GB-696 refusal", c, err)
+		}
+		if !c.refused && err != nil {
+			t.Errorf("%+v: refused: %v", c, err)
+		}
 	}
 }

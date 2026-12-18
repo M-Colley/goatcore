@@ -68,6 +68,27 @@ func TestDevModeRefusesASingleRecipient(t *testing.T) {
 	}
 }
 
+// A goatnet that declares itself production gets no development CA; the same
+// call on any other rung still makes one.
+func TestDevModeIsRefusedForAProductionGoatnet(t *testing.T) {
+	bin := buildCAInit(t)
+	work := t.TempDir()
+	_, two := newIdentities(t, work, 2)
+	for rung, refused := range map[string]bool{"prod": true, "dev": false} {
+		keyPath := filepath.Join(work, rung+".key.age")
+		cmd := command(t, bin, "--mode", "dev", "--id", "zagros-ca", "--out", keyPath, "--recipients", two)
+		cmd.Env = append(cmd.Environ(), "GOATNET_RUNG="+rung)
+		out, err := cmd.CombinedOutput()
+		_, statErr := os.Stat(keyPath)
+		if refused != (err != nil) || refused != (statErr != nil) {
+			t.Errorf("rung %s: err %v, key file %v:\n%s", rung, err, statErr, out)
+		}
+		if refused && !strings.Contains(string(out), "GB-696") {
+			t.Errorf("the refusal does not carry GB-696:\n%s", out)
+		}
+	}
+}
+
 func TestDevModeAcceptsTwoRecipients(t *testing.T) {
 	bin := buildCAInit(t)
 	work := t.TempDir()
