@@ -56,7 +56,7 @@ jobs:
   # (ADR 1324 decision 2). Its own job, so it can be a required check by name;
   # this file and the script are in CODEOWNERS.
   sensitive-workflows-owned:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

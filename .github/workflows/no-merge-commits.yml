@@ -31,7 +31,7 @@ concurrency:
 jobs:
   no-merge-commits:
     name: no-merge-commits
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: every commit in the pull request has one parent

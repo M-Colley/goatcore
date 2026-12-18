@@ -36,7 +36,7 @@ jobs:
   detect:
     name: select languages whose inputs changed
     if: github.event_name != 'merge_group'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -199,7 +199,7 @@ jobs:
   codeql-result:
     if: always()
     needs: [detect, analyze]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: every analysis passed or was skipped

@@ -148,7 +148,7 @@ jobs:
     name: JSON Schema contracts against the last release
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -284,7 +284,7 @@ jobs:
     name: The signal RPC protobufs, linted and against the last goatcore release
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -309,7 +309,7 @@ jobs:
     name: contract-gates-result
     if: always()
     needs: [changes, json-schema, pin-table, enrollment-bundle, event-protos, signal-protos]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Every gate passed or was not needed

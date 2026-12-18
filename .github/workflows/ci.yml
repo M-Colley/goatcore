@@ -1039,7 +1039,7 @@ jobs:
     # that. Keeps the published crate out of such workspaces and every
     # workspace on the one patched copy, vendor/zenoh-link-tls. The concurrency test for the patched crate runs in
     # goatstuff (ops/flashlight/tests/tls_link_concurrent_io.rs).
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1220,7 +1220,7 @@ jobs:
   ci-result:
     if: always()
     needs: [changes, rust-build, rust-test, go, python-and-ansible, rpi-dracut-tang, python-tests-shards, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: every job passed or was skipped

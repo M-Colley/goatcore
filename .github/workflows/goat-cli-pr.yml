@@ -27,7 +27,7 @@ defaults:
 jobs:
   changes:
     name: Which goat-cli-pr jobs this change needs
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     defaults:
       run:
@@ -219,7 +219,7 @@ jobs:
     name: goat-cli-pr-result
     if: always()
     needs: [changes, host, windows-portability]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     defaults:
       run:

@@ -39,7 +39,7 @@ concurrency:
 
 jobs:
   actionlint:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     env:
       ACTIONLINT_VERSION: 1.7.12
@@ -62,7 +62,7 @@ jobs:
         run: '"$RUNNER_TEMP/actionlint" -color'
 
   zizmor:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     env:
       ZIZMOR_VERSION: 1.33.1
@@ -78,7 +78,7 @@ jobs:
   # Every pip install in a workflow reads a hash-pinned set from ops/ci/pip/
   # (README.md there), or is on the shrink-only ops/ci/pip-installs-unhashed.allow.
   pip-hashes:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +92,7 @@ jobs:
         run: python3 ops/ci/check-pip-installs-hashed.py
 
   pin-reachability:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,7 +109,7 @@ jobs:
         run: python3 ops/ci/check-action-pins-reachable.py . --cache "$RUNNER_TEMP/action-pins.json"
 
   actions-lock:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     env:
       GH_ACTIONS_LOCK_VERSION: 0.5.1

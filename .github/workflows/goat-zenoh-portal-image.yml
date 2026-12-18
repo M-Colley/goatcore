@@ -52,7 +52,7 @@ jobs:
     # the build. See docs/design/ci-redundant-rebuild-guard.md for why we
     # use raw `git diff` instead of dorny/paths-filter (dorny v3 ignores
     # `base` overrides on pull_request events).
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     permissions:
       contents: read

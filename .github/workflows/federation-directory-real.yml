@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   directory-step:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read

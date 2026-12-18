@@ -46,7 +46,7 @@ defaults:
 jobs:
   changes:
     name: Which goatbuilder-pr jobs this change needs
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     defaults:
       run:
@@ -207,7 +207,7 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     needs: changes
     name: scope (documents only, or every gate)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
@@ -818,7 +818,7 @@ jobs:
     name: goatbuilder-pr-result
     if: always()
     needs: [changes, scope, host, macos, linux-arm64]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'USAREUR-AF/goatcore-private' && fromJSON(vars.GOAT_RUNNER_SMALL || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     defaults:
       run:
