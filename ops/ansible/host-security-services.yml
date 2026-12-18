@@ -2,7 +2,7 @@
 #
 # Host security services (docs/design/host-security-services.md): a persistent,
 # bounded journal; /tmp and /var/tmp nodev,nosuid,noexec; goat-auditd with the
-# container engine watches; AIDE, its database built last so it records the
+# container engine watches; OpenSSH restrictions; AIDE, its database built last so it records the
 # finished host.
 #
 #   ansible-playbook -i <inventory> host-security-services.yml -e target=<host> --check --diff
@@ -16,6 +16,7 @@
 #   journalctl --header | grep 'File path'     # under /var/log/journal
 #   findmnt -o TARGET,OPTIONS /tmp /var/tmp     # nodev,nosuid,noexec
 #   sudo auditctl -l | grep -c 'container_'     # container engine rules
+#   sudo sshd -T | grep -E '^(x11forwarding|permitemptypasswords|permituserenvironment) '
 #   sudo aide --check --config /etc/aide/aide.conf   # 0 changes on a fresh database
 #   systemctl list-timers goat-aide-check.timer      # the daily check is on
 #   cat /var/lib/node_exporter/textfile/goat_aide.prom   # after its first run
@@ -23,8 +24,11 @@
 # Roll back, per piece: journal: delete /etc/systemd/journald.conf.d/10-persistent.conf
 # and restart systemd-journald. /tmp: systemctl disable --now tmp.mount var-tmp.mount
 # and delete them (or the *.mount.d/50-goat-options.conf drop-ins, then remount).
-# Audit: goat-auditd-deploy.yml roll back. AIDE: systemctl disable --now
-# goat-aide-check.timer.
+# Audit: goat-auditd-deploy.yml roll back.
+# For OpenSSH, keep the current session open. Restore the previous
+# /etc/ssh/sshd_config.d/00-goat-host.conf or remove it on a first install.
+# Run sshd -t, then systemctl reload ssh.service and test a fresh login.
+# AIDE: systemctl disable --now goat-aide-check.timer.
 
 - name: host security services, one host
   hosts: "{{ target | mandatory }}"
@@ -47,6 +51,7 @@
       vars:
         # The container engine rules ship only here, on the host that has its go.
         goat_auditd_container_rules: true
+    - role: goat-host-ssh
     - role: goat-aide
   post_tasks:
     - name: AIDE database, last, so it records the finished host

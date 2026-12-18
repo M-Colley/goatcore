@@ -1,0 +1,8 @@
+---
+- name: Exercise only the SSH role on a disposable container
+  hosts: ssh_fixture
+  gather_facts: false
+  connection: ssh
+  become: true
+  roles:
+    - goat-host-ssh

@@ -1,0 +1,160 @@
+---
+# A standalone fragment can parse even if sshd ignores it. Check the full
+# configuration, including Match rules for the operator, before any reload.
+- name: goat-host-ssh | check the current configuration and ownership before writing
+  ansible.builtin.script: verify.py preflight
+  args:
+    executable: /usr/bin/python3
+  register: _host_ssh_before
+  failed_when: _host_ssh_before.rc != 0 or _host_ssh_before.stdout | trim not in ['absent', '0600', '0644']
+  changed_when: false
+  check_mode: false
+
+# sudo can discard SSH_CONNECTION. Get it from the login session first.
+- name: goat-host-ssh | identify the SSH connection for Match rules
+  ansible.builtin.command: /usr/bin/printenv SSH_CONNECTION
+  become: false
+  register: _host_ssh_connection
+  failed_when: _host_ssh_connection.rc != 0 or _host_ssh_connection.stdout.split() | length != 4
+  when: (ansible_connection | default('ssh')).split('.')[-1] in ['ssh', 'paramiko', 'paramiko_ssh', 'smart']
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+# Keep inventory, environment and ansible.cfg routing options for the probe.
+- name: goat-host-ssh | remember the SSH arguments before overriding them
+  ansible.builtin.set_fact:
+    _host_ssh_probe_args: >-
+      {{ lookup('ansible.builtin.config', 'ssh_extra_args', plugin_type='connection', plugin_name='ssh') }} -S none
+  when: _host_ssh_connection is not skipped
+  no_log: true
+
+# Extra vars take precedence over task vars. Refuse a probe that could
+# silently reuse the original socket or close it during connection reset.
+- name: goat-host-ssh | require control of the probe connection
+  ansible.builtin.assert:
+    that: ansible_ssh_extra_args == _host_ssh_probe_args
+    fail_msg: Set ansible_ssh_extra_args in inventory instead of passing it as an extra variable.
+  vars:
+    ansible_ssh_extra_args: "{{ _host_ssh_probe_args }}"
+  when: _host_ssh_connection is not skipped
+
+- name: goat-host-ssh | install atomically and retain the original across interrupted runs
+  ansible.builtin.script: >-
+    verify.py install {{ lookup('ansible.builtin.file', role_path ~ '/files/00-goat-host.conf', rstrip=false) | b64encode | quote }}
+  args:
+    executable: /usr/bin/python3
+  register: _host_ssh_install
+  failed_when: _host_ssh_install.rc != 0 or _host_ssh_install.stdout | trim not in ['pending', 'unchanged']
+  changed_when: _host_ssh_install.stdout | trim == 'pending'
+  when: not ansible_check_mode
+
+- name: goat-host-ssh | preview the host restrictions
+  when: ansible_check_mode
+  ansible.builtin.copy:
+    src: 00-goat-host.conf
+    dest: /etc/ssh/sshd_config.d/00-goat-host.conf
+    owner: root
+    group: root
+    mode: "{{ '0600' if _host_ssh_before.stdout | trim == '0600' else '0644' }}"
+
+- name: goat-host-ssh | verify even when only another file changed
+  when: not ansible_check_mode
+  block:
+    - name: goat-host-ssh | check syntax and host keys
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: goat-host-ssh | check global and operator settings
+      ansible.builtin.script: verify.py effective
+      args:
+        executable: /usr/bin/python3
+      environment:
+        GOAT_SSH_CONNECTION: "{{ _host_ssh_connection.stdout | default('') }}"
+        GOAT_SSH_OPERATOR: "{{ ansible_user | default(ansible_facts.env.SUDO_USER | default(ansible_facts.user_id)) }}"
+      register: _host_ssh_effective
+      changed_when: false
+
+    - name: goat-host-ssh | reload if this version has no successful reload on record
+      ansible.builtin.command: systemctl reload ssh.service
+      when: _host_ssh_effective.stdout | trim != 'current'
+      register: _host_ssh_reload
+      changed_when: true
+
+    # The last -S wins even over an explicit socket in the earlier SSH
+    # arguments. Leave the existing master available for rescue.
+    - name: goat-host-ssh | verify a fresh operator login
+      ansible.builtin.wait_for_connection:
+        timeout: 20
+      vars:
+        ansible_ssh_extra_args: "{{ _host_ssh_probe_args }}"
+      when: _host_ssh_reload is changed and _host_ssh_connection is not skipped
+      register: _host_ssh_login
+      no_log: true
+
+  rescue:
+    # Without a surviving master even the first recovery task can be unreachable.
+    - name: goat-host-ssh | warn before attempting recovery over SSH
+      ansible.builtin.debug:
+        msg: >-
+          Fresh SSH login failed after reload. Keep the current SSH session open.
+          Check ssh.service and other sshd files.
+      when: _host_ssh_login is defined and _host_ssh_login is failed
+
+    - name: goat-host-ssh | restore the original drop-in or undo a first installation
+      ansible.builtin.script: verify.py restore
+      args:
+        executable: /usr/bin/python3
+      when: _host_ssh_install.stdout | trim == 'pending'
+
+    - name: goat-host-ssh | reload the restored configuration after a reload or login failure
+      ansible.builtin.command: systemctl reload ssh.service
+      when:
+        - _host_ssh_install.stdout | trim == 'pending'
+        - _host_ssh_reload is defined and _host_ssh_reload is not skipped
+      register: _host_ssh_rollback
+      # Report both errors in the failure below.
+      failed_when: false
+      changed_when: true
+
+    - name: goat-host-ssh | report the rejected change
+      ansible.builtin.fail:
+        msg: >-
+          {% if _host_ssh_login is defined and _host_ssh_login is failed %}
+          Fresh SSH login failed after reload.
+          {% else %}
+          {{ ansible_failed_task.name }} failed.
+          {{ ansible_failed_result.stdout | default('') }}
+          {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default(''), true) }}
+          {% endif %}
+          {% if _host_ssh_rollback is not skipped and _host_ssh_rollback.rc | default(1) != 0 %}
+          Reload of the restored configuration also failed.
+          {{ _host_ssh_rollback.stderr | default(_host_ssh_rollback.msg | default(''), true) }}
+          {% endif %}
+          Keep the current SSH session open. Check ssh.service and other sshd files
+          before retrying a fresh operator login.
+
+# Never acknowledge a later edit. Keep the prior file for a retry if the
+# configuration changed while reloading or proving access.
+- name: goat-host-ssh | record only the version checked before reload
+  when: not ansible_check_mode and _host_ssh_reload is changed
+  block:
+    - name: goat-host-ssh | refuse a concurrent edit
+      ansible.builtin.script: verify.py confirm {{ _host_ssh_effective.stdout | trim | quote }}
+      args:
+        executable: /usr/bin/python3
+      changed_when: false
+
+    - name: goat-host-ssh | save the validated version for this boot
+      ansible.builtin.copy:
+        content: "{{ _host_ssh_effective.stdout | trim }}"
+        dest: /run/goat-host-ssh.reloaded
+        owner: root
+        group: root
+        mode: '0600'
+
+- name: goat-host-ssh | discard the rollback record after success
+  ansible.builtin.file:
+    path: /etc/ssh/.goat-host-ssh.pending
+    state: absent
+  when: not ansible_check_mode and _host_ssh_install.stdout | trim == 'pending'

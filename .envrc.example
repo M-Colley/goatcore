@@ -2118,6 +2118,12 @@ export GOAT_SOURCE_REPO=""
 # ops/identity/spock_site_fixture.py
 export GOAT_SPOCK_IMAGE=""
 
+# ops/ansible/roles/goat-host-ssh/files/verify.py
+export GOAT_SSH_CONNECTION=""
+
+# ops/ansible/roles/goat-host-ssh/files/verify.py
+export GOAT_SSH_OPERATOR=""
+
 # ops/e2e/suites/goat/stack.sh
 export GOAT_STACK_PG=""
 
