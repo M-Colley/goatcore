@@ -56,6 +56,16 @@ ACCEPTANCE_KEYS = ("status", "session", "manifest_sha256", "agreement_sha256", "
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 errs, notes, seen_cn, seen_id, n = [], [], {}, {}, 0
+# Each partner's egress key expressions, to find a wire key two partners are granted.
+egress_of = {}
+
+
+def covers(a, b):
+    """Whether key expression `a` carries every key of `b`: the same expression, or
+    `a` ends in `/**` and `b` sits under its prefix."""
+    if a == b:
+        return True
+    return a.endswith("/**") and b.startswith(a[:-2])
 
 
 def bad(f, msg):
@@ -100,6 +110,9 @@ for fn in sorted(os.listdir(PARTNERS)) if os.path.isdir(PARTNERS) else []:
         if sid in seen_id:
             bad(path, f"sovereign_id {sid!r} already declared in {seen_id[sid]}")
         seen_id[sid] = fn
+
+    if not example:
+        egress_of[fn] = [str(k).strip() for k in d.get("egress") or []]
 
     for field in ("ingress", "egress"):
         for k in d.get(field) or []:
@@ -168,6 +181,26 @@ for fn in sorted(os.listdir(PARTNERS)) if os.path.isdir(PARTNERS) else []:
 
     if len(str(d["rationale"]).strip()) < 20:
         bad(path, "rationale is too short to be a review artifact")
+
+# A wire key granted outward to two partners. Each peering has its own republisher,
+# and each writes the wire keys of the sets its own agreement offers onto the one
+# core, where every edge granted that key carries it (ops/federation/republisher/
+# README.md, "Two peerings on one core"). So each of the two partners receives every
+# sample of the shared set once per republisher, at the sum of both lanes' rates:
+# more than the rate either accepted (envelope.hz, ADR 1244), and a receiver's edge
+# drops what arrives inside its interval. The review of these files is the
+# access-control decision, so it is told; the grant is not changed by this note.
+files = sorted(egress_of)
+for i, fa in enumerate(files):
+    for fb in files[i + 1:]:
+        shared = sorted({b if covers(a, b) else a for a in egress_of[fa] for b in egress_of[fb]
+                         if covers(a, b) or covers(b, a)})
+        for k in shared:
+            notes.append(f"  {fa} and {fb}: both are granted {k!r} outward. Each partner's republisher "
+                         "writes that set's wire keys on our core and both edges carry them, so each "
+                         "partner receives every sample once per republisher, at the sum of the two "
+                         "lanes' rates and not the rate it accepted. Offer the set to one of them, or "
+                         "accept this for both in the review of these files.")
 
 print(f"[federation-partners] {n} declaration(s) checked")
 if notes:

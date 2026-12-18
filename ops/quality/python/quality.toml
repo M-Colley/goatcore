@@ -75,7 +75,7 @@ tests = [
 
 [scope.federation-partners]
 files = ["ops/federation/validate-partners.py"]
-tests = ["ops/ci/test_validate_partners_forwarder.py", "ops/ci/test_validate_partners_acceptance.py"]
+tests = ["ops/ci/test_validate_partners_forwarder.py", "ops/ci/test_validate_partners_acceptance.py", "ops/ci/test_validate_partners_shared_set.py"]
 [scope.ci-gates]
 # ops/ci gates with a test file of their own (and their --self-test where they have one)
 files = [

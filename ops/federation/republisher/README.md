@@ -37,8 +37,12 @@ edge. The INTEREST rules (`fed-r-interest-<them>`, `fed-rp-w-interest-<them>`, t
 `partner-receive-interest` and `core-return`) keep the whole `from/<us>/**`: a receiver subscribes to
 the whole wire name, zenoh refuses a subscriber declaration wider than the rule admitting it, and a
 declaration carries no data. A set BOTH agreements offer is written by both republishers: each partner then receives every
-sample of that set twice. Nothing in the agreement can remove that; it is a property of one writer
-per peering on a shared core.
+sample of that set twice, at the sum of the two lanes' rates, which can be more than the rate
+either accepted (`envelope.hz`). Nothing in the agreement can remove that; it is a property of one writer
+per peering on a shared core. `ops/federation/validate-partners.py` names every wire key two
+partner declarations are granted outward, in the review that grants it (built; tests
+`ops/ci/test_validate_partners_shared_set.py`). Not built: one writer per set, or a wire name per
+peering, either of which removes it.
 
 ## Why this is a process and not a router feature
 
