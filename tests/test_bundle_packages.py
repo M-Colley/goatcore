@@ -134,14 +134,16 @@ class BundlePackages(unittest.TestCase):
             self.assertNotIn("never-installed", got)
 
     def test_the_repository_set_is_not_empty_and_holds_the_baseline(self):
-        r = run(ROOT)
+        r = run(ROOT, "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
-        got = set(r.stdout.split())
+        got = json.loads(r.stdout)
         self.assertIn("chrony", got)
         self.assertIn("openssh-server", got)
-        # The playbooks goatbuilder runs reach the roles the breakglass test copies.
+        # The playbooks goatbuilder runs reach the roles the breakglass test copies,
+        # and no other role installs tailscale: the breakglass test's tree holds
+        # every role that can put it on a site.
         self.assertIn("docker-ce", got)
-        self.assertIn("tailscale", got)
+        self.assertEqual(got.get("tailscale"), ["breakglass-node:breakglass_node_packages"])
 
 
     def test_with_no_site_every_list_is_in_the_set(self):
