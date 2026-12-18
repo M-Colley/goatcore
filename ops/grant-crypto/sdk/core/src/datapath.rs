@@ -205,7 +205,9 @@ impl StreamKey {
     ///
     /// `bundles` is whatever the producer currently sees on `keys/<rs>/**`; it is already
     /// subscribed there to have acquired a key at all, so this adds no dependency and no
-    /// online requirement. Bundles for other release sets are ignored.
+    /// online requirement. Bundles for other release sets are ignored. The set must hold
+    /// this key's own generation: an empty or stale read does not show the key is
+    /// current, so it is refused with [`Error::Superseded`] too.
     pub fn seal_current(
         &mut self,
         ctx: Context,
@@ -229,10 +231,16 @@ impl StreamKey {
             .max(self.gen)
     }
 
-    /// `Ok(())` while this key is the newest generation visible, [`Error::Superseded`]
-    /// once it is not.
+    /// `Ok(())` while `bundles` holds this key's own generation and none newer for its
+    /// release set, [`Error::Superseded`] otherwise. A set without this key's generation
+    /// (an empty read, a failed read handed on as an empty list, a view older than the
+    /// key) proves nothing about what is current, so it refuses: seeing nothing is not
+    /// seeing that the key is current.
     pub fn assert_current(&self, bundles: &[KeyBundle]) -> Result<(), Error> {
         if self.newest_visible(bundles) > self.gen {
+            return Err(Error::Superseded);
+        }
+        if !bundles.iter().any(|b| b.rs == self.rs && b.gen == self.gen) {
             return Err(Error::Superseded);
         }
         Ok(())
@@ -623,6 +631,37 @@ mod tests {
         .unwrap();
         let visible = [mine, theirs];
         assert!(sk.seal_current(Context("d/1"), b"x", &visible).is_ok());
+    }
+
+    #[test]
+    fn a_view_without_this_keys_generation_refuses_to_seal() {
+        // An empty read, or a view that holds only other release sets or only older
+        // generations, does not show that this key is current. Treating it as current
+        // is how a failed fabric read would let a superseded key keep sealing.
+        let rs = "seal-unseen-generation";
+        let producer = party("prod");
+        let gen1 = published_bundle(rs, 1, &[&producer]);
+        let gen2 = published_bundle(rs, 2, &[&producer]);
+        let theirs = published_bundle("seal-unseen-someone-else", 2, &[&producer]);
+        let both = [gen1.clone(), gen2];
+        let mut sk = acquire_stream_key(rs, &both, &producer.id, &producer.secret).unwrap();
+        assert_eq!(sk.generation(), 2);
+        let before = sk.remaining();
+
+        let views: [&[KeyBundle]; 3] = [
+            &[],
+            std::slice::from_ref(&theirs),
+            std::slice::from_ref(&gen1),
+        ];
+        for view in views {
+            assert_eq!(sk.assert_current(view), Err(Error::Superseded));
+            assert_eq!(
+                sk.seal_current(Context("d/1"), b"x", view).unwrap_err(),
+                Error::Superseded
+            );
+        }
+        assert_eq!(sk.remaining(), before, "a refused seal spends nothing");
+        assert!(sk.seal_current(Context("d/1"), b"x", &both).is_ok());
     }
 
     // ---- F-498: an access change must be CONFIRMED, not assumed ----

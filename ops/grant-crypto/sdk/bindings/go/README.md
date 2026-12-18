@@ -35,7 +35,12 @@ defer id.Close()
 // Producer: acquire a seal-capable key from your own bundle slot, then seal.
 sk, _ := gc.AcquireStreamKey(bundlesJSON, "org-a", id) // highest-gen slot for this id
 defer sk.Close()
-envelope, _ := sk.Seal("data/org-a/feed", []byte("feed snapshot"))
+// SealCurrent refuses with ErrSuperseded once the owner has changed who may read:
+// pass the bundles keys/org-a/** shows now, read again before each publication.
+envelope, err := sk.SealCurrent("data/org-a/feed", []byte("feed snapshot"), bundlesJSON)
+if errors.Is(err, gc.ErrSuperseded) {
+    return err // read the bundles again and AcquireStreamKey; stop if that fails
+}
 
 // Consumer: verify the bundle, admit your slot, open the message.
 if err := gc.VerifyBundle(bundleJSON, keyServiceVKDER); err != nil {

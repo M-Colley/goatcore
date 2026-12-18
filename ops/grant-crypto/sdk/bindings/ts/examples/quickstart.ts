@@ -81,7 +81,10 @@ function main(): void {
     // --- Producer: acquire a seal-capable key from our own slot, then seal. ---
     // seal takes no recipients: the key service already resolved the audience.
     sk.setCap(2); // tighten-only, for a legible remaining() below
-    const envelope = sk.seal(KEYEXPR, message);
+    // sealCurrent, not seal: it throws SupersededError once a newer generation is
+    // visible, which is how a producer notices the owner removed a reader. A long-lived
+    // producer reads keys/<rs>/** again before each publication and passes that set.
+    const envelope = sk.sealCurrent(KEYEXPR, message, bundlesJson);
     const remaining = sk.remaining();
     assert.equal(remaining, 1, "remaining after one seal");
 

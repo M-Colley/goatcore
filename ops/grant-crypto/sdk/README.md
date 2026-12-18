@@ -35,7 +35,9 @@ let member = secret_from_scalar(member_scalar)?; // raw 32-byte P-256 scalar
 
 // Producer: acquire a seal-capable key from your own slot, then seal.
 let mut sk = acquire_stream_key("example-set", bundles, "member", &member)?;
-let env = sk.seal(Context("data/example-set/status"), b"status snapshot")?;
+// seal_current refuses (Error::Superseded) once the owner has changed who may read;
+// a long-lived producer reads keys/<rs>/** again before each publication.
+let env = sk.seal_current(Context("data/example-set/status"), b"status snapshot", bundles)?;
 
 // Consumer: verify, admit, open.
 verify_bundle(&bundle, &verifying_key_from_spki(vk_spki_der)?)?;
@@ -81,4 +83,4 @@ A bare `cargo test` here builds only `core` + `capi` — `grant-keyd` is outside
 
 **Toolchain floors:** Rust ≥ 1.88 (`rust-version` in both crates; the patched RustCrypto dependencies require it), Go ≥ 1.22, Python ≥ 3.8, Node ≥ 20. The declared Rust minimum is checked separately in CI.
 
-Rust integrations use P-256 0.14 public key types. Upgrade a direct P-256 dependency alongside the SDK; wire bytes and C ABI version 1 are unchanged.
+Rust integrations use P-256 0.14 public key types. Upgrade a direct P-256 dependency alongside the SDK; wire bytes and the C ABI are unchanged by that upgrade.

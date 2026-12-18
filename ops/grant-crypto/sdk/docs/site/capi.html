@@ -66,7 +66,7 @@ const char *gc_error_message(int32_t code);</code></pre>
             <tr><td><code>GC_ERR_NO_SLOT</code></td><td>-5</td><td>The member has no slot / no held key (not in the audience).</td></tr>
             <tr><td><code>GC_ERR_MALFORMED</code></td><td>-6</td><td>A field was malformed (bad base64/length/key encoding, bad JSON).</td></tr>
             <tr><td><code>GC_ERR_ROTATION_REQUIRED</code></td><td>-7</td><td>The stream key hit its message-count cap and refuses to seal until rotation. A write-side reject, never a decrypt oracle; additive to the six-variant core taxonomy and frozen at this value thereafter.</td></tr>
-            <tr><td><code>GC_ERR_SUPERSEDED</code></td><td>-8</td><td>The held stream key's generation was superseded — a newer generation exists for this release set, so sealing under it would keep publishing to an audience the owner has already changed. A write-side local refusal in the same family as <code>GC_ERR_ROTATION_REQUIRED</code>; nothing on the wire observes it.</td></tr>
+            <tr><td><code>GC_ERR_SUPERSEDED</code></td><td>-8</td><td>The held stream key's generation was superseded — a newer generation exists for this release set, or the bundle set given to <code>gc_streamkey_seal_current</code> does not hold the key&rsquo;s own generation, so sealing under it would keep publishing to an audience the owner has already changed. A write-side local refusal in the same family as <code>GC_ERR_ROTATION_REQUIRED</code>; nothing on the wire observes it.</td></tr>
             <tr><td><code>GC_ERR_AUDIENCE_NOT_APPLIED</code></td><td>-9</td><td>An access change did not take effect: the bundle read back still grants a slot to a member that should have lost one, or withholds one from a member that should have gained one. Raised by the read-back confirmation, which exists because a publish returning success proves only that a write was attempted.</td></tr>
             <tr><td><code>GC_ERR_NULL_ARG</code></td><td>-100</td><td>A required pointer argument was NULL.</td></tr>
             <tr><td><code>GC_ERR_DISPOSED_HANDLE</code></td><td>-101</td><td>A handle was already disposed, never issued, or of the wrong type.</td></tr>
@@ -145,6 +145,17 @@ int32_t gc_streamkey_acquire(const uint8_t *bundles_json, uintptr_t len,
    gc_buf handle carrying the serialized Envelope to `out_buf`. */</span>
 int32_t gc_streamkey_seal(uint64_t sk, const char *keyexpr, const uint8_t *plaintext,
                           uintptr_t len, uint64_t *out_buf);
+
+<span class="cmt">/* Seal only while the key's generation is the current one, judged against
+   `bundles_json`: a JSON array of the bundles the producer sees on
+   keys/&lt;rs&gt;/** now, each verified first, read again before each call.
+   GC_ERR_SUPERSEDED, nothing sealed and no seal counted, when the set holds
+   a newer generation of the key's release set or does not hold the key's own
+   generation (an empty array, a failed read, a stale view). gc_streamkey_seal
+   makes no such check; a producer that publishes more than once calls this. */</span>
+int32_t gc_streamkey_seal_current(uint64_t sk, const char *keyexpr, const uint8_t *plaintext,
+                                  uintptr_t len, const uint8_t *bundles_json,
+                                  uintptr_t bundles_len, uint64_t *out_buf);
 
 <span class="cmt">/* Tighten the seal cap. Monotone: the core sets cap = min(current, requested),
    so a request can only lower it (a request at/above the current cap is a

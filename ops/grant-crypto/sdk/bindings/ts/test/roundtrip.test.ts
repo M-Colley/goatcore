@@ -43,7 +43,7 @@ function bundleJson(): Uint8Array {
 }
 
 test("abiVersion is the pinned lockstep version", () => {
-  assert.equal(abiVersion(), 1);
+  assert.equal(abiVersion(), 2);
 });
 
 test("producer seals and a member opens (write → read roundtrip)", () => {

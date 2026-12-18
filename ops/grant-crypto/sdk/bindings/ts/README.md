@@ -34,7 +34,10 @@ const enc = new TextEncoder();
 // --- Producer: acquire a stream key from your visible bundles and seal ---
 const id = Identity.create("example-set/prod", myScalar32);   // raw 32-byte P-256 scalar
 const sk = StreamKey.acquire(bundlesJson, "example-set", id); // highest-gen slot for this id
-const envelope = sk.seal("data/example-set/status", enc.encode("status snapshot"));
+// sealCurrent throws SupersededError once the owner has changed who may read: pass the
+// bundles keys/example-set/** shows now, each verified, read again before each publication.
+// On SupersededError read them again and acquire; stop publishing if that fails.
+const envelope = sk.sealCurrent("data/example-set/status", enc.encode("status snapshot"), bundlesJson);
 // publish `envelope` (bytes) on the "data/example-set/status" key-expression
 
 // --- Consumer: verify, admit, open ---

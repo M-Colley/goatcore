@@ -27,6 +27,7 @@ export {
   NoSlotError,
   MalformedError,
   RotationRequiredError,
+  SupersededError,
   NullArgError,
   DisposedHandleError,
   BadUtf8Error,

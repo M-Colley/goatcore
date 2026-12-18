@@ -42,6 +42,7 @@ from ._errors import (
     NoSlotError,
     NullArgError,
     RotationRequiredError,
+    SupersededError,
     UnsupportedSuiteError,
     UnwrapError,
     check,
@@ -66,6 +67,7 @@ __all__ = [
     "NoSlotError",
     "MalformedError",
     "RotationRequiredError",
+    "SupersededError",
     "DisposedHandleError",
     "NullArgError",
     "BadUtf8Error",
@@ -291,13 +293,44 @@ class StreamKey(_Managed):
         """Seal ``plaintext`` for publication on ``keyexpr`` under this key,
         returning the serialized ``Envelope`` (the in-band wire body). ``keyexpr``
         is bound as AEAD additional data. Raises :class:`RotationRequiredError`
-        once :attr:`remaining` reaches zero."""
+        once :attr:`remaining` reaches zero.
+
+        This does not check that the key's generation is still current: a producer
+        that holds its key and calls only ``seal`` keeps sealing for a member the
+        owner has since removed. A producer that publishes more than once uses
+        :meth:`seal_current`."""
         sk = self._live()
         data = _as_bytes(plaintext, "plaintext")
         out = c_uint64()
         check(
             lib.gc_streamkey_seal(sk, _cstr(keyexpr, "keyexpr"), data, len(data), byref(out)),
             "seal",
+        )
+        return take_buf(out.value)
+
+    def seal_current(self, keyexpr: str, plaintext, bundles_json) -> bytes:
+        """Seal only while this key's generation is the current one of its
+        release set, judged against ``bundles_json``: a JSON array of the bundles
+        the producer sees on ``keys/<rs>/**`` now, each verified first
+        (:func:`verify_bundle`). Read the bundles again before each call; the set
+        kept from :meth:`acquire` shows nothing new.
+
+        Raises :class:`SupersededError`, with nothing sealed and no seal counted,
+        when the set holds a newer generation or does not hold the key's own
+        generation (an empty array, a failed read, a stale view). Judged by
+        generation, not membership: a producer removed from its own audience is
+        refused too. On :class:`SupersededError` read the bundles again and
+        :meth:`acquire`; stop publishing if that fails. Otherwise as :meth:`seal`.
+        """
+        sk = self._live()
+        data = _as_bytes(plaintext, "plaintext")
+        bundles = _as_bytes(bundles_json, "bundles_json")
+        out = c_uint64()
+        check(
+            lib.gc_streamkey_seal_current(
+                sk, _cstr(keyexpr, "keyexpr"), data, len(data), bundles, len(bundles), byref(out)
+            ),
+            "seal_current",
         )
         return take_buf(out.value)
 

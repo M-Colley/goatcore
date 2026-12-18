@@ -79,6 +79,11 @@ def _load() -> CDLL:
 
 lib = _load()
 
+# The ABI version this binding is written against. Core and bindings ship in
+# lockstep from one tag; a library of another version is refused at import, so a
+# missing entry point is never worked around with a weaker one.
+ABI_VERSION = 2
+
 
 def _bind() -> None:
     """Declare the ABI signatures. Byte buffers are passed as ``c_char_p`` (a raw
@@ -88,6 +93,13 @@ def _bind() -> None:
 
     lib.gc_abi_version.argtypes = []
     lib.gc_abi_version.restype = c_uint32
+    found = int(lib.gc_abi_version())
+    if found != ABI_VERSION:
+        raise RuntimeError(
+            "the grant-crypto C ABI library is ABI version {found}; this binding "
+            "needs version {want}. Install the library and the binding from the "
+            "same release.".format(found=found, want=ABI_VERSION)
+        )
 
     lib.gc_error_message.argtypes = [c_int32]
     lib.gc_error_message.restype = c_char_p
@@ -118,6 +130,10 @@ def _bind() -> None:
     lib.gc_streamkey_dispose.restype = c_int32
     lib.gc_streamkey_seal.argtypes = [c_uint64, c_char_p, c_char_p, c_size_t, u64p]
     lib.gc_streamkey_seal.restype = c_int32
+    lib.gc_streamkey_seal_current.argtypes = [
+        c_uint64, c_char_p, c_char_p, c_size_t, c_char_p, c_size_t, u64p,
+    ]
+    lib.gc_streamkey_seal_current.restype = c_int32
 
     lib.gc_rotate.argtypes = [c_uint64, c_char_p, c_bool, c_char_p, c_size_t, u64p]
     lib.gc_rotate.restype = c_int32

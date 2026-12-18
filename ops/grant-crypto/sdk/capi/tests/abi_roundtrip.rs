@@ -70,8 +70,9 @@ fn buf_bytes(h: u64) -> Vec<u8> {
 }
 
 #[test]
-fn abi_version_is_one() {
-    assert_eq!(gc_abi_version(), 1);
+fn abi_version_is_two() {
+    // 2: gc_streamkey_seal_current joined the surface.
+    assert_eq!(gc_abi_version(), 2);
 }
 
 #[test]
@@ -598,4 +599,194 @@ fn null_and_bad_utf8_are_rejected() {
         unsafe { gc_identity_new(std::ptr::null(), scalar.as_ptr(), &mut h) },
         GC_ERR_NULL_ARG
     );
+}
+
+// ---- the current-generation seal guard through the ABI ----
+
+fn acquire(bundles: &str, rs: &CString, id: u64) -> (i32, u64) {
+    let mut sk = 0u64;
+    let rc =
+        unsafe { gc_streamkey_acquire(bundles.as_ptr(), bundles.len(), rs.as_ptr(), id, &mut sk) };
+    (rc, sk)
+}
+
+fn seal_current(sk: u64, keyexpr: &CString, pt: &[u8], bundles: &str) -> (i32, u64) {
+    let mut out = 0u64;
+    let rc = unsafe {
+        gc_streamkey_seal_current(
+            sk,
+            keyexpr.as_ptr(),
+            pt.as_ptr(),
+            pt.len(),
+            bundles.as_ptr(),
+            bundles.len(),
+            &mut out,
+        )
+    };
+    (rc, out)
+}
+
+fn remaining(sk: u64) -> u64 {
+    let mut n = 0u64;
+    assert_eq!(unsafe { gc_streamkey_remaining(sk, &mut n) }, GC_OK);
+    n
+}
+
+fn array(bundles: &[&[u8]]) -> String {
+    let parts: Vec<&str> = bundles
+        .iter()
+        .map(|b| std::str::from_utf8(b).unwrap())
+        .collect();
+    format!("[{}]", parts.join(","))
+}
+
+#[test]
+fn seal_current_refuses_a_superseded_key_and_the_removed_reader_stays_out() {
+    let rs = "capi-seal-current";
+    let rs_c = CString::new(rs).unwrap();
+    let keyexpr = CString::new("data/capi-seal-current/cop").unwrap();
+    let producer = party("capi-seal-current/prod");
+    let leaving = party("capi-seal-current/leaving");
+    let (gen1, _) = signed_bundle(rs, 1, &[&producer, &leaving]);
+    let only_gen1 = array(&[&gen1]);
+
+    let prod_id = identity(&producer);
+    let (rc, sk) = acquire(&only_gen1, &rs_c, prod_id);
+    assert_eq!(rc, GC_OK, "acquire gen 1");
+
+    // While generation 1 is the newest, the guarded seal works and the reader opens it.
+    let (rc, buf) = seal_current(sk, &keyexpr, b"before", &only_gen1);
+    assert_eq!(rc, GC_OK, "seal_current on the current generation");
+    let before = buf_bytes(buf);
+    let reader_id = identity(&leaving);
+    let mut ks = 0u64;
+    assert_eq!(unsafe { gc_keystore_new(&mut ks) }, GC_OK);
+    let mut had = false;
+    assert_eq!(
+        unsafe { gc_keystore_admit(ks, reader_id, gen1.as_ptr(), gen1.len(), &mut had) },
+        GC_OK
+    );
+    assert!(had);
+    let mut opened = 0u64;
+    assert_eq!(
+        unsafe {
+            gc_keystore_open(
+                ks,
+                keyexpr.as_ptr(),
+                before.as_ptr(),
+                before.len(),
+                &mut opened,
+            )
+        },
+        GC_OK
+    );
+    assert_eq!(buf_bytes(opened), b"before");
+
+    // The owner removes the reader: generation 2 has no slot for it.
+    let (gen2, _) = signed_bundle(rs, 2, &[&producer]);
+    let both = array(&[&gen1, &gen2]);
+    let left = remaining(sk);
+    let (rc, buf) = seal_current(sk, &keyexpr, b"after", &both);
+    assert_eq!(rc, GC_ERR_SUPERSEDED, "the held gen-1 key must refuse");
+    assert_eq!(buf, 0, "a refusal writes no buffer");
+    assert_eq!(remaining(sk), left, "a refusal counts no seal");
+
+    // A view that does not hold the key's own generation shows nothing: refused too.
+    let (other, _) = signed_bundle("capi-seal-current-other", 1, &[&producer]);
+    for view in ["[]".to_string(), array(&[&other])] {
+        let (rc, buf) = seal_current(sk, &keyexpr, b"after", &view);
+        assert_eq!(rc, GC_ERR_SUPERSEDED, "view {view:.20} proves nothing");
+        assert_eq!(buf, 0);
+    }
+    assert_eq!(
+        seal_current(sk, &keyexpr, b"after", "{not json").0,
+        GC_ERR_MALFORMED
+    );
+    let mut out = 0u64;
+    assert_eq!(
+        unsafe {
+            gc_streamkey_seal_current(
+                sk,
+                keyexpr.as_ptr(),
+                b"after".as_ptr(),
+                5,
+                std::ptr::null(),
+                0,
+                &mut out,
+            )
+        },
+        GC_ERR_NULL_ARG
+    );
+    assert_eq!(remaining(sk), left, "no refusal counted a seal");
+
+    // The producer acquires again, gets generation 2, and seals under it.
+    let (rc, sk2) = acquire(&both, &rs_c, prod_id);
+    assert_eq!(rc, GC_OK, "acquire gen 2");
+    let (rc, buf) = seal_current(sk2, &keyexpr, b"after", &both);
+    assert_eq!(rc, GC_OK, "the gen-2 key seals");
+    let after = buf_bytes(buf);
+    let env: serde_json::Value = serde_json::from_slice(&after).unwrap();
+    assert_eq!(env["gen"], 2);
+
+    // The removed reader has no slot in generation 2 and cannot open the new message.
+    let mut had = true;
+    assert_eq!(
+        unsafe { gc_keystore_admit(ks, reader_id, gen2.as_ptr(), gen2.len(), &mut had) },
+        GC_OK
+    );
+    assert!(!had, "the removed reader has no gen-2 slot");
+    let mut opened = 0u64;
+    assert_eq!(
+        unsafe {
+            gc_keystore_open(
+                ks,
+                keyexpr.as_ptr(),
+                after.as_ptr(),
+                after.len(),
+                &mut opened,
+            )
+        },
+        GC_ERR_NO_SLOT
+    );
+
+    // A disposed key is a disposed handle on the guarded entry as well.
+    assert_eq!(gc_streamkey_dispose(sk), GC_OK);
+    assert_eq!(
+        seal_current(sk, &keyexpr, b"x", &both).0,
+        GC_ERR_DISPOSED_HANDLE
+    );
+    gc_streamkey_dispose(sk2);
+    gc_keystore_dispose(ks);
+    gc_identity_dispose(prod_id);
+    gc_identity_dispose(reader_id);
+}
+
+#[test]
+fn seal_current_refuses_a_producer_removed_from_its_own_audience() {
+    // Acquire picks the highest generation WITH a slot for the producer, so a producer
+    // dropped by generation 2 gets generation 1 back. The guard must still refuse.
+    let rs = "capi-seal-current-dropped";
+    let rs_c = CString::new(rs).unwrap();
+    let keyexpr = CString::new("data/capi-seal-current-dropped/cop").unwrap();
+    let producer = party("capi-seal-current-dropped/prod");
+    let other = party("capi-seal-current-dropped/other");
+    let (gen1, _) = signed_bundle(rs, 1, &[&producer]);
+    let (gen2, _) = signed_bundle(rs, 2, &[&other]);
+    let both = array(&[&gen1, &gen2]);
+
+    let prod_id = identity(&producer);
+    let (rc, sk) = acquire(&both, &rs_c, prod_id);
+    assert_eq!(rc, GC_OK, "acquire falls back to gen 1");
+    let (rc, buf) = seal_current(sk, &keyexpr, b"x", &both);
+    assert_eq!(rc, GC_ERR_SUPERSEDED);
+    assert_eq!(buf, 0);
+
+    gc_streamkey_dispose(sk);
+    gc_identity_dispose(prod_id);
+}
+
+#[test]
+fn superseded_has_its_own_diagnostic_string() {
+    let msg = unsafe { std::ffi::CStr::from_ptr(gc_error_message(GC_ERR_SUPERSEDED)) };
+    assert!(msg.to_str().unwrap().contains("superseded"));
 }

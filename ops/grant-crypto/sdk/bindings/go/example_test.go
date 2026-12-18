@@ -99,7 +99,10 @@ func Example() {
 	if err := sk.SetCap(defaultSealCap - rem + 2); err != nil {
 		panic(err)
 	}
-	envelope, err := sk.Seal(keyexpr, []byte("brigade COP snapshot"))
+	// SealCurrent, not Seal: it refuses with ErrSuperseded once a newer generation is
+	// visible, which is how a producer notices the owner removed a reader. A long-lived
+	// producer reads keys/<rs>/** again before each publication and passes that set.
+	envelope, err := sk.SealCurrent(keyexpr, []byte("brigade COP snapshot"), bundles)
 	if err != nil {
 		panic(err)
 	}

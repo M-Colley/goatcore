@@ -52,7 +52,11 @@ def main() -> int:
         # seal takes no recipients: the key service already resolved the audience.
         with gc.StreamKey.acquire(bundles_json, RELEASE_SET, ident) as sk:
             sk.set_cap(2)  # tighten-only, for a legible `remaining` below
-            envelope = sk.seal(KEYEXPR, message)
+            # seal_current, not seal: it raises SupersededError once a newer
+            # generation is visible, which is how a producer notices the owner
+            # removed a reader. A long-lived producer reads keys/<rs>/** again
+            # before each publication and passes that set.
+            envelope = sk.seal_current(KEYEXPR, message, bundles_json)
             remaining = sk.remaining
             assert remaining == 1, f"remaining after one seal = {remaining}, want 1"
 

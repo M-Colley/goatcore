@@ -35,8 +35,8 @@ func freshScalar(t *testing.T) []byte {
 }
 
 func TestABIVersion(t *testing.T) {
-	if got := gc.ABIVersion(); got != 1 {
-		t.Fatalf("ABIVersion = %d, want 1", got)
+	if got := gc.ABIVersion(); got != 2 {
+		t.Fatalf("ABIVersion = %d, want 2", got)
 	}
 }
 
@@ -407,5 +407,115 @@ func TestFinalizerReportsLeak(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 			// retry GC
 		}
+	}
+}
+
+// bundleAtGen returns the committed base bundle with its generation replaced. The
+// signature no longer matches, which the current-generation guard does not read: it
+// judges by release set and generation only (the C ABI tests use really signed
+// generations with different audiences).
+func bundleAtGen(t *testing.T, v *vectors, rs string, gen uint64) json.RawMessage {
+	t.Helper()
+	var b map[string]json.RawMessage
+	if err := json.Unmarshal(v.Artifacts["base"].Bundle, &b); err != nil {
+		t.Fatalf("parse base bundle: %v", err)
+	}
+	b["gen"], _ = json.Marshal(gen)
+	b["rs"], _ = json.Marshal(rs)
+	out, err := json.Marshal(b)
+	if err != nil {
+		t.Fatalf("marshal bundle: %v", err)
+	}
+	return out
+}
+
+func baseGen(t *testing.T, v *vectors) uint64 {
+	t.Helper()
+	var b struct {
+		Gen uint64 `json:"gen"`
+	}
+	if err := json.Unmarshal(v.Artifacts["base"].Bundle, &b); err != nil {
+		t.Fatalf("parse base bundle: %v", err)
+	}
+	return b.Gen
+}
+
+// TestSealCurrentRefusesASupersededKey is the generation-change test: a held key seals
+// while its generation is the newest visible, and refuses with ErrSuperseded, sealing
+// and counting nothing, once a newer generation of its release set is visible or its
+// own generation is not in the view.
+func TestSealCurrentRefusesASupersededKey(t *testing.T) {
+	v := loadVectors(t)
+	id, err := gc.NewIdentity("member", memberScalar(t, v, "member"))
+	if err != nil {
+		t.Fatalf("new identity: %v", err)
+	}
+	defer id.Close()
+	current := bundlesArray(t, v, "base")
+	sk, err := gc.AcquireStreamKey(current, "coalition-air", id)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer sk.Close()
+
+	const keyexpr = "data/coalition-air/cop"
+	env, err := sk.SealCurrent(keyexpr, []byte("before"), current)
+	if err != nil {
+		t.Fatalf("SealCurrent on the current generation: %v", err)
+	}
+	ks, err := gc.NewKeyStore()
+	if err != nil {
+		t.Fatalf("new keystore: %v", err)
+	}
+	defer ks.Close()
+	if _, err := ks.Admit(id, v.Artifacts["base"].Bundle); err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	if got, err := ks.Open(keyexpr, env); err != nil || string(got) != "before" {
+		t.Fatalf("open = %q, %v", got, err)
+	}
+
+	gen := baseGen(t, v)
+	base := v.Artifacts["base"].Bundle
+	newer := bundleAtGen(t, v, "coalition-air", gen+1)
+	older := bundleAtGen(t, v, "coalition-air", gen-1)
+	elsewhere := bundleAtGen(t, v, "another-set", gen)
+	arr := func(bs ...json.RawMessage) []byte {
+		out, err := json.Marshal(bs)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return out
+	}
+	before, err := sk.Remaining()
+	if err != nil {
+		t.Fatalf("remaining: %v", err)
+	}
+	for name, view := range map[string][]byte{
+		"a newer generation is visible": arr(base, newer),
+		"an empty view":                 []byte("[]"),
+		"only another release set":      arr(elsewhere),
+		"only an older generation":      arr(older),
+	} {
+		if out, err := sk.SealCurrent(keyexpr, []byte("after"), view); !errors.Is(err, gc.ErrSuperseded) || out != nil {
+			t.Fatalf("%s: SealCurrent = %q, %v; want ErrSuperseded", name, out, err)
+		}
+	}
+	if _, err := sk.SealCurrent(keyexpr, []byte("after"), []byte("{not json")); !errors.Is(err, gc.ErrMalformed) {
+		t.Fatalf("bad bundles JSON = %v, want ErrMalformed", err)
+	}
+	if _, err := sk.SealCurrent(keyexpr, []byte("after"), nil); !errors.Is(err, gc.ErrMalformed) {
+		t.Fatalf("nil bundles = %v, want ErrMalformed", err)
+	}
+	after, err := sk.Remaining()
+	if err != nil {
+		t.Fatalf("remaining: %v", err)
+	}
+	if after != before {
+		t.Fatalf("refused seals were counted: remaining %d -> %d", before, after)
+	}
+	// Another release set's newer generation does not supersede this key.
+	if _, err := sk.SealCurrent(keyexpr, []byte("after"), arr(base, bundleAtGen(t, v, "another-set", gen+5))); err != nil {
+		t.Fatalf("another release set superseded this key: %v", err)
 	}
 }

@@ -25,6 +25,7 @@ export const Code = {
   NoSlot: -5,
   Malformed: -6,
   RotationRequired: -7,
+  Superseded: -8,
   NullArg: -100,
   DisposedHandle: -101,
   BadUtf8: -102,
@@ -66,6 +67,13 @@ export class NoSlotError extends GrantCryptoError {}
 export class MalformedError extends GrantCryptoError {}
 /** `GC_ERR_ROTATION_REQUIRED` (-7): the stream key hit its message-count cap; rotate to continue. */
 export class RotationRequiredError extends GrantCryptoError {}
+/**
+ * `GC_ERR_SUPERSEDED` (-8): the stream key is not shown to be the current generation of
+ * its release set — the bundles given to `sealCurrent` hold a newer generation, or do
+ * not hold the key's own. Read the bundles again and acquire a new key; stop publishing
+ * if that fails.
+ */
+export class SupersededError extends GrantCryptoError {}
 /** `GC_ERR_NULL_ARG` (-100): a required pointer argument was NULL (a binding bug if it ever surfaces). */
 export class NullArgError extends GrantCryptoError {}
 /** `GC_ERR_DISPOSED_HANDLE` (-101): a handle was already disposed, never issued, or of the wrong type. */
@@ -85,6 +93,7 @@ const BY_CODE: ReadonlyMap<number, new (code: number, message: string) => GrantC
     [Code.NoSlot, NoSlotError],
     [Code.Malformed, MalformedError],
     [Code.RotationRequired, RotationRequiredError],
+    [Code.Superseded, SupersededError],
     [Code.NullArg, NullArgError],
     [Code.DisposedHandle, DisposedHandleError],
     [Code.BadUtf8, BadUtf8Error],

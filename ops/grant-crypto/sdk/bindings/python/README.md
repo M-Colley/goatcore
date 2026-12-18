@@ -48,7 +48,14 @@ A producer (a member of the release-set) acquires a stream key and seals:
 ```python
 with gc.Identity("example-set/prod", producer_scalar) as ident:
     with gc.StreamKey.acquire(bundles_json, "example-set", ident) as sk:
-        envelope_json = sk.seal("data/example-set/feed", b"example snapshot")
+        # bundles_json: what keys/example-set/** shows now, each bundle verified,
+        # read again before each publication.
+        try:
+            envelope_json = sk.seal_current(
+                "data/example-set/feed", b"example snapshot", bundles_json
+            )
+        except gc.SupersededError:
+            raise  # the owner changed who may read: acquire again, stop if that fails
         # publish envelope_json on the topic; sk.remaining tells you seals left
 ```
 
@@ -69,7 +76,7 @@ with gc.Identity("example-set/con", member_scalar) as ident:
 | --- | --- |
 | `Identity(member_id, scalar32)` | member id + private key; `.set_hybrid(seed32)` adds the member's hybrid (X-Wing, suite `v2-x25519-mlkem768`) key so its v2 slots open too; `.rotate(new_scalar32, keep_access=False, bundles_json=b"[]")` |
 | `KeyStore()` | `.admit(identity, bundle_json) -> bool`, `.open(keyexpr, envelope_json) -> bytes` |
-| `StreamKey.acquire(bundles_json, rs, identity)` | `.seal(keyexpr, plaintext) -> bytes`, `.remaining`, `.set_cap(n)` |
+| `StreamKey.acquire(bundles_json, rs, identity)` | `.seal_current(keyexpr, plaintext, bundles_json) -> bytes` (refuses a superseded key), `.seal(keyexpr, plaintext) -> bytes` (no generation check), `.remaining`, `.set_cap(n)` |
 | `verify_bundle(bundle_json, vk_spki_der)` | raises on bad signature / malformed |
 
 All wire arguments are **bytes** (bundle / envelope / receipt JSON, plaintext,

@@ -24,7 +24,7 @@ class GrantCryptoError(Exception):
         self.code = code
 
 
-# ---- the frozen reject / capability taxonomy (GC_ERR_* -1 .. -7) ----
+# ---- the frozen reject / capability taxonomy (GC_ERR_* -1 .. -8) ----
 
 
 class UnsupportedSuiteError(GrantCryptoError):
@@ -66,6 +66,14 @@ class RotationRequiredError(GrantCryptoError):
     write-side local refusal — nothing on the wire, never a decrypt oracle."""
 
 
+class SupersededError(GrantCryptoError):
+    """``GC_ERR_SUPERSEDED`` (-8). The stream key is not shown to be the current
+    generation of its release set: the bundles given to ``seal_current`` hold a
+    newer generation, or do not hold the key's own. A write-side local refusal;
+    read the bundles again and acquire a new key, and stop publishing if that
+    fails."""
+
+
 class DisposedHandleError(GrantCryptoError):
     """``GC_ERR_DISPOSED_HANDLE`` (-101). A handle was already disposed, never
     issued, or of the wrong type. Raised on any use-after-close."""
@@ -97,6 +105,7 @@ _CODE_TO_EXC = {
     -5: NoSlotError,
     -6: MalformedError,
     -7: RotationRequiredError,
+    -8: SupersededError,
     -100: NullArgError,
     -101: DisposedHandleError,
     -102: BadUtf8Error,

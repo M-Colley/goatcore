@@ -16,7 +16,9 @@
 //	defer prod.Close()
 //	sk, _ := grantcrypto.AcquireStreamKey(bundlesJSON, "coalition-air", prod)
 //	defer sk.Close()
-//	envelope, _ := sk.Seal("data/coalition-air/cop", []byte("brigade COP snapshot"))
+//	// SealCurrent refuses (ErrSuperseded) once the owner has changed who may read;
+//	// bundlesJSON is what keys/coalition-air/** shows now, read again before each seal.
+//	envelope, _ := sk.SealCurrent("data/coalition-air/cop", []byte("brigade COP snapshot"), bundlesJSON)
 //
 //	// Consumer: verify the bundle, admit your slot, open the message.
 //	con, _ := grantcrypto.NewIdentity("coalition-air/con", conScalar32)
@@ -56,7 +58,8 @@
 // Errors are exported sentinels mapped 1:1 from the C ABI status codes and compared
 // with errors.Is (see errors.go). The taxonomy preserves the design's capability-vs-reject
 // distinction: ErrUnsupportedSuite is a pre-key capability signal, ErrRotationRequired is
-// the write-side seal-cap refusal, ErrNoSlot ("not in the audience") is a normal outcome,
+// the write-side seal-cap refusal, ErrSuperseded is the write-side refusal of a key that
+// is not shown to be the current generation, ErrNoSlot ("not in the audience") is a normal outcome,
 // and the read-side rejects (ErrDecrypt, ErrUnwrap, ErrBadSignature) are advisory — never
 // a decrypt oracle.
 //

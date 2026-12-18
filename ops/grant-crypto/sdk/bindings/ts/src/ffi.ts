@@ -76,6 +76,22 @@ function resolveLibPath(): string {
 
 const lib = koffi.load(resolveLibPath());
 
+/**
+ * The ABI version this binding is written against. Core and bindings ship in lockstep
+ * from one tag; a library of another version is refused at load, so a missing entry
+ * point is never worked around with a weaker one.
+ */
+export const ABI_VERSION = 2;
+{
+  const found = lib.func("uint32_t gc_abi_version()")() as number;
+  if (found !== ABI_VERSION) {
+    throw new Error(
+      `grant-crypto: the C ABI library is ABI version ${found}; this binding needs ` +
+        `version ${ABI_VERSION}. Install the library and the binding from the same release.`,
+    );
+  }
+}
+
 // C ABI symbol table. Signatures mirror grant_crypto.h verbatim; `size_t` stands in
 // for the header's `uintptr_t` (identical width on every supported platform). Buffer
 // arguments are passed as Node Buffers/Uint8Arrays; `_Out_ T*` params take a one-element
@@ -107,6 +123,10 @@ export const gc = {
   streamkey_dispose: lib.func("int32_t gc_streamkey_dispose(uint64_t h)"),
   streamkey_seal: lib.func(
     "int32_t gc_streamkey_seal(uint64_t sk, const char* keyexpr, const uint8_t* plaintext, size_t len, _Out_ uint64_t* out_buf)",
+  ),
+
+  streamkey_seal_current: lib.func(
+    "int32_t gc_streamkey_seal_current(uint64_t sk, const char* keyexpr, const uint8_t* plaintext, size_t len, const uint8_t* bundles_json, size_t bundles_len, _Out_ uint64_t* out_buf)",
   ),
 
   rotate: lib.func(

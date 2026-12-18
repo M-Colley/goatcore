@@ -53,8 +53,9 @@
 /**
  * A required pointer argument was NULL.
  * The held stream key's generation was superseded — a newer generation exists for this
- * release set. A write-side local refusal in the same family as
- * `GC_ERR_ROTATION_REQUIRED`; nothing on the wire observes it.
+ * release set, or the bundle set given to `gc_streamkey_seal_current` does not hold the
+ * key's own generation and so cannot show it is current. A write-side local refusal in
+ * the same family as `GC_ERR_ROTATION_REQUIRED`; nothing on the wire observes it.
  */
 #define GC_ERR_SUPERSEDED -8
 
@@ -193,12 +194,39 @@ int32_t gc_streamkey_dispose(uint64_t h);
  * Seal `plaintext` for publication on `keyexpr` under the acquired stream key.
  * `keyexpr` is bound as AEAD additional data. On success writes a `gc_buf` handle
  * carrying the serialized `Envelope` (the in-band wire body) to `out_buf`.
+ *
+ * This entry does **not** check that the key's generation is still current: a producer
+ * that holds its key and calls only this keeps sealing for a member the owner has since
+ * removed. A producer that publishes more than once uses `gc_streamkey_seal_current`;
+ * this entry is for a caller that enforces the generation by its own means.
  */
 int32_t gc_streamkey_seal(uint64_t sk,
                           const char *keyexpr,
                           const uint8_t *plaintext,
                           uintptr_t len,
                           uint64_t *out_buf);
+
+/**
+ * Seal only while the stream key's generation is the current one, judged against
+ * `bundles_json`: a JSON array of the bundles the producer sees on `keys/<rs>/**` now,
+ * each verified first (`gc_verify_bundle`). Read the bundles again before each call; a
+ * set kept from the acquire shows nothing new.
+ *
+ * `GC_ERR_SUPERSEDED`, and nothing sealed and no seal counted, when the set holds a
+ * newer generation of the key's release set, or does not hold the key's own generation
+ * (an empty array, a failed read passed on as an empty array, a stale view): the caller
+ * reads the bundles again and acquires a new key, and stops publishing if that fails.
+ * Judged by generation, not by membership, so a producer removed from its own audience
+ * is refused too. Bundles of other release sets are ignored. `GC_ERR_MALFORMED` for bad
+ * JSON; `GC_ERR_NULL_ARG` for a NULL `bundles_json`. Otherwise as `gc_streamkey_seal`.
+ */
+int32_t gc_streamkey_seal_current(uint64_t sk,
+                                  const char *keyexpr,
+                                  const uint8_t *plaintext,
+                                  uintptr_t len,
+                                  const uint8_t *bundles_json,
+                                  uintptr_t bundles_len,
+                                  uint64_t *out_buf);
 
 /**
  * Rotate the identity handle's leaf key to `new_scalar32` (raw 32-byte P-256 scalar —

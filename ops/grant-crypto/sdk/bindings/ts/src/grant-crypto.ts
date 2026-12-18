@@ -277,12 +277,47 @@ export class StreamKey {
    * bound as AEAD additional data. Returns the serialized `Envelope` (the in-band wire
    * body) as a fresh `Uint8Array`. Throws {@link RotationRequiredError} once the cap is
    * reached.
+   *
+   * This does not check that the key's generation is still current: a producer that
+   * holds its key and calls only `seal` keeps sealing for a member the owner has since
+   * removed. A producer that publishes more than once uses {@link StreamKey.sealCurrent}.
    */
   seal(keyexpr: string, plaintext: Uint8Array): Uint8Array {
     checkNoNul(keyexpr, "keyexpr");
     const bytes = asBytes(plaintext);
     const out: [number] = [0];
     check(gc.streamkey_seal(this.#liveHandle(), keyexpr, bytes, bytes.length, out));
+    return takeBuffer(out[0]);
+  }
+
+  /**
+   * Seal only while this key's generation is the current one of its release set, judged
+   * against `bundlesJson`: a JSON array of the bundles the producer sees on
+   * `keys/<rs>/**` now, each verified first ({@link verifyBundle}). Read the bundles
+   * again before each call; the set kept from {@link StreamKey.acquire} shows nothing new.
+   *
+   * Throws {@link SupersededError}, with nothing sealed and no seal counted, when the set
+   * holds a newer generation or does not hold the key's own generation (an empty array,
+   * a failed read, a stale view). Judged by generation, not membership: a producer
+   * removed from its own audience is refused too. On {@link SupersededError} read the
+   * bundles again and acquire; stop publishing if that fails. Otherwise as `seal`.
+   */
+  sealCurrent(keyexpr: string, plaintext: Uint8Array, bundlesJson: Uint8Array): Uint8Array {
+    checkNoNul(keyexpr, "keyexpr");
+    const bytes = asBytes(plaintext);
+    const bundles = asBytes(bundlesJson);
+    const out: [number] = [0];
+    check(
+      gc.streamkey_seal_current(
+        this.#liveHandle(),
+        keyexpr,
+        bytes,
+        bytes.length,
+        bundles,
+        bundles.length,
+        out,
+      ),
+    );
     return takeBuffer(out[0]);
   }
 

@@ -349,6 +349,10 @@ func (sk *StreamKey) Close() error { return sk.h.close(sk) }
 // serialized Envelope (the in-band wire body). keyexpr is bound as AEAD additional
 // data; the core supplies a fresh random nonce and stamps (suite, rs, gen). ErrRotationRequired
 // once the message-count cap is reached — seal refuses until the identity rotates.
+//
+// Seal does not check that the key's generation is still current: a producer that
+// holds its key and calls only Seal keeps sealing for a member the owner has since
+// removed. A producer that publishes more than once uses SealCurrent.
 func (sk *StreamKey) Seal(keyexpr string, plaintext []byte) ([]byte, error) {
 	if err := checkNoNUL(keyexpr); err != nil {
 		return nil, err
@@ -368,6 +372,44 @@ func (sk *StreamKey) Seal(keyexpr string, plaintext []byte) ([]byte, error) {
 		&out,
 	)
 	runtime.KeepAlive(plaintext)
+	if err := errFromCode(code); err != nil {
+		return nil, err
+	}
+	return bufBytes(out)
+}
+
+// SealCurrent seals only while this key's generation is the current one of its release
+// set, judged against bundlesJSON: a JSON array of the bundles the producer sees on
+// keys/<rs>/** now, each verified first (VerifyBundle). Read the bundles again before
+// each call; the set kept from AcquireStreamKey shows nothing new.
+//
+// ErrSuperseded, with nothing sealed and no seal counted, when the set holds a newer
+// generation or does not hold the key's own generation (an empty array, a failed read,
+// a stale view). Judged by generation, not membership: a producer removed from its own
+// audience is refused too. On ErrSuperseded read the bundles again and call
+// AcquireStreamKey; stop publishing if that fails. Otherwise as Seal.
+func (sk *StreamKey) SealCurrent(keyexpr string, plaintext, bundlesJSON []byte) ([]byte, error) {
+	if err := checkNoNUL(keyexpr); err != nil {
+		return nil, err
+	}
+	skid, err := sk.h.value()
+	if err != nil {
+		return nil, err
+	}
+	cKE := C.CString(keyexpr)
+	defer C.free(unsafe.Pointer(cKE))
+	var out C.uint64_t
+	code := C.gc_streamkey_seal_current(
+		skid,
+		cKE,
+		bytePtr(plaintext),
+		C.uintptr_t(len(plaintext)),
+		bytePtr(bundlesJSON),
+		C.uintptr_t(len(bundlesJSON)),
+		&out,
+	)
+	runtime.KeepAlive(plaintext)
+	runtime.KeepAlive(bundlesJSON)
 	if err := errFromCode(code); err != nil {
 		return nil, err
 	}

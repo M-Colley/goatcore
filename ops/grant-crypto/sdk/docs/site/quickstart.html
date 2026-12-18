@@ -110,7 +110,8 @@ let member = secret_from_scalar(member_scalar)?; <span class="cmt">// raw 32-byt
 
 <span class="cmt">// Producer: acquire a seal-capable key from your own slot, then seal.</span>
 let mut sk = acquire_stream_key("example-set", bundles, "member", &member)?;
-let env = sk.seal(Context("data/example-set/feed"), b"example snapshot")?;
+<span class="cmt">// seal_current refuses (Superseded) once the owner has changed who may read.</span>
+let env = sk.seal_current(Context("data/example-set/feed"), b"example snapshot", bundles)?;
 
 <span class="cmt">// Consumer: verify, admit, open.</span>
 verify_bundle(&bundle, &verifying_key_from_spki(vk_spki_der)?)?;
@@ -138,7 +139,8 @@ defer id.Close()
 <span class="cmt">// Producer: acquire a seal-capable key from your own bundle slot, then seal.</span>
 sk, _ := gc.AcquireStreamKey(bundlesJSON, "example-set", id) <span class="cmt">// highest-gen slot for this id</span>
 defer sk.Close()
-envelope, _ := sk.Seal("data/example-set/feed", []byte("example snapshot"))
+<span class="cmt">// SealCurrent refuses (ErrSuperseded) once the owner has changed who may read.</span>
+envelope, _ := sk.SealCurrent("data/example-set/feed", []byte("example snapshot"), bundlesJSON)
 
 <span class="cmt">// Consumer: verify the bundle, admit your slot, open the message.</span>
 if err := gc.VerifyBundle(bundleJSON, keyServiceVKDER); err != nil {
@@ -185,7 +187,8 @@ with gc.Identity("example-set/con", member_scalar) as ident, gc.KeyStore() as ks
             <figcaption>bindings/python/README.md — produce + rotate</figcaption>
             <pre><code>with gc.Identity("example-set/prod", producer_scalar) as ident:
     with gc.StreamKey.acquire(bundles_json, "example-set", ident) as sk:
-        envelope_json = sk.seal("data/example-set/feed", b"example snapshot")
+        <span class="cmt"># seal_current raises SupersededError once the owner has changed who may read.</span>
+        envelope_json = sk.seal_current("data/example-set/feed", b"example snapshot", bundles_json)
         <span class="cmt"># publish envelope_json on the topic; sk.remaining tells you seals left</span>
 
     receipt = ident.rotate(new_scalar)   <span class="cmt"># Destroy (default): full forward secrecy</span>
@@ -214,7 +217,8 @@ const enc = new TextEncoder();
 <span class="cmt">// --- Producer: acquire a stream key from your visible bundles and seal ---</span>
 const id = Identity.create("example-set/prod", myScalar32);   <span class="cmt">// raw 32-byte P-256 scalar</span>
 const sk = StreamKey.acquire(bundlesJson, "example-set", id); <span class="cmt">// highest-gen slot for this id</span>
-const envelope = sk.seal("data/example-set/feed", enc.encode("example snapshot"));
+<span class="cmt">// sealCurrent throws SupersededError once the owner has changed who may read.</span>
+const envelope = sk.sealCurrent("data/example-set/feed", enc.encode("example snapshot"), bundlesJson);
 <span class="cmt">// publish `envelope` (bytes) on the "data/example-set/feed" key-expression</span>
 
 <span class="cmt">// --- Consumer: verify, admit, open ---</span>

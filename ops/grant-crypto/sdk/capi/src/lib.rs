@@ -61,8 +61,9 @@ pub const GC_ERR_MALFORMED: i32 = -6;
 pub const GC_ERR_ROTATION_REQUIRED: i32 = -7;
 /// A required pointer argument was NULL.
 /// The held stream key's generation was superseded — a newer generation exists for this
-/// release set. A write-side local refusal in the same family as
-/// `GC_ERR_ROTATION_REQUIRED`; nothing on the wire observes it.
+/// release set, or the bundle set given to `gc_streamkey_seal_current` does not hold the
+/// key's own generation and so cannot show it is current. A write-side local refusal in
+/// the same family as `GC_ERR_ROTATION_REQUIRED`; nothing on the wire observes it.
 pub const GC_ERR_SUPERSEDED: i32 = -8;
 /// An access change did not take effect: the bundle read back still grants a slot to a
 /// member that should have lost one, or withholds one it should have gained.
@@ -93,7 +94,7 @@ fn map_core_err(e: CoreError) -> i32 {
 /// tag, so there is no cross-version ABI promise (SONAME-pinned).
 #[no_mangle]
 pub extern "C" fn gc_abi_version() -> u32 {
-    1
+    2
 }
 
 /// A static, human-readable string for a status code (diagnostics only — never
@@ -110,6 +111,8 @@ pub extern "C" fn gc_error_message(code: i32) -> *const c_char {
         GC_ERR_NO_SLOT => c"no slot",
         GC_ERR_MALFORMED => c"malformed input",
         GC_ERR_ROTATION_REQUIRED => c"rotation required (seal cap reached)",
+        GC_ERR_SUPERSEDED => c"stream key superseded (not shown to be the current generation)",
+        GC_ERR_AUDIENCE_NOT_APPLIED => c"audience change not applied",
         GC_ERR_NULL_ARG => c"null argument",
         GC_ERR_DISPOSED_HANDLE => c"disposed or invalid handle",
         GC_ERR_BAD_UTF8 => c"invalid utf-8",
@@ -566,12 +569,66 @@ pub extern "C" fn gc_streamkey_dispose(h: u64) -> i32 {
 /// Seal `plaintext` for publication on `keyexpr` under the acquired stream key.
 /// `keyexpr` is bound as AEAD additional data. On success writes a `gc_buf` handle
 /// carrying the serialized `Envelope` (the in-band wire body) to `out_buf`.
+///
+/// This entry does **not** check that the key's generation is still current: a producer
+/// that holds its key and calls only this keeps sealing for a member the owner has since
+/// removed. A producer that publishes more than once uses `gc_streamkey_seal_current`;
+/// this entry is for a caller that enforces the generation by its own means.
 #[no_mangle]
 pub unsafe extern "C" fn gc_streamkey_seal(
     sk: u64,
     keyexpr: *const c_char,
     plaintext: *const u8,
     len: usize,
+    out_buf: *mut u64,
+) -> i32 {
+    seal_through(sk, keyexpr, plaintext, len, None, out_buf)
+}
+
+/// Seal only while the stream key's generation is the current one, judged against
+/// `bundles_json`: a JSON array of the bundles the producer sees on `keys/<rs>/**` now,
+/// each verified first (`gc_verify_bundle`). Read the bundles again before each call; a
+/// set kept from the acquire shows nothing new.
+///
+/// `GC_ERR_SUPERSEDED`, and nothing sealed and no seal counted, when the set holds a
+/// newer generation of the key's release set, or does not hold the key's own generation
+/// (an empty array, a failed read passed on as an empty array, a stale view): the caller
+/// reads the bundles again and acquires a new key, and stops publishing if that fails.
+/// Judged by generation, not by membership, so a producer removed from its own audience
+/// is refused too. Bundles of other release sets are ignored. `GC_ERR_MALFORMED` for bad
+/// JSON; `GC_ERR_NULL_ARG` for a NULL `bundles_json`. Otherwise as `gc_streamkey_seal`.
+#[no_mangle]
+pub unsafe extern "C" fn gc_streamkey_seal_current(
+    sk: u64,
+    keyexpr: *const c_char,
+    plaintext: *const u8,
+    len: usize,
+    bundles_json: *const u8,
+    bundles_len: usize,
+    out_buf: *mut u64,
+) -> i32 {
+    if out_buf.is_null() {
+        return GC_ERR_NULL_ARG;
+    }
+    let bytes = match slice(bundles_json, bundles_len) {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let bundles: Vec<KeyBundle> = match serde_json::from_slice(bytes) {
+        Ok(b) => b,
+        Err(_) => return GC_ERR_MALFORMED,
+    };
+    seal_through(sk, keyexpr, plaintext, len, Some(&bundles), out_buf)
+}
+
+/// The one seal path behind both seal entries. `current` is the bundle set the
+/// generation guard judges against; `None` is the unguarded `gc_streamkey_seal`.
+unsafe fn seal_through(
+    sk: u64,
+    keyexpr: *const c_char,
+    plaintext: *const u8,
+    len: usize,
+    current: Option<&[KeyBundle]>,
     out_buf: *mut u64,
 ) -> i32 {
     if out_buf.is_null() {
@@ -589,8 +646,9 @@ pub unsafe extern "C" fn gc_streamkey_seal(
     let mut reg = registry();
     // Seal through the core stream key (enforces the cap + advances the counter); the owned
     // Result releases the &mut borrow before we allocate the output buffer.
-    let sealed = match reg.entries.get_mut(&sk) {
-        Some(Entry::StreamKey(s)) => s.0.seal(Context(ke), pt),
+    let sealed = match (reg.entries.get_mut(&sk), current) {
+        (Some(Entry::StreamKey(s)), Some(bundles)) => s.0.seal_current(Context(ke), pt, bundles),
+        (Some(Entry::StreamKey(s)), None) => s.0.seal(Context(ke), pt),
         _ => return GC_ERR_DISPOSED_HANDLE,
     };
     let env = match sealed {

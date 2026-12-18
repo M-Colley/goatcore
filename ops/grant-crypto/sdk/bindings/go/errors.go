@@ -43,6 +43,11 @@ var (
 	// seal until rotation (the enforced nonce-safety cap). A write-side reject,
 	// distinct from ErrDecrypt; it changes nothing on the wire.
 	ErrRotationRequired = errors.New("grantcrypto: rotation required (seal cap reached)")
+	// ErrSuperseded — the stream key is not shown to be the current generation of its
+	// release set: the bundles given to SealCurrent hold a newer generation, or do not
+	// hold the key's own. A write-side refusal; read the bundles again and acquire a
+	// new key, and stop publishing if that fails.
+	ErrSuperseded = errors.New("grantcrypto: stream key superseded")
 
 	// ErrNullArg — a required argument was nil (an out-param, a string, or a byte
 	// buffer the ABI requires).
@@ -94,6 +99,8 @@ func errFromCode(code C.int32_t) error {
 		return ErrMalformed
 	case C.GC_ERR_ROTATION_REQUIRED:
 		return ErrRotationRequired
+	case C.GC_ERR_SUPERSEDED:
+		return ErrSuperseded
 	case C.GC_ERR_NULL_ARG:
 		return ErrNullArg
 	case C.GC_ERR_DISPOSED_HANDLE:

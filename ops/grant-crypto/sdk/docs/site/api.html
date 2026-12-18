@@ -62,13 +62,14 @@
             <tr><td><code>open</code></td><td class="wrap"><code>(keystore, context, envelope) &rarr; plaintext</code></td><td class="wrap">Open a data message with the held DEK for its <code>(rs, gen)</code>; no-slot if none held.</td></tr>
             <tr><td><code>acquire</code></td><td class="wrap"><code>(bundles, rs, identity) &rarr; StreamKey</code></td><td class="wrap">The producer&rsquo;s path to a seal-capable key: pick the highest generation of <code>rs</code> with a slot for this identity, unwrap it. No-slot if the producer isn&rsquo;t in the audience.</td></tr>
             <tr><td><code>seal</code></td><td class="wrap"><code>(stream_key, context, plaintext) &rarr; Envelope</code></td><td class="wrap">One-shot seal under the acquired key. No nonce, algorithm, or RNG parameter &mdash; the implementation supplies a fresh random nonce and stamps <code>(suite, rs, gen)</code>.</td></tr>
+            <tr><td><code>seal_current</code></td><td class="wrap"><code>(stream_key, context, plaintext, bundles) &rarr; Envelope</code></td><td class="wrap">Seal only while the key&rsquo;s generation is the current one for its release set, judged against the bundles the producer sees now; <code>Superseded</code> when a newer generation is visible or the key&rsquo;s own generation is not in the set. <code>seal</code> makes no such check, so a producer that holds its key and publishes more than once uses this verb.</td></tr>
             <tr><td><code>rotate</code></td><td class="wrap"><code>(identity, policy) &rarr; RotationReceipt</code></td><td class="wrap">Member-leaf rotation hygiene. <code>Destroy</code> (default) zeroizes the retired key, no re-wrap; <code>KeepAccess</code> re-wraps the member&rsquo;s own still-live DEKs first (reducing FS). The receipt is a structured, self-dating fact.</td></tr>
           </tbody>
         </table>
       </div>
 
       <h2>Error taxonomy</h2>
-      <p>Seven variants, frozen across all bindings. The capability-vs-reject distinction is load-bearing: <code>UnsupportedSuite</code> is a capability signal raised before any key operation; <code>NoSlot</code> (&ldquo;not in the audience&rdquo;) is a normal outcome; the read-side rejects are advisory, never a decrypt oracle. <code>RotationRequired</code> is the write-side local refusal at the seal cap &mdash; it changes nothing on the wire.</p>
+      <p>Eight variants on the binding surface, frozen across all bindings. The capability-vs-reject distinction is load-bearing: <code>UnsupportedSuite</code> is a capability signal raised before any key operation; <code>NoSlot</code> (&ldquo;not in the audience&rdquo;) is a normal outcome; the read-side rejects are advisory, never a decrypt oracle. <code>RotationRequired</code> is the write-side local refusal at the seal cap, and <code>Superseded</code> the write-side local refusal of a key that is not shown to be the current generation &mdash; neither changes anything on the wire.</p>
       <div class="table-wrap">
         <table>
           <caption>The frozen error taxonomy. C ABI codes are negative <code>int32</code>, stable forever; the full code table is on the <a href="capi.html#codes">C ABI page</a>.</caption>
@@ -81,6 +82,7 @@
             <tr><td><code>NoSlot</code></td><td>-5</td><td>outcome</td><td>The member has no slot / no held key (not in the audience).</td></tr>
             <tr><td><code>Malformed</code></td><td>-6</td><td>reject</td><td>A field was malformed (bad base64/length/key encoding, bad JSON).</td></tr>
             <tr><td><code>RotationRequired</code></td><td>-7</td><td>write-side</td><td>The seal cap was reached; seal refuses until rotation.</td></tr>
+            <tr><td><code>Superseded</code></td><td>-8</td><td>write-side</td><td>The stream key is not shown to be the current generation; <code>seal_current</code> refuses until the producer acquires a new key.</td></tr>
           </tbody>
         </table>
       </div>
@@ -100,6 +102,7 @@
             <tr><td><code>acquire_stream_key</code></td><td class="wrap"><code>(rs: &amp;str, bundles: &amp;[KeyBundle], member_id: &amp;str, member_secret: &amp;SecretKey) -&gt; Result&lt;StreamKey, Error&gt;</code></td><td class="wrap">Highest generation of <code>rs</code> with a slot for the member, unwrapped. <code>NoSlot</code> if none. Seeds the seal count from the process-global cumulative counter.</td></tr>
             <tr><td><code>acquire_stream_key_with</code></td><td class="wrap"><code>(rs: &amp;str, bundles: &amp;[KeyBundle], member_id: &amp;str, keys: MemberKeys) -&gt; Result&lt;StreamKey, Error&gt;</code></td><td class="wrap"><code>acquire_stream_key</code> for a member that may hold a hybrid key as well: the chosen slot opens with whichever key its suite names.</td></tr>
             <tr><td><code>StreamKey::seal</code></td><td class="wrap"><code>(&amp;mut self, ctx: Context, plaintext: &amp;[u8]) -&gt; Result&lt;Envelope, Error&gt;</code></td><td class="wrap">Seal under the acquired key; binds <code>ctx</code> as AAD. The envelope carries the suite label of the generation&rsquo;s bundle. <code>RotationRequired</code> at the cap.</td></tr>
+            <tr><td><code>StreamKey::seal_current</code></td><td class="wrap"><code>(&amp;mut self, ctx: Context, plaintext: &amp;[u8], bundles: &amp;[KeyBundle]) -&gt; Result&lt;Envelope, Error&gt;</code></td><td class="wrap"><code>seal</code>, refused with <code>Superseded</code> unless <code>bundles</code> holds this key&rsquo;s generation and none newer for its release set.</td></tr>
             <tr><td><code>StreamKey::remaining</code></td><td class="wrap"><code>(&amp;self) -&gt; u64</code></td><td class="wrap">Messages that may still be sealed before rotation is required.</td></tr>
             <tr><td><code>StreamKey::with_cap</code></td><td class="wrap"><code>(self, cap: u64) -&gt; Self</code></td><td class="wrap">Builder form. Monotone: <code>cap = min(current, requested)</code> &mdash; tighten-only.</td></tr>
             <tr><td><code>StreamKey::set_cap</code></td><td class="wrap"><code>(&amp;mut self, cap: u64)</code></td><td class="wrap">In-place tighten. Same monotone rule.</td></tr>
@@ -177,6 +180,7 @@
             <tr><td><code>(*KeyStore).Close</code></td><td class="wrap"><code>() error</code></td><td class="wrap">Zeroizes all held DEKs.</td></tr>
             <tr><td><code>AcquireStreamKey</code></td><td class="wrap"><code>(bundlesJSON []byte, rs string, id *Identity) (*StreamKey, error)</code></td><td class="wrap">Highest-gen slot for the id; <code>ErrNoSlot</code> if not in any visible audience.</td></tr>
             <tr><td><code>(*StreamKey).Seal</code></td><td class="wrap"><code>(keyexpr string, plaintext []byte) ([]byte, error)</code></td><td class="wrap">Returns the serialized Envelope; <code>ErrRotationRequired</code> at the cap.</td></tr>
+            <tr><td><code>(*StreamKey).SealCurrent</code></td><td class="wrap"><code>(keyexpr string, plaintext, bundlesJSON []byte) ([]byte, error)</code></td><td class="wrap"><code>Seal</code>, refused with <code>ErrSuperseded</code> unless the bundles hold this key&rsquo;s generation and none newer.</td></tr>
             <tr><td><code>(*StreamKey).Remaining</code></td><td class="wrap"><code>() (uint64, error)</code></td><td class="wrap">Seals left before rotation is required.</td></tr>
             <tr><td><code>(*StreamKey).SetCap</code></td><td class="wrap"><code>(cap uint64) error</code></td><td class="wrap">Tighten only; a cap above the default returns <code>ErrMalformed</code>.</td></tr>
             <tr><td><code>(*StreamKey).Close</code></td><td class="wrap"><code>() error</code></td><td class="wrap">Zeroizes the DEK.</td></tr>
@@ -203,6 +207,7 @@
             <tr><td><code>KeyStore.open</code></td><td class="wrap"><code>(keyexpr: str, envelope_json) -&gt; bytes</code></td><td class="wrap"><code>NoSlotError</code> if none held; the AEAD binds <code>keyexpr</code>.</td></tr>
             <tr><td><code>StreamKey.acquire</code></td><td class="wrap"><code>classmethod (bundles_json, rs: str, identity) -&gt; StreamKey</code></td><td class="wrap"><code>NoSlotError</code> if the producer isn&rsquo;t in any visible audience.</td></tr>
             <tr><td><code>StreamKey.seal</code></td><td class="wrap"><code>(keyexpr: str, plaintext) -&gt; bytes</code></td><td class="wrap">Returns the serialized Envelope; <code>RotationRequiredError</code> at the cap.</td></tr>
+            <tr><td><code>StreamKey.seal_current</code></td><td class="wrap"><code>(keyexpr: str, plaintext, bundles_json) -&gt; bytes</code></td><td class="wrap"><code>seal</code>, refused with <code>SupersededError</code> unless the bundles hold this key&rsquo;s generation and none newer.</td></tr>
             <tr><td><code>StreamKey.remaining</code></td><td class="wrap"><code>property -&gt; int</code></td><td class="wrap">Seals left before rotation is required.</td></tr>
             <tr><td><code>StreamKey.set_cap</code></td><td class="wrap"><code>(n: int) -&gt; None</code></td><td class="wrap">Tighten only; above the default raises <code>MalformedError</code>.</td></tr>
             <tr><td><code>verify_bundle</code></td><td class="wrap"><code>(bundle_json, vk_spki_der) -&gt; None</code></td><td class="wrap">Raises on bad signature / malformed. Verify before admit.</td></tr>
@@ -228,6 +233,7 @@
             <tr><td><code>KeyStore.open</code></td><td class="wrap"><code>(keyexpr: string, envelopeJson: Uint8Array) =&gt; Uint8Array</code></td><td class="wrap"><code>NoSlotError</code> if none held; AEAD binds <code>keyexpr</code>.</td></tr>
             <tr><td><code>StreamKey.acquire</code></td><td class="wrap"><code>static (bundlesJson, rs: string, id: Identity) =&gt; StreamKey</code></td><td class="wrap"><code>NoSlotError</code> if not in any visible audience.</td></tr>
             <tr><td><code>StreamKey.seal</code></td><td class="wrap"><code>(keyexpr: string, plaintext: Uint8Array) =&gt; Uint8Array</code></td><td class="wrap">Returns the serialized Envelope; <code>RotationRequiredError</code> at the cap.</td></tr>
+            <tr><td><code>StreamKey.sealCurrent</code></td><td class="wrap"><code>(keyexpr: string, plaintext: Uint8Array, bundlesJson: Uint8Array) =&gt; Uint8Array</code></td><td class="wrap"><code>seal</code>, refused with <code>SupersededError</code> unless the bundles hold this key&rsquo;s generation and none newer.</td></tr>
             <tr><td><code>StreamKey.remaining</code></td><td class="wrap"><code>() =&gt; number | bigint</code></td><td class="wrap">Seals left; <code>number</code> when it fits a safe integer, else <code>bigint</code>.</td></tr>
             <tr><td><code>StreamKey.setCap</code></td><td class="wrap"><code>(n: number | bigint) =&gt; void</code></td><td class="wrap">Tighten only; above the default throws <code>MalformedError</code>.</td></tr>
             <tr><td><code>verifyBundle</code></td><td class="wrap"><code>(bundleJson, vkSpkiDer) =&gt; void</code></td><td class="wrap">Throws on bad signature / malformed. Verify before admit.</td></tr>
