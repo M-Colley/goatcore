@@ -398,7 +398,7 @@ This is the **same shape as the goat-relay tier-4b bench env's Phase 6 transport
 
 ### Relay TLS cert days-until-expiry (cached)
 
-In-process `tls.Dial` with `InsecureSkipVerify: true` and SNI ServerName set when host is a DNS name (metadata-only — we're not authenticating the server, just collecting cert chain). Returns days-until-`NotAfter` rounded up. Dashboards alert at 7d remaining. Source: [`certProbeOpenSSL`](../../ops/snitch/internal/measure/relay.go).
+In-process `tls.Dial`, SNI ServerName set when host is a DNS name. The chain must verify for the relay's name (DNS name or IP literal) against the system roots before its metadata is read; the check runs at the current time, or one second before the leaf expired when it has expired, so a genuine expired certificate is still reported as expired and a certificate no trusted issuer made for that name is refused. Only a host marked bench (`SNITCH_RELAY_CERT_BENCH=1`) reads an unverified certificate, for self-signed bench relays. Returns days-until-`NotAfter` rounded up. Dashboards alert at 7d remaining. Source: [`certProbeOpenSSL`, `verifyRelayChain`](../../ops/snitch/internal/measure/relay.go); tested by `ops/snitch/internal/measure/tls_verify_test.go`.
 
 **Cached for 1h** by default ([`RelayProbeConfig.CertProbeTTL`](../../ops/snitch/internal/measure/relay.go)) — cert `NotAfter` changes by 1 day per day, so 1h cadence is 24× over-sampled already. The naive 60s cadence at stretch fleet scale (6000 peers × 3 relays) would have produced ~100 full TLS handshakes/sec/relay (~15% relay CPU just for cert metadata). At 1h cadence it's ~1.7/sec/relay (~0.25% relay CPU). The cache is process-shared in `cmd/snitch` so all relay probes in one peer process share it.
 

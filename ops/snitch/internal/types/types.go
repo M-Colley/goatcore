@@ -423,9 +423,10 @@ func isStarlink(asn string) bool {
 
 // SatlinkTarget is a relay VPS used as a latency measurement reference.
 type SatlinkTarget struct {
-	Name   string `json:"name"`
-	IP     string `json:"ip"`
-	Region string `json:"region"`
+	Name    string `json:"name"`
+	IP      string `json:"ip"`
+	Region  string `json:"region"`
+	TLSName string `json:"tls_name,omitempty"`
 }
 
 // DefaultSatlinkTargets are the relays the PoP benchmark measures
@@ -434,7 +435,7 @@ var DefaultSatlinkTargets = func() []SatlinkTarget {
 	targets := compat.ConfiguredSatlinkTargets()
 	out := make([]SatlinkTarget, 0, len(targets))
 	for _, t := range targets {
-		out = append(out, SatlinkTarget{Name: t.Name, IP: t.IP, Region: t.Region})
+		out = append(out, SatlinkTarget{Name: t.Name, IP: t.IP, Region: t.Region, TLSName: t.TLSName})
 	}
 	return out
 }()

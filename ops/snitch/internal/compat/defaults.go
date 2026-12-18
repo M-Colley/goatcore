@@ -29,18 +29,23 @@ type SatlinkTarget struct {
 	Name   string
 	IP     string
 	Region string
+	// TLSName is the name the relay's :443 certificate is issued for (its
+	// goatnet's enrollment name). The HTTPS timing is measured only against a
+	// certificate that verifies for it; empty skips the HTTPS timing.
+	TLSName string
 }
 
 // SatlinkTargets are the relays the satellite-link PoP benchmark measures.
 var SatlinkTargets = []SatlinkTarget{}
 
 // SatlinkTargetsEnv overrides SatlinkTargets: a comma-separated list of
-// name=ip=region entries, e.g. "fra=192.0.2.10=eu-central-1".
+// name=ip=region[=tlsname] entries, e.g.
+// "fra=192.0.2.10=eu-central-1=netbird.example.net".
 const SatlinkTargetsEnv = "SNITCH_SATLINK_TARGETS"
 
 // ConfiguredSatlinkTargets returns the targets SNITCH_SATLINK_TARGETS names,
 // or SatlinkTargets when it is unset or names none. An entry that is not
-// name=ip=region is skipped.
+// name=ip=region[=tlsname] is skipped.
 func ConfiguredSatlinkTargets() []SatlinkTarget {
 	return satlinkTargetsFrom(os.Getenv(SatlinkTargetsEnv))
 }
@@ -49,14 +54,18 @@ func satlinkTargetsFrom(v string) []SatlinkTarget {
 	var out []SatlinkTarget
 	for _, entry := range strings.Split(v, ",") {
 		parts := strings.Split(strings.TrimSpace(entry), "=")
-		if len(parts) != 3 {
+		if len(parts) != 3 && len(parts) != 4 {
 			continue
 		}
 		name, ip, region := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
 		if name == "" || ip == "" {
 			continue
 		}
-		out = append(out, SatlinkTarget{Name: name, IP: ip, Region: region})
+		t := SatlinkTarget{Name: name, IP: ip, Region: region}
+		if len(parts) == 4 {
+			t.TLSName = strings.TrimSpace(parts[3])
+		}
+		out = append(out, t)
 	}
 	if len(out) == 0 {
 		return SatlinkTargets

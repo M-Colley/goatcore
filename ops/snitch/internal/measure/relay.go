@@ -28,9 +28,11 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -317,29 +319,35 @@ func ProbeRelay(ctx context.Context, relayURL string, cfg RelayProbeConfig) type
 // relay_runner_{linux,darwin,windows}.go. certProbeOpenSSL is pure Go
 // (uses tls.Dial) and lives here.
 
-// certProbeOpenSSL connects to host:port via TLS, collects the server's
-// presented cert chain, and returns it. We use the in-process tls.Dial
-// rather than shelling out to openssl — purer dependencies, faster, no
-// PEM-parse intermediate step.
-//
-// The dialed TLS handshake intentionally does NOT verify the server cert
-// (InsecureSkipVerify=true) because we want this probe to work against
-// self-signed bench certs AND CA-signed prod certs identically. We're
-// only collecting cert metadata, not authenticating the server.
-//
-// ServerName is set so SNI-aware relays present the correct cert. If
-// `host` is an IP literal, ServerName is left blank (Go's tls.Config
-// rejects IPs in ServerName).
+// RelayCertBenchEnv set to 1 marks a bench host: the relay-cert probe then
+// reads metadata from a certificate that does not verify (self-signed bench
+// relays). Anywhere else the certificate must verify for the relay's name.
+const RelayCertBenchEnv = "SNITCH_RELAY_CERT_BENCH"
+
+// certProbeOpenSSL connects to host:port via TLS and returns the certificate
+// chain the relay presents, once it verifies for host against the system
+// roots (see verifyRelayChain); on a host marked bench (RelayCertBenchEnv=1)
+// it returns the chain unverified. In-process tls.Dial, no openssl shell-out.
 func certProbeOpenSSL(ctx context.Context, host string, port int) ([]*x509.Certificate, error) {
+	return probeRelayCert(ctx, host, port, nil, os.Getenv(RelayCertBenchEnv) == "1")
+}
+
+// probeRelayCert is certProbeOpenSSL with the roots (nil = system roots) and
+// the bench switch given.
+func probeRelayCert(_ context.Context, host string, port int, roots *x509.CertPool, bench bool) ([]*x509.Certificate, error) {
 	dialer := &net.Dialer{Timeout: defaultDialTimeout}
-	// gosec G402 false-positive: this probe deliberately accepts any cert
-	// — its job is to extract metadata (subject, issuer, days-until-expiry)
-	// from whatever the relay presents, including self-signed bench certs.
-	// We are not establishing a trusted channel; the connection is read,
-	// metadata captured, and dropped.
+	// The handshake's built-in check is replaced by verifyRelayChain in
+	// VerifyConnection, which verifies the chain and name but still lets an
+	// expired certificate through, so its days-until-expiry can be reported.
 	tlsCfg := &tls.Config{
-		InsecureSkipVerify: true, //nolint:gosec // metadata-only probe; see comment above
+		InsecureSkipVerify: true, //nolint:gosec // verified in VerifyConnection; see verifyRelayChain
 		MinVersion:         tls.VersionTLS12,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if bench {
+				return nil
+			}
+			return verifyRelayChain(cs.PeerCertificates, host, roots, time.Now())
+		},
 	}
 	if net.ParseIP(host) == nil {
 		// host is a DNS name → safe to use as SNI ServerName
@@ -349,17 +357,44 @@ func certProbeOpenSSL(ctx context.Context, host string, port int) ([]*x509.Certi
 	// dialer's Timeout (set above); the dialer drives ctx-equivalent
 	// behavior. Refactoring to (*tls.Dialer).DialContext is queued but
 	// non-trivial; suppressed here.
-	conn, err := tls.DialWithDialer(dialer, "tcp", fmt.Sprintf("%s:%d", host, port), tlsCfg) //nolint:noctx // see comment above
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, strconv.Itoa(port)), tlsCfg) //nolint:noctx // see comment above
 	if err != nil {
 		return nil, fmt.Errorf("tls dial %s:%d: %w", host, port, err)
 	}
 	defer func() { _ = conn.Close() }() //nolint:errcheck // read-only probe result is complete before cleanup
 
-	// Set a deadline on the handshake completion (DialWithDialer's
-	// Timeout covers the dial + handshake combined).
 	state := conn.ConnectionState()
 	if len(state.PeerCertificates) == 0 {
 		return nil, fmt.Errorf("tls dial %s:%d: no peer certificates", host, port)
 	}
 	return state.PeerCertificates, nil
+}
+
+// verifyRelayChain verifies that the leaf in certs chains to roots (nil =
+// system roots) through the certs that follow it and is issued for host (a
+// DNS name or an IP literal) for server use. The check runs at now, or, when
+// the leaf has expired, one second before it expired: a genuine expired
+// certificate still verifies, so the probe reports it as expired, while a
+// certificate no trusted issuer made for host is refused.
+func verifyRelayChain(certs []*x509.Certificate, host string, roots *x509.CertPool, now time.Time) error {
+	if len(certs) == 0 {
+		return errors.New("no peer certificates")
+	}
+	leaf := certs[0]
+	at := now
+	if at.After(leaf.NotAfter) {
+		at = leaf.NotAfter.Add(-time.Second)
+	}
+	inter := x509.NewCertPool()
+	for _, c := range certs[1:] {
+		inter.AddCert(c)
+	}
+	_, err := leaf.Verify(x509.VerifyOptions{
+		Roots:         roots,
+		Intermediates: inter,
+		DNSName:       host,
+		CurrentTime:   at,
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	return err
 }

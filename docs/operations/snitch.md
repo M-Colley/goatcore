@@ -337,7 +337,8 @@ The satellite-link routes also answer under their earlier names (listed in `ops/
 | `SNITCH_GATEWATCH_URL` | gatewatch base URL the dashboard reads bridge status from | none: the bridge panel has no source |
 | `SNITCH_PUBLIC_URL` | Collector URL the served `/install` script uses when the installing host sets no `SNITCH_COLLECTOR` | none: the script then needs `SNITCH_COLLECTOR` or `--collector` |
 | `SNITCH_SATLINK_NAME` | The word the satellite-link tables, columns, indexes and earlier route, subcommand, flag and JSON names are formed from (`<word>_probes`, `/api/<word>/`, ...). A collector keeps the word its history was written under; set it on its probes too | `satlink` |
-| `SNITCH_SATLINK_TARGETS` | Relays the satellite-link benchmark measures, `name=ip=region` comma-separated | none: the benchmark measures no relay |
+| `SNITCH_SATLINK_TARGETS` | Relays the satellite-link benchmark measures, `name=ip=region[=tlsname]` comma-separated. `tlsname` is the name the relay's `:443` certificate is issued for (its goatnet's enrollment name); the HTTPS timing is taken only when that certificate verifies for it against the system roots, and is skipped for an entry without one | none: the benchmark measures no relay |
+| `SNITCH_RELAY_CERT_BENCH` | `1` marks a bench host: the relay-cert probe (`SNITCH_RELAY_URLS`) reads metadata from a certificate that does not verify, for self-signed bench relays | the certificate must verify for the relay's name |
 
 The collector's `docker-compose.yml` also reads, from the `.env` the deploying play writes: `SNITCH_HOST` (the Traefik host rule) and `SNITCH_DNS` (the container's first resolver), both required, and `SNITCH_GATE_STATUS_FILE` (the host file mounted as `/data/gate-status.json`, default `/opt/goat/gate-status.json`). A probe needs its collector named: `--collector` or `SNITCH_COLLECTOR`; the installers and `snitch probe` refuse without one.
 

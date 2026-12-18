@@ -3,6 +3,7 @@ package measure
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -154,7 +155,11 @@ func measureSatlinkTarget(ctx context.Context, t types.SatlinkTarget) types.Satl
 	}
 
 	// HTTP timing (TLS handshake, first byte).
-	m.HTTPConnect, m.HTTPTLS, m.HTTPFirstByte = httpTimingMeasure(ctx, t.IP)
+	if t.TLSName != "" {
+		m.HTTPConnect, m.HTTPTLS, m.HTTPFirstByte = httpTimingMeasure(ctx, t.IP, t.TLSName, nil)
+	} else {
+		log.Printf("satlink: https timing %s skipped: no certificate name configured", t.Name)
+	}
 
 	// Traceroute (optional, skipped if not installed).
 	m.HopCount, m.Traceroute = runTraceroute(ctx, t.IP)
@@ -204,8 +209,11 @@ func tcpConnectStats(ctx context.Context, ip string, port, count int) (avg, p50,
 }
 
 // httpTimingMeasure uses httptrace to measure TCP connect, TLS handshake,
-// and time to first byte for a single HTTPS request.
-func httpTimingMeasure(ctx context.Context, ip string) (connectMs, tlsMs, firstbyteMs float64) {
+// and time to first byte for a single HTTPS request to addr (an IP, or
+// IP:port), verifying the server certificate for tlsName against roots (nil =
+// the system roots). The TLS and first-byte times are reported only when the
+// certificate verifies.
+func httpTimingMeasure(ctx context.Context, addr, tlsName string, roots *x509.CertPool) (connectMs, tlsMs, firstbyteMs float64) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -214,28 +222,29 @@ func httpTimingMeasure(ctx context.Context, ip string) (connectMs, tlsMs, firstb
 	var gotFirstByte time.Time
 
 	trace := &httptrace.ClientTrace{
-		ConnectStart:         func(_, _ string) { connectStart = time.Now() },
-		ConnectDone:          func(_, _ string, _ error) { connectDone = time.Now() },
-		TLSHandshakeStart:    func() { tlsStart = time.Now() },
-		TLSHandshakeDone:     func(_ tls.ConnectionState, _ error) { tlsDone = time.Now() },
+		ConnectStart:      func(_, _ string) { connectStart = time.Now() },
+		ConnectDone:       func(_, _ string, _ error) { connectDone = time.Now() },
+		TLSHandshakeStart: func() { tlsStart = time.Now() },
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err == nil {
+				tlsDone = time.Now()
+			}
+		},
 		GotFirstResponseByte: func() { gotFirstByte = time.Now() },
 	}
 
-	url := fmt.Sprintf("https://%s/", ip)
+	url := fmt.Sprintf("https://%s/", addr)
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), "GET", url, nil)
 	if err != nil {
 		return 0, 0, 0
 	}
+	req.Host = tlsName
 
-	// gosec G402 false-positive: this satellite-link characterization probe
-	// dials the gateway IP directly (no DNS); cert verification is
-	// off because the gateway terminal presents a self-signed cert and
-	// we are NOT establishing a trusted channel — we're measuring whether
-	// it answers + how fast. Pinned MinVersion 1.2 narrows the surface.
+	// The relay is dialed by IP; the certificate must verify for tlsName.
 	client := &http.Client{
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // see comment above
+			TLSClientConfig: &tls.Config{ServerName: tlsName, RootCAs: roots, MinVersion: tls.VersionTLS12},
 		},
 	}
 
