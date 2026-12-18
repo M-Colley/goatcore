@@ -1,46 +1,58 @@
 ---
-# Offline guard for installer-luks.yml's Clevis TPM2 bind. In a folded (>-) YAML
-# scalar a more-indented line keeps its newline, so a pin on its own indented line
-# reaches bash as a separate command and `clevis luks bind` runs without one
-# ("Did not specify a pin!"). This reads the real task file and checks that every
-# `clevis luks bind` command carries its pin on the same shell line.
+# Offline guard for the role's Clevis binds. `clevis luks bind` without a pin
+# fails ("Did not specify a pin!") and binds no keyslot; a pin that a shell saw
+# as a separate command did exactly that. This reads the real task files and
+# checks that every `clevis luks bind` is one ansible.builtin.command `argv`
+# (no shell) that ends with its pin and the pin's configuration, and that no
+# shell task runs a bind.
 #
 #   cd ops/ansible/roles/luks-unlock/tests
 #   ansible-playbook -i localhost, -c local clevis-bind-one-line.yml
 
-- name: luks-unlock | clevis luks bind keeps its pin on one line
+- name: luks-unlock | clevis luks bind is one command that names its pin
   hosts: localhost
   gather_facts: false
   vars:
-    tasks_file: "{{ playbook_dir }}/../tasks/installer-luks.yml"
-    # A backslash-newline continues a shell line; join those before checking.
-    bs: "\\"
-    nl: "\n"
-    bind_cmds: >-
-      {{ lookup('file', tasks_file) | from_yaml
-         | map('dict2items') | flatten
-         | selectattr('key', 'equalto', 'ansible.builtin.shell')
-         | map(attribute='value')
-         | selectattr('cmd', 'defined')
-         | map(attribute='cmd')
-         | select('search', 'clevis luks bind')
-         | list }}
+    tasks_files:
+      - "{{ playbook_dir }}/../tasks/installer-luks.yml"
+      - "{{ playbook_dir }}/../tasks/main.yml"
   tasks:
-    - name: There is a bind command to check
-      ansible.builtin.assert:
-        that: bind_cmds | length > 0
-        fail_msg: "no `clevis luks bind` shell command found in {{ tasks_file }}"
+    - name: Read the task files
+      ansible.builtin.set_fact:
+        role_tasks: "{{ (role_tasks | default([])) + (lookup('file', item) | from_yaml) }}"
+      loop: "{{ tasks_files }}"
 
-    - name: Each bind's shell line names a pin (tpm2, tang or sss)
+    - name: Collect the command argvs and the shell commands
+      ansible.builtin.set_fact:
+        command_argvs: >-
+          {{ role_tasks | map('dict2items') | flatten
+             | selectattr('key', 'equalto', 'ansible.builtin.command')
+             | map(attribute='value') | select('mapping')
+             | selectattr('argv', 'defined') | map(attribute='argv')
+             | list }}
+        shell_cmds: >-
+          {{ role_tasks | map('dict2items') | flatten
+             | selectattr('key', 'in', ['ansible.builtin.shell', 'shell'])
+             | map(attribute='value') | map('string')
+             | list }}
+
+    - name: There are binds to check (the TPM2 bind and two Tang binds)
+      ansible.builtin.assert:
+        that: command_argvs | map('join', ' ') | select('match', 'clevis luks bind ') | list | length >= 3
+        fail_msg: "expected at least three `clevis luks bind` ansible.builtin.command argv lists"
+
+    - name: No shell task runs a bind
+      ansible.builtin.assert:
+        that: shell_cmds | select('search', 'clevis +luks +bind') | list | length == 0
+        fail_msg: "a shell task runs `clevis luks bind`; use ansible.builtin.command with argv, the passphrase as stdin"
+
+    - name: Each bind ends with a pin (tpm2, tang or sss) and its configuration
       ansible.builtin.assert:
         that:
-          - >-
-            item.replace(bs ~ nl, ' ').splitlines()
-            | select('search', 'clevis luks bind')
-            | select('search', 'clevis luks bind .* (tpm2|tang|sss) ')
-            | list | length
-            == item.replace(bs ~ nl, ' ').splitlines() | select('search', 'clevis luks bind') | list | length
-        fail_msg: "a `clevis luks bind` line has no pin on it: {{ item.replace(bs ~ nl, ' ').splitlines() | select('search', 'clevis luks bind') | list }}"
-      loop: "{{ bind_cmds }}"
+          - item[-2] in ['tpm2', 'tang', 'sss']
+          - item | length == 10
+        fail_msg: "a `clevis luks bind` has no pin before its last argument: {{ item[:-1] | join(' ') }}"
+      loop: "{{ command_argvs }}"
       loop_control:
-        label: "{{ item | truncate(60) }}"
+        label: "{{ item[:3] | join(' ') }}"
+      when: item[:3] == ['clevis', 'luks', 'bind']

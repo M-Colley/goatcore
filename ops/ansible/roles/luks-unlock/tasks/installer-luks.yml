@@ -236,8 +236,11 @@
     - not (installer_tpm2_present | default(false))
 
 # NON-DESTRUCTIVE + idempotent: `clevis luks bind` ADDS a keyslot, authenticated
-# against the existing installer passphrase (fed on stdin, -k -); it cannot
-# destroy data. Skipped when a tpm2 pin is already bound to the device.
+# against the existing installer passphrase; it cannot destroy data. Skipped
+# when a tpm2 pin is already bound to the device. The passphrase is the task's
+# `stdin` (-k -), never part of a command string, whose text any local account
+# can read in /proc/<pid>/cmdline; `argv` runs clevis with no shell.
+# tests/test_passphrase_not_in_process_arguments.py refuses any other form.
 #
 # PCR policy — `luks_clevis_tpm2_pcr_ids` defaults to "7" (Secure Boot policy
 # state), which is STABLE across kernel/initramfs updates. Binding kernel PCRs
@@ -246,18 +249,22 @@
 # only where boot-chain integrity is worth re-binding after each update. On the
 # Karbon 801s Secure Boot is disabled; PCR 7 is a stable anchor either way.
 - name: "installer-luks | tpm2 | bind a Clevis TPM2 keyslot (idempotent, additive)"
-  args:
-    executable: /bin/bash
-  ansible.builtin.shell:
-    cmd: >-
-      set -o pipefail;
-      printf '%s' "{{ item.part.passphrase | default('') }}"
-      | clevis luks bind -y -k - -d "{{ item.part.device }}" tpm2 '{"pcr_bank":"{{ luks_clevis_tpm2_pcr_bank }}","pcr_ids":"{{ luks_clevis_tpm2_pcr_ids }}"}'
-    # The pin and its config stay on the line above. In a folded (>-) scalar a
-    # MORE-indented line keeps its newline, so a pin on its own indented line ran
-    # as a separate command: clevis said "Did not specify a pin!" and no keyslot
-    # was bound. tests/clevis-bind-one-line.yml guards this.
-    executable: /bin/bash
+  ansible.builtin.command:
+    # The pin and its config are the last two arguments of this one command.
+    # tests/clevis-bind-one-line.yml checks every bind names its pin.
+    argv:
+      - clevis
+      - luks
+      - bind
+      - "-y"
+      - "-k"
+      - "-"
+      - "-d"
+      - "{{ item.part.device }}"
+      - tpm2
+      - "{{ {'pcr_bank': luks_clevis_tpm2_pcr_bank | string, 'pcr_ids': luks_clevis_tpm2_pcr_ids | string} | to_json }}"
+    stdin: "{{ item.part.passphrase | default('') | string }}"
+    stdin_add_newline: false
   loop: "{{ installer_clevis_tpm2.results | default([]) }}"
   loop_control:
     label: "{{ item.part.name }}"
@@ -362,31 +369,44 @@
     - (item.1.class | default('wg-cp0')) != 'lan'
 
 # NON-DESTRUCTIVE + idempotent: clevis luks bind ADDS a keyslot, authenticated
-# against the installer passphrase. Skips a server already bound to this device.
-- name: "installer-luks | tang_initramfs | bind each Tang server as an additional keyslot (idempotent, additive)"
-  args:
-    executable: /bin/bash
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      if clevis luks list -d "{{ item.0.device }}" 2>/dev/null \
-         | grep -F '{{ item.1.url }}' > /dev/null; then
-        echo "ALREADY BOUND: {{ item.1.url }}"
-        exit 0
-      fi
-      printf '%s' "{{ item.0.passphrase | default('') }}" \
-        | clevis luks bind -y -k - \
-            -d "{{ item.0.device }}" \
-            tang '{"url":"{{ item.1.url }}"}'
-      echo "BOUND: {{ item.1.url }}"
-    executable: /bin/bash
-  register: installer_tang_bind
-  changed_when: "'ALREADY BOUND' not in (installer_tang_bind.stdout | default(''))"
+# against the installer passphrase. Skips a server already bound to this device:
+# the list of the device's bindings is its own task, so the bind runs with no
+# shell and takes the passphrase on standard input (-k -). no_log on the list
+# too: each loop item carries the partition's passphrase.
+- name: "installer-luks | tang_initramfs | list each partition's Clevis bindings (idempotency check for the Tang bind)"
+  ansible.builtin.command:
+    argv: [clevis, luks, list, -d, "{{ item.0.device }}"]
+  register: installer_tang_bound_list
+  changed_when: false
+  failed_when: false
   no_log: true
   loop: "{{ (luks_installer_partitions | selectattr('unlock_class', 'equalto', 'tang_initramfs') | list) | subelements('tang_servers', skip_missing=True) }}"
   loop_control:
     label: "{{ item.0.name }} -> {{ item.1.name }} ({{ item.1.url }})"
   when: (item.0.passphrase | default('')) | length > 0
+
+- name: "installer-luks | tang_initramfs | bind each Tang server as an additional keyslot (idempotent, additive)"
+  ansible.builtin.command:
+    argv:
+      - clevis
+      - luks
+      - bind
+      - "-y"
+      - "-k"
+      - "-"
+      - "-d"
+      - "{{ item.item.0.device }}"
+      - tang
+      - "{{ {'url': item.item.1.url} | to_json }}"
+    stdin: "{{ item.item.0.passphrase | string }}"
+    stdin_add_newline: false
+  no_log: true
+  loop: "{{ installer_tang_bound_list.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.0.name }} -> {{ item.item.1.name }} ({{ item.item.1.url }})"
+  when:
+    - item is not skipped
+    - item.item.1.url not in (item.stdout | default(''))
   notify: regenerate initramfs
 
 # BOOT-CRITICAL, add-only. `_netdev` makes the initramfs bring the network up

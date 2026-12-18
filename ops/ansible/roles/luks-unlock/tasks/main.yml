@@ -199,11 +199,18 @@
     - (vol_is_luks.results | selectattr('item.name', 'equalto', item.item.name) | map(attribute='rc') | first) != 0
     - (item.stdout_lines | default([]) | reject('equalto', '') | list | length) > 0
 
+# A passphrase reaches cryptsetup and clevis on standard input, never in a
+# command string: a command string is the argument of a process (`sh -c ...`),
+# and any local account can read process arguments in /proc/<pid>/cmdline.
+# `argv` runs the tool with no shell, so the passphrase and the device are data.
+# `stdin_add_newline: false` because `--key-file -` takes every byte up to end
+# of input as the key. tests/test_passphrase_not_in_process_arguments.py
+# refuses any other form and runs these tasks against stand-ins.
 - name: Format LUKS2 volume (only if device has no LUKS header)
-  ansible.builtin.shell:
-    cmd: >-
-      printf '%s' "{{ item.item.passphrase }}"
-      | cryptsetup luksFormat --type luks2 --batch-mode --key-file - "{{ item.item.device }}"
+  ansible.builtin.command:
+    argv: [cryptsetup, luksFormat, --type, luks2, --batch-mode, --key-file, "-", "{{ item.item.device }}"]
+    stdin: "{{ item.item.passphrase | string }}"
+    stdin_add_newline: false
   no_log: true
   loop: "{{ vol_is_luks.results }}"
   loop_control:
@@ -222,10 +229,10 @@
     label: "{{ item.name }}"
 
 - name: Open LUKS volume (only if mapper device not yet present)
-  ansible.builtin.shell:
-    cmd: >-
-      printf '%s' "{{ item.item.passphrase }}"
-      | cryptsetup luksOpen --key-file - "{{ item.item.device }}" "{{ item.item.name }}"
+  ansible.builtin.command:
+    argv: [cryptsetup, luksOpen, --key-file, "-", "{{ item.item.device }}", "{{ item.item.name }}"]
+    stdin: "{{ item.item.passphrase | string }}"
+    stdin_add_newline: false
   no_log: true
   loop: "{{ vol_mapper_stat.results }}"
   loop_control:
@@ -828,28 +835,18 @@
     label: "{{ vol.0.name }} (mode={{ vol.1 }})"
   when: vol.1 == 'tang_client'
 
-- name: Bind each Tang server as an additional LUKS keyslot (idempotent — skip if URL already bound)
-  args:
-    executable: /bin/bash
-  # Loop over (volume, tang_server) pairs. Idempotency: probe existing
-  # Clevis bindings via `clevis luks list` and skip when the URL is
-  # already bound to this device. Without this guard, repeat runs add
-  # duplicate slots, for example when a 2-way bind is extended to a 3-way mesh.
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      if clevis luks list -d "{{ item.0.device }}" 2>/dev/null \
-         | grep -F '{{ item.1.url }}' > /dev/null; then
-        echo "ALREADY BOUND: {{ item.1.url }}"
-        exit 0
-      fi
-      printf '%s' "{{ item.0.passphrase }}" \
-        | clevis luks bind -y -k - \
-            -d "{{ item.0.device }}" \
-            tang '{"url":"{{ item.1.url }}"}'
-    executable: /bin/bash
-  register: tang_bind_result
-  changed_when: "'ALREADY BOUND' not in (tang_bind_result.stdout | default(''))"
+# Loop over (volume, tang_server) pairs. Idempotency: list the device's Clevis
+# bindings and bind only a URL that is not among them. Without this guard,
+# repeat runs add duplicate slots, for example when a 2-way bind is extended to
+# a 3-way mesh. The list is its own task so the bind runs with no shell and
+# takes the passphrase on standard input (see the format task above). no_log
+# on the list too: each loop item carries the volume's passphrase.
+- name: List each tang_client volume's Clevis bindings (idempotency check for the Tang bind)
+  ansible.builtin.command:
+    argv: [clevis, luks, list, -d, "{{ item.0.device }}"]
+  register: tang_bound_list
+  changed_when: false
+  failed_when: false
   no_log: true
   loop: "{{ (luks_volumes | selectattr('unlock_modes', 'contains', 'tang_client') | list) | product(luks_tang_servers) | list }}"
   loop_control:
@@ -857,6 +854,29 @@
   when:
     - "'tang_client' in modes_requested"
     - (item.0.passphrase | default('')) | length > 0
+
+- name: Bind each Tang server as an additional LUKS keyslot (idempotent — skip if URL already bound)
+  ansible.builtin.command:
+    argv:
+      - clevis
+      - luks
+      - bind
+      - "-y"
+      - "-k"
+      - "-"
+      - "-d"
+      - "{{ item.item.0.device }}"
+      - tang
+      - "{{ {'url': item.item.1.url} | to_json }}"
+    stdin: "{{ item.item.0.passphrase | string }}"
+    stdin_add_newline: false
+  no_log: true
+  loop: "{{ tang_bound_list.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.0.name }} -> {{ item.item.1.name }} ({{ item.item.1.url }})"
+  when:
+    - item is not skipped
+    - item.item.1.url not in (item.stdout | default(''))
 
 # ---------------------------------------------------------------------------
 # Post-boot auto-unlock for clevis-delivered modes. The volume stays
