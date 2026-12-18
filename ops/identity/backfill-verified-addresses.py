@@ -13,25 +13,49 @@ too. This script closes the gap for identities minted before that fix.
 Runs ON the mgmt host (Kratos admin API on 127.0.0.1:4434 by default).
 Stdlib only, no pip installs on the Thor. Dry-run by default; --apply writes.
 
-Selection, deliberately narrow: by default only identities with an enrolled
-first-factor credential: a password hash or a passwordless WebAuthn key,
-both with a login identifier. Empty credential placeholders, second-factor-only
-keys and password-migration hooks alone do not qualify. For an identity minted by the console's
-user-create form or the onboarding playbook that link was mailed to the
-address, so the person has read that mailbox. For a login minted through the
-console's INVITE-ACCEPT page the link was shown on screen to whoever held the
-invite and the address was typed by that person, so a redeemed link proves
-nothing about the mailbox: list those identities from the audit trail
-(`accept_invite` events) and pass each as --skip EMAIL, or confirm the address
-with the person first. --all widens to every unverified address, on the
-operator's say-so. --only EMAIL limits the run to one identity for a trial.
+Selection needs two things of an identity, and marks nothing without both.
+
+1. An enrolled first-factor credential: a password hash or a passwordless
+   WebAuthn key, both with a login identifier. Empty credential placeholders,
+   second-factor-only keys and password-migration hooks alone do not qualify.
+   --all drops this requirement, on the operator's say-so. It never drops the
+   second.
+
+2. A record, for that identity id, of who supplied the address it holds now.
+   An enrolled credential says the welcome link was used; it says nothing
+   about the mailbox, because the console's INVITE-ACCEPT page shows the link
+   on screen to whoever holds the invite, and on an invite minted without an
+   address that person typed the address too. Two records count:
+
+   --audit FILE      the console's audit trail (AUDIT_FILE_PATH, JSON lines).
+                     A `create_identity` event from the user-create form, or
+                     from an invite whose address the admin bound at mint,
+                     says an admin supplied the address. One from an invite
+                     with no bound address says the holder typed it: that
+                     identity is never marked from the audit trail.
+   --confirmed FILE  identities whose address the operator has confirmed with
+                     the person, one `<identity id> <address>` per line (`#`
+                     starts a comment). This is the only way to mark a typed
+                     address, and the way to mark an identity the audit trail
+                     does not hold (the onboarding playbook's, or one older
+                     than the file).
+
+   A record counts only while the identity still holds the address the record
+   names. An identity with no record is reported and left unverified. --apply
+   with neither file refuses and writes nothing. A line that cannot be read in
+   either file, or a --confirmed identity Kratos does not hold, refuses before
+   anything is written.
+
+--skip EMAIL leaves an identity alone whatever its record says. --only EMAIL
+limits the run to one identity for a trial. Every mark prints the identity id,
+so the output of an --apply run is the list of what it changed.
 
 Examples:
   python3 backfill-verified-addresses.py --verify          # counts, exit 1 if any unverified
-  python3 backfill-verified-addresses.py                   # dry-run: show planned changes
-  python3 backfill-verified-addresses.py --only a@b.test --apply   # trial on one identity
-  python3 backfill-verified-addresses.py --skip c@d.test --apply   # leave an invite-accept login alone
-  python3 backfill-verified-addresses.py --apply           # mark every redeemed identity
+  python3 backfill-verified-addresses.py --audit audit.jsonl                 # dry-run: show planned changes
+  python3 backfill-verified-addresses.py --audit audit.jsonl --only a@b.test --apply   # trial on one identity
+  python3 backfill-verified-addresses.py --audit audit.jsonl --skip c@d.test --apply   # leave one login alone
+  python3 backfill-verified-addresses.py --audit audit.jsonl --confirmed confirmed.txt --apply
 """
 
 import argparse
@@ -49,6 +73,14 @@ from ory_hub import refuse_unless_hub  # noqa: E402  (ops/identity/ory_hub.py, c
 DEFAULT_ADMIN = "http://127.0.0.1:4434"
 PAGE_SIZE = 500
 FIRST_FACTORS = ("password", "webauthn")
+# Who supplied an identity's address, as a provenance record says.
+ADMIN = "admin"          # an admin: the user-create form, or an invite bound at mint
+TYPED = "typed"          # the holder of an invite minted without an address
+CONFIRMED = "confirmed"  # the operator, after asking the person
+
+
+class ProvenanceError(ValueError):
+    """A provenance file that cannot be trusted as read; nothing is written."""
 
 
 def _req(method, url, body=None):
@@ -154,12 +186,85 @@ def has_first_factor(identity):
     return any(kind in FIRST_FACTORS for kind in identity.get("credentials") or [])
 
 
-def plan(identities, only=None, mark_all=False, skip=()):
+def read_audit(paths):
+    """Identity id -> {"source": ADMIN or TYPED, "email"} from console audit files.
+
+    Only an ok `create_identity` event says who supplied an address. The
+    console writes `via: invite` on an invite's, with `email_verified` true
+    only when the admin bound the address at mint; the user-create form writes
+    no `via`. Anything else is read as typed, and a typed record for an id is
+    never replaced by a later one.
+    """
+    records = {}
+    for path in paths:
+        with open(path, encoding="utf-8") as handle:
+            for number, line in enumerate(handle, 1):
+                if not line.strip():
+                    continue
+                where = f"{path} line {number}"
+                try:
+                    event = json.loads(line)
+                except ValueError as exc:
+                    raise ProvenanceError(f"{where}: not JSON ({exc.__class__.__name__})") from None
+                if not isinstance(event, dict):
+                    raise ProvenanceError(f"{where}: not an audit event")
+                if event.get("action") != "create_identity" or event.get("result") != "ok":
+                    continue
+                target = event.get("target")
+                after = event.get("after")
+                identity_id = target.get("identity_id") if isinstance(target, dict) else None
+                email = after.get("email") if isinstance(after, dict) else None
+                if not (isinstance(identity_id, str) and identity_id.strip()
+                        and isinstance(email, str) and email.strip()):
+                    raise ProvenanceError(f"{where}: a create_identity event without an identity id and address")
+                bound = after.get("via") == "invite" and after.get("email_verified") is True
+                source = ADMIN if "via" not in after or bound else TYPED
+                identity_id = identity_id.strip()
+                if records.get(identity_id, {}).get("source") == TYPED:
+                    continue
+                records[identity_id] = {"source": source, "email": email.strip().lower()}
+    return records
+
+
+def read_confirmed(paths):
+    """Identity id -> {"source": CONFIRMED, "email"} from the operator's files."""
+    records = {}
+    for path in paths:
+        with open(path, encoding="utf-8") as handle:
+            for number, line in enumerate(handle, 1):
+                fields = line.split("#", 1)[0].split()
+                if not fields:
+                    continue
+                where = f"{path} line {number}"
+                if len(fields) != 2 or "@" not in fields[1] or "@" in fields[0]:
+                    raise ProvenanceError(f"{where}: want `<identity id> <address>`")
+                identity_id, email = fields[0], fields[1].lower()
+                if records.get(identity_id, {"email": email})["email"] != email:
+                    raise ProvenanceError(f"{where}: identity {identity_id} is listed with two addresses")
+                records[identity_id] = {"source": CONFIRMED, "email": email}
+    return records
+
+
+def unproven(identity_id, address, provenance):
+    """Why the record for this identity does not cover this address, or None."""
+    record = (provenance or {}).get(identity_id)
+    if record is None:
+        return "no record of who supplied this address (--audit), and not in --confirmed"
+    if record["source"] == TYPED:
+        return "typed on an invite with no bound address; confirm it with the person, then list it in --confirmed"
+    if record["email"] != address:
+        return f"the {record['source']} record names another address than the identity holds now"
+    return None
+
+
+def plan(identities, only=None, mark_all=False, skip=(), provenance=None):
     """Return (actions, skipped). An action marks one address verified.
 
-    skip names addresses the operator has ruled out, case-insensitively: the
-    invite-accept logins whose welcome link was never mailed (see the module
-    docstring). A skipped identity is reported, never silently dropped.
+    provenance maps an identity id to the record of who supplied its address
+    (read_audit, overlaid with read_confirmed). An identity is marked only
+    when its record covers the address it holds now; with none it is skipped
+    with `unproven` set. skip names addresses the operator has ruled out,
+    case-insensitively. A skipped identity is reported, never silently dropped.
     """
     actions, skipped = [], []
     wanted = only.strip().lower() if only else None
@@ -185,7 +290,14 @@ def plan(identities, only=None, mark_all=False, skip=()):
                 {**ident, "why": "no enrolled first-factor credential; welcome link not redeemed (use --all)"}
             )
             continue
-        actions.append({**ident, "index": index, "credentials": identity.get("credentials") or []})
+        why = unproven(identity.get("id"), str(address.get("value", "")).strip().lower(), provenance)
+        if why:
+            skipped.append({**ident, "why": why, "unproven": True})
+            continue
+        actions.append({
+            **ident, "index": index, "credentials": identity.get("credentials") or [],
+            "source": provenance[identity.get("id")]["source"],
+        })
     return actions, skipped
 
 
@@ -229,7 +341,15 @@ def main(argv=None):
         action="append",
         default=[],
         metavar="EMAIL",
-        help="leave this identity alone (repeatable); for invite-accept logins, whose link was never mailed",
+        help="leave this identity alone (repeatable), whatever its record says",
+    )
+    parser.add_argument(
+        "--audit", action="append", default=[], metavar="FILE",
+        help="the console's audit trail, JSON lines (repeatable): says which addresses an admin supplied",
+    )
+    parser.add_argument(
+        "--confirmed", action="append", default=[], metavar="FILE",
+        help="`<identity id> <address>` lines (repeatable): addresses confirmed with the person",
     )
     parser.add_argument("--verify", action="store_true", help="report counts; exit 1 if any address is unverified")
     args = parser.parse_args(argv)
@@ -239,6 +359,12 @@ def main(argv=None):
         refused = refuse_unless_hub("backfill-verified-addresses")
         if refused:
             return refused
+
+    try:
+        provenance = {**read_audit(args.audit), **read_confirmed(args.confirmed)}
+    except (ProvenanceError, OSError) as exc:
+        print(f"refused, nothing written: {exc}", file=sys.stderr)
+        return 2
 
     try:
         identities = list_identities(args.admin)
@@ -253,14 +379,35 @@ def main(argv=None):
             print(f"  unverified  {email}")
         return 1 if unverified else 0
 
-    actions, skipped = plan(identities, only=args.only, mark_all=args.mark_all, skip=args.skip)
+    held = {identity.get("id") for identity in identities}
+    strangers = sorted(
+        identity_id for identity_id, record in provenance.items()
+        if record["source"] == CONFIRMED and identity_id not in held
+    )
+    if strangers:
+        print(f"refused, nothing written: --confirmed lists {len(strangers)} identity id(s) Kratos does not hold: "
+              f"{' '.join(strangers)}", file=sys.stderr)
+        return 2
+
+    actions, skipped = plan(
+        identities, only=args.only, mark_all=args.mark_all, skip=args.skip, provenance=provenance
+    )
     for row in skipped:
         print(f"skip   {row['email']:<44} {row['why']}")
     for action in actions:
         state = "mark" if args.apply else "would mark"
-        print(f"{state:<6} {action['email']:<44} credentials {','.join(action['credentials']) or '-'}")
+        print(f"{state:<6} {action['email']:<44} id {action['id']} address from {action['source']} "
+              f"credentials {','.join(action['credentials']) or '-'}")
+    left = sum(1 for row in skipped if row.get("unproven"))
+    if args.apply and not (args.audit or args.confirmed):
+        print(f"refused, nothing written: --apply needs --audit or --confirmed. {left} unverified address(es) "
+              "have no record of who supplied them, and an enrolled credential does not prove the mailbox. "
+              "Give the console's audit trail with --audit FILE, and list each address confirmed with its "
+              "person in --confirmed FILE as `<identity id> <address>`.", file=sys.stderr)
+        return 2
     if not args.apply:
-        print(f"{len(actions)} to mark, {len(skipped)} skipped; dry run, nothing written")
+        print(f"{len(actions)} to mark, {len(skipped)} skipped ({left} with no record that covers the address); "
+              "dry run, nothing written")
         return 0
 
     failures = 0
@@ -275,7 +422,8 @@ def main(argv=None):
         if not ok:
             print(f"error  {action['email']:<44} patched but reads back unverified", file=sys.stderr)
             failures += 1
-    print(f"{len(actions) - failures} marked, {failures} failed, {len(skipped)} skipped")
+    print(f"{len(actions) - failures} marked, {failures} failed, {len(skipped)} skipped "
+          f"({left} with no record that covers the address)")
     return 2 if failures else 0
 
 

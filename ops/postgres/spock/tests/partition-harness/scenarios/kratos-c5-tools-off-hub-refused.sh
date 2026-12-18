@@ -43,8 +43,11 @@ ktools_all() { # ktools_all <site>  runs every tool at the site
   url="http://127.0.0.1:${!port}"
   printf '{"orgs":[{"id":"harness-unit","kind":"unit"}]}\n' > "$SCRATCH/catalog.json"
   printf '{}\n' > "$SCRATCH/trusted.json"
+  # The address backfill marks only an identity whose address has a record: here
+  # the two seeded identities, as an operator who confirmed them would list them.
+  paste -d' ' "$SCRATCH/ids" <(printf '%s\n' "mir1-$RUN@harness.test" "mir2-$RUN@harness.test") > "$SCRATCH/confirmed"
   ktools_run "$s" mirror  bash "$REPO/ops/scripts/ory-group-mirror.sh" add "$OLD" "$NEW"
-  ktools_run "$s" addr    python3 "$REPO/ops/identity/backfill-verified-addresses.py" --admin "$url" --all --apply
+  ktools_run "$s" addr    python3 "$REPO/ops/identity/backfill-verified-addresses.py" --admin "$url" --all --confirmed "$SCRATCH/confirmed" --apply
   ktools_run "$s" aff     python3 "$REPO/ops/identity/backfill-aff-trait.py" --admin "$url" --catalog "$SCRATCH/catalog.json" --apply
   ktools_run "$s" authz   python3 "$REPO/ops/identity/backfill-authz-traits-to-metadata.py" --admin-url "$url" --trusted "$SCRATCH/trusted.json" --apply
   ktools_run "$s" vendor  python3 "$REPO/ops/identity/backfill-vendor-to-org-trait.py" --admin-url "$url" --apply
