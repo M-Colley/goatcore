@@ -107,12 +107,30 @@
           --repo {{ snitch_release_repo }} \
           --pattern '{{ snitch_release_asset }}' \
           --pattern '{{ snitch_release_asset }}.sha256' --clobber
+      When the release has a SHA256SUMS.cosign-bundle, check its signature in
+      the same directory too, then the binary against the signed list:
+        gh release download {{ snitch_release_tag }} --repo {{ snitch_release_repo }} \
+          --pattern SHA256SUMS --pattern SHA256SUMS.cosign-bundle --clobber
+        cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
+          --certificate-identity 'https://github.com/{{ snitch_release_repo }}/.github/workflows/snitch.yml@refs/tags/{{ snitch_release_tag }}' \
+          --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+        shasum -a 256 -c --ignore-missing SHA256SUMS
       Then re-run this play. (Future: when the repo goes public per Block 30
       sanitization, switch this back to direct get_url.)
   when:
     - snitch_bundle_needs_staging | bool
     - controller_binary is defined
     - not (controller_binary.stat.exists | default(false))
+  tags: [snitch-bundle]
+
+- name: Check the staged binary against the release's .sha256 before the copy
+  ansible.builtin.include_tasks: verify-staged-binary.yml
+  vars:
+    snitch_staged_binary: "{{ snitch_release_local_path }}/{{ snitch_release_asset }}"
+  when:
+    - snitch_bundle_needs_staging | bool
+    - controller_binary is defined
+    - controller_binary.stat.exists | default(false)
   tags: [snitch-bundle]
 
 - name: Copy snitch binary from controller (operator-staged release asset; F-074 fallback)

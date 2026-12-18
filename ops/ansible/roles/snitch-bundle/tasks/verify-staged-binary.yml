@@ -1,0 +1,58 @@
+---
+# Refuse a staged snitch binary that is not the one its release lists.
+#
+# Runs on the controller, before the binary is copied to the host. The release
+# publishes <asset>.sha256 beside each binary ("<sha256>  <asset>"); the
+# operator stages both (see the download command in Linux.yml). A missing
+# .sha256, or a binary whose SHA-256 differs from it, fails here, so nothing
+# reaches /usr/local/bin/snitch.
+#
+# Input: snitch_staged_binary, the path of the staged binary on the controller.
+
+- name: Read the staged binary's SHA-256 on the controller
+  ansible.builtin.stat:
+    path: "{{ snitch_staged_binary }}"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: snitch_staged_binary_stat
+  tags: [snitch-bundle]
+
+- name: Look for the staged binary's .sha256 on the controller
+  ansible.builtin.stat:
+    path: "{{ snitch_staged_binary }}.sha256"
+  delegate_to: localhost
+  become: false
+  register: snitch_staged_sha256_stat
+  tags: [snitch-bundle]
+
+- name: Refuse a staged binary with no .sha256 beside it
+  ansible.builtin.fail:
+    msg: >-
+      No {{ snitch_staged_binary }}.sha256 on the controller. The release
+      publishes it beside the binary; download it into
+      {{ snitch_staged_binary | dirname }} with the binary
+      (gh release download ... --pattern '{{ snitch_staged_binary | basename }}.sha256')
+      and run the play again. Nothing was installed.
+  when: not (snitch_staged_sha256_stat.stat.exists | default(false))
+  tags: [snitch-bundle]
+
+- name: Read the SHA-256 the release lists for the staged binary
+  ansible.builtin.set_fact:
+    snitch_staged_expected_sha256: >-
+      {{ (lookup('ansible.builtin.file', snitch_staged_binary ~ '.sha256').split() + [''])[0] | lower }}
+  delegate_to: localhost
+  become: false
+  tags: [snitch-bundle]
+
+- name: Refuse a staged binary whose SHA-256 differs from its .sha256
+  ansible.builtin.fail:
+    msg: >-
+      {{ snitch_staged_binary }} has SHA-256
+      {{ snitch_staged_binary_stat.stat.checksum }}, but
+      {{ snitch_staged_binary }}.sha256 lists
+      {{ snitch_staged_expected_sha256 | default('', true) or '(no digest)' }}.
+      The staged file is not the release's binary; download both again.
+      Nothing was installed.
+  when: snitch_staged_binary_stat.stat.checksum != snitch_staged_expected_sha256
+  tags: [snitch-bundle]
