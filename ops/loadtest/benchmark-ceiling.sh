@@ -43,7 +43,7 @@ source "${HERE}/lib-loadtest.sh"
 : "${BENCH_ROUTER_CONTAINER:=goat-zenoh-router}"
 : "${BENCH_PROD_SUBSCRIBER:=audit-subscriber}"
 : "${BENCH_LOADTEST_SUBSCRIBER:=audit-subscriber-loadtest}"
-: "${BENCH_AUDIT_IMAGE:=ghcr.io/usareur-af/goat-audit-subscriber:sha-51d9a8b}"
+: "${BENCH_AUDIT_IMAGE:=}"   # empty: the image the production subscriber runs (read below)
 : "${BENCH_AUDIT_CERT_DIR:=/opt/audit-subscriber/certs}"   # reused: universal-read covers loadtest/**
 : "${BENCH_CA_ROOT:=/etc/goat-zenoh/tls/ca-root-cert.pem}"
 : "${BENCH_S3_ENDPOINT:=http://100.127.0.186:9000}"
@@ -51,7 +51,7 @@ source "${HERE}/lib-loadtest.sh"
 : "${BENCH_LOADGEN_IMAGE:=${LOADTEST_LOADGEN_IMAGE:-goat-loadgen:local}}"
 : "${BENCH_LADDER:=2000:8:15,20000:16:12,200000:16:10,0:16:10}"
 : "${BENCH_PAUSE_PROD:=1}"
-: "${BENCH_SETTLE:=10}"
+: "${BENCH_SETTLE:=65}"     # the writer flushes a batch every 60 s; wait past one flush
 : "${BENCH_OUT:=${LOADTEST_OUT_DIR}}"
 
 LADDER="$BENCH_LADDER"; PAUSE_PROD="$BENCH_PAUSE_PROD"
@@ -71,6 +71,23 @@ RID="ceil$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$BENCH_OUT"; EV="${BENCH_OUT}/$(date +%Y-%m-%d)-zenoh-fabric-ceiling-${RID}.jsonl"; : > "$EV"
 
 for t in jq curl; do command -v "$t" >/dev/null || loadtest::die "missing tool: $t"; done
+
+# The isolated sink runs the same writer image as this site's production
+# subscriber, so the benchmark measures the writer the site runs.
+if [ -z "$BENCH_AUDIT_IMAGE" ]; then
+  BENCH_AUDIT_IMAGE="$(D inspect "$BENCH_PROD_SUBSCRIBER" --format '{{.Config.Image}}' 2>/dev/null)"
+  [ -n "$BENCH_AUDIT_IMAGE" ] || loadtest::die "no container '$BENCH_PROD_SUBSCRIBER' to take the writer image from; set BENCH_PROD_SUBSCRIBER to the production audit subscriber's container name, or BENCH_AUDIT_IMAGE to an audit-subscriber image."
+fi
+# The metadata-only writer (label io.goat.audit-subscriber.cutover) needs an
+# https store, its CA, a receiving site and a state directory, which this
+# benchmark does not set. ops/ansible/zenoh-loadtest.yml runs that writer.
+# Pull the image first, so an image set by hand is checked too.
+D image inspect "$BENCH_AUDIT_IMAGE" >/dev/null 2>&1 || D pull -q "$BENCH_AUDIT_IMAGE" >/dev/null \
+  || loadtest::die "cannot pull writer image $BENCH_AUDIT_IMAGE"
+if [ -n "$(D image inspect "$BENCH_AUDIT_IMAGE" --format '{{index .Config.Labels "io.goat.audit-subscriber.cutover"}}' 2>/dev/null)" ]; then
+  loadtest::die "$BENCH_AUDIT_IMAGE is the metadata-only audit writer, which this benchmark does not run; use ops/ansible/zenoh-loadtest.yml, or set BENCH_AUDIT_IMAGE to an audit-subscriber image without that label."
+fi
+loadtest::log "writer image: $BENCH_AUDIT_IMAGE"
 loadtest::assert_ephemeral_bucket "$LOADTEST_BUCKET"   # refuse if misconfigured to a real bucket
 
 cleanup_done=0

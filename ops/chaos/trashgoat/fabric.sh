@@ -22,7 +22,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # goat-trashgoat-image.yml (built 2026-12-07).
 ROUTER_IMAGE="ghcr.io/usareur-af/zenoh-pqc-fips@sha256:0f5265daf9cafa34e922b3df63026f24aa4f9f569b38e15e6fb5095e2a9588ef"
 TRASHGOAT_IMAGE="ghcr.io/usareur-af/goat-trashgoat@sha256:945d8d6138487d01afc1e2c750eeaef72869c108ffeddcdddb09297c002c166a"
-# goatstuff's audit-subscriber-image.yml (built 2026-12-10).
+# goatstuff's audit-subscriber-image.yml (built 2026-12-10). Moved by hand:
+# ops/pins/fleet-pins.yaml does not list this pin.
 AUDIT_IMAGE="ghcr.io/usareur-af/goat-audit-subscriber@sha256:4cfd1d9c28fbda6dae7fc74b97d4b31c99dd96a56a72adbb0b1bc2b3e792a577"
 
 PFX="${FABRIC_PFX:-chaos-fabric}"
