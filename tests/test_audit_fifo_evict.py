@@ -38,20 +38,31 @@ class Backend:
         # has room again; each deletion frees room in a real store.
         self.quota_refusals = 0
         self.events = []
+        self.listings = []
 
     def used(self, target):
         if self.measure_error:
             raise engine.Failure("fixture measurement failed")
         return self.ballast + sum(row["size"] for row in self.rows)
 
-    def versions(self, target):
-        return copy.deepcopy(self.rows)
+    def versions(self, target, prefix=""):
+        self.listings.append(prefix)
+        return copy.deepcopy([row for row in self.rows if row["key"].startswith(prefix)])
+
+    def children(self, target, prefix=""):
+        level = {}
+        for row in self.rows:
+            if row["key"].startswith(prefix):
+                rest = row["key"][len(prefix):]
+                name, _, deeper = rest.partition("/")
+                level[name + "/" if deeper else name] = "folder" if deeper else "file"
+        return [{"status": "success", "type": kind, "key": key} for key, kind in sorted(level.items())]
 
     def remove(self, target, identity):
         if self.delete_error:
             raise engine.Failure("fixture removal failed")
         matches = [row for row in self.rows if row["versionId"] == identity]
-        if len(matches) != 1 or target != "fixture/audit-integrity/" + matches[0]["key"]:
+        if len(matches) != 1 or target != getattr(self, "remove_target", "fixture/audit-integrity/") + matches[0]["key"]:
             raise engine.Failure("wrong version target")
         self.removed.append(matches[0])
         self.rows.remove(matches[0])
@@ -217,6 +228,86 @@ class Eviction(unittest.TestCase):
         backend = Backend([version("a-site", 2, 80 * MIB, "new"), version("z-site", 1, 80 * MIB, "old")])
         engine.run(self.config, backend, evict=True)
         self.assertEqual([row["versionId"] for row in backend.removed], ["old"])
+
+    def test_oversized_oldest_hour_is_deleted_in_part_oldest_first(self):
+        # 300 MiB in the oldest hour, a 243 MiB pass budget: its two oldest
+        # versions go, and nothing of the newer hour.
+        rows = [dict(version("site", 1, 100 * MIB, f"v{n}"), key=f"site/2026/01/01/01/e{n}",
+                     lastModified=f"2026-01-01T01:0{n}:00Z") for n in (3, 1, 2)]
+        backend = Backend(rows + [version("site", 2, MIB, "newer")])
+        self.assertEqual(engine.run(self.config, backend, evict=True), 0)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["v1", "v2"])
+
+    def test_a_pass_lists_only_the_hours_it_reads(self):
+        self.config["batch_hours"] = 1
+        backend = Backend([version("site", hour, 80 * MIB, str(hour)) for hour in range(10)])
+        engine.run(self.config, backend, evict=True)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["0"])
+        # Never the whole bucket: the oldest hour only, before and after its delete.
+        self.assertEqual(set(backend.listings), {"site/2026/01/01/00/"})
+
+    def test_unexpected_shape_at_any_level_deletes_nothing(self):
+        for key in ("stray.json", "site/2026/notamonth/01/01/e", "site/2026/01/01/01"):
+            with self.subTest(key=key):
+                backend = Backend([version("site", 1, 300 * MIB, "a"),
+                                   {"status": "success", "key": key, "versionId": "x", "size": 1}])
+                with self.assertRaisesRegex(engine.Failure, "unexpected audit object shape"):
+                    engine.run(self.config, backend, evict=True)
+                self.assertEqual(backend.removed, [])
+
+    def test_object_date_bucket_goes_by_version_time_and_records_in_the_audit_bucket(self):
+        self.config.update(bucket="telemetry-otlp", trail_bucket="audit-integrity",
+                           layout="object-date", metrics_file="audit_fifo_evict_telemetry-otlp.prom")
+        rows = [{"status": "success", "key": "otel/any/shape/b.parquet", "versionId": "new",
+                 "size": 80 * MIB, "lastModified": "2026-01-02T05:00:00Z"},
+                {"status": "success", "key": "z/a.parquet", "versionId": "old",
+                 "size": 80 * MIB, "lastModified": "2026-01-01T05:59:59.123Z"}]
+        backend = Backend(rows)
+        backend.remove_target = "fixture/telemetry-otlp/"
+        self.config["batch_hours"] = 1
+        self.assertEqual(engine.run(self.config, backend, evict=True), 2)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["old"])
+        self.assertTrue(backend.trails[-1][1].startswith("fixture/audit-integrity/ops/eviction/"))
+        self.assertTrue((self.directory / "audit_fifo_evict_telemetry-otlp.prom").exists())
+
+    def test_a_full_trail_bucket_lets_no_other_bucket_delete(self):
+        # The audit bucket, where telemetry's record goes, refuses every write.
+        # Deleting telemetry frees nothing there, so the quota exception does
+        # not apply: no delete, on the first pass or on any later one.
+        self.config.update(bucket="telemetry-otlp", trail_bucket="audit-integrity",
+                           layout="object-date", metrics_file="t.prom")
+        rows = [{"status": "success", "key": "x/" + str(h) + ".parquet", "versionId": "v" + str(h),
+                 "size": 40 * MIB, "lastModified": "2026-01-01T0" + str(h) + ":00:00Z"} for h in (1, 2, 3)]
+        backend = Backend(rows, used=1024 * MIB)
+        backend.remove_target = "fixture/telemetry-otlp/"
+        for _ in range(3):
+            backend.quota_refusals = 100
+            with self.assertRaises(engine.Failure):
+                engine.run(self.config, backend, evict=True)
+        self.assertEqual(backend.removed, [])
+        self.assertTrue((self.directory / "pending-pass.json").exists())
+
+    def test_object_date_needs_a_version_time(self):
+        self.config.update(bucket="telemetry-otlp", trail_bucket="audit-integrity", layout="object-date")
+        backend = Backend([{"status": "success", "key": "a", "versionId": "v", "size": 300 * MIB}])
+        with self.assertRaisesRegex(engine.Failure, "modification time"):
+            engine.run(self.config, backend, evict=True)
+        self.assertEqual(backend.removed, [])
+
+    def test_an_empty_bucket_is_marked_and_a_bucket_with_data_never(self):
+        marker = self.directory / engine.EMPTY_MARKER
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(engine.run(self.config, Backend([], used=MIB), mark_empty=True), 0)
+            self.assertFalse(marker.exists())
+            self.assertEqual(engine.run(self.config, Backend([], used=0)), 0)
+            self.assertFalse(marker.exists())
+            self.assertEqual(engine.run(self.config, Backend([], used=0), mark_empty=True), 0)
+        self.assertEqual(json.loads(marker.read_text())["bucket"], "audit-integrity")
+
+    def test_unknown_layout_is_refused(self):
+        self.config["layout"] = "by-guess"
+        with self.assertRaisesRegex(engine.Failure, "layout must be one of"):
+            engine.run(self.config, Backend([]), evict=True)
 
     def test_measurement_error_is_distinct_from_incomplete(self):
         backend = Backend([])
@@ -448,6 +539,23 @@ class Eviction(unittest.TestCase):
             with self.assertRaisesRegex(engine.Failure, "bounded output budget"):
                 engine.MC(self.config).command("ls", "fixture/audit-integrity")
 
+    def test_a_listing_is_bounded_in_rows_not_bytes(self):
+        command = self.directory / "docker"
+        command.write_text("#!/usr/bin/env python3\nimport json\n"
+                           "row = json.dumps({'status': 'success', 'key': 'k', 'size': 1, 'versionId': 'v',"
+                           " 'etag': 'x' * 1000})\nfor _ in range(300):\n    print(row)\n")
+        command.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": str(self.directory) + os.pathsep + os.environ["PATH"]}), \
+                patch.object(engine.MC, "OUTPUT_LIMIT", 64 * 1024):
+            # 300 KB of output, more than the byte budget: a listing keeps the
+            # fields it reads, line by line, and is held to the row limit instead.
+            rows = engine.MC(self.config).versions("fixture/audit-integrity", "site/")
+            self.assertEqual(len(rows), 300)
+            self.assertEqual(rows[0], {"status": "success", "key": "site/k", "size": 1, "versionId": "v"})
+            with patch.object(engine.MC, "ROW_LIMIT", 100), \
+                    self.assertRaisesRegex(engine.Failure, "row limit"):
+                engine.MC(self.config).versions("fixture/audit-integrity")
+
     def test_installation_probe_precedes_timer_and_only_measures(self):
         tasks = yaml.safe_load((ROOT / "ops/ansible/roles/audit-fifo-evict/tasks/main.yml").read_text())
         probe_index = next(i for i, task in enumerate(tasks) if task["name"] ==
@@ -469,11 +577,12 @@ class Eviction(unittest.TestCase):
         self.assertLess(timer_index, warn_index)
         self.assertIn("ansible.builtin.debug", tasks[warn_index])
         self.assertEqual(tasks[warn_index]["when"],
-                         ["_evict_probe.rc == 4", "not (audit_fifo_evict_enabled | bool)"])
+                         ["_evict_probe.rc == 4", "_evict_measure_only | length > 0"])
         self.assertFalse(any("ansible.builtin.fail" in task for task in tasks),
                          "no task may fail the converge on a measurement")
         defaults = yaml.safe_load((ROOT / "ops/ansible/roles/audit-fifo-evict/defaults/main.yml").read_text())
-        self.assertIs(defaults["audit_fifo_evict_enabled"], False)
+        # Unset by default, so an explicit false can be told from no choice.
+        self.assertNotIn("audit_fifo_evict_enabled", defaults)
 
 
 class Client(unittest.TestCase):
@@ -577,6 +686,86 @@ class StorageTLS(unittest.TestCase):
         env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / "ops/ansible/roles/audit-fifo-evict/templates")),
                                  undefined=jinja2.StrictUndefined)
         return env.get_template(name).render(ansible_managed="managed", **values)
+
+    def scratch(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+
+    def run_script(self, buckets, *args, codes=None):
+        """Run the rendered timer script with a stand-in engine that logs its
+        arguments and exits with the code given for its bucket."""
+        codes = codes or {}
+        stub = self.directory / "evict.py"
+        stub.write_text("import json, os, sys\n"
+                        "config = sys.argv[sys.argv.index('--config') + 1]\n"
+                        "name = os.path.basename(os.path.dirname(config))\n"
+                        "open(os.path.join(os.path.dirname(stub), 'calls'), 'a').write(name + ' ' + ' '.join(sys.argv[3:]) + '\\n')\n"
+                        "sys.exit(json.loads(os.environ['CODES']).get(name, 0))\n".replace("stub", "__file__"))
+        script = self.directory / "goat-audit-fifo-evict.sh"
+        script.write_text(self.render("goat-audit-fifo-evict.sh.j2", audit_fifo_evict_dir=str(self.directory),
+                                      _evict_buckets=buckets))
+        done = subprocess.run(["bash", str(script), *args], env={**os.environ, "CODES": json.dumps(codes)},
+                              capture_output=True, text=True)
+        calls = (self.directory / "calls").read_text().splitlines()
+        (self.directory / "calls").unlink()
+        return done.returncode, calls
+
+    def test_each_bucket_evicts_only_when_accepted_or_found_empty(self):
+        self.scratch()
+        buckets = []
+        for name, mode in (("live", "empty"), ("fresh", "empty"), ("accepted", "evict"), ("off", "measure")):
+            (self.directory / name).mkdir()
+            buckets.append({"name": name, "dir": str(self.directory / name), "mode": mode})
+        # A live bucket with data nobody accepted only measures; a bucket a
+        # measurement found empty (a new stand-up) evicts with no step; a
+        # bucket switched off only measures, even when found empty.
+        (self.directory / "fresh" / "evict-from-empty.json").write_text("{}")
+        (self.directory / "off" / "evict-from-empty.json").write_text("{}")
+        rc, calls = self.run_script(buckets)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, ["live --measure-only", "fresh --evict", "accepted --evict", "off --measure-only"])
+        # The converge's probe measures every bucket, whatever its mode, and
+        # never marks a bucket switched off: removing the switch later must
+        # not turn eviction on over data nobody accepted.
+        rc, calls = self.run_script(buckets, "--measure-only", "--mark-empty")
+        self.assertEqual(calls, ["live --measure-only --mark-empty", "fresh --measure-only --mark-empty",
+                                 "accepted --measure-only --mark-empty", "off --measure-only"])
+        rc, calls = self.run_script([buckets[3]], "--mark-empty")
+        self.assertEqual(calls, ["off --measure-only"])
+        # Every bucket runs even after one fails, and the worst status is the script's.
+        for codes, worst in (({"live": 4, "fresh": 2}, 4), ({"live": 2, "fresh": 1, "accepted": 4}, 1),
+                             ({"live": 3, "fresh": 1}, 3), ({"fresh": 2}, 2)):
+            with self.subTest(codes=codes):
+                rc, calls = self.run_script(buckets, codes=codes)
+                self.assertEqual((rc, len(calls)), (worst, 4))
+
+    def test_an_explicit_audit_switch_wins_and_unset_follows_the_rules(self):
+        # The role's own set_fact expression, rendered as Ansible would.
+        import jinja2
+        tasks = yaml.safe_load((ROOT / "ops/ansible/roles/audit-fifo-evict/tasks/main.yml").read_text())
+        task = next(t for t in tasks if t["name"] == "Work out each bucket's directory and whether this site accepted it")
+        expression = task["ansible.builtin.set_fact"]["_evict_buckets"]
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env.filters["bool"] = lambda value: value in (True, 1, "1", "true", "True", "yes", "on")
+        env.filters["combine"] = lambda left, right: {**left, **right}
+
+        def mode(name, **flags):
+            values = dict(audit_fifo_evict_bucket="audit-integrity", audit_fifo_evict_dir="/d",
+                          audit_fifo_evict_accepted=["audit-integrity", "telemetry-otlp"], bucket={"name": name},
+                          **flags)
+            return env.from_string(expression).render(**values)
+
+        for flags, audit in (({}, "evict"), ({"audit_fifo_evict_enabled": True}, "evict"),
+                             ({"audit_fifo_evict_enabled": False}, "measure")):
+            with self.subTest(flags=flags):
+                self.assertIn("'mode': '" + audit + "'", mode("audit-integrity", **flags))
+                self.assertIn("'mode': 'evict'", mode("telemetry-otlp", **flags))
+                self.assertIn("'mode': 'empty'", mode("fabric-replay", **flags))
+        # Unset and not accepted: the audit bucket follows the empty rule.
+        values = dict(audit_fifo_evict_bucket="audit-integrity", audit_fifo_evict_dir="/d",
+                      audit_fifo_evict_accepted=[], bucket={"name": "audit-integrity"})
+        self.assertIn("'mode': 'empty'", env.from_string(expression).render(**values))
 
     def test_credential_file_carries_the_https_endpoint(self):
         out = self.render("evictor.env.j2", audit_fifo_evict_alias="evictor",

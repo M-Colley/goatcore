@@ -97,10 +97,25 @@ admin right):
 
 - Measure all stored versions with `mc du --versions`, using the host's
   declared quota. Ordinary current-key size can hide retained versions.
-- At or above the high-water mark, enumerate version IDs and sort hour
-  prefixes by their timestamp across sites. Before touching the next oldest
-  hour, count every snapshotted version against the remaining byte budget.
-  An oversized hour stops the pass; it does not justify deleting newer data.
+- At or above the high-water mark, find the oldest hours across sites by
+  listing one level at a time (`SITE/`, `YYYY/`, `MM/`, `DD/`, `HH/`), oldest
+  first, and list the versions of one hour only when the pass reaches it; the
+  bucket is never listed whole (built). A listing keeps only the fields the
+  evictor reads, line by line, and refuses more than 500,000 rows rather than
+  act on part of a listing (built). Anything at a level that is not the
+  expected folder stops the pass before it deletes (built).
+- Before touching the next oldest hour, count every snapshotted version
+  against the remaining byte budget. An oversized hour never justifies
+  deleting newer data. When the oldest hour of a pass is larger than the
+  budget, its oldest versions that fit are deleted and the pass ends there; a
+  single version larger than the whole pass budget stops the pass (built).
+- A bucket without the audit key layout is grouped by each version's own
+  modification time (`layout: object-date`), listed whole under the same row
+  limit. Its eviction record goes to the audit bucket's trail
+  (`trail_bucket`), and its metrics to a file of its own (`metrics_file`)
+  (built). The shipped bucket list holds the audit bucket only; the other
+  buckets, their share-based limits and the evictor's rights on them are
+  designed, not built.
 - Delete each selected version with `mc rm --bypass --version-id ID
   ALIAS/BUCKET/KEY`. This removes retained versions rather than creating
   delete markers. The mc client needs bucket-scoped `GetObjectVersion` for
@@ -145,19 +160,32 @@ admin right):
 - Persist an actual cumulative hour-prefix counter. Alerting uses its
   `increase` over six hours, so repeated scrapes do not multiply a single pass.
 
-Installation and the default timer are measurement-only. Set
-`audit_fifo_evict_enabled: true` only as an explicit rollout decision after
-checking the observed quota, retention posture, first pass scope and client
-artifact. The installation probe always passes `--measure-only` and accepts
-exit 0 or 4: either one proves the credential, and 4 means the bucket is
-already over high-water. The timer is always started so metrics and alerting
-stay live. When the probe saw 4 with eviction disabled the converge prints a
-warning and still finishes green: disabled is the shipped default and enabling
-is an irreversible decision, so the role must not force it by failing. The
-warning alert `AuditEvictionDisabledOverHighWater` watches the
-same condition between converges, days before `AuditBucketAtQuota` goes
-critical (built). This flag does not replace the functional eviction path;
-`--evict` performs the bounded pass described above.
+The evictor keeps each bucket in `audit_fifo_evict_buckets` under its limit,
+each with its own configuration, state directory and metrics file; the shipped
+list holds the audit bucket (built). Each bucket's mode is chosen on every run:
+it evicts only when the site's configuration lists it in
+`audit_fifo_evict_accepted`, or when a measurement on this host found it
+empty, which a new stand-up does with no configuration step. For the audit
+bucket, `audit_fifo_evict_enabled` decides instead when the site sets it:
+`true` evicts and `false` only measures, even on an empty new stand-up; it is
+unset by default (built). Every other bucket runs measure-only, and each converge prints every bucket's mode and the line to
+add, so moving `goatcore.ref` alone never starts deleting at a site whose
+buckets nobody measured (built). Accept a bucket after checking its observed
+limit, retention posture, first pass scope and client artifact.
+
+The installation probe passes `--measure-only --mark-empty` for every bucket
+and accepts exit 0 or 4: either one proves the credential, and 4 means a bucket
+is already over high-water. `--mark-empty` writes `evict-from-empty.json` in the
+bucket's state directory when the bucket holds nothing, except in an audit
+bucket whose `audit_fifo_evict_enabled` is `false`: that bucket is never marked,
+so removing the switch later cannot turn eviction on over data nobody accepted
+(built). The timer is
+always started so metrics and alerting stay live. When the probe saw 4 on a
+bucket that only measures, the converge prints a warning naming it and still
+finishes green: accepting is an irreversible decision, so the role must not
+force it by failing. The warning alert `AuditEvictionDisabledOverHighWater`
+watches the same condition between converges, days before `AuditBucketAtQuota`
+goes critical (built). `--evict` performs the bounded pass described above.
 
 The role refuses to install until `audit_fifo_evict_mc_image` names an
 immutable client image (`<image>@sha256:<64 hex>`); its default is an explicit

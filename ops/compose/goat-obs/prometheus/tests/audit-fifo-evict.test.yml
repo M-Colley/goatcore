@@ -105,9 +105,10 @@ tests:
               summary: "audit bucket audit-integrity is over high-water and eviction is disabled"
               description: |
                 The evictor measured the bucket at or past its high-water mark but
-                is running measure-only (audit_fifo_evict_enabled is false), so
-                nothing will relieve the bucket before the quota wall. Enable
-                eviction or raise the quota now, while headroom remains.
+                is running measure-only (the site has not listed it in
+                audit_fifo_evict_accepted), so nothing will relieve the bucket before
+                the quota wall. Review its measurement and accept it, or raise the
+                quota now, while headroom remains.
       - eval_time: 45m
         alertname: AuditEvictorOperationFailed
         exp_alerts: []

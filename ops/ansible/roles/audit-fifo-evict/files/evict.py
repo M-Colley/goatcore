@@ -3,6 +3,7 @@
 import argparse
 import datetime as dt
 import fcntl
+import heapq
 import json
 import os
 from pathlib import Path
@@ -69,13 +70,20 @@ def atomic_json(path, value):
             os.unlink(name)
 
 
+# The fields of a listing row the engine reads; a listing keeps only these, so
+# its memory is bounded by ROW_LIMIT rather than by mc's output size.
+ROW_FIELDS = ("status", "type", "key", "size", "versionId", "lastModified", "error")
+
+
 class MC:
     OUTPUT_LIMIT = 128 * 2**20
+    # A listing longer than this is refused rather than acted on in part.
+    ROW_LIMIT = 500_000
     TIMEOUT = 180
     def __init__(self, config):
         self.config = config
 
-    def command(self, *args, stdin=None):
+    def command(self, *args, stdin=None, listing=False):
         argv = ["docker", "run", "--rm", "--network", "host", "--env-file",
                 self.config["env_file"]]
         if stdin is not None:
@@ -100,6 +108,7 @@ class MC:
         argv += ["--entrypoint", "mc", self.config["mc_image"], *config_dir, "--json", *args]
         process = None
         output = bytearray()
+        rows = []
         selector = selectors.DefaultSelector()
         try:
             process = subprocess.Popen(argv, stdin=stdin if stdin is not None else subprocess.DEVNULL,
@@ -117,6 +126,15 @@ class MC:
                         selector.unregister(key.fileobj)
                         continue
                     output.extend(chunk)
+                    if listing:
+                        # Parse whole lines as they arrive and keep the fields
+                        # the engine reads, so a long listing is bounded in rows.
+                        end = output.rfind(b"\n")
+                        if end >= 0:
+                            rows.extend(compact(line) for line in output[:end].splitlines() if line.strip())
+                            del output[:end + 1]
+                            if len(rows) > self.ROW_LIMIT:
+                                raise Failure("mc listing exceeds the row limit; refusing a partial plan")
                     if len(output) > self.OUTPUT_LIMIT:
                         raise Failure("mc listing exceeds the bounded output budget; refusing a partial plan")
             process.wait(timeout=max(0.1, deadline - time.monotonic()))
@@ -129,14 +147,17 @@ class MC:
                     process.kill()
                     process.wait()
                 process.stdout.close()
+        if listing and output.strip():
+            rows.extend(compact(line) for line in output.splitlines() if line.strip())
         if process.returncode:
             if error_codes(output) & QUOTA_CODES:
                 raise QuotaRefused("mc " + args[0] + " refused: the bucket is at its quota")
             raise Failure("mc " + args[0] + " failed; credentials and provider output withheld")
-        try:
-            rows = [json.loads(line) for line in output.splitlines() if line.strip()]
-        except ValueError:
-            raise Failure("mc returned malformed JSON") from None
+        if not listing:
+            try:
+                rows = [json.loads(line) for line in output.splitlines() if line.strip()]
+            except ValueError:
+                raise Failure("mc returned malformed JSON") from None
         if any(not isinstance(row, dict) or row.get("status") != "success" for row in rows):
             raise Failure("mc returned an unsuccessful result")
         return rows
@@ -147,8 +168,17 @@ class MC:
             raise Failure("bucket size is missing or invalid")
         return rows[0]["size"]
 
-    def versions(self, target):
-        return self.command("ls", "--recursive", "--versions", target)
+    def versions(self, target, prefix=""):
+        """Every version under prefix, keys given from the bucket root."""
+        rows = self.command("ls", "--recursive", "--versions", target + "/" + prefix, listing=True)
+        for row in rows:
+            if isinstance(row.get("key"), str):
+                row["key"] = prefix + row["key"]
+        return rows
+
+    def children(self, target, prefix=""):
+        """One level under prefix: folders and objects, keys relative to it."""
+        return self.command("ls", "--versions", target + "/" + prefix, listing=True)
 
     def remove(self, target, version):
         if not self.command("rm", "--bypass", "--version-id", version, target):
@@ -161,6 +191,19 @@ class MC:
         with open(source, "rb") as stream:
             if not self.command("pipe", "--quiet", target, stdin=stream):
                 raise Failure("eviction trail upload returned no confirmation")
+
+
+def compact(line):
+    try:
+        row = json.loads(line)
+    except ValueError:
+        raise Failure("mc returned malformed JSON") from None
+    if not isinstance(row, dict):
+        raise Failure("mc returned an unsuccessful result")
+    return {field: row[field] for field in ROW_FIELDS if field in row}
+
+
+LAYOUTS = ("audit-hour", "object-date")
 
 
 def validate(config):
@@ -177,38 +220,128 @@ def validate(config):
         raise Failure("invalid trail prefix")
     if any(part in (".", "..") for part in config["trail_prefix"].split("/")):
         raise Failure("unsafe trail prefix")
+    if config.get("layout", "audit-hour") not in LAYOUTS:
+        raise Failure("layout must be one of " + ", ".join(LAYOUTS))
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", config.get("trail_bucket") or config["bucket"]):
+        raise Failure("invalid trail_bucket")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*\.prom", config.get("metrics_file", "audit_fifo_evict.prom")):
+        raise Failure("invalid metrics_file")
     ca_path = config.get("ca_path") or ""
     if ca_path and (not ca_path.startswith("/") or ".." in ca_path.split("/") or ":" in ca_path):
         raise Failure("ca_path must be an absolute path")
 
 
-def oldest_groups(rows, trail_prefix):
+def modified_hour(row):
+    # mc runs in the client container in UTC and prints times with "Z"; the
+    # cut to 19 characters drops fractions and any offset, so a listing in
+    # another zone would group by local hour.
+    value = row.get("lastModified")
+    if not isinstance(value, str):
+        raise Failure("version listing lacks a modification time")
+    try:
+        stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00")[:19])
+    except ValueError:
+        raise Failure("invalid modification time in listing") from None
+    return stamp.replace(minute=0, second=0, microsecond=0)
+
+
+def oldest_groups(rows, trail_prefix, layout="audit-hour", listed=""):
+    """Group versions by hour, oldest first. audit-hour reads the hour from the
+    key (SITE/YYYY/MM/DD/HH/...); object-date from the version's own time.
+    listed is the prefix that was listed, the group label for audit-hour."""
     groups = {}
     seen = set()
     for row in rows:
         key, size, version = row.get("key"), row.get("size"), row.get("versionId")
         if not isinstance(key, str):
             raise Failure("listing has no object key")
-        if key == trail_prefix or key.startswith(trail_prefix + "/"):
+        if trail_prefix is not None and (key == trail_prefix or key.startswith(trail_prefix + "/")):
             continue
-        match = re.fullmatch(r"([a-zA-Z0-9._-]+)/(\d{4})/(\d{2})/(\d{2})/(\d{2})/(.+)", key)
-        if not match or any(part in (".", "..") for part in key.split("/")):
-            raise Failure("unexpected audit object shape; refusing to guess deletion scope")
-        try:
-            stamp = dt.datetime(*map(int, match.groups()[1:5]))
-        except ValueError:
-            raise Failure("invalid date in audit object key") from None
+        if any(part in (".", "..") for part in key.split("/")):
+            raise Failure("unexpected object key; refusing to guess deletion scope")
+        if layout == "audit-hour":
+            match = re.fullmatch(r"([a-zA-Z0-9._-]+)/(\d{4})/(\d{2})/(\d{2})/(\d{2})/(.+)", key)
+            if not match:
+                raise Failure("unexpected audit object shape; refusing to guess deletion scope")
+            try:
+                stamp = dt.datetime(*map(int, match.groups()[1:5]))
+            except ValueError:
+                raise Failure("invalid date in audit object key") from None
+            prefix = "/".join(key.split("/")[:5])
+        else:
+            stamp = modified_hour(row)
+            prefix = stamp.strftime("%Y/%m/%d/%H")
         if type(size) is not int or size < 0 or not isinstance(version, str) or not version:
             raise Failure("version listing lacks a valid size or version ID")
         if (key, version) in seen:
             raise Failure("duplicate object version in listing")
         seen.add((key, version))
-        prefix = "/".join(key.split("/")[:5])
-        group = groups.setdefault(prefix, {"prefix": prefix, "stamp": stamp,
+        group = groups.setdefault(prefix, {"prefix": prefix, "stamp": stamp, "listed": listed,
                                           "size": 0, "versions": []})
         group["size"] += size
-        group["versions"].append({"key": key, "version": version, "size": size})
+        group["versions"].append({"key": key, "version": version, "size": size,
+                                  "modified": row.get("lastModified") or ""})
     return sorted(groups.values(), key=lambda group: (group["stamp"], group["prefix"]))
+
+
+def folders(backend, target, prefix, pattern):
+    """The folder names one level under prefix, oldest first. Anything else at
+    that level is an unexpected shape."""
+    names = []
+    for row in backend.children(target, prefix):
+        key = row.get("key")
+        if row.get("status") != "success" or row.get("type") != "folder" or not isinstance(key, str) \
+                or not re.fullmatch(pattern + "/", key):
+            raise Failure("unexpected audit object shape; refusing to guess deletion scope")
+        names.append(key[:-1])
+    return sorted(names)
+
+
+def audit_hours(backend, target, trail_prefix):
+    """Each SITE/YYYY/MM/DD/HH prefix, oldest first across sites, found by listing
+    one level at a time and only as far as the pass reads: the bucket is never
+    listed whole."""
+    trail_top = trail_prefix.split("/")[0] if trail_prefix else None
+
+    def walk(site):
+        for year in folders(backend, target, site + "/", r"\d{4}"):
+            for month in folders(backend, target, f"{site}/{year}/", r"\d{2}"):
+                for day in folders(backend, target, f"{site}/{year}/{month}/", r"\d{2}"):
+                    for hour in folders(backend, target, f"{site}/{year}/{month}/{day}/", r"\d{2}"):
+                        yield f"{year}{month}{day}{hour}", f"{site}/{year}/{month}/{day}/{hour}"
+
+    # The trail's own top folder is never data. Its objects are left alone.
+    sites = [site for site in folders(backend, target, "", r"[a-zA-Z0-9._-]+") if site != trail_top]
+    return heapq.merge(*(walk(site) for site in sites))
+
+
+def groups_oldest_first(config, backend, target):
+    """Hour groups, oldest first, read lazily so a pass lists only what it uses."""
+    own_trail = config["trail_prefix"] if trail_target(config) == target else None
+    if config.get("layout", "audit-hour") == "object-date":
+        yield from oldest_groups(backend.versions(target), own_trail, "object-date")
+        return
+    for _, prefix in audit_hours(backend, target, own_trail):
+        listed = prefix + "/"
+        found = oldest_groups(backend.versions(target, listed), own_trail, "audit-hour", listed)
+        if len(found) > 1 or (found and found[0]["prefix"] != prefix):
+            raise Failure("unexpected audit object shape; refusing to guess deletion scope")
+        yield from found
+
+
+def part_of(group, room):
+    """The oldest versions of an hour that fit in room bytes."""
+    taken, size = [], 0
+    for item in sorted(group["versions"], key=lambda v: (v["modified"], v["key"], v["version"])):
+        if size + item["size"] > room:
+            break
+        taken.append(item)
+        size += item["size"]
+    return {**group, "size": size, "versions": taken}
+
+
+def trail_target(config):
+    return config["alias"] + "/" + (config.get("trail_bucket") or config["bucket"])
 
 
 def metrics(config, used, prefixes, freed, result, total, over_high=0):
@@ -235,7 +368,7 @@ def metrics(config, used, prefixes, freed, result, total, over_high=0):
     os.fchmod(fd, 0o644)
     with os.fdopen(fd, "w") as stream:
         stream.write("\n".join(lines) + "\n")
-    os.replace(name, directory / "audit_fifo_evict.prom")
+    os.replace(name, directory / config.get("metrics_file", "audit_fifo_evict.prom"))
 
 
 def report_held(pending):
@@ -261,7 +394,13 @@ def upload_record(backend, source, target, freed_at_quota):
             time.sleep(QUOTA_RETRY_SECONDS)
 
 
-def run(config, backend, evict=False):
+# Written when a measurement finds the bucket empty: with nothing stored there
+# is nothing a pass could delete that a person would have to accept first, so
+# eviction runs on this bucket from then on without a configuration step.
+EMPTY_MARKER = "evict-from-empty.json"
+
+
+def run(config, backend, evict=False, mark_empty=False):
     validate(config)
     directory = Path(config["state_dir"])
     state_path, pending = directory / "state.json", directory / "pending-pass.json"
@@ -286,17 +425,23 @@ def run(config, backend, evict=False):
         # quota_full: the store refuses every write, the trail included, until
         # something is deleted. Refusing to delete then would leave the bucket
         # full for good, so the pass frees the oldest hour only, with its record
-        # kept on this host, and uploads the record once there is room. Any
-        # other upload failure raises here, before anything is deleted.
+        # kept on this host, and uploads the record once there is room. That
+        # holds only when the record goes to the bucket being evicted: deleting
+        # from another bucket frees nothing where the record goes, so there a
+        # quota refusal is a failure like any other. Any other upload failure
+        # raises here, before anything is deleted.
+        own_trail = trail_target(config) == target
         quota_full, held = False, None
         if pending.exists():
             previous = json.loads(pending.read_text())
             if not previous["trail_key"].startswith(config["trail_prefix"] + "/"):
                 raise Failure("pending trail target is outside the configured trail")
             try:
-                backend.trail(pending, target + "/" + previous["trail_key"])
+                backend.trail(pending, trail_target(config) + "/" + previous["trail_key"])
                 pending.unlink()
             except QuotaRefused:
+                if not own_trail:
+                    raise
                 held = previous
         # With nothing held, a failed usage read is a measurement failure (1);
         # with a record still held, it is an operation failure (3).
@@ -307,6 +452,12 @@ def run(config, backend, evict=False):
             if held is not None:
                 # A held record is an operation failure, whatever the mode.
                 return 3
+            marker = directory / EMPTY_MARKER
+            if mark_empty and used == 0 and not marker.exists():
+                atomic_json(marker, {"bucket": config["bucket"], "used_bytes": 0,
+                                     "measured_at": dt.datetime.now(dt.timezone.utc).isoformat()})
+                print("audit-fifo-evict: " + config["bucket"] + " is empty; eviction is on for it "
+                      "from now on (" + str(marker) + ")")
             # The finally block publishes `result`, so it carries this pass's
             # outcome: 4 over high-water, 0 below it.
             result = 4 if over() else 0
@@ -328,21 +479,30 @@ def run(config, backend, evict=False):
             return 0
         budget = used * config["max_pass_pct"] // 100
         limit = max(quota * config["low_pct"] // 100, used - budget)
-        groups = oldest_groups(backend.versions(target), config["trail_prefix"])
+        groups = groups_oldest_first(config, backend, target)
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y/%m/%d")
         if journal is None:
             journal = {"event": "AuditMiddleTierEviction", "bucket": config["bucket"],
                        "trail_key": config["trail_prefix"] + "/" + stamp + "/" + str(uuid.uuid4()) + ".json",
                        "used_before_bytes": used, "byte_budget": budget, "attempts": []}
         charged = 0
-        for group in groups:
-            if used <= limit or prefixes >= config["batch_hours"]:
+        # Each condition is checked before the next hour is listed, so a pass
+        # lists no hour it will not act on.
+        while not (used <= limit or prefixes >= config["batch_hours"] or (quota_full and prefixes)):
+            group = next(groups, None)
+            if group is None:
                 break
-            if quota_full and prefixes:
-                break
-            if group["size"] > budget - charged:
-                # Never leap over an oversized oldest hour to delete newer data.
-                break
+            partial = group["size"] > budget - charged
+            if partial:
+                # Never leap over an oversized hour to delete newer data. The
+                # oldest hour of a pass larger than the budget is deleted in
+                # part, its oldest versions first; a single version larger
+                # than the whole budget stops the pass.
+                if prefixes:
+                    break
+                group = part_of(group, budget - charged)
+                if not group["versions"]:
+                    break
             before = used
             group_attempts = [{**version, "confirmed": False} for version in group["versions"]]
             journal["attempts"].extend(group_attempts)
@@ -352,8 +512,10 @@ def run(config, backend, evict=False):
                 # versions is deleted, so a pass that cannot write its trail
                 # deletes nothing. Any other upload failure ends the pass here.
                 try:
-                    backend.trail(pending, target + "/" + journal["trail_key"])
+                    backend.trail(pending, trail_target(config) + "/" + journal["trail_key"])
                 except QuotaRefused:
+                    if not own_trail:
+                        raise
                     quota_full = True
                     journal["quota_refused_passes"] = journal.get("quota_refused_passes", 0) + 1
                     if prefixes:
@@ -376,9 +538,11 @@ def run(config, backend, evict=False):
             freed += max(0, before - used)
             if group["size"] and used >= before:
                 remaining = {(row.get("key"), row.get("versionId"))
-                             for row in backend.versions(target)}
+                             for row in backend.versions(target, group["listed"])}
                 if any((v["key"], v["version"]) in remaining for v in group["versions"]):
                     raise Failure("version removals produced no measured quota relief")
+            if partial:
+                break
         result = 0 if used <= quota * config["low_pct"] // 100 else 2
     except Failure as error:
         if result == 1:
@@ -391,7 +555,7 @@ def run(config, backend, evict=False):
             if journal is not None and journal["attempts"]:
                 journal.update(data_used_after_bytes=used, result_before_trail=result)
                 atomic_json(pending, journal)
-                upload_record(backend, pending, target + "/" + journal["trail_key"],
+                upload_record(backend, pending, trail_target(config) + "/" + journal["trail_key"],
                               quota_full and prefixes > 0)
                 pending.unlink()
                 used = backend.used(target)
@@ -423,12 +587,16 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--measure-only", action="store_true")
     mode.add_argument("--evict", action="store_true")
+    parser.add_argument("--mark-empty", action="store_true",
+                        help="with --measure-only: record that an empty bucket may be evicted")
     try:
         args = parser.parse_args()
         config = json.loads(args.config.read_text())
         with (Path(config["state_dir"]) / ".evict.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            result = run(config, MC(config), evict=args.evict)
+            if args.mark_empty and args.evict:
+                raise Failure("--mark-empty goes with a measurement, not --evict")
+            result = run(config, MC(config), evict=args.evict, mark_empty=args.mark_empty)
         print("audit-fifo-evict: result=" + str(result))
         return result
     except Failure as error:

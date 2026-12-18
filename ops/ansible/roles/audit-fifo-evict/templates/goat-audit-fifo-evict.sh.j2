@@ -1,4 +1,41 @@
 #!/usr/bin/env bash
-# {{ ansible_managed }}. Default invocation measures; --evict is explicit.
-set -euo pipefail
-exec python3 '{{ audit_fifo_evict_dir }}/evict.py' --config '{{ audit_fifo_evict_dir }}/config.json' "$@"
+# {{ ansible_managed }}.
+# With no argument each bucket runs in its own mode: evict, measure, or empty
+# (--evict once a measurement on this host found it empty, --measure-only
+# until then). Arguments (--measure-only, --mark-empty) apply to every bucket,
+# except that a bucket switched to measure is never marked empty: a marker
+# written while the switch says measure would turn eviction on if the switch
+# were later removed, over data nobody accepted.
+# The exit status is the worst bucket's: 3, then 1, 4, 2, 0.
+set -uo pipefail
+worst=0
+rank() {
+  case "$1" in 0) echo 0 ;; 2) echo 1 ;; 4) echo 2 ;; 1) echo 3 ;; 3) echo 4 ;; *) echo 5 ;; esac
+}
+evict_one() {
+  local dir="$1" mode="$2" rc
+  shift 2
+  if [ "$mode" = measure ]; then
+    local arg kept=()
+    for arg in "$@"; do
+      [ "$arg" = --mark-empty ] || kept+=("$arg")
+    done
+    set -- ${kept[@]+"${kept[@]}"}
+  fi
+  if [ "$#" -eq 0 ]; then
+    case "$mode" in
+      evict) set -- --evict ;;
+      empty) if [ -e "$dir/evict-from-empty.json" ]; then set -- --evict; else set -- --measure-only; fi ;;
+      *) set -- --measure-only ;;
+    esac
+  fi
+  python3 '{{ audit_fifo_evict_dir }}/evict.py' --config "$dir/config.json" "$@"
+  rc=$?
+  if [ "$(rank "$rc")" -gt "$(rank "$worst")" ]; then
+    worst="$rc"
+  fi
+}
+{% for bucket in _evict_buckets %}
+evict_one '{{ bucket.dir }}' '{{ bucket.mode }}' "$@"
+{% endfor %}
+exit "$worst"

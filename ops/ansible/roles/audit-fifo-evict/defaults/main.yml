@@ -91,6 +91,25 @@ audit_fifo_evict_mc_image: "cgr.dev/chainguard/minio-client:latest-dev@sha256:9d
 # reads somewhere other than the default).
 audit_fifo_evict_textfile_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
 
-# Installation and the default timer only measure. Explicitly enable eviction
-# after reviewing the observed quota, cold-tier policy and first pass scope.
-audit_fifo_evict_enabled: false
+# Unset by default. Set, it decides for the audit bucket alone: true evicts,
+# false only measures, whatever audit_fifo_evict_accepted or an empty first
+# measurement say. Unset, the audit bucket is like any other: it evicts when
+# listed in audit_fifo_evict_accepted or when the installation probe found it
+# empty, as on a new stand-up, and otherwise only measures until the site
+# reviews the observed quota, cold-tier policy and first pass scope.
+# audit_fifo_evict_enabled: true
+
+# The buckets the evictor keeps under their limits, each with its key layout:
+# audit-hour (SITE/YYYY/MM/DD/HH/...) or object-date (each version's own time).
+# Every bucket's eviction record goes to the audit bucket's trail.
+audit_fifo_evict_buckets:
+  - name: "{{ audit_fifo_evict_bucket }}"
+    layout: audit-hour
+    quota_gib: "{{ audit_fifo_evict_quota_gib }}"
+
+# Buckets whose measurement this site has reviewed and accepted. The evictor
+# deletes only in a bucket listed here or a bucket a measurement found empty
+# (recorded on the host); for the audit bucket, audit_fifo_evict_enabled
+# decides instead when it is set. Every other bucket runs measure-only, and the converge says so, so
+# moving goatcore.ref alone never starts deleting at a site nobody measured.
+audit_fifo_evict_accepted: []

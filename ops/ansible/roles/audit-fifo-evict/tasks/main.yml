@@ -124,13 +124,61 @@
     group: root
     mode: "0750"
 
+- name: Work out each bucket's directory and whether this site accepted it
+  ansible.builtin.set_fact:
+    _evict_buckets: >-
+      {{ (_evict_buckets | default([])) + [bucket | combine({
+           'dir': audit_fifo_evict_dir if bucket.name == audit_fifo_evict_bucket
+                  else audit_fifo_evict_dir ~ '/buckets/' ~ bucket.name,
+           'metrics_file': 'audit_fifo_evict.prom' if bucket.name == audit_fifo_evict_bucket
+                           else 'audit_fifo_evict_' ~ bucket.name ~ '.prom',
+           'mode': (('evict' if audit_fifo_evict_enabled | bool else 'measure')
+                    if bucket.name == audit_fifo_evict_bucket and audit_fifo_evict_enabled is defined
+                    else 'evict' if bucket.name in audit_fifo_evict_accepted
+                    else 'empty')})] }}
+  loop: "{{ audit_fifo_evict_buckets }}"
+  loop_control:
+    loop_var: bucket
+    label: "{{ bucket.name }}"
+
+- name: Assert every bucket has a known layout and a limit to evict against
+  ansible.builtin.assert:
+    that:
+      - bucket.layout in ['audit-hour', 'object-date']
+      - (bucket.quota_gib | int) > 0
+      - bucket.layout == 'object-date' or bucket.name == audit_fifo_evict_bucket
+    fail_msg: >-
+      audit_fifo_evict_buckets entry {{ bucket.name }} needs layout audit-hour
+      (the audit bucket only) or object-date, and a quota_gib above 0.
+    quiet: true
+  loop: "{{ _evict_buckets }}"
+  loop_control:
+    loop_var: bucket
+    label: "{{ bucket.name }}"
+
+- name: Create each further bucket's state directory
+  ansible.builtin.file:
+    path: "{{ bucket.dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  loop: "{{ _evict_buckets }}"
+  loop_control:
+    loop_var: bucket
+    label: "{{ bucket.name }}"
+
 - name: Render the non-secret eviction configuration
   ansible.builtin.template:
     src: config.json.j2
-    dest: "{{ audit_fifo_evict_dir }}/config.json"
+    dest: "{{ bucket.dir }}/config.json"
     owner: root
     group: root
     mode: "0640"
+  loop: "{{ _evict_buckets }}"
+  loop_control:
+    loop_var: bucket
+    label: "{{ bucket.name }}"
 
 - name: Ensure the node exporter textfile directory exists
   ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
@@ -179,6 +227,7 @@
     argv:
       - "{{ audit_fifo_evict_dir }}/goat-audit-fifo-evict.sh"
       - --measure-only
+      - --mark-empty
   register: _evict_probe
   changed_when: false
   failed_when: _evict_probe.rc not in [0, 4]
@@ -186,6 +235,28 @@
 - name: Show what the evictor measured
   ansible.builtin.debug:
     var: _evict_probe.stdout_lines
+
+- name: Read which buckets a measurement found empty
+  ansible.builtin.stat:
+    path: "{{ bucket.dir }}/evict-from-empty.json"
+  register: _evict_empty
+  loop: "{{ _evict_buckets }}"
+  loop_control:
+    loop_var: bucket
+    label: "{{ bucket.name }}"
+
+- name: Say which buckets evict and which only measure
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.bucket.name }}:
+      {{ 'evicts (this site configuration turns it on)' if item.bucket.mode == 'evict'
+         else 'MEASURE-ONLY (audit_fifo_evict_enabled is false)' if item.bucket.mode == 'measure'
+         else 'evicts (empty when first measured on this host)' if item.stat.exists
+         else 'MEASURE-ONLY until this site reviews the measurement above and lists '
+              ~ item.bucket.name ~ ' in audit_fifo_evict_accepted' }}
+  loop: "{{ _evict_empty.results }}"
+  loop_control:
+    label: "{{ item.bucket.name }}"
 
 - name: Enable and start the evictor timer
   ansible.builtin.systemd_service:
@@ -203,11 +274,19 @@
 - name: Warn when over high-water while eviction is disabled
   ansible.builtin.debug:
     msg: >-
-      WARNING: the audit bucket is at or over its high-water mark and
-      audit_fifo_evict_enabled is false. The evictor runs measure-only and
-      will never relieve the bucket, so MinIO will refuse audit writes at the
-      quota. Decide whether to enable eviction or raise the quota. The
-      AuditEvictionDisabledOverHighWater alert stays live until you do.
+      WARNING: a bucket is at or over its high-water mark and runs
+      measure-only ({{ _evict_measure_only | join(', ') }}). The evictor will
+      never relieve it, so the store will refuse writes at the limit. Review
+      the measurement above, then list the bucket in audit_fifo_evict_accepted
+      (for the audit bucket while audit_fifo_evict_enabled is false: set it
+      true) or raise its limit. The AuditEvictionDisabledOverHighWater alert stays
+      live until you do.
+  vars:
+    _evict_measure_only: >-
+      {{ ((_evict_empty.results | selectattr('bucket.mode', 'eq', 'measure') | list)
+          + (_evict_empty.results | selectattr('bucket.mode', 'eq', 'empty')
+             | rejectattr('stat.exists') | list))
+         | map(attribute='bucket.name') | list }}
   when:
     - _evict_probe.rc == 4
-    - not (audit_fifo_evict_enabled | bool)
+    - _evict_measure_only | length > 0

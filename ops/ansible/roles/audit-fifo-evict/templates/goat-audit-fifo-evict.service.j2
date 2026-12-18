@@ -7,7 +7,8 @@ Wants=docker.service
 
 [Service]
 Type=oneshot
-ExecStart={{ audit_fifo_evict_dir }}/goat-audit-fifo-evict.sh {{ "--evict" if audit_fifo_evict_enabled | bool else "--measure-only" }}
+# Each bucket's mode is chosen by the script: see audit_fifo_evict_accepted.
+ExecStart={{ audit_fifo_evict_dir }}/goat-audit-fifo-evict.sh
 # Exit 2 means "evicted, still above the low-water mark" — the next pass
 # continues, so it is not a unit failure. Exit 1 (cannot measure) is.
 SuccessExitStatus=0 2
