@@ -26,6 +26,8 @@ services:
       - ./certs/server.crt:/certs/proxy.crt:ro
       - ./certs/server.key:/certs/proxy.key:ro
       - ./certs/ca-bundle.pem:/certs/ca.crt:ro
+      # A directory, not the file: the refresh replaces crl.pem by rename.
+      - ./crl:/certs/crl:ro
     ports:
       - "{{ icam_mtls_proxy_bind_ip | default('127.0.0.1') }}:{{ icam_mtls_proxy_https_port }}:8443"
     restart: unless-stopped

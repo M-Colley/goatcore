@@ -85,6 +85,7 @@ Sketched today, to the depth public documents support: `est-id` (Estonian ID-car
 | binding on `metadata_public` (Kratos coerces an array *trait* to `{}` at oidc-registration) + `last_assurance` | claim-map output | built, proven |
 | claim maps: `_mock`, `login-gov`, `entra`, `eams-a` (upstream broker / Keycloak), **`sovereign-pki` (generated)** | `ops/identity/claim-maps/` | built; read `claims.raw_claims`; fail-closed group allow-map |
 | `icam-mtls-proxy` role, registry-driven | `roles/icam-mtls-proxy/` + `filter_plugins/sovereign_pki.py` | built, default-off; templates + maps unit-tested, maps run in a real nginx with mTLS in CI |
+| card revocation at the goatnet door | `roles/icam-mtls-proxy/files/card-crl-sync.sh`, `ssl_crl` in `templates/nginx.conf.j2`, timer `icam-mtls-proxy-crl-sync` | built: the role deploys only with a current CRL, signed by its CA, for every CA of every enabled profile, and stops a running door without one; refreshed four times a day; a card on a CRL gets 400 in a real nginx (`test_crl_sync.py`, `test_render.py`). OCSP: designed, not built |
 | `icam-keycloak-cac` role | `roles/icam-keycloak-cac/` | built, default-off, us-dod shape |
 | test PKI per profile + headless proof per profile | `ops/identity/cac-test-pki/gen-test-card.sh`, `ops/identity/mtls-proxy-proof/run.sh [<id>]` | built; the proof needs a Docker daemon |
 | real-card full-chain kit | `ops/identity/cac-live-test/` | earlier CN-based shape; drove a physical CAC to a native identity on 2026-07-02 / 07-07; not re-run on the registry shape |
@@ -98,7 +99,7 @@ Sketched today, to the depth public documents support: `est-id` (Estonian ID-car
 - **Assurance propagates or authz silently degrades.** A downstream RP inherits only what the assertion carries; re-check IAL/AAL/FAL per hop and gate on it fail-closed. The enforcement side is designed, not built.
 - **FAL2** for any PII-bearing assertion.
 - **Boundary tagging** per provider (`boundary_il`); refuse a low-boundary assertion for a high-boundary resource.
-- **Revocation is the deployment's job.** Each profile names its CRL/OCSP; a door is not relied on until it loads them (the collab ALB accepts `crl_paths`; the goatnet role takes nginx `ssl_crl`).
+- **A card door checks revocation or does not open.** Each profile names its CRL/OCSP. The goatnet role is built to this: it takes one CRL per CA of each enabled profile, staged or fetched (`<pki dir>/<id>/crl/`, `<pki dir>/<id>/crl-urls`), verifies each against the CA that signed it, loads them as nginx `ssl_crl`, refuses to deploy and stops a running door when one is missing or past `nextUpdate`, and refreshes them on a timer. nginx itself refuses a CA's cards once the CRL it holds for that CA expires, so a refresh that stops working closes the door instead of leaving it open on old data. The collab ALB accepts `crl_paths`; supplying them stays that deployment's job.
 - Mesh-only, no public plane.
 
 ## Per-provider notes

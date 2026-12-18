@@ -20,6 +20,10 @@ icam_mtls_proxy_registry: "{{ playbook_dir }}/../identity/sovereign-pkis.yaml"
 # ops/identity/sovereign-pkis-render.py openbao-dir and stage it on the mgmt-host.
 # Each bundle holds the CAs that issue the card's authentication certificate plus
 # the roots they chain to (the profile's trust_anchor says which).
+# Revocation has no variable: beside each bundle, <dir>/<id>/crl/ holds one CRL per
+# CA in the bundle (PEM or DER) and/or <dir>/<id>/crl-urls lists the URLs to fetch
+# them from. The role refuses to deploy, and stops a running door, when any CA of an
+# enabled profile has no current CRL signed by it (README, Revocation).
 icam_mtls_proxy_pki_dir: /opt/mgmt-host/pki
 icam_mtls_proxy_verify_depth: 3
 

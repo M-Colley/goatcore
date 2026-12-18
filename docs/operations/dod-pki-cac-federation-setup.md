@@ -84,8 +84,12 @@ The two sovereign paths ship as real default-off roles; one flag enables each.
    icam_mtls_proxy_pki_dir: /opt/mgmt-host/pki
    icam_mtls_proxy_bind_ip: "{{ mesh_ip_a }}"    # Traefik dials the proxy here
    icam_mtls_proxy_tls: traefik-acme             # the site's Let's Encrypt cert, SNI passthrough (role README)
-   # production: load each profile's CRL (revocation in the registry) before relying on it
    ```
+   The role does not deploy without a current CRL from every CA in each bundle. Stage
+   them as `/opt/mgmt-host/pki/us-dod/crl/<name>` (one CRL per file, PEM or DER), or
+   list their URLs, one per line, in `/opt/mgmt-host/pki/us-dod/crl-urls` (the profile's
+   `revocation` in the registry names the publisher); the role README, section
+   Revocation, has the refresh and what happens when a CRL runs out.
    Add a `card-proxy.<site>.<zone>` row to the site's `isitup_services` (mesh DNS + status
    page), regenerate `ops/dns/<site>/mesh-hosts`, then `<site>-refresh.yml --tags
    icam-mtls-proxy`.

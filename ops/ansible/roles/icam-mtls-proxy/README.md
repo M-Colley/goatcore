@@ -28,7 +28,9 @@ name keep working. Nothing in this path sets a person's nationality.
 
 Only `/auth` and `/callback` require a card; the RP back-channel (discovery, token,
 keys) does not. A card whose issuer matches no enabled profile, or that yields no
-identifier under its profile's rule, is refused with 403 before Dex sees it.
+identifier under its profile's rule, is refused with 403 before Dex sees it. A card
+its issuer has revoked, a card under a revoked CA, and a card whose CA's CRL has passed
+`nextUpdate` fail certificate verification (400) and never reach Dex (Revocation, below).
 
 ## The registry is the only place a PKI is described
 
@@ -62,7 +64,48 @@ scp -r ./pki <mgmt-host>:/opt/mgmt-host/
 
 Each profile's `trust_anchor` in the registry says where its PEM comes from and how
 to verify the download. The role refuses to deploy when an enabled profile's bundle
-is missing, when a named id is not a `live` profile, or when the list is empty.
+is missing, when a named id is not a `live` profile, when the list is empty, or when
+any CA in a bundle has no current CRL (next section).
+
+## Revocation
+
+**Built.** nginx checks every card's whole chain against one CRL file (`ssl_crl`), and
+no variable turns that off. The file must hold a current CRL from **every CA in every
+enabled profile's bundle**, roots included. Stage them next to the bundle, in either
+or both of two ways:
+
+```
+/opt/mgmt-host/pki/<id>/ca-bundle.pem
+/opt/mgmt-host/pki/<id>/crl/<any name>     one CRL per file, PEM or DER
+/opt/mgmt-host/pki/<id>/crl-urls           one http(s) URL per line; `#` starts a comment
+```
+
+The profile's `revocation` in the registry names where its CRLs are published. A site
+with no route to the publisher stages the files and replaces them before they expire; a
+site with a route lists the URLs and the host fetches them.
+
+`card-crl-sync.sh` (staged beside the compose file) builds the file nginx loads,
+`<compose dir>/crl/crl.pem`. For each CA it takes the newest CRL that the CA's own key
+signed and that is inside its `thisUpdate`..`nextUpdate` window, counting the CRLs
+already installed, so an older CRL (a replayed download, a stale staged file) never
+replaces a newer one. A downloaded file is used only when it passes the same checks; the
+transport is not trusted. If any CA has no such CRL it writes nothing and exits 1,
+naming each CA and the reason.
+
+| When | What happens |
+|---|---|
+| Deploy, CRLs complete | the file is built; nginx starts or restarts with it |
+| Deploy, a CRL missing, expired, unsigned by its CA, or unreadable | the play fails before the door is configured; a door left running by an earlier deploy is stopped first, and the failure says so |
+| Timer `icam-mtls-proxy-crl-sync.timer`, four times a day | fetches `crl-urls`, rebuilds the file, and reloads nginx when it changed |
+| A refresh cannot produce a full set | the unit fails (`systemctl status icam-mtls-proxy-crl-sync`), the file is left alone, and nginx keeps the CRLs it holds |
+| A CRL nginx holds passes `nextUpdate` | nginx refuses every card under that CA until a refresh succeeds; other CAs are unaffected |
+
+A fetch that fails while the installed set is still current exits 4: the unit shows as
+failed, the door stays open on the CRLs it has. After a successful refresh a revocation
+takes effect at the next new connection.
+
+A door deployed by an earlier version of this role has no CRLs staged: stage them before
+the next deploy, or that deploy stops the door.
 
 Then the site IdP's `icam_federation` provider (see
 `group_vars/_examples/icam-federation.example.yml`, the `mtls_proxy` block) points
@@ -112,11 +155,14 @@ person links from Settings.
   synthetic card from the test PKI (`ops/identity/cac-test-pki/gen-test-card.sh
   <pki id>`) → nginx mTLS + identifier extraction → Dex → OIDC token carrying
   `<pki>:<identifier>`.
+- Revocation: `test_crl_sync.py` (the CRL file is built only from a full, current,
+  correctly signed set; OpenSSL refuses a revoked card with it) and `test_render.py`
+  (the rendered server block in a real nginx answers a revoked card 400 and passes a
+  good card from the same CA to the profile checks). Both use a throwaway PKI.
 
 ## Deployment notes
 
-- Revocation: each profile's `revocation` names its CRL/OCSP. Enable nginx `ssl_crl`
-  from a refreshed CRL file.
+- Revocation by OCSP: designed, not built. The door checks CRLs only (Revocation, above).
 - `deploy-history.yml` tracks the nginx image pin (ADR 1060). A site adds its
   `{host, container_name, compose_path}` entry when it flips the flag.
 - Verify a deploy: `curl https://card-proxy.<site>.<zone>/.well-known/openid-configuration`

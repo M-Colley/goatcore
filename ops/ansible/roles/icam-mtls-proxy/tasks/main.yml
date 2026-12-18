@@ -36,7 +36,7 @@
       loop_control:
         label: "{{ item.item.id }}"
 
-    - name: Create compose + certs dirs
+    - name: Create compose + certs + crl dirs
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
@@ -44,6 +44,50 @@
       loop:
         - "{{ icam_mtls_proxy_compose_dir }}"
         - "{{ icam_mtls_proxy_compose_dir }}/certs"
+        - "{{ icam_mtls_proxy_compose_dir }}/crl"
+
+    # Revocation. nginx is given one file (ssl_crl) holding a current CRL from every
+    # CA of every enabled profile; card-crl-sync.sh builds it or refuses. There is no
+    # switch that stands the door up without it: a card its issuer revoked must not
+    # sign in. When the CRLs cannot be built, a door left up by an earlier run is
+    # stopped before the play fails.
+    - name: Stage the CRL sync script
+      ansible.builtin.copy:
+        src: card-crl-sync.sh
+        dest: "{{ icam_mtls_proxy_compose_dir }}/card-crl-sync.sh"
+        mode: "0750"
+
+    - name: Build the CRL file nginx checks cards against, or stop the door
+      block:
+        - name: Every CA of every enabled profile has a current CRL signed by it
+          ansible.builtin.command:
+            argv: "{{ [icam_mtls_proxy_compose_dir ~ '/card-crl-sync.sh', '--pki-dir', icam_mtls_proxy_pki_dir, '--out', icam_mtls_proxy_compose_dir ~ '/crl/crl.pem'] + (icam_sovereign_pkis | map(attribute='id') | list) }}"
+          register: _icam_crl_sync
+          changed_when: _icam_crl_sync.rc in [3, 4]
+          failed_when: _icam_crl_sync.rc not in [0, 3, 4]
+          notify: Restart icam-mtls-proxy
+      rescue:
+        - name: Is a card door from an earlier run on this host
+          ansible.builtin.stat:
+            path: "{{ icam_mtls_proxy_compose_dir }}/docker-compose.yml"
+          register: _icam_door_compose
+
+        - name: Stop the card door (it cannot refuse a revoked card)
+          community.docker.docker_compose_v2:
+            project_src: "{{ icam_mtls_proxy_compose_dir }}"
+            state: stopped
+          when: _icam_door_compose.stat.exists
+
+        - name: Refuse to deploy the card door without current CRLs
+          ansible.builtin.fail:
+            msg: >-
+              Card sign-in was not deployed{{ ' and the running card door was stopped' if _icam_door_compose.stat.exists else '' }}:
+              no current CRL for every CA of the enabled profiles
+              ({{ icam_sovereign_pkis | map(attribute='id') | join(', ') }}).
+              {{ _icam_crl_sync.stderr | default('') }}
+              Stage one CRL per CA in {{ icam_mtls_proxy_pki_dir }}/<id>/crl/ (PEM or DER), or list
+              the CRL URLs in {{ icam_mtls_proxy_pki_dir }}/<id>/crl-urls, one per line; the
+              profile's `revocation` in ops/identity/sovereign-pkis.yaml names the source.
 
     - name: Read each enabled profile's CA bundle
       ansible.builtin.slurp:
@@ -190,3 +234,21 @@
       community.docker.docker_compose_v2:
         project_src: "{{ icam_mtls_proxy_compose_dir }}"
         state: present
+
+    # After the door is up: the refresh reloads the running nginx.
+    - name: Install the CRL refresh (service + timer)
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "/etc/systemd/system/{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - { src: card-crl-sync.service.j2, dest: icam-mtls-proxy-crl-sync.service }
+        - { src: card-crl-sync.timer.j2, dest: icam-mtls-proxy-crl-sync.timer }
+      register: _icam_crl_units
+
+    - name: Enable the CRL refresh timer
+      ansible.builtin.systemd:
+        name: icam-mtls-proxy-crl-sync.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ _icam_crl_units.changed }}"

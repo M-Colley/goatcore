@@ -1,0 +1,13 @@
+# icam-mtls-proxy — refresh the CRLs nginx checks every card against
+# (roles/icam-mtls-proxy). Fired by the timer. A run that cannot produce a current
+# CRL for every CA fails this unit and leaves nginx on the CRLs it holds; nginx
+# refuses a CA's cards by itself once that CA's CRL passes nextUpdate.
+[Unit]
+Description=card sign-in proxy: refresh the certificate revocation lists
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ icam_mtls_proxy_compose_dir }}/card-crl-sync.sh --pki-dir {{ icam_mtls_proxy_pki_dir }} --out {{ icam_mtls_proxy_compose_dir }}/crl/crl.pem --reload {{ icam_mtls_proxy_compose_dir }} {{ icam_sovereign_pkis | map(attribute='id') | join(' ') }}
+SuccessExitStatus=0 3

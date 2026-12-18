@@ -24,6 +24,11 @@ http {
         ssl_client_certificate /certs/ca.crt;
         ssl_verify_client optional;
         ssl_verify_depth {{ icam_mtls_proxy_verify_depth }};
+        # Revocation: a current CRL from every CA in the trust file (the role builds it
+        # with card-crl-sync.sh and refuses to deploy without it). nginx checks the whole
+        # chain, so a revoked card, a card under a revoked CA, and a card whose CA's CRL
+        # has passed nextUpdate all fail verification and never reach Dex.
+        ssl_crl /certs/crl/crl.pem;
 
         location ~ ^/(auth|callback) {
             if ($ssl_client_verify != SUCCESS) { return 403 "a certificate from an enabled PKI is required\n"; }

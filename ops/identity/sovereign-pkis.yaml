@@ -91,9 +91,9 @@ pkis:
       crl:
         url_pattern: "http://crl.disa.mil/crl/DODIDCA_<NN>.crl"
         note: "One CRL per issuing CA; http://crl.disa.mil/crl/DODIDCA_81.crl answered HTTP 200 on 2026-10-30. Large and reissued daily."
-        cadence: "daily, if loaded"
+        cadence: daily
       ocsp: "http://ocsp.disa.mil"
-      loaded: none
+      loaded: "at the goatnet door (role icam-mtls-proxy): one current CRL from every CA in the bundle, roots included, staged or fetched on the host; the role does not deploy without them. OCSP is not checked"
     example:
       identifier: "1234567890"
       subject_dn: "CN=MAINTAINER.TEST.MI.1234567890,OU=USA,OU=PKI,OU=DoD,O=U.S. Government,C=US"

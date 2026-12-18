@@ -71,3 +71,5 @@ jobs:
         run: python3 tests/ansible_filter_plugins/test_sovereign_pki.py -v
       - name: The role's templates render for the default profile (Jinja, filters loaded)
         run: python3 ops/ansible/roles/icam-mtls-proxy/test_render.py -v
+      - name: The card door's CRL file is built only from a full, current, signed set
+        run: python3 -W error::ResourceWarning ops/ansible/roles/icam-mtls-proxy/test_crl_sync.py -v
