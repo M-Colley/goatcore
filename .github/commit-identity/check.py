@@ -11,6 +11,11 @@ It looks forward only: a commit made before the time in effective-from.txt
 beside this file is not read, so a pull request that was already open is
 judged on what is pushed to it afterwards.
 
+A pull request adds the commits its head has and its base branch, as it is
+now, does not: compare/<tip of the base branch>...<head>. The base commit
+GitHub recorded for the pull request, and so its commit list, can be older and
+take in commits the base branch has gained since.
+
 What it reads, for every commit the pull request adds: the author address,
 the committer address, and every `Signed-off-by:` and `Co-authored-by:`
 trailer. An address is acceptable when it is a GitHub no-reply address, an
@@ -22,8 +27,8 @@ A repository that merges another project's releases (a fork syncing its
 upstream) answers only for its own commits. Its workflow passes COMMITS_BASE,
 the commit of the upstream tag the pull request merges, chosen by the workflow
 from tags fetched from upstream; the check then reads the commits of
-compare/<COMMITS_BASE>...<head>, every page of them, instead of the pull
-request's commit list. COMMITS_BASE must be an ancestor of the head, or the
+compare/<COMMITS_BASE>...<head>, every page of them, instead of those over the
+base branch. COMMITS_BASE must be an ancestor of the head, or the
 check cannot decide.
 
 A personal mailbox is cleared in one of three ways:
@@ -347,26 +352,42 @@ def commit_of(c: dict) -> Commit:
                   message=g.get("message") or "", committed_at=gc.get("date") or "")
 
 
-def read_commits(repo: str, pr: int, token: str) -> list[Commit]:
-    return [commit_of(c) for c in paged(f"/repos/{repo}/pulls/{pr}/commits", token, limit=250)]
+def compare_commits(repo: str, base: str, head: str, token: str) -> tuple[str, list[Commit]]:
+    """(status, commits) of compare/<base>...<head>, all pages. A short read is an error."""
+    out: list[Commit] = []
+    page = 1
+    while True:
+        cmp = api(f"/repos/{repo}/compare/{base}...{head}?per_page=100&page={page}", token) or {}
+        total = cmp.get("total_commits")
+        if not isinstance(total, int) or not (cmp.get("merge_base_commit") or {}).get("sha"):
+            raise ApiError(f"compare {base[:12]}...{head[:12]} names no merge base or no commit count")
+        chunk = cmp.get("commits") or []
+        out.extend(commit_of(c) for c in chunk)
+        if not chunk or len(out) >= total:
+            break
+        page += 1
+    if len(out) != total:
+        raise ApiError(f"read {len(out)} commits, the comparison has {total}")
+    return cmp.get("status") or "", out
+
+
+def read_commits(repo: str, base_ref: str, head: str, token: str) -> list[Commit]:
+    """The commits <head> has and the tip of the branch <base_ref> does not."""
+    ref = api(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(base_ref)}", token) or {}
+    tip = (ref.get("object") or {}).get("sha")
+    if not tip:
+        raise ApiError(f"the base branch {base_ref} has no tip")
+    return compare_commits(repo, tip, head, token)[1]
 
 
 def read_commits_over(repo: str, base: str, head: str, token: str) -> list[Commit]:
     """Every commit of compare/<base>...<head>, all pages; base must be an ancestor of head."""
     if not re.fullmatch(r"[0-9a-f]{40}", base):
         raise ApiError("COMMITS_BASE is not a full commit sha")
-    out: list[Commit] = []
-    page = 1
-    while True:
-        cmp = api(f"/repos/{repo}/compare/{base}...{head}?per_page=100&page={page}", token) or {}
-        if cmp.get("status") not in ("ahead", "identical"):
-            raise ApiError(f"COMMITS_BASE {base[:12]} is not an ancestor of {head[:12]} "
-                           f"(compare status {cmp.get('status')!r})")
-        chunk = cmp.get("commits") or []
-        out.extend(commit_of(c) for c in chunk)
-        if not chunk or len(out) >= int(cmp.get("total_commits") or 0):
-            return out
-        page += 1
+    status, out = compare_commits(repo, base, head, token)
+    if status not in ("ahead", "identical"):
+        raise ApiError(f"COMMITS_BASE {base[:12]} is not an ancestor of {head[:12]} (compare status {status!r})")
+    return out
 
 
 def own_ack_in(comments: list[dict], login: str) -> bool:
@@ -459,7 +480,7 @@ def main() -> int:
             effective = load_effective_from(since_file.read_text()) if since_file.exists() else ""
             over = os.environ.get("COMMITS_BASE", "").strip()
             commits = (read_commits_over(repo, over, head_sha, token) if over
-                       else read_commits(repo, pr_number, token))
+                       else read_commits(repo, pr["base"]["ref"], head_sha, token))
             if over:
                 print(f"commit-identity: reading the {len(commits)} commits over {over[:12]} (COMMITS_BASE)")
             findings = findings_of(commits, allowed, effective)

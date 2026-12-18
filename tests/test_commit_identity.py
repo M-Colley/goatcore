@@ -369,7 +369,8 @@ def _compare_api(total, status="ahead", personal_at=None):
         asked.append(path)
         assert "/pulls/" not in path, "the pull request's commit list must not be read"
         page = int(re.search(r"[?&]page=(\d+)", path).group(1))
-        return {"status": status, "total_commits": total, "commits": commits[(page - 1) * 100:page * 100]}
+        return {"status": status, "total_commits": total, "merge_base_commit": {"sha": "d" * 40},
+                "commits": commits[(page - 1) * 100:page * 100]}
     return api, asked
 
 
@@ -431,3 +432,56 @@ def test_main_reads_over_commits_base_instead_of_the_pull_request(monkeypatch, t
     status = [b for m, p, b in posted if "/statuses/" in p]
     assert status and status[0]["state"] == "failure"
     assert len(asked) == 3
+
+
+# ---- every other pull request answers for the commits over its base branch as it is now
+
+
+def _pull_request(monkeypatch, tmp_path, compare, base_ref="main"):
+    """Run main() on pull request 7 and return (exit code, the posted status)."""
+    posted = []
+
+    def api(path, token, method="GET", body=None):
+        if path.endswith("/pulls/7"):
+            # base.sha is the base GitHub recorded, old: the check must not use it.
+            return {"head": {"sha": "c" * 40}, "base": {"ref": base_ref, "sha": "0" * 40},
+                    "user": {"login": "octocat", "id": 1, "type": "User"}}
+        if path == f"/repos/o/r/git/ref/heads/{base_ref}":
+            return {"object": {"sha": "b" * 40}}
+        if "/comments" in path and method == "GET":
+            return []
+        if method == "GET":
+            assert f"/compare/{'b' * 40}...{'c' * 40}?" in path, path
+            return compare(path, token)
+        posted.append((path, body))
+        return {}
+    monkeypatch.setattr(ci, "api", api)
+    monkeypatch.setattr(ci, "read_registry", lambda org, token: {})
+    monkeypatch.setattr(ci, "acknowledged_elsewhere", lambda *a: False)
+    monkeypatch.delenv("COMMITS_BASE", raising=False)
+    for k, v in {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "PR_NUMBER": "7", "EVENT_NAME": "pull_request_target",
+                 "GITHUB_STEP_SUMMARY": str(tmp_path / "s")}.items():
+        monkeypatch.setenv(k, v)
+    code = ci.main()
+    return code, [b["state"] for p, b in posted if "/statuses/" in p]
+
+
+def test_a_branch_behind_its_base_is_read_over_the_base_branch_tip(monkeypatch, tmp_path):
+    compare, _ = _compare_api(7, status="diverged")
+    assert _pull_request(monkeypatch, tmp_path, compare) == (0, ["success"])
+
+
+def test_the_pull_requests_own_base_branch_is_used(monkeypatch, tmp_path):
+    compare, _ = _compare_api(1, status="ahead")
+    assert _pull_request(monkeypatch, tmp_path, compare, base_ref="feat/stacked") == (0, ["success"])
+
+
+def test_a_personal_mailbox_in_the_pull_requests_own_commit_still_fails(monkeypatch, tmp_path):
+    compare, _ = _compare_api(120, status="diverged", personal_at=110)
+    assert _pull_request(monkeypatch, tmp_path, compare) == (0, ["failure"])
+
+
+def test_a_short_read_or_no_merge_base_cannot_decide(monkeypatch, tmp_path):
+    full, _ = _compare_api(3)
+    for broken in ({"total_commits": 9}, {"total_commits": None}, {"merge_base_commit": None}):
+        assert _pull_request(monkeypatch, tmp_path, lambda p, t: {**full(p, t), **broken}) == (2, ["error"])

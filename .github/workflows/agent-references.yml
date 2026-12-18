@@ -70,7 +70,7 @@ name: agent-references
 #
 # SAFETY, because `pull_request_target` is the trigger with the sharp edge: it
 # runs with a token that can write to this repository, so it must never execute
-# code from the pull request. This job does not. It checks out the BASE commit
+# code from the pull request. This job does not. It checks out the default branch
 # — so `ops/ci/check-no-agent-references.sh` is always main's copy, never the
 # branch's — and fetches the head only as DATA, to read file contents and
 # commit messages out of. `permissions:` is pinned to `contents: read` so even
@@ -102,51 +102,49 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      # BASE, deliberately — this is what makes `pull_request_target` safe here.
+      # MAIN, deliberately — this is what makes `pull_request_target` safe here.
       # The scanning script that runs below is main's, never the pull request's.
       # No `ref`: with none, a push checks out the pushed commit, and
-      # `pull_request_target` checks out the base branch, never the pull request.
+      # `pull_request_target` checks out the default branch, never the pull request.
+      # The tree stays there: at the base commit GitHub recorded for an old pull
+      # request, a script this file runs may not exist yet.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0  # need the base commit to diff against
+          fetch-depth: 0  # need the merge base to diff against
 
-      # The pull request's recorded base commit is a commit of the base branch.
-      # Its SHA reaches the script through the environment, never as script text.
-      - name: Move the working tree to the pull request's base commit
+      # The head is fetched as DATA and never checked out over the working
+      # tree: nothing in it is executed, only read. The base branch is fetched by
+      # name, as it is now; the name reaches the script through the environment.
+      - name: Fetch the pull request head and its base branch
         if: github.event_name == 'pull_request_target'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           # The checkout keeps no credentials. The fetch reads the token
           # (contents: read) through gh, for a private repository; it is never
           # written to the git config.
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-            git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags --quiet origin "${BASE_SHA}"
-          fi
-          git checkout --quiet --detach "${BASE_SHA}"
-
-      # The head is fetched as DATA and never checked out over the working
-      # tree: nothing in it is executed, only read.
-      - name: Fetch the pull request head to scan
-        if: github.event_name == 'pull_request_target'
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags origin \
-            "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+            "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head" \
+            "+refs/heads/${BASE_REF}:refs/remotes/pr/base"
 
       - name: Compute the range this run is responsible for
         id: changed
         run: |  # zizmor: ignore[github-env] the values written are commit SHAs, fixed refs or this repository's own inputs, not attacker-controlled text
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request_target" ]; then
-            RANGE_BASE="${{ github.event.pull_request.base.sha }}"
+            # The base branch's tip now, not the recorded base.sha: that can be
+            # old, and then commits the base branch already has count as the
+            # pull request's. The file scans below start at the merge base
+            # (three dots); the commit scans take the commits the head has and
+            # this tip does not (two dots), which is the same set.
+            RANGE_BASE="$(git rev-parse --verify refs/remotes/pr/base)"
             RANGE_HEAD="refs/remotes/pr/head"
+            git merge-base "$RANGE_BASE" "$RANGE_HEAD" > /dev/null \
+              || { echo "::error::the pull request has no merge base with its base branch"; exit 1; }
           else
             # push on main. `before` is all-zeroes on a branch's first push and
             # can also point at a commit that no longer exists after a force
@@ -171,7 +169,7 @@ jobs:
             echo "ok: no added/modified files to scan"
             exit 0
           fi
-          # The SCRIPT is the base's (this checkout); the DATA is the range.
+          # The SCRIPT is main's (this checkout); the DATA is the range.
           # The two variables make the script diff RANGE_BASE...RANGE_HEAD
           # inside this repository, so it scans the ADDED LINES of each path
           # and reads a new file's content off the range head. It never
@@ -198,7 +196,7 @@ jobs:
           set -euo pipefail
           # History cannot be scrubbed later, so a trailer in a commit message
           # is worse than one in a file. The step above scans files; this
-          # scans the messages themselves, with the base's copy of the script.
+          # scans the messages themselves, with main's copy of the script.
           rc=0
           ops/ci/check-no-agent-references-in-commits.sh "$RANGE_BASE" "$RANGE_HEAD" || rc=$?
           if [ "$rc" -eq 1 ]; then
@@ -218,6 +216,6 @@ jobs:
         run: |
           set -euo pipefail
           # ADR 1334: a commit's author and committer are the person
-          # responsible for it. The base's copy of the script reads the
+          # responsible for it. Main's copy of the script reads the
           # range's commit metadata; it executes nothing from the branch.
           ops/ci/check-no-ai-commit-credit.sh "$RANGE_BASE" "$RANGE_HEAD"

@@ -62,9 +62,9 @@ Only the person an address belongs to can accept it. The check knows whose it is
 
 The check stores no mailbox. The record is the `/email-ok` comment you wrote. A workflow keeps an index of where each person's comment is, as one comment on an issue of the organization's `.github` repository, so the check in another repository finds it; the index lists user names and links, and an entry goes when its comment is deleted. In a private repository the acceptance holds for that repository.
 
-The check looks forward only. It reads the commits a pull request adds, and of those only commits made after the check started. It does not read or change commits already merged, and a pull request that was already open is judged on what you push to it from now on.
+The check looks forward only. It reads the commits a pull request adds to its base branch as that branch is now, and of those only commits made after the check started. It does not read or change commits already merged, and a pull request that was already open is judged on what you push to it from now on.
 
-A fork that merges its upstream's releases answers only for its own commits. When a pull request there merges an upstream tag, the fork's workflow passes that tag's commit as `COMMITS_BASE`, and the check reads every commit between it and the head (`compare/<COMMITS_BASE>...<head>`, all pages) in place of the pull request's commit list. The workflow takes the tag from tags it fetches from upstream, never from the pull request.
+A fork that merges its upstream's releases answers only for its own commits. When a pull request there merges an upstream tag, the fork's workflow passes that tag's commit as `COMMITS_BASE`, and the check reads every commit between it and the head (`compare/<COMMITS_BASE>...<head>`, all pages) in place of the commits over the base branch. The workflow takes the tag from tags it fetches from upstream, never from the pull request.
 
 ## What this does not change
 

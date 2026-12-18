@@ -100,32 +100,77 @@ def test_looks_forward_only():
 # ---- failure never becomes a pass
 
 
-def test_short_read_is_not_success():
-    with patch.object(dco, "api", return_value=[]):
-        with pytest.raises(dco.ApiError):
-            dco.read_commits("o/r", 1, "t", expected=2)
+TIP, HEAD = "b" * 40, "a" * 40
+
+
+def listed(n, message="fix: x\n\nSigned-off-by: Contributor <person@example.org>\n"):
+    return {"sha": f"{n:040x}", "author": {"login": "contributor"},
+            "commit": {"author": {"name": "Contributor", "email": PERSON},
+                       "committer": {"date": "2099-01-01T00:00:00Z"}, "message": message}}
+
+
+def github(commits, total=None, base_ref="main", merge_base="d" * 40, asked=None):
+    """A stand-in for api(): one pull request, its base branch's tip, and their comparison."""
+    def api(path, token):
+        if asked is not None:
+            asked.append(path)
+        if path.endswith("/pulls/1"):
+            # base.sha and commits are what GitHub recorded, old: the check must use neither.
+            return {"commits": 193, "user": {"login": "contributor"}, "head": {"sha": HEAD},
+                    "base": {"ref": base_ref, "sha": "0" * 40}}
+        if path == f"/repos/o/r/git/ref/heads/{base_ref}":
+            return {"object": {"sha": TIP}}
+        prefix = f"/repos/o/r/compare/{TIP}...{HEAD}?per_page=100&page="
+        assert path.startswith(prefix), path
+        page = int(path[len(prefix):])
+        return {"status": "diverged", "total_commits": len(commits) if total is None else total,
+                "merge_base_commit": {"sha": merge_base}, "commits": commits[(page - 1) * 100:page * 100]}
+    return api
+
+
+def run_main(monkeypatch, tmp_path, api):
+    for k, v in {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "PR_NUMBER": "1",
+                 "GITHUB_STEP_SUMMARY": str(tmp_path / "s")}.items():
+        monkeypatch.setenv(k, v)
+    with patch.object(dco, "api", side_effect=api):
+        return dco.main()
+
+
+def test_only_commits_over_the_base_branch_tip_are_read(monkeypatch, tmp_path):
+    asked = []
+    assert run_main(monkeypatch, tmp_path, github([listed(1), listed(2)], asked=asked)) == 0
+    assert not [p for p in asked if p.endswith("/commits") or "/commits?" in p], "the recorded commit list was read"
+
+
+def test_the_pull_requests_own_base_branch_is_used(monkeypatch, tmp_path):
+    asked = []
+    assert run_main(monkeypatch, tmp_path, github([listed(1)], base_ref="feat/stacked", asked=asked)) == 0
+    assert "/repos/o/r/git/ref/heads/feat/stacked" in asked
+
+
+def test_every_page_is_read(monkeypatch, tmp_path):
+    many = [listed(n) for n in range(204)] + [listed(204, "fix: unsigned\n")]
+    assert run_main(monkeypatch, tmp_path, github(many)) == 1
+
+
+def test_short_read_is_not_success(monkeypatch, tmp_path):
+    assert run_main(monkeypatch, tmp_path, github([listed(1)], total=2)) == 2
+
+
+def test_no_merge_base_is_not_success(monkeypatch, tmp_path):
+    assert run_main(monkeypatch, tmp_path, github([listed(1)], merge_base=None)) == 2
+
+
+def test_too_many_commits_is_not_success(monkeypatch, tmp_path):
+    assert run_main(monkeypatch, tmp_path, github([listed(n) for n in range(251)])) == 2
 
 
 def test_api_error_exits_2(monkeypatch, tmp_path):
-    monkeypatch.setenv("GITHUB_TOKEN", "t")
-    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setenv("PR_NUMBER", "1")
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "s"))
-    with patch.object(dco, "api", side_effect=dco.ApiError("GET x: HTTP 502")):
-        assert dco.main() == 2
+    assert run_main(monkeypatch, tmp_path, dco.ApiError("GET x: HTTP 502")) == 2
 
 
 def test_unsigned_commit_exits_1(monkeypatch, tmp_path):
-    monkeypatch.setenv("GITHUB_TOKEN", "t")
-    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
-    monkeypatch.setenv("PR_NUMBER", "1")
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "s"))
-    pr = {"commits": 1, "user": {"login": "contributor"}}
-    listed = [{"sha": "e" * 40, "author": {"login": "contributor"},
-               "commit": {"author": {"name": "Contributor", "email": PERSON},
-                          "committer": {"date": "2099-01-01T00:00:00Z"}, "message": "fix: x\n"}}]
-    with patch.object(dco, "api", side_effect=[pr, listed]):
-        assert dco.main() == 1
+    assert run_main(monkeypatch, tmp_path, github([listed(1), listed(2, "fix: x\n")])) == 1
 
 
 def test_workflow_runs_the_check_from_main_and_never_the_pull_request():

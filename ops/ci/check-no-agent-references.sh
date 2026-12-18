@@ -40,7 +40,7 @@
 #
 #   AGENT_REF_RANGE_BASE=<sha> AGENT_REF_RANGE_HEAD=<ref> ...  path/...
 #     scan the ADDED LINES of base...head for those paths, whatever HEAD is
-#     checked out (CI: base checkout, head fetched as data).
+#     checked out (CI: main's checkout, head fetched as data).
 #
 # Exit: 0 clean (or --census), 1 on a disallowed reference.
 
@@ -133,7 +133,7 @@ esac
 # merge with --admin. Both defeat the guard.
 #
 # Deriving the base here ALSO fixes a second failure mode independently: the
-# workflow computes changed files against the PINNED pull_request.base.sha, so a
+# workflow once computed changed files against the PINNED pull_request.base.sha, so a
 # branch that merges newer main commits gets main's own files scanned as its own.
 # Those files contribute zero ADDED lines against the true merge-base, so they
 # now pass rather than failing on content the branch never touched.
@@ -141,8 +141,8 @@ esac
 # Falls back to whole-file scanning when no base can be resolved (local runs
 # with an explicit path argument), so the CLI contract is unchanged.
 # The range is settable from outside, and CI sets it. The workflow checks out
-# the BASE commit and fetches the pull request head as data (see
-# .github/workflows/agent-references.yml for why), so "HEAD" here is the base,
+# MAIN and fetches the pull request head as data (see
+# .github/workflows/agent-references.yml for why), so "HEAD" here is main,
 # not the branch, and no merge-base search against HEAD can find the branch's
 # additions. Previously the workflow worked around that by copying the
 # head-side files into a scratch directory outside any git tree and running

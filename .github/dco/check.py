@@ -5,6 +5,11 @@ Runs from main under pull_request_target and merge_group (.github/workflows/dco.
 It never checks out, builds or runs the pull request's code: it reads each
 commit's author and message from the GitHub API and nothing else.
 
+The commits a pull request adds are those its head has and its base branch, as
+it is now, does not: compare/<tip of the base branch>...<head>. The base commit
+GitHub recorded for the pull request, and so its commit list, can be older and
+take in commits the base branch has gained since.
+
 A commit passes when the trailer block of its message (the last paragraph,
 read the way `git interpret-trailers --parse` reads it) holds a
 `Signed-off-by:` line whose name or address is the commit author's. A
@@ -33,14 +38,14 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 API = "https://api.github.com"
 AUTOMATION_LOGINS = {"dependabot[bot]"}
-# The limit of GET /pulls/{n}/commits. A pull request with more commits cannot
-# be read whole, so it fails closed instead of passing on the first 250.
+# A pull request that adds more commits than this is refused, not read in part.
 MAX_COMMITS = 250
 TRAILER_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)\s*:\s*(.*)$")
 SIGNOFF = re.compile(r"^(.*?)\s*<([^<>]*)>\s*$")
@@ -151,27 +156,34 @@ def api(path: str, token: str):
         raise ApiError(f"GET {url.split('?')[0]}: {e}") from e
 
 
-def read_commits(repo: str, pr: int, token: str, expected: int) -> list[Commit]:
-    raw: list = []
+def commit_of(c: dict) -> Commit:
+    g = c.get("commit") or {}
+    ga, gc = g.get("author") or {}, g.get("committer") or {}
+    return Commit(sha=c["sha"], author_name=ga.get("name") or "", author_email=ga.get("email") or "",
+                  author_login=(c.get("author") or {}).get("login"),
+                  message=g.get("message") or "", committed_at=gc.get("date") or "")
+
+
+def read_commits(repo: str, base_ref: str, head: str, token: str) -> list[Commit]:
+    """The commits <head> has and the tip of the branch <base_ref> does not."""
+    tip = api(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(base_ref)}", token)["object"]["sha"]
+    out: list[Commit] = []
     page = 1
     while True:
-        chunk = api(f"/repos/{repo}/pulls/{pr}/commits?per_page=100&page={page}", token)
-        if not isinstance(chunk, list):
-            raise ApiError("the commit list is not a list")
-        raw.extend(chunk)
-        if len(chunk) < 100:
+        cmp = api(f"/repos/{repo}/compare/{tip}...{head}?per_page=100&page={page}", token)
+        total = int(cmp["total_commits"])
+        if not cmp["merge_base_commit"]["sha"]:
+            raise ApiError(f"{head[:12]} has no merge base with {base_ref}")
+        if total > MAX_COMMITS:
+            raise ApiError(f"{total} commits, the check reads at most {MAX_COMMITS}: split the pull request")
+        chunk = cmp["commits"]
+        out.extend(commit_of(c) for c in chunk)
+        if not chunk or len(out) >= total:
             break
         page += 1
-    if len(raw) != expected:
+    if len(out) != total:
         # A short read must never become a pass.
-        raise ApiError(f"read {len(raw)} commits, the pull request has {expected}")
-    out = []
-    for c in raw:
-        g = c.get("commit") or {}
-        ga, gc = g.get("author") or {}, g.get("committer") or {}
-        out.append(Commit(sha=c["sha"], author_name=ga.get("name") or "", author_email=ga.get("email") or "",
-                          author_login=(c.get("author") or {}).get("login"),
-                          message=g.get("message") or "", committed_at=gc.get("date") or ""))
+        raise ApiError(f"read {len(out)} commits, the comparison has {total}")
     return out
 
 
@@ -188,16 +200,11 @@ def main() -> int:
         repo = env["GITHUB_REPOSITORY"]
         pr_number = int(env["PR_NUMBER"])
         pr = api(f"/repos/{repo}/pulls/{pr_number}", token)
-        expected = int(pr["commits"])
-        if expected > MAX_COMMITS:
-            print(f"::error title=dco::{expected} commits; the API lists at most {MAX_COMMITS}. "
-                  "Split the pull request.")
-            return 2
         pr_author = pr["user"]["login"]
         since_file = Path(__file__).with_name("effective-from.txt")
         effective = load_effective_from(since_file.read_text()) if since_file.exists() else ""
-        commits = read_commits(repo, pr_number, token, expected)
-    except (ApiError, KeyError, ValueError) as e:
+        commits = read_commits(repo, pr["base"]["ref"], pr["head"]["sha"], token)
+    except (ApiError, KeyError, TypeError, ValueError) as e:
         print(f"::error title=dco::could not decide ({type(e).__name__}: {e}); re-run the job")
         return 2
 
