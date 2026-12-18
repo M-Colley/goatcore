@@ -14,13 +14,11 @@
 # digest the host is RUNNING (`docker inspect <ctr> --format '{{.Image}}'`, or
 # the RepoDigest), not whatever the tag resolves to today — a fresh resolve is
 # an upgrade. For a Dockerfile base, `crane digest <ref>` pins today's build.
-ops/admit-audit/Dockerfile gcr.io/distroless/static:nonroot   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml netbirdio/dashboard:latest   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/hydra:v2.3.0   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/kratos-selfservice-ui-node:v1.3.1   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/kratos:v1.3.1   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml postgres:16-alpine   # 2026-09-22 seed
-ops/bootstrap/first-boot/integration-test/Dockerfile ubuntu:24.04   # 2026-09-22 seed
 ops/goat-id-console/test/integration/docker-compose.yml oryd/kratos:v1.3.1   # 2026-09-22 seed
 ops/goat-id-console/test/integration/docker-compose.yml postgres:15   # 2026-09-22 seed
 ops/goat-relay/docker-compose.yml goat-relay:dev   # 2026-09-22 seed
@@ -45,14 +43,6 @@ ops/identity/mtls-proxy-proof/docker-compose.yml nginx:1.27-alpine   # 2026-09-2
 ops/monitoring/docker-compose.yml prom/alertmanager:v0.27.0   # 2026-09-22 seed
 ops/monitoring/docker-compose.yml prom/prometheus:v2.54.1   # 2026-09-22 seed
 ops/serve/docker-compose.yml caddy:latest   # 2026-09-22 seed
-ops/smoketest/Dockerfile debian:bookworm-slim   # 2026-09-22 seed
 ops/smoketest/docker-compose.yml smoketest:latest   # 2026-09-22 seed
-ops/snitch/Dockerfile debian:bookworm-slim   # 2026-09-22 seed
 ops/snitch/docker-compose.prod-orin.yml snitch:latest   # 2026-09-22 seed
 ops/snitch/docker-compose.yml snitch:latest   # 2026-09-22 seed
-ops/wg-cp0-mesh-reach/Dockerfile alpine:3.20   # 2026-09-22 seed
-ops/zenoh/loadgen/Dockerfile alpine:3.19   # 2026-09-22 seed
-ops/zenoh/overlay/Dockerfile debian:bookworm-slim   # 2026-09-22 seed
-ops/zenoh/pqc-image/Dockerfile.fips debian:bookworm-slim   # 2026-09-22 seed
-ops/zenoh/pqc-image/Dockerfile.fips golang:1.24-bookworm   # 2026-09-22 seed
-signal-server/Dockerfile gcr.io/distroless/static-debian12:nonroot   # 2026-09-22 seed

@@ -23,7 +23,7 @@
 # Build with:
 #   docker buildx build --platform linux/arm64 \
 #     -t ghcr.io/usareur-af/zenoh-with-rocksdb:1.9.0 --push .
-FROM debian:bookworm-slim AS fetch
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS fetch
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip ca-certificates && rm -rf /var/lib/apt/lists/*
 ARG TARGETARCH
 ARG ZENOH_VERSION=1.10.2

@@ -21,6 +21,7 @@ updates:
       - /ops/base-images/runtime-shell
       - /ops/base-images/runtime-static
       - /ops/base-images/rust-build
+      - /ops/bootstrap/first-boot/integration-test
       - /ops/ceremonies/image
       - /ops/ci/peering-fixtures
       - /ops/door-admit
@@ -28,6 +29,7 @@ updates:
       - /ops/e2e/host
       - /ops/e2e/vm
       - /ops/goat-id-console
+      - /ops/goat-relay
       - /ops/goat-zenoh-portal
       - /ops/federation-e2e/host
       - /ops/mgmt-host-bootstrap

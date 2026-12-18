@@ -39,7 +39,7 @@ ARG GO_FIPS_BUILD=golang:1.24-bookworm@sha256:1a6d4452c65dea36aac2e2d606b01b4a02
 
 FROM ${GO_FIPS_BUILD} AS gosrc
 
-FROM rust:${RUST_VERSION}-bookworm AS builder
+FROM rust:${RUST_VERSION}-bookworm@sha256:e90e846de4124376164ddfbaab4b0774c7bdeef5e738866295e5a90a34a307a2 AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
       cmake perl clang libclang-dev \
     && rm -rf /var/lib/apt/lists/*

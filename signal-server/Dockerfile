@@ -56,7 +56,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
  && go version -m /out/signal-server | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c' \
  && go version -m /out/signal-server | grep -qE '^	build	DefaultGODEBUG=(.*,)?fips140=only(,.*)?$'
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 # fips140=only (the binary's default, above): every cryptographic call goes
 # through the module in approved mode, and a call outside it fails.
 # signal-server uses SHA-256 and a constant-time compare; it serves no TLS

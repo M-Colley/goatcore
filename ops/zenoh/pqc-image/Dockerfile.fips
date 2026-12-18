@@ -71,7 +71,7 @@ ARG RUSTLS_FIPS_HOLD=0.23.43
 ARG RUSTLS_WEBPKI_FIPS_HOLD=0.103.13
 
 # Go toolchain for the FIPS module build (bookworm's packaged Go is too old).
-FROM golang:1.24-bookworm AS gosrc
+FROM golang:1.24-bookworm@sha256:1a6d4452c65dea36aac2e2d606b01b4a029ec90cc1ae53890540ce6173ea77ac AS gosrc
 
 FROM rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97 AS builder
 
@@ -221,7 +221,7 @@ COPY fips-probe /src/ops/zenoh/pqc-image/fips-probe
 RUN cd /src/ops/zenoh/pqc-image/fips-probe && cargo build --release --locked \
     && LD_LIBRARY_PATH=/out/fips-libs ./target/release/fips-probe
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 
 # wget: the fleet's compose healthcheck probes the REST plugin with wget
 # (the upstream alpine image ships busybox wget; bookworm-slim ships neither
@@ -251,7 +251,7 @@ ENTRYPOINT ["/zenohd"]
 # negotiated) and, with --serve, that the router's outbound client presents
 # its certificate and offers SecP256r1MLKEM768 first.
 #   docker run --network host <img-probe> --connect 127.0.0.1:7447 <sni> <ca.pem> <client.pem> <client.key>
-FROM debian:bookworm-slim AS probe
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS probe
 COPY --from=builder /out/fips-libs/ /usr/local/lib/
 RUN ldconfig
 COPY --from=builder /src/ops/zenoh/pqc-image/fips-probe/target/release/fips-probe /usr/local/bin/fips-probe

@@ -13,7 +13,7 @@ COPY . .
 ENV GOFIPS140=v1.0.0-c2097c7c
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/admit-audit .
 
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=builder /out/admit-audit /admit-audit
 USER nonroot:nonroot
 EXPOSE 9124
