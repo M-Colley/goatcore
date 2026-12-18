@@ -4,12 +4,16 @@ name: quality-rust
 # Rust tools workspace, crates/. The scripts, the scopes and the measured
 # baseline are in ops/quality/rust/. Report-only: it runs nightly and on
 # demand, never on a pull request, is in no ci-result and fails no pull request
-# (docs/design/ci-discipline.md, "Mutation and CRAP reports"). A run mutates
-# every scope baseline.json names, each split into its shards, against its
-# recorded score, and checks the CRAP of every function baseline.json lists; a
-# score below its baseline, a scope with an unfinished shard or a listed function
-# whose CRAP rose fails the run. A red nightly run opens one issue that names
-# them, or comments on the one already open; a green one closes it.
+# (docs/design/ci-discipline.md, "Mutation and CRAP reports"). A nightly run
+# mutates the scopes of baseline.json that changed since their last score or
+# were last scored 7 days ago; a run on demand mutates all of them. Each scope
+# is split into its shards and judged against its recorded score. The CRAP of
+# every function is checked: one that baseline.json lists against its recorded
+# number, any other against the threshold of 30. A scope under its score, a due
+# scope with an unfinished shard, or a function over its limit with tests
+# covering less than 80% of its lines fails the run; at 80% or more the function
+# is only printed. A red nightly run opens one issue that names them, or
+# comments on the one already open; a green one closes it.
 
 on:
   schedule:
@@ -30,15 +34,21 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # the last scores, an artifact of an earlier run on main
     outputs:
       tools: ${{ steps.p.outputs.tools }}
       rust: ${{ steps.p.outputs.rust }}
       mutants: ${{ steps.p.outputs.mutants }}
       llvmcov: ${{ steps.p.outputs.llvmcov }}
       rca: ${{ steps.p.outputs.rca }}
-      shards: ${{ steps.p.outputs.shards }}
+      shards: ${{ steps.due.outputs.shards }}
+      due: ${{ steps.due.outputs.due }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: crap.py proves its parsing on fixtures
         run: python3 ops/quality/rust/crap.py --self-test
       - id: p
@@ -52,10 +62,34 @@ jobs:
           print("mutants=" + t["cargo-mutants"])
           print("llvmcov=" + t["cargo-llvm-cov"])
           print("rca=" + t["rust-code-analysis-cli"])
-          rows = [{"scope": n, "shard": k, "of": s["shards"]}
-                  for n, s in b["mutants"]["scopes"].items() for k in range(s["shards"])]
-          print("shards=" + json.dumps({"include": rows}))
           EOF
+      - name: the last scores, from the newest run on main that saved them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACTS: repos/${{ github.repository }}/actions/artifacts
+        run: |
+          mkdir last
+          id=$(gh api "$ARTIFACTS?name=last-scores&per_page=100" --jq '[.artifacts[]
+            | select((.expired | not) and .workflow_run.head_branch == "main"
+                     and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | max_by(.created_at).id // empty')
+          if [ -n "$id" ]; then
+            gh api "$ARTIFACTS/$id/zip" > last.zip
+            unzip -q last.zip -d last
+          fi
+      - name: the scopes to mutate now
+        id: due
+        env:
+          ALL: ${{ github.event_name == 'workflow_dispatch' && 'yes' || '' }}
+        run: |
+          shards=$(python3 ops/quality/rust/mutants.py due --last last/last-scores.json ${ALL:+--all})
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "due=$(jq -r '[.include[].scope] | unique | join(" ")' <<< "$shards")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scores-before
+          path: last/last-scores.json
+          if-no-files-found: ignore
 
   crap:
     needs: plan
@@ -113,10 +147,12 @@ jobs:
 
   mutants-scope:
     needs: plan
+    if: needs.plan.outputs.due != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
+      max-parallel: 15  # every shard at once would hold the runners that pull requests wait for
       matrix: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,15 +194,24 @@ jobs:
         with:
           pattern: mutants-*
           path: shards
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: scores-before
+          merge-multiple: true
+          path: last
       - name: each scope against its recorded score
         shell: bash  # with pipefail, so tee does not hide the check's exit code
+        env:
+          DUE: ${{ needs.plan.outputs.due }}
         run: |
-          rc=0
-          for scope in $(python3 ops/quality/rust/mutants.py scopes | awk '{print $1}'); do
-            echo "== $scope"
-            python3 ops/quality/rust/mutants.py check --scope "$scope" shards/mutants-"$scope"-[0-9]* | tee -a scope-scores.txt || rc=1
-          done
-          exit $rc
+          python3 ops/quality/rust/mutants.py score --due "$DUE" --last last/last-scores.json \
+            --save last-scores.json shards | tee scope-scores.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && github.ref == 'refs/heads/main'
+        with:
+          name: last-scores
+          path: last-scores.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -190,6 +235,8 @@ jobs:
       RESULTS: ${{ join(needs.*.result, ' ') }}
       CRAP: ${{ needs.crap.result }}
       SCORES: ${{ needs.mutants-scope-score.result }}
+      PLAN: ${{ needs.plan.result }}
+      DUE: ${{ needs.plan.outputs.due }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       SHA: ${{ github.sha }}
       TITLE: 'Nightly Rust quality run is red on main'
@@ -205,6 +252,8 @@ jobs:
         run: |
           open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
             --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          # No scope was due: the mutation job is skipped, and that is not red.
+          if [ "$PLAN" = success ] && [ -z "$DUE" ]; then RESULTS=${RESULTS/skipped/success}; fi
           case " $RESULTS " in
             *" failure "*|*" cancelled "*|*" skipped "*) ;;
             *)

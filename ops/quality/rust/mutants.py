@@ -6,6 +6,14 @@
   mutants.py scope NAME [--out DIR]            every mutant in a scope that baseline.json names:
                                                the scheduled run, one scope per job
   mutants.py scopes                            the scope names and their files
+  mutants.py due [--last FILE] [--all]         the shards of the scopes to run now, as a workflow
+                                               matrix: a scope never scored, scored 7 days ago or
+                                               more, or whose files or definition changed since.
+                                               FILE holds the last scores, from `score --save`
+  mutants.py score --due NAMES [--last FILE] [--save FILE] DIR
+                                               judge every scope: those in NAMES from their shard
+                                               outputs DIR/mutants-<scope>-<shard>, the others by
+                                               their last score; write the last scores to --save
   mutants.py check (--scope NAME | --diff) OUT...
                                                sum the outcomes of OUT (one or more shard
                                                outputs) and fail when the score is under the floor;
@@ -60,12 +68,15 @@ import signal
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 CRATES = ROOT / "crates"
 BASELINE = ROOT / "ops/quality/rust/baseline.json"
 FINISHED = "finished.json"
+RESCORE_DAYS = 7
+MEASURED = ("total", "caught", "missed", "timeout", "unviable", "score", "measured_at")
 
 
 def load() -> dict:
@@ -152,8 +163,12 @@ def run_mutants(extra: list[str], out: Path, shard: bool = True) -> int:
     return 0 if rc in (0, 2, 3) else rc
 
 
-def test_args(package: str) -> list[str]:
-    args = load()["test_args"].get(package, [])
+def package(scope: dict) -> str:
+    return scope["files"][0].split("/")[0]
+
+
+def test_args(pkg: str) -> list[str]:
+    args = load()["test_args"].get(pkg, [])
     return ["--", *args] if args else []
 
 
@@ -214,7 +229,7 @@ def run_scope(a, scopes: dict) -> int:
         extra += ["-e", f]
     for r in scopes[a.name].get("re", []):
         extra += ["--re", r]
-    pkg = scopes[a.name]["files"][0].split("/")[0]
+    pkg = package(scopes[a.name])
     out = Path(a.out)
     flt = scopes[a.name].get("test_filter")
     if not flt:
@@ -303,13 +318,85 @@ def cmd_check(a) -> int:
     if why:
         print(f"NOT SCORED: {what}: {why}")
         return 1
-    if t["score"] is None or floor is None:
+    return judge(what, t["score"], floor)
+
+
+def judge(what: str, score: float | None, floor: float | None) -> int:
+    if score is None or floor is None or score + 1e-9 >= floor:
         return 0
-    if t["score"] + 1e-9 < floor:
-        print(f"FAIL: {what}: score {t['score']:.2%} is under the floor {floor:.2%}: add the assertion that kills"
-              " each missed mutant above")
-        return 1
+    print(f"FAIL: {what}: score {score:.2%} is under the floor {floor:.2%}: add the assertion that kills"
+          " each missed mutant of its last run")
+    return 1
+
+
+def definition(scope: dict) -> dict:
+    """What a scope mutates and tests with. The number of shards does not change a score."""
+    tools = load()["tools"]
+    return {**{k: v for k, v in scope.items() if k not in MEASURED and k != "shards"},
+            "test_args": test_args(package(scope)), "rust": tools["rust"], "cargo-mutants": tools["cargo-mutants"]}
+
+
+def last_scores(path: str | None) -> dict:
+    return json.loads(Path(path).read_text()) if path and Path(path).exists() else {}
+
+
+def due(scope: dict, last: dict | None, today: date) -> str | None:
+    """Why a scope is mutated now, or None when its last score still stands."""
+    if last is None:
+        return "never scored"
+    if last["definition"] != definition(scope):
+        return "its definition changed"
+    if (today - date.fromisoformat(last["on"])).days >= RESCORE_DAYS:
+        return f"last scored on {last['on']}"
+    same = subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", last["sha"], "HEAD", "--",
+                           *(f":(glob)crates/{f}" for f in scope["files"])], capture_output=True)
+    return None if same.returncode == 0 else f"its files changed since {last['sha'][:10]}"
+
+
+def cmd_due(a) -> int:
+    last = last_scores(a.last)
+    rows = []
+    for name, s in load()["mutants"]["scopes"].items():
+        why = "every scope was asked for" if a.all else due(s, last.get(name), date.today())
+        print(f"{name}: {why or 'not due, last scored on ' + last[name]['on']}", file=sys.stderr)
+        if why:
+            rows += [{"scope": name, "shard": k, "of": s["shards"]} for k in range(s["shards"])]
+    print(json.dumps({"include": rows}))
     return 0
+
+
+def cmd_score(a) -> int:
+    """A due scope that is not scored loses its last entry, so it is due again."""
+    last = last_scores(a.last)
+    # actions/download-artifact unpacks a single matching artifact into the
+    # directory itself, not into a folder of the artifact's name.
+    flat = Path(a.dir).is_dir() and not any(Path(a.dir).glob("mutants-*-[0-9]*"))
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    rc = 0
+    for name, s in load()["mutants"]["scopes"].items():
+        print(f"== {name}")
+        floor = s.get("score")
+        if name in a.due.split():
+            outs = [a.dir] if flat else [str(p) for p in sorted(Path(a.dir).glob(f"mutants-{name}-[0-9]*"))]
+            rc |= cmd_check(argparse.Namespace(diff=False, scope=name, out=outs))
+            t = tally(outs)
+            if unfinished(name, outs) is None and (t["score"] is not None or floor is None):
+                last[name] = {"sha": head, "on": date.today().isoformat(), "definition": definition(s),
+                              "score": t["score"]}
+            else:
+                last.pop(name, None)
+        elif name in last:
+            old = last[name]
+            print(f"not run: unchanged since it was scored on {old['on']}, "
+                  + ("no mutant tested" if old["score"] is None else f"score {old['score']:.2%}"))
+            rc |= judge(name, old["score"], floor)
+        else:
+            print(f"NOT SCORED: {name}: it was not run and has no last score")
+            rc = 1
+    if a.save:
+        Path(a.save).write_text(json.dumps(last, indent=1) + "\n")
+    return rc
 
 
 def next_floor(floor: float | None, scores: list[float]) -> float | None:
@@ -339,9 +426,6 @@ def cmd_record(a) -> int:
     b["mutants"]["diff_floor"] = next_floor(b["mutants"].get("diff_floor"), scores)
     BASELINE.write_text(json.dumps(b, indent=2) + "\n")
     return 0
-
-
-MEASURED = ("total", "caught", "missed", "timeout", "unviable", "score", "measured_at")
 
 
 def ratchet(base: dict, head: dict, repo: Path, touched: frozenset = frozenset()) -> list[str]:
@@ -411,6 +495,14 @@ def main() -> int:
     s.add_argument("name")
     s.add_argument("--out")
     sub.add_parser("scopes")
+    u = sub.add_parser("due")
+    u.add_argument("--last")
+    u.add_argument("--all", action="store_true")
+    k = sub.add_parser("score")
+    k.add_argument("--due", required=True)
+    k.add_argument("--last")
+    k.add_argument("--save")
+    k.add_argument("dir")
     c = sub.add_parser("check")
     g = c.add_mutually_exclusive_group(required=True)
     g.add_argument("--scope")
@@ -427,7 +519,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, _raise_terminated)
     try:
         return {"diff": cmd_diff, "scope": cmd_scope, "scopes": cmd_scopes, "check": cmd_check,
-                "record": cmd_record, "ratchet": cmd_ratchet}[a.cmd](a)
+                "record": cmd_record, "ratchet": cmd_ratchet, "due": cmd_due, "score": cmd_score}[a.cmd](a)
     except KeyboardInterrupt:
         return 128 + signal.SIGINT
     except Terminated as t:

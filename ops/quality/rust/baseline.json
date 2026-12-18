@@ -23,7 +23,7 @@
           "goatbuilder/src/inspect.rs",
           "goatbuilder/src/federate/plan.rs"
         ],
-        "shards": 1,
+        "shards": 2,
         "measured_at": "a03203ad18a685b302cc8a6df484b64dec7ce329",
         "total": 478,
         "caught": 258,
@@ -50,7 +50,7 @@
           "goatbuilder/src/standup/waves.rs",
           "goatbuilder/src/inputs/standup.rs"
         ],
-        "shards": 1,
+        "shards": 6,
         "measured_at": "5f73092a2a2dc4851a020e02d3bf065ae0392399",
         "total": 736,
         "caught": 609,
@@ -84,7 +84,7 @@
           "goatbuilder/src/joinnode/spire_federation.rs",
           "goatbuilder/src/inputs/joinnode.rs"
         ],
-        "shards": 1,
+        "shards": 12,
         "measured_at": "5f73092a2a2dc4851a020e02d3bf065ae0392399",
         "total": 1141,
         "caught": 837,
@@ -102,7 +102,7 @@
           "goatbuilder/src/federate/admit.rs",
           "goatbuilder/src/federate/admit_leaf.rs"
         ],
-        "shards": 2,
+        "shards": 4,
         "measured_at": "5f73092a2a2dc4851a020e02d3bf065ae0392399",
         "total": 811,
         "caught": 627,
@@ -141,7 +141,7 @@
           "goatbuilder/src/pins/validate.rs",
           "goatbuilder/src/pins/verify.rs"
         ],
-        "shards": 1,
+        "shards": 2,
         "measured_at": "a03203ad18a685b302cc8a6df484b64dec7ce329",
         "total": 541,
         "caught": 289,
@@ -166,7 +166,7 @@
           "goatbuilder/src/doctor/task_walk.rs",
           "goatbuilder/src/doctor/toolchain.rs"
         ],
-        "shards": 1,
+        "shards": 3,
         "measured_at": "a03203ad18a685b302cc8a6df484b64dec7ce329",
         "total": 693,
         "caught": 358,

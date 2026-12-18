@@ -22,7 +22,7 @@ SCOPE_LINE = "NOT SCORED: gb-plan: no shard finished"
 
 
 class Report(unittest.TestCase):
-    def run_step(self, results, open_issue="", files=None):
+    def run_step(self, results, open_issue="", files=None, due="gb-plan"):
         with tempfile.TemporaryDirectory() as t:
             d = pathlib.Path(t)
             (d / "gh").write_text(GH)
@@ -32,6 +32,7 @@ class Report(unittest.TestCase):
                 (d / "found" / name).write_text(text)
             env = {"PATH": f"{d}:{os.environ['PATH']}", "CALLS": str(d / "calls"), "OPEN": open_issue,
                    "RESULTS": results, "CRAP": results.split()[1], "SCORES": results.split()[3],
+                   "PLAN": results.split()[0], "DUE": due,
                    "RUN_URL": "https://example.org/run", "SHA": "abc123",
                    "TITLE": REPORT["env"]["TITLE"], "OWNERS": REPORT["env"]["OWNERS"]}
             r = subprocess.run(["bash", "-e", "-c", STEP["run"]], cwd=d, env=env, capture_output=True, text=True)
@@ -63,6 +64,12 @@ class Report(unittest.TestCase):
         green = "success success success success"
         self.assertTrue(self.run_step(green, open_issue="7").startswith("issue\nclose\n7\n"))
         self.assertEqual(self.run_step(green), "")
+
+    def test_a_night_with_no_scope_due_is_green_and_any_other_skipped_job_is_red(self):
+        self.assertEqual(self.run_step("success success skipped success", due=""), "")
+        self.assertIn("create", self.run_step("success success skipped success"))
+        self.assertIn("create", self.run_step("success failure skipped success", due=""))
+        self.assertIn("create", self.run_step("success success skipped failure", due=""))
 
     def test_the_jobs_run_after_a_shard_that_failed_or_was_cancelled(self):
         self.assertEqual(REPORT["needs"], ["plan", "crap", "mutants-scope", "mutants-scope-score"])
