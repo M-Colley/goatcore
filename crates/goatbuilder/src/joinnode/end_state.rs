@@ -267,8 +267,132 @@ pub(super) fn admin_ledger(name: &str) -> &'static str {
 /// `ops/ci/island-g3-record.py` and held current by CI.
 const G3_RECORD: &str = "ops/ansible/files/island-write-class-g3.json";
 
+/// The workflow whose `pull_request` paths filter names the files that decide
+/// a partition harness run, and the script that writes [`G3_RECORD`]: with
+/// those paths, the files the record's `measured_at` covers.
+const G3_WORKFLOW: &str = ".github/workflows/partition-harness.yml";
+const G3_SCRIPT: &str = "ops/ci/island-g3-record.py";
+
+/// The `pull_request` paths filter of a workflow's text: `None` when it is not
+/// YAML or has no such list of strings.
+fn g3_filter(text: &str) -> Option<Vec<String>> {
+    let v = crate::ansible_yaml::parse(text).ok()?;
+    let paths = v
+        .get("on")?
+        .get("pull_request")?
+        .get("paths")?
+        .as_sequence()?;
+    let out: Option<Vec<String>> = paths.iter().map(|p| p.as_str().map(String::from)).collect();
+    out.filter(|o| !o.is_empty())
+}
+
+/// `Ok` when the files that decide a partition harness run are, in the working
+/// tree of the checkout `repo`, the same as at `measured`, the commit the G3
+/// record was measured at; otherwise why not, naming the changed files (the
+/// first 10). The deciding files are those the workflow's paths filter names
+/// at `measured` and in the checkout (both lists, so a filter shortened since
+/// opens nothing), the workflow itself and the record's script. Committed,
+/// staged and unstaged changes count, and so do untracked files that are not
+/// ignored. The same rule as `ops/ansible/files/island-write-class-g3-unchanged.sh`.
+pub(super) fn g3_unchanged(repo: &Path, measured: Option<&str>) -> std::result::Result<(), String> {
+    let m = match measured {
+        Some(m) if m.len() == 40 && m.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => m,
+        Some(m) => return Err(format!("the G3 record's measured_at '{m}' is not a 40-character commit id")),
+        None => return Err("the G3 record names no measured commit (measured_at), so no class is shown to have passed for these files".to_string()),
+    };
+    let git = |args: &[&str]| -> std::result::Result<std::process::Output, String> {
+        Cmd::new("git")
+            .arg("--no-replace-objects")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .output()
+            .map_err(|e| format!("git cannot run ({e}), so the files cannot be compared with the measured commit {m}"))
+    };
+    let prefix = git(&["rev-parse", "--show-prefix"])?;
+    if !prefix.status.success() {
+        return Err(format!("this checkout has no git history (.git), so its files cannot be compared with the measured commit {m}"));
+    }
+    if !String::from_utf8_lossy(&prefix.stdout).trim().is_empty() {
+        return Err(format!("{} is not the top of a git checkout, so its files cannot be compared with the measured commit {m}", repo.display()));
+    }
+    if !git(&["cat-file", "-e", &format!("{m}^{{commit}}")])?
+        .status
+        .success()
+    {
+        return Err(format!("the measured commit {m} is not in this checkout's history (fetch it, or the record's commit is not this repository's)"));
+    }
+    let then = git(&["show", &format!("{m}:{G3_WORKFLOW}")])?;
+    let mut paths = if then.status.success() {
+        g3_filter(&String::from_utf8_lossy(&then.stdout))
+    } else {
+        None
+    }
+    .ok_or_else(|| format!("{G3_WORKFLOW} at the measured commit {m} has no pull_request paths filter this check can read"))?;
+    match std::fs::read_to_string(repo.join(G3_WORKFLOW)) {
+        Ok(t) => paths.extend(g3_filter(&t).ok_or_else(|| {
+            format!("{G3_WORKFLOW} in this checkout has no pull_request paths filter this check can read")
+        })?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{G3_WORKFLOW} in this checkout cannot be read: {e}")),
+    }
+    paths.extend([G3_WORKFLOW.to_string(), G3_SCRIPT.to_string()]);
+    let mut specs: Vec<String> = paths.iter().map(|p| format!(":(glob){p}")).collect();
+    specs.sort();
+    specs.dedup();
+    let listed = |args: &[&str], what: &str| -> std::result::Result<Vec<String>, String> {
+        let mut a: Vec<&str> = args.to_vec();
+        a.push("--");
+        a.extend(specs.iter().map(String::as_str));
+        let o = git(&a)?;
+        if !o.status.success() {
+            return Err(format!(
+                "{what}: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect())
+    };
+    let mut changed = listed(
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            m,
+        ],
+        &format!("the checkout cannot be compared with the measured commit {m}"),
+    )?;
+    changed.extend(listed(
+        // Not --exclude-standard: an ignore rule of this machine alone
+        // (.git/info/exclude, core.excludesFile) must not hide a new file.
+        &["ls-files", "--others", "--exclude-per-directory=.gitignore"],
+        "the checkout's untracked files cannot be listed",
+    )?);
+    changed.sort();
+    changed.dedup();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let more = if changed.len() > 10 {
+        format!(" and {} more", changed.len() - 10)
+    } else {
+        String::new()
+    };
+    Err(format!(
+        "deciding files changed since the measured commit {m}: {}{more}",
+        changed[..changed.len().min(10)].join(", ")
+    ))
+}
+
 /// GB-475 unless every class in `island_write_classes`, as declared in `at`
-/// (a vars file, repo-relative), is recorded as passed in [`G3_RECORD`]: the
+/// (a vars file, repo-relative), is recorded as passed in [`G3_RECORD`] and
+/// the record covers this checkout's files ([`g3_unchanged`]): the
 /// admin-write guard refuses the admin surfaces otherwise. Only a value of
 /// exactly `true` passes a class; no record passes none.
 pub(super) fn g3_passed(repo: &Path, at: &str) -> Result<()> {
@@ -308,7 +432,14 @@ pub(super) fn g3_passed(repo: &Path, at: &str) -> Result<()> {
     held.sort_unstable();
     held.dedup();
     if held.is_empty() {
-        return Ok(());
+        if listed.is_empty() {
+            return Ok(());
+        }
+        let measured = record
+            .as_ref()
+            .and_then(|r| r.get("measured_at"))
+            .and_then(|v| v.as_str());
+        return g3_unchanged(repo, measured).map_err(|why| -> anyhow::Error { goat_errors::coded("GB-475", format!("island_write_classes ({at}) lists {}, and the gate G3 record ({G3_RECORD}) does not cover the files of this checkout: {why}. The admin-write guard refuses every admin surface while it does: a class opens only where the files that decide a partition harness run are the same as at the record's measured_at. Deploy from that commit, or wait for a record measured at this one, or remove the class from island_write_classes. Nothing on the node was changed", listed.join(", "))).into() });
     }
     let why = if record.is_none() {
         format!(

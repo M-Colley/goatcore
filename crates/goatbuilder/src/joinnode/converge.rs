@@ -2323,6 +2323,85 @@ mod tests {
         );
     }
 
+    /// A class the G3 record passes opens only on the files the record was
+    /// measured at: a file that decides a partition harness run changed in
+    /// the checkout since measured_at (committed, not committed, a new
+    /// untracked file, or under a path the checkout's filter no longer names)
+    /// refuses the run before any phase (GB-475), naming the file. A record
+    /// with no measured_at, and a checkout with no git history, open none.
+    #[test]
+    fn a_passed_class_opens_only_on_the_files_the_record_was_measured_at() {
+        let setup = || {
+            let t = joiner_checkout();
+            let a = t.path().join("ops/ansible");
+            console_hub_at_founder(t.path());
+            for play in [
+                "portal-deploy.yml",
+                "id-admin-console-deploy.yml",
+                "onboard-runner-deploy.yml",
+            ] {
+                std::fs::write(a.join(play), "---\n").unwrap();
+            }
+            std::fs::write(
+                a.join("group_vars/zagros_b_hosts/island.yml"),
+                "island_write_classes: [1]\ngoatnet_hub_site: zagros\n",
+            )
+            .unwrap();
+            std::fs::create_dir_all(a.join("host_vars")).unwrap();
+            std::fs::write(a.join("host_vars/node-x.yml"), "goatnet_site: zagros_b\n").unwrap();
+            fake_model(
+                t.path(),
+                r#"{"portal": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "id-admin-console": {"present": true, "class": "mgmt", "hosts": ["node-x"]}, "onboard-runner": {"present": true, "class": "mgmt", "hosts": ["node-x"]}}"#,
+            );
+            g3_record(t.path(), &["1"]);
+            t
+        };
+        let refused = |t: &tempfile::TempDir, why: &str| {
+            let e = plan(t.path(), &opts("zagros-b", "core", "zagros"))
+                .err()
+                .unwrap_or_else(|| panic!("{why}: not refused"));
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.as_str()),
+                Some("GB-475"),
+                "{why}: {e}"
+            );
+            e.to_string()
+        };
+        let t = setup();
+        assert!(
+            plan(t.path(), &opts("zagros-b", "core", "zagros")).is_ok(),
+            "the files the record was measured at"
+        );
+        for (change, file) in G3_CHANGES {
+            let t = setup();
+            g3_change(t.path(), change);
+            let e = refused(&t, change);
+            assert!(
+                e.contains("deciding files changed since the measured commit") && e.contains(file),
+                "{change}: {e}"
+            );
+        }
+        // No measured_at: the record covers no checkout.
+        let t = setup();
+        std::fs::write(
+            t.path()
+                .join("ops/ansible/files/island-write-class-g3.json"),
+            r#"{"measured_at": null, "passed": {"1": true}}"#,
+        )
+        .unwrap();
+        assert!(refused(&t, "no measured_at").contains("names no measured commit"));
+        // No git history: nothing to compare with.
+        let t = setup();
+        std::fs::remove_dir_all(t.path().join(".git")).unwrap();
+        // (A temporary directory inside another checkout is not its top.)
+        let e = refused(&t, "no .git");
+        assert!(
+            e.contains("no git history") || e.contains("is not the top of a git checkout"),
+            "{e}"
+        );
+    }
+
     /// Row 9: the seed carries the founder's data, and the subscriptions
     /// from the founder carry only later writes (synchronize_data false). A
     /// founder write after the seed and before the subscriptions exist is never

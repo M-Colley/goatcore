@@ -77,6 +77,7 @@ jobs:
             .github/workflows/goat-relay.yml
             .github/workflows/goatbuilder-pr.yml
             .github/workflows/goatbuilder-release.yml
+            .github/workflows/partition-harness.yml
             .gitignore
             CLAUDE.md
             Cargo.toml

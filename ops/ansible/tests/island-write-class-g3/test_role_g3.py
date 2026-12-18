@@ -6,22 +6,25 @@ play that runs one of them without the admin-write guard (site-refresh.yml)
 or with --tags that skip the guard still refuses a class G3 has not passed.
 
 Each case runs a stand-in role, whose first task is the one the real roles
-start with, from a copy laid out as ops/ansible is (roles/, tasks/, files/),
-on localhost (connection local, no privilege).
+start with, from a git checkout whose ops/ansible is laid out as the real one
+(roles/, tasks/, files/) and whose record is measured at its commit
+(g3_checkout.py), on localhost (connection local, no privilege).
 
 Skipped, and saying so, when ansible-playbook is not on PATH.
 """
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 import yaml
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from g3_checkout import CHANGED, CHANGES, measured_checkout  # noqa: E402
 ANSIBLE = HERE.parents[1]
 TASKS = "tasks/assert-island-write-class-g3.yml"
 ROLES = ["id-admin-console", "goat-zenoh-portal", "onboard-runner"]
@@ -32,10 +35,10 @@ def first_task(role):
     return yaml.safe_load((ANSIBLE / "roles" / role / "tasks/main.yml").read_text())[0]
 
 
-def run(variables, g3=NONE, extra=()):
+def run(variables, g3=NONE, extra=(), change=None, measured=True):
     """Returns (returncode, whether the role's own tasks ran, output)."""
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = measured_checkout(tmp, g3, change, measured)
         (root / "tasks").mkdir()
         shutil.copy(ANSIBLE / TASKS, root / TASKS)
         role = root / "roles/surface/tasks"
@@ -44,9 +47,6 @@ def run(variables, g3=NONE, extra=()):
             first_task("id-admin-console"),
             {"name": "the role's own work", "ansible.builtin.debug": {"msg": "ROLE RAN"}, "tags": ["deploy"]},
         ]))
-        if g3 is not None:
-            (root / "files").mkdir()
-            (root / "files/island-write-class-g3.json").write_text(json.dumps({"passed": g3}))
         (root / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "localhost", "connection": "local", "gather_facts": False,
             "vars": variables, "roles": ["surface"]}]))
@@ -91,6 +91,25 @@ class RoleG3(unittest.TestCase):
         rc, ran, out = run({"island_write_classes": [1]}, g3=dict(NONE, **{"1": True}))
         self.assertEqual(rc, 0, out)
         self.assertTrue(ran, out)
+
+    def test_a_passed_class_opens_only_on_the_files_it_was_measured_on(self):
+        # The same checkout, with a file that decides a harness run changed
+        # since the record's measured_at (committed, not committed, a new
+        # untracked file, or under a path the checkout's filter no longer
+        # names), is refused, and the refusal names the file.
+        for change in CHANGES:
+            rc, ran, out = run({"island_write_classes": [1]}, g3=dict(NONE, **{"1": True}), change=change)
+            self.assertNotEqual(rc, 0, f"{change}: {out}")
+            self.assertFalse(ran, change)
+            self.assertIn("GB-475", out, change)
+            self.assertIn("deciding files changed since the measured commit", out, change)
+            self.assertIn(CHANGED[change], out, change)
+
+    def test_a_record_with_no_measured_commit_or_no_git_history_stops_the_role(self):
+        rc, ran, out = run({"island_write_classes": [1]}, g3=dict(NONE, **{"1": True}), measured=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertFalse(ran, out)
+        self.assertIn("names no measured commit", out)
 
     def test_a_surface_list_is_checked_too(self):
         for var in ("id_admin_console_island_write_classes", "portal_island_write_classes",
@@ -138,20 +157,17 @@ def g3_block(template):
     return text[start:end], text[end:].split("\n", 1)[0]
 
 
-def render(template, classes, g3=NONE):
+def render(template, classes, g3=NONE, change=None):
     """Renders the block and its line in a stand-in role with no check task in
     front of it, as a run with --skip-tags always would. (rc, output)."""
     block, line = g3_block(template)
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = measured_checkout(tmp, g3, change)
         (root / "roles/surface/templates").mkdir(parents=True)
         (root / "roles/surface/tasks").mkdir()
         (root / "roles/surface/templates/env.j2").write_text(block + line + "\n")
         (root / "roles/surface/tasks/main.yml").write_text(yaml.safe_dump([{
             "name": "render", "ansible.builtin.template": {"src": "env.j2", "dest": str(root / "out.env")}}]))
-        if g3 is not None:
-            (root / "files").mkdir()
-            (root / "files/island-write-class-g3.json").write_text(json.dumps({"passed": g3}))
         (root / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "localhost", "connection": "local", "gather_facts": False,
             "vars": {TEMPLATES[template]: classes}, "roles": ["surface"]}]))
@@ -189,6 +205,12 @@ class EveryTemplateRefusesToo(unittest.TestCase):
             rc, out, rendered = render(template, [], g3=None)
             self.assertEqual(rc, 0, f"{template}: {out}")
             self.assertEqual(rendered, "GOAT_ISLAND_WRITE_CLASSES=\n", template)
+            for change in CHANGES:
+                rc, out, rendered = render(template, [1], g3=dict(NONE, **{"1": True}), change=change)
+                self.assertNotEqual(rc, 0, f"{template} {change}: {out}")
+                self.assertIn("deciding files changed since the measured commit", out, (template, change))
+                self.assertIn(CHANGED[change], out, (template, change))
+                self.assertEqual(rendered, "", (template, change))
 
 
 if __name__ == "__main__":

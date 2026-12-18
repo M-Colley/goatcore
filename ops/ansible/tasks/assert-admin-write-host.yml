@@ -316,7 +316,11 @@
 # from the write inventory and the partition harness and CI holds it current.
 # It is read here, inside the condition, into no variable, and so are the
 # classes it is checked for: neither the inventory nor a run's -e can stand in
-# for either. It is checked whenever any list
+# for either. A class it passes opens only when the files that decide a
+# partition harness run are, in this checkout's working tree, the same as at
+# the record's measured_at (files/island-write-class-g3-unchanged.sh, run on
+# the controller by the pipe lookup inside the condition): no git history, or
+# a record that names no measured commit, opens none. It is checked whenever any list
 # a surface reads holds a class, in every play that includes this file.
 - name: "admin-write guard | island mode opens only a class whose gate G3 has passed (GB-475)"
   ansible.builtin.fail:
@@ -326,19 +330,26 @@
       {%- if (lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0 %}
       there is no gate G3 record at files/island-write-class-g3.json beside this play,
       so no class can be shown to have passed.
-      {%- else %}
+      {%- elif (([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | reject('in', ((lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | list | length > 0) %}
       gate G3 has not passed for class
       {{ ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | reject('in', ((lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | join(', class ') }}
       (files/island-write-class-g3.json). A class opens only when every write path
       in it has a measured verdict and none of its partition-harness scenarios is
       pending or failing; ops/ci/island-g3-record.py --explain lists what holds
       each class back. Remove the class from the list.
+      {%- else %}
+      the gate G3 record does not cover the files of this checkout
+      ({{ lookup('ansible.builtin.pipe', 'bash ' ~ (playbook_dir ~ '/files' ~ '/island-write-class-g3-unchanged.sh') | quote ~ ' ' ~ (playbook_dir ~ '/files') | quote ~ ' ' ~ ((lookup('ansible.builtin.file', playbook_dir ~ '/files' ~ '/island-write-class-g3.json', errors='ignore') | default('{}', true) | from_json).measured_at | default('', true) | string) | quote) }}).
+      A class opens only where the files that decide a partition harness run
+      are the same as at the record's measured_at: deploy from that commit,
+      or wait for a record measured at this one. Remove the class from the list.
       {%- endif %}
   when:
     - ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | length > 0
     - >-
       (lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0
       or (([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | reject('in', ((lookup('ansible.builtin.file', playbook_dir ~ '/files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | list | length > 0)
+      or lookup('ansible.builtin.pipe', 'bash ' ~ (playbook_dir ~ '/files' ~ '/island-write-class-g3-unchanged.sh') | quote ~ ' ' ~ (playbook_dir ~ '/files') | quote ~ ' ' ~ ((lookup('ansible.builtin.file', playbook_dir ~ '/files' ~ '/island-write-class-g3.json', errors='ignore') | default('{}', true) | from_json).measured_at | default('', true) | string) | quote) != 'unchanged'
 
 - name: "admin-write guard | island mode needs a site name on the admin writer"
   ansible.builtin.fail:

@@ -13,8 +13,12 @@
 # variable a run's -e could set stands in for them. The record is
 # files/island-write-class-g3.json of the checkout the role runs from
 # (role_path, which -e cannot change), read inside the condition too. A
-# class opens only when the record holds exactly true for it; no record
-# opens none.
+# class opens only when the record holds exactly true for it and the files
+# that decide a partition harness run are, in this checkout's working tree,
+# the same as at the record's measured_at
+# (files/island-write-class-g3-unchanged.sh, run on the controller by the
+# pipe lookup inside the condition); no record, no git history or a record
+# that names no measured commit opens none.
 
 - name: "island write classes | every class list a surface reads is classes 1 to 5"
   ansible.builtin.fail:
@@ -39,10 +43,16 @@
       {%- if (lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0 %}
       there is no gate G3 record at files/island-write-class-g3.json in this checkout,
       so no class can be shown to have passed.
-      {%- else %}
+      {%- elif ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | reject('in', ((lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | list | length > 0) %}
       gate G3 has not passed for class
       {{ [lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | reject('in', ((lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | join(', class ') }}
       (files/island-write-class-g3.json).
+      {%- else %}
+      the gate G3 record does not cover the files of this checkout
+      ({{ lookup('ansible.builtin.pipe', 'bash ' ~ (role_path ~ '/../../files' ~ '/island-write-class-g3-unchanged.sh') | quote ~ ' ' ~ (role_path ~ '/../../files') | quote ~ ' ' ~ ((lookup('ansible.builtin.file', role_path ~ '/../../files' ~ '/island-write-class-g3.json', errors='ignore') | default('{}', true) | from_json).measured_at | default('', true) | string) | quote) }}).
+      A class opens only where the files that decide a partition harness run
+      are the same as at the record's measured_at: deploy from that commit,
+      or wait for a record measured at this one.
       {%- endif %}
       A class opens only when every write path in it has a measured verdict and
       none of its partition-harness scenarios is pending or failing;
@@ -52,4 +62,5 @@
     ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | length > 0)
     and (
       (lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0
-      or ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | reject('in', ((lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | list | length > 0))
+      or ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | reject('in', ((lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | list | length > 0)
+      or lookup('ansible.builtin.pipe', 'bash ' ~ (role_path ~ '/../../files' ~ '/island-write-class-g3-unchanged.sh') | quote ~ ' ' ~ (role_path ~ '/../../files') | quote ~ ' ' ~ ((lookup('ansible.builtin.file', role_path ~ '/../../files' ~ '/island-write-class-g3.json', errors='ignore') | default('{}', true) | from_json).measured_at | default('', true) | string) | quote) != 'unchanged')

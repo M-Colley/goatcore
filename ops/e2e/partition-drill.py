@@ -22,8 +22,12 @@ preflight reads the classes the drill file names, the goatnet's
 `island_write_classes` and the gate G3 record (default
 ops/ansible/files/island-write-class-g3.json), touches no host, and writes
 DIR/drill.json: the goatcore commit, each drill step with its result (preflight's
-with the classes it required), and the step that stopped the drill. Exit 0 when
-preflight clears, 3 when a named class is not open or has not passed G3, 2 when
+with the classes it required), and the step that stopped the drill. A class the
+record passes counts only when the files that decide a partition harness run
+are, in the checkout that holds the record, the same as at its measured_at
+(ops/ansible/files/island-write-class-g3-unchanged.sh), as the admin surfaces
+require. Exit 0 when preflight clears, 3 when a named class is not open, has
+not passed G3 or the record does not cover the checkout's files, 2 when
 the drill file names no class, one that is not 1 to 5, or omits one of 1, 2 and 4,
 or on a usage error.
 
@@ -107,6 +111,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 G3_RECORD = ROOT / "ops/ansible/files/island-write-class-g3.json"
+# Whether a checkout's deciding files are those the record was measured at.
+G3_UNCHANGED = ROOT / "ops/ansible/files/island-write-class-g3-unchanged.sh"
 EVERY_CLASS = ["1", "2", "3", "4", "5"]
 # The classes the drill's own writes use (C1 and K1 class 4; C4, C7, C8 and P9 class 2;
 # N1 class 1). A drill file that names fewer would cut two sites apart, then fail at admit.
@@ -408,7 +414,27 @@ def preflight(vars_file, g3_file, named):
     if held:
         return (f"GB-475: gate G3 has not passed for class {', class '.join(held)} ({g3_file}), so the admin surfaces "
                 "refuse to run with it open; `python3 ops/ci/island-g3-record.py --explain` lists what holds each back")
+    cover = g3_unchanged(g3_file, record.get("measured_at"))
+    if cover != "unchanged":
+        return (f"GB-475: the gate G3 record {g3_file} does not cover the files of its checkout ({cover}), so the "
+                f"admin surfaces refuse to run with class {', class '.join(named)} open")
     return None
+
+
+def g3_unchanged(g3_file, measured_at):
+    """'unchanged' when the files that decide a partition harness run are, in
+    the checkout holding `g3_file`, the same as at `measured_at`; else
+    'refused: <why>'."""
+    m = "" if measured_at is None else str(measured_at)
+    try:
+        p = subprocess.run(["bash", str(G3_UNCHANGED), str(Path(g3_file).resolve().parent), m],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"refused: {G3_UNCHANGED.name} could not run: {e}"
+    answer = p.stdout.strip()
+    if p.returncode != 0 or not answer:
+        return f"refused: {G3_UNCHANGED.name} could not run: {p.stderr.strip() or f'exit {p.returncode}'}"
+    return answer
 
 
 SEED_ARGS = ("checkout", "goatnet", "email", "out", "kratos_admin", "kratos_public")

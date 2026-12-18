@@ -31,6 +31,11 @@ not placed.
 
 The record is written to ops/ansible/files/island-write-class-g3.json, where
 tasks/assert-admin-write-host.yml and `goatbuilder join-node` read it (GB-475).
+It names the commit on main the counted attestations ran at (`measured_at`, or
+null when none counts), and its classes are computed from the files at that
+commit: a later change to a path that decides a run leaves the record true.
+The deploy guards open a class only where the paths that decide a run are the
+same as at `measured_at` (docs/design/island-mode-multi-writer.md §9.2).
 
     island-g3-record.py           check the committed record is current,
                                   counting attestations unchecked
@@ -62,6 +67,8 @@ ATTESTATIONS = "ops/ansible/files/island-write-class-g3-attestations.json"
 RECORD_SCRIPT = "ops/ci/island-g3-record.py"
 ATTEST_KEYS = {"workflow", "job", "job_id", "run_id", "head_sha", "conclusion", "names"}
 UNVERIFIED = 0
+# The commits of the attestations that counted in the last compute().
+COUNTED = set()
 CLASSES = ["1", "2", "3", "4", "5"]
 # Design §9.2: the classes a path of a §8 rule is gated under.
 X_CLASSES = {"X9": ["2"], "X3": ["4"], "X6": ["2", "3"], "X11": ["3"], "X13": []}
@@ -92,6 +99,32 @@ StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
 
 class Refused(Exception):
     pass
+
+
+class Files:
+    """The files the classes are computed from: the checkout's when `rev` is
+    None, else those commit `rev` holds (read with git, no checkout)."""
+
+    def __init__(self, rev=None):
+        self.rev = rev
+
+    def read(self, path):
+        if self.rev is None:
+            return (ROOT / path).read_text()
+        r = git("show", f"{self.rev}:{path}")
+        if r.returncode != 0:
+            raise FileNotFoundError(f"{path} at {self.rev}: {r.stderr.strip()}")
+        return r.stdout
+
+    def is_file(self, path):
+        if self.rev is None:
+            return (ROOT / path).is_file()
+        r = git("cat-file", "-t", f"{self.rev}:{path}")
+        return r.returncode == 0 and r.stdout.strip() == "blob"
+
+    def base(self):
+        """The commit attestations are compared with."""
+        return self.rev or "HEAD"
 
 
 def cells(line):
@@ -218,10 +251,10 @@ PRE_USES_KEYS = {"name", "id", "if", "uses", "with"}
 PRE_RUN_KEYS = {"name", "id", "run"}
 
 
-def read_delay_names():
+def read_delay_names(files):
     """The scenarios the workflow's HARNESS_MODE: delay steps pass to run.sh."""
     try:
-        text = (ROOT / WORKFLOW).read_text()
+        text = files.read(WORKFLOW)
     except OSError as e:
         raise Refused(f"{WORKFLOW} cannot be read: {e}")
     return set().union(*read_delay_steps(text).values())
@@ -327,14 +360,15 @@ def workflow_at(sha):
     return r.stdout if r.returncode == 0 else ""
 
 
-def attestation_names(a, verify, token, paths=()):
+def attestation_names(a, verify, token, paths=(), base="HEAD"):
     """The names attestation `a` lets count: none unless it is well formed and,
     with verify, two Actions API reads (the job, then its run) agree that the
     job is the delay job of a push or dispatch of the harness workflow's path
     in this repository on main, at the attested commit and the job's own
     attempt, that attempt and the job concluded success with its delay steps
     successful; the commit is on main,
-    the paths that decide a run are the same there as at HEAD, and the delay
+    the paths that decide a run are the same there as at `base` (the
+    record's measured commit, else HEAD), and the delay
     step of that job at that commit runs each name."""
     if not isinstance(a, dict) or set(a) != ATTEST_KEYS or a["workflow"] != WORKFLOW \
             or a["conclusion"] != "success" or not re.fullmatch(r"[0-9a-f]{40}", str(a["head_sha"])) \
@@ -351,7 +385,7 @@ def attestation_names(a, verify, token, paths=()):
         job = fetch_job(a["job_id"], token)
         run = fetch_run(a["run_id"], token)
         text, others = workflow_at(a["head_sha"]), other_workflows_at(a["head_sha"])
-        if not text or not on_main(a["head_sha"]) or not tree_equal(a["head_sha"], paths) \
+        if not text or not on_main(a["head_sha"]) or not tree_equal(a["head_sha"], paths, base) \
                 or links_at(a["head_sha"], paths):
             return set()
         steps = read_delay_steps(text)
@@ -479,10 +513,10 @@ def links_at(rev, paths):
     return found
 
 
-def tree_equal(sha, paths):
+def tree_equal(sha, paths, base="HEAD"):
     """Whether every path in `paths` (workflow filter globs) is the same at
-    `sha` as at HEAD."""
-    return git("diff", "--quiet", sha, "HEAD", "--", *[f":(glob){p}" for p in paths]).returncode == 0
+    `sha` as at `base`."""
+    return git("diff", "--quiet", sha, base, "--", *[f":(glob){p}" for p in paths]).returncode == 0
 
 
 def other_workflows_at(sha):
@@ -500,9 +534,12 @@ def other_workflows_at(sha):
     return out
 
 
-def attested_names(verify, token):
-    """Every name a committed attestation lets count (see attestation_names)."""
+def attested_names(verify, token, files=None):
+    """Every name a committed attestation lets count (see attestation_names),
+    each compared with the files `files` reads; the commits of those that
+    count go to COUNTED."""
     global UNVERIFIED
+    files = files or Files()
     try:
         doc = json.loads((ROOT / ATTESTATIONS).read_text())
     except FileNotFoundError:
@@ -512,18 +549,21 @@ def attested_names(verify, token):
     entries = doc.get("attestations") if isinstance(doc, dict) else None
     if not isinstance(entries, list):
         raise Refused(f"{ATTESTATIONS} has no attestations list")
-    paths = decisive_paths((ROOT / WORKFLOW).read_text()) if verify and entries else []
+    paths = decisive_paths(files.read(WORKFLOW)) if verify and entries else []
     if paths:
         try:
-            linked = links_at("HEAD", paths)
+            linked = links_at(files.base(), paths)
         except OSError as e:
-            raise Refused(f"the tree at HEAD cannot be listed: {e}")
+            raise Refused(f"the tree at {files.base()} cannot be listed: {e}")
         if linked:
             raise Refused(f"{', '.join(linked)} is a symlink or gitlink where {WORKFLOW}'s filter reads: a delay run "
                           f"is attested only for files that are their own content")
     names = set()
     for a in entries:
-        names |= attestation_names(a, verify, token, paths)
+        counted = attestation_names(a, verify, token, paths, files.base())
+        if counted:
+            COUNTED.add(a["head_sha"])
+        names |= counted
     if not verify:
         UNVERIFIED = len(entries)
     return names
@@ -556,9 +596,9 @@ def pre_step_refusal(step):
     return None
 
 
-def read_tsv(name):
+def read_tsv(files, name):
     names = set()
-    for line in (ROOT / SCENARIOS / name).read_text().splitlines():
+    for line in files.read(f"{SCENARIOS}/{name}").splitlines():
         if line.strip() and not line.startswith("#"):
             names.add(line.split("\t", 1)[0].strip())
     return names
@@ -623,12 +663,13 @@ def one_site_only(pid, refused, ctx):
 
 
 class Context:
-    def __init__(self, pending, failing, delay, attested):
+    def __init__(self, pending, failing, delay, attested, files=None):
         self.pending, self.failing, self.delay, self.attested = pending, failing, delay, attested
+        self.files = files or Files()
 
     def unmeasured(self, pid, names, what):
         for n in names:
-            if not (ROOT / SCENARIOS / f"{n}.sh").is_file():
+            if not self.files.is_file(f"{SCENARIOS}/{n}.sh"):
                 return f"{pid}: scenario {n} is not in scenarios/"
         bad = sorted(n for n in names if n in self.pending or n in self.failing)
         if bad:
@@ -636,10 +677,18 @@ class Context:
         return None
 
 
-def compute(verify=False, token=None):
+def compute(verify=False, token=None, at=None):
+    """{class: what holds it back} from the files at commit `at`, or the
+    checkout's when `at` is None; attestations are compared with `at` (else
+    HEAD), and the commits of those that count left in COUNTED."""
     global UNVERIFIED
     UNVERIFIED = 0
-    secs = sections((ROOT / INVENTORY).read_text())
+    COUNTED.clear()
+    files = Files(at)
+    try:
+        secs = sections(files.read(INVENTORY))
+    except OSError as e:
+        raise Refused(f"{INVENTORY} cannot be read: {e}")
     paths = read_paths(secs)
     verdicts = read_verdicts(secs)
     unknown = sorted(set(verdicts) - set(paths), key=lambda p: (p[0], int(p[1:])))
@@ -649,9 +698,12 @@ def compute(verify=False, token=None):
         said = plain(row["Class"])
         if said != paths[pid]:
             raise Refused(f"{INVENTORY}: §11 gives {pid} class {said}, §3 to §7 give {paths[pid]}")
-    pending, failing = read_tsv("pending.tsv"), read_tsv("expected-failing.tsv")
+    try:
+        pending, failing = read_tsv(files, "pending.tsv"), read_tsv(files, "expected-failing.tsv")
+    except OSError as e:
+        raise Refused(f"the partition harness's lists cannot be read: {e}")
     unpassed = pending | failing
-    ctx = Context(pending, failing, read_delay_names(), attested_names(verify, token))
+    ctx = Context(pending, failing, read_delay_names(files), attested_names(verify, token, files), files)
     classes = {}
     for c in CLASSES:
         blocking = []
@@ -667,15 +719,76 @@ def compute(verify=False, token=None):
     return classes
 
 
-def render(classes):
-    """The committed record: only whether each class passed, so it changes when a class does."""
+def render(classes, measured_at=None):
+    """The committed record: whether each class passed, and the commit on main
+    the counted attestations ran at, so it changes when either does."""
     return json.dumps({
         "about": "Gate G3 per write class (goatbuilder 1.0 gate row I4), written by ops/ci/island-g3-record.py "
-                 "from the write inventory and the partition harness's pending and expected-failing lists. "
-                 "A class not passed here cannot be listed in island_write_classes (GB-475). "
+                 "from the write inventory and the partition harness's pending and expected-failing lists "
+                 "at measured_at, the commit on main the counted delay runs ran at (null: none counts). "
+                 "A class not passed here, or deployed from a checkout whose deciding files differ from "
+                 "those at measured_at, cannot be listed in island_write_classes (GB-475). "
                  "ops/ci/island-g3-record.py --explain says what holds each class back.",
+        "measured_at": measured_at,
         "passed": {c: not b for c, b in classes.items()},
     }, indent=2, sort_keys=True) + "\n"
+
+
+def committed_measured_at():
+    """The committed record's measured_at: None when the record is absent or
+    names none; Refused when it names anything but a commit on main that this
+    checkout holds."""
+    try:
+        doc = json.loads((ROOT / RECORD).read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise Refused(f"{RECORD} cannot be read: {e}")
+    m = doc.get("measured_at") if isinstance(doc, dict) else None
+    if m is None:
+        return None
+    return measured_commit(m, f"{RECORD}'s measured_at")
+
+
+def measured_commit(m, what):
+    """`m`, once it is a full commit id this checkout holds on main; else Refused."""
+    if not isinstance(m, str) or not re.fullmatch(r"[0-9a-f]{40}", m):
+        raise Refused(f"{what} is {m!r}, not a 40-character commit id")
+    if git("cat-file", "-e", f"{m}^{{commit}}").returncode != 0:
+        raise Refused(f"{what}, {m}, is not a commit in this checkout's history")
+    if not on_main(m):
+        raise Refused(f"{what}, {m}, is not on main (an ancestor of refs/remotes/origin/main)")
+    return m
+
+
+def write_base():
+    """The one commit the well-formed attestations name, else None. Refused
+    when they name several: one record states one run's commit."""
+    try:
+        doc = json.loads((ROOT / ATTESTATIONS).read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise Refused(f"{ATTESTATIONS} cannot be read: {e}")
+    entries = doc.get("attestations") if isinstance(doc, dict) else None
+    shas = sorted({a["head_sha"] for a in entries or [] if attestation_names(a, False, None)})
+    if len(shas) > 1:
+        raise Refused(f"{ATTESTATIONS} attests runs at {', '.join(shas)}: a record states what one run measured, "
+                      "at one commit; keep the attestations of one run")
+    return shas[0] if shas else None
+
+
+def measured(verify, token, at):
+    """(classes, measured_at) computed at `at`: measured_at is the one commit
+    the counted attestations ran at, or None. Unverified, no attestation is
+    known to count, so measured_at stays `at`."""
+    classes = compute(verify, token, at)
+    if not verify:
+        return classes, at
+    if len(COUNTED) > 1:
+        raise Refused(f"attestations at {', '.join(sorted(COUNTED))} count: a record states what one run "
+                      f"measured, at one commit; keep the attestations of one run in {ATTESTATIONS}")
+    return classes, next(iter(COUNTED), None)
 
 
 def main(argv):
@@ -689,9 +802,23 @@ def main(argv):
               "attestation is checked and the answer is not CI's; set both, or run without --verify "
               "for the unverified count", file=sys.stderr)
         return 2
+    token = os.environ.get("GITHUB_TOKEN")
     try:
-        classes = compute(verify, os.environ.get("GITHUB_TOKEN"))
-        text = render(classes)
+        if "--write" in argv:
+            # Verified, the record is computed at the attested commit;
+            # unverified, at the commit the record already names.
+            at = write_base()
+            at = measured_commit(at, "the attested commit") if verify and at else committed_measured_at()
+            classes, at_ = measured(verify, token, at)
+            if at_ is None and at is not None:
+                # Nothing counts at the attested commit: the record names
+                # none, and is computed as its check computes it, here.
+                classes, at_ = measured(verify, token, None)
+        else:
+            # The check: the classes at the record's own commit, so a change
+            # since to a path that decides a run leaves it true.
+            classes, at_ = measured(verify, token, committed_measured_at())
+        text = render(classes, at_)
     except Refused as e:
         print(f"island-g3-record: {e}", file=sys.stderr)
         return 1
@@ -714,7 +841,8 @@ def main(argv):
               "ops/ci/island-g3-record.py --verify --write (CI checks with --verify)", file=sys.stderr)
         return 1
     passed = [c for c, ok in json.loads(text)["passed"].items() if ok]
-    print(f"island-g3-record: {RECORD} is current; classes passed: {', '.join(passed) or 'none'}")
+    print(f"island-g3-record: {RECORD} is current; classes passed: {', '.join(passed) or 'none'}"
+          + (f", measured at {at_}" if at_ else ""))
     return 0
 
 

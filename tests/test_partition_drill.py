@@ -21,6 +21,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DRILL = ROOT / "ops/e2e/partition-drill.py"
+sys.path.insert(0, str(ROOT / "ops/ansible/tests/island-write-class-g3"))
+from g3_checkout import CHANGED, CHANGES, measured_checkout  # noqa: E402
 EVERY_CLASS = ["1", "2", "3", "4", "5"]
 
 
@@ -29,7 +31,10 @@ EVERY_CLASS = ["1", "2", "3", "4", "5"]
 DRILL_CLASSES = [1, 2, 4]
 
 
-def run(vars_text, record=None, extra=(), classes=EVERY_CLASS):
+def run(vars_text, record=None, extra=(), classes=EVERY_CLASS, change=None, measured=True):
+    """preflight with `record` (a passed map) as the G3 record of a git
+    checkout, measured at its commit, and `change` (g3_checkout.CHANGES) made
+    since."""
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "vars.yml").write_text(vars_text)
@@ -37,8 +42,8 @@ def run(vars_text, record=None, extra=(), classes=EVERY_CLASS):
         args = [sys.executable, str(DRILL), "preflight", "--vars", str(d / "vars.yml"), "--record", str(d / "rec"),
                 "--drill", str(d / "drill.yml")]
         if record is not None:
-            (d / "g3.json").write_text(json.dumps(record))
-            args += ["--g3", str(d / "g3.json")]
+            files = measured_checkout(d / "checkout", record["passed"], change, measured) / "files"
+            args += ["--g3", str(files / "island-write-class-g3.json")]
         p = subprocess.run(args + list(extra), capture_output=True, text=True, cwd=ROOT)
         rec = json.loads((d / "rec/drill.json").read_text()) if (d / "rec/drill.json").is_file() else None
         return p, rec
@@ -82,6 +87,28 @@ class Preflight(unittest.TestCase):
             p, rec = run("island_write_classes: [1, 2, 3, 4, 5]\n", None, ["--g3", str(Path(d) / "absent.json")])
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertIn("no gate G3 record", p.stderr)
+
+    def test_a_passed_class_counts_only_on_the_files_it_was_measured_on(self):
+        # The record's checkout with a file that decides a harness run changed
+        # since measured_at (committed, not committed, a new untracked file, or
+        # under a path its filter no longer names) stops preflight.
+        for change in CHANGES:
+            p, rec = run("island_write_classes: [1, 2, 3, 4, 5]\n", passed(*EVERY_CLASS), change=change)
+            self.assertEqual(p.returncode, 3, f"{change}: {p.stderr}")
+            self.assertIn("GB-475", p.stderr, change)
+            self.assertIn("deciding files changed since the measured commit", p.stderr, change)
+            self.assertIn(CHANGED[change], p.stderr, change)
+            self.assertEqual(rec["stopped_at"], "preflight", change)
+        p, rec = run("island_write_classes: [1, 2, 3, 4, 5]\n", passed(*EVERY_CLASS), measured=False)
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("names no measured commit", p.stderr)
+
+    def test_a_record_outside_a_git_checkout_passes_no_class(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "g3.json").write_text(json.dumps(dict(passed(*EVERY_CLASS), measured_at="a" * 40)))
+            p, rec = run("island_write_classes: [1, 2, 3, 4, 5]\n", None, ["--g3", str(Path(d) / "g3.json")])
+        self.assertEqual(p.returncode, 3, p.stderr)
+        self.assertIn("GB-475", p.stderr)
 
     def test_the_committed_record_and_defaults_stop_the_drill_today(self):
         # What the drill says about a goatnet at main's defaults: the
@@ -445,13 +472,13 @@ class Steps(unittest.TestCase):
     def drill(self, world, drill_file=None, seed=True):
         d = world.d
         (d / "vars.yml").write_text("island_write_classes: [1, 2, 3, 4, 5]\n")
-        (d / "g3.json").write_text(json.dumps(passed(*EVERY_CLASS)))
+        g3 = measured_checkout(d / "checkout", passed(*EVERY_CLASS)["passed"]) / "files/island-write-class-g3.json"
         stub = d / "seed-stub.py"
         stub.write_text("import sys\n")
         seed_args = ["--seed-tool", str(stub), "--checkout", "c", "--goatnet", "zagros",
                      "--email", "drill-admin@example.org", "--out", "f",
                      "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2"] if seed else []
-        p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--g3", str(d / "g3.json"),
+        p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--g3", str(g3),
                             "--record", str(d / "rec"), "--drill", str(drill_file or world.drill_file()), *seed_args],
                            capture_output=True, text=True, cwd=ROOT, timeout=120)
         rec = json.loads((d / "rec/drill.json").read_text())

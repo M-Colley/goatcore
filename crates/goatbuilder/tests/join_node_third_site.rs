@@ -3040,17 +3040,58 @@ fn phase_3_takes_gammas_shared_secrets_from_alpha_before_the_node_changes() {
     assert!(secrets[0] < baseline, "{log}");
 }
 
+/// Makes `checkout` a git checkout with a partition harness workflow, commits
+/// it all, and gives the commit: what a gate G3 record names as `measured_at`.
+fn commit_with_harness_workflow(checkout: &Path) -> String {
+    let wf = checkout.join(".github/workflows/partition-harness.yml");
+    std::fs::create_dir_all(wf.parent().unwrap()).unwrap();
+    std::fs::write(
+        wf,
+        "name: partition-harness\non:\n  pull_request:\n    paths:\n      - 'ops/postgres/spock/**'\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| -> String {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .arg("-C")
+            .arg(checkout)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "measured"]);
+    git(&["rev-parse", "HEAD"])
+}
+
 /// Gate row I3's proof on the fixture: gamma declares everything a joining
 /// site can (its obs stack on its one host, the read-only NetBird dashboard,
 /// and, with a write class open, the admin surfaces). This test's copy only:
-/// its gate G3 record passes class 1, so join-node opens it (GB-475).
+/// its gate G3 record passes class 1, measured at a commit of the copy that
+/// holds the same deciding files, so join-node opens it (GB-475).
 fn declare_everything_at_gamma(checkout: &Path) {
     let a = checkout.join("ops/ansible");
     // The portal registry replicates (ADR 1165 step 6), so the portal at a
     // joining site is built rather than named as waiting on it.
     std::fs::write(a.join("group_vars/all.yml"), "goatnet_hub_site: alpha\nisland_write_classes: [1]\nspock_mesh_databases:\n  - name: portal_registry\n    replication_sets: [portal_registry]\n").unwrap();
     std::fs::create_dir_all(a.join("files")).unwrap();
-    let passed = serde_json::json!({ "passed": { "1": true, "2": false, "3": false, "4": false, "5": false } });
+    let measured = commit_with_harness_workflow(checkout);
+    let passed = serde_json::json!({ "measured_at": measured, "passed": { "1": true, "2": false, "3": false, "4": false, "5": false } });
     std::fs::write(
         a.join("files/island-write-class-g3.json"),
         passed.to_string(),

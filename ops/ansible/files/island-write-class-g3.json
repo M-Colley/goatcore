@@ -1,5 +1,6 @@
 {
-  "about": "Gate G3 per write class (goatbuilder 1.0 gate row I4), written by ops/ci/island-g3-record.py from the write inventory and the partition harness's pending and expected-failing lists. A class not passed here cannot be listed in island_write_classes (GB-475). ops/ci/island-g3-record.py --explain says what holds each class back.",
+  "about": "Gate G3 per write class (goatbuilder 1.0 gate row I4), written by ops/ci/island-g3-record.py from the write inventory and the partition harness's pending and expected-failing lists at measured_at, the commit on main the counted delay runs ran at (null: none counts). A class not passed here, or deployed from a checkout whose deciding files differ from those at measured_at, cannot be listed in island_write_classes (GB-475). ops/ci/island-g3-record.py --explain says what holds each class back.",
+  "measured_at": null,
   "passed": {
     "1": false,
     "2": false,

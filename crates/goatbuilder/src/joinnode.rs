@@ -1950,10 +1950,82 @@ mod tests {
         std::fs::write(a.join("site-oidc-client-at-hub.yml"), "---\n").unwrap();
     }
 
+    /// The partition harness workflow's paths filter in the G3 fixtures: the
+    /// files that decide a run.
+    const G3_FILTER: [&str; 3] = [
+        "ops/postgres/spock/**",
+        "ops/goat-id-console/**",
+        ".github/workflows/partition-harness.yml",
+    ];
+
+    /// The changes a G3 reader must refuse ([`g3_change`]), each with the file
+    /// it touches, which the refusal names.
+    pub(super) const G3_CHANGES: [(&str, &str); 6] = [
+        ("committed", "ops/postgres/spock/a.sql"),
+        ("uncommitted", "ops/postgres/spock/a.sql"),
+        ("untracked", "ops/postgres/spock/new.sql"),
+        ("untracked, excluded here", "ops/postgres/spock/new.sql"),
+        ("behind a replace ref", "ops/postgres/spock/a.sql"),
+        ("dropped from the filter", "ops/goat-id-console/main.go"),
+    ];
+
+    fn g3_workflow(paths: &[&str]) -> String {
+        let items: String = paths.iter().map(|p| format!("      - '{p}'\n")).collect();
+        format!("name: partition-harness\non:\n  pull_request:\n    paths:\n{items}  workflow_dispatch:\n")
+    }
+
+    /// git in `repo`, with no user or system configuration; its output.
+    pub(super) fn g3_git(repo: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "init.defaultBranch=main",
+                "-C",
+            ])
+            .arg(repo)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
     /// The gate G3 record the admin-write guard reads
     /// (`ops/ansible/files/island-write-class-g3.json`), with `passed` the
-    /// classes that have passed.
+    /// classes that have passed, measured at a commit of `repo`: `repo` is
+    /// made a git checkout holding a partition harness workflow and the files
+    /// its filter names, all committed, and the record is committed after.
     pub(super) fn g3_record(repo: &Path, passed: &[&str]) {
+        for (rel, text) in [
+            (
+                ".github/workflows/partition-harness.yml",
+                g3_workflow(&G3_FILTER),
+            ),
+            ("ops/postgres/spock/a.sql", "select 1;\n".to_string()),
+            ("ops/goat-id-console/main.go", "package main\n".to_string()),
+        ] {
+            let f = repo.join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        g3_git(repo, &["init", "-q"]);
+        g3_git(repo, &["add", "-A"]);
+        g3_git(repo, &["commit", "-q", "--allow-empty", "-m", "measured"]);
+        let m = g3_git(repo, &["rev-parse", "HEAD"]);
         let map: serde_json::Map<String, serde_json::Value> = ["1", "2", "3", "4", "5"]
             .iter()
             .map(|c| (c.to_string(), serde_json::Value::Bool(passed.contains(c))))
@@ -1962,9 +2034,53 @@ mod tests {
         std::fs::create_dir_all(&f).unwrap();
         std::fs::write(
             f.join("island-write-class-g3.json"),
-            serde_json::json!({ "passed": map }).to_string(),
+            serde_json::json!({ "measured_at": m, "passed": map }).to_string(),
         )
         .unwrap();
+        // The record and what a test lays out after it are not deciding files.
+        g3_git(repo, &["add", "-A"]);
+        g3_git(repo, &["commit", "-q", "--allow-empty", "-m", "the record"]);
+    }
+
+    /// One of [`G3_CHANGES`] made in a checkout [`g3_record`] laid out.
+    pub(super) fn g3_change(repo: &Path, change: &str) {
+        let (_, rel) = G3_CHANGES.iter().find(|(c, _)| *c == change).unwrap();
+        match change {
+            "committed" => {
+                std::fs::write(repo.join(rel), "select 2;\n").unwrap();
+                g3_git(repo, &["commit", "-q", "-am", change]);
+            }
+            "uncommitted" => std::fs::write(repo.join(rel), "select 2;\n").unwrap(),
+            "untracked" => std::fs::write(repo.join(rel), "select 3;\n").unwrap(),
+            "untracked, excluded here" => {
+                std::fs::write(repo.join(rel), "select 3;\n").unwrap();
+                std::fs::create_dir_all(repo.join(".git/info")).unwrap();
+                std::fs::write(repo.join(".git/info/exclude"), format!("{rel}\n")).unwrap();
+            }
+            "behind a replace ref" => {
+                std::fs::write(repo.join(rel), "select 2;\n").unwrap();
+                g3_git(repo, &["commit", "-q", "-am", change]);
+                let record = repo.join("ops/ansible/files/island-write-class-g3.json");
+                let record: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(record).unwrap()).unwrap();
+                let measured = record["measured_at"].as_str().unwrap();
+                g3_git(repo, &["replace", measured, "HEAD"]);
+            }
+            _ => {
+                let kept: Vec<&str> = G3_FILTER
+                    .iter()
+                    .copied()
+                    .filter(|p| *p != "ops/goat-id-console/**")
+                    .collect();
+                std::fs::write(
+                    repo.join(".github/workflows/partition-harness.yml"),
+                    g3_workflow(&kept),
+                )
+                .unwrap();
+                std::fs::write(repo.join(rel), "package main // changed\n").unwrap();
+                g3_git(repo, &["commit", "-q", "-am", change]);
+            }
+        }
     }
 
     /// Each publisher join-node deploys is an end-state catalog service whose

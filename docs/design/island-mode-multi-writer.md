@@ -1,6 +1,6 @@
 # Island mode, every site writes: portal, console, NetBird and Kratos on Spock
 
-**Status:** Step A (§5) built: the portal and console run on Postgres, in no Spock replication set. The partition harness (§6) is built for NetBird, Kratos and Hydra, and runs the portal registry and the id console beside them; every scenario it registers has its file (`scenarios/pending.tsv` lists none). Gate G3 per class built and passing: `ops/ansible/files/island-write-class-g3.json` passes classes 1 to 5, from main's partition-harness run 47869696945 at `9aebb2e9` (#2689). Step B for the portal registry built: schema version 5 (`ops/goat-zenoh-portal/internal/registry/migrations/0005_multi_writer.sql`, §5.1) and later versions, in no replication set on a goatnet. Step B for the console built in part (§5): the onboarding store's versions 2 to 10 and the org registry's 2 to 5, applied by a console that has a site. Measured in gate row I1 (#2681, VM run `gb-i1-vm-aad9559-2` on `main` at `aad9559d`): the portal registry at version 27 and the console's stores at onboarding version 10 and org registry version 5, with `owner_site` on 10 tables. The drill (gate G4) is built and passed on the VM harness's two-site goatnet with classes 1, 2 and 4 open (cloud-horse job `drill-7`, `goatbuilder/v0.18.7`, 8 Dec 2026); its run on a standing two-site goatnet follows goatbuilder 1.0 (§8.1). No class is open on any standing goatnet (`island_write_classes` defaults to `[]`), so the admin surfaces run at one site per goatnet ([ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md) D3); the intended placement is every site. Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md) and [ADR 1205](../adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md), accepted together 2026-11-14. Execution and resume point: `island-mode-program.md`. Builds on ADR 1193 (revocations are absorbing; Proposed). §2 is the measurement before step A, against `USAREUR-AF/goatcore` main `2aa281381`, 2026-10-28.
+**Status:** Step A (§5) built: the portal and console run on Postgres, in no Spock replication set. The partition harness (§6) is built for NetBird, Kratos and Hydra, and runs the portal registry and the id console beside them; every scenario it registers has its file (`scenarios/pending.tsv` lists none). Gate G3 per class built: `ops/ansible/files/island-write-class-g3.json` states whether each class passed and the commit on main it was measured at, and a class opens only on a checkout whose deciding files are those of that commit (§9.2). Step B for the portal registry built: schema version 5 (`ops/goat-zenoh-portal/internal/registry/migrations/0005_multi_writer.sql`, §5.1) and later versions, in no replication set on a goatnet. Step B for the console built in part (§5): the onboarding store's versions 2 to 10 and the org registry's 2 to 5, applied by a console that has a site. Measured in gate row I1 (#2681, VM run `gb-i1-vm-aad9559-2` on `main` at `aad9559d`): the portal registry at version 27 and the console's stores at onboarding version 10 and org registry version 5, with `owner_site` on 10 tables. The drill (gate G4) is built and passed on the VM harness's two-site goatnet with classes 1, 2 and 4 open (cloud-horse job `drill-7`, `goatbuilder/v0.18.7`, 8 Dec 2026); its run on a standing two-site goatnet follows goatbuilder 1.0 (§8.1). No class is open on any standing goatnet (`island_write_classes` defaults to `[]`), so the admin surfaces run at one site per goatnet ([ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md) D3); the intended placement is every site. Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md) and [ADR 1205](../adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md), accepted together 2026-11-14. Execution and resume point: `island-mode-program.md`. Builds on ADR 1193 (revocations are absorbing; Proposed). §2 is the measurement before step A, against `USAREUR-AF/goatcore` main `2aa281381`, 2026-10-28.
 
 Any site of a goatnet that is cut off from the others must keep working fully —
 admitting people, enrolling machines, changing and revoking access — and merge cleanly
@@ -1313,30 +1313,58 @@ Status: built in code; no goatnet sets the list.
   main, at the job's own attempt, which concluded success, the delay job itself (no other
   job or workflow at that commit under its name) completed with its delay step successful, and the name on the
   delay step at that commit; the paths the workflow's own filter names, and the record script, must be
-  unchanged since that commit, so a later change to any of them holds the class until a
-  new run is attested (the filter holds every path the harness reads while it runs, each
+  the same at that commit as at the record's `measured_at` (the filter holds every path the harness reads while it runs, each
   directory whole, and every `.gitattributes`; no file or directory where it reads may be a
-  symlink or gitlink, at the attested commit or at HEAD; every Python the harness job runs ignores the
+  symlink or gitlink, at the attested commit or at `measured_at`; every Python the harness job runs ignores the
   working directory (`-I`) or runs a script by its path; and the check runs on every pull
   request and every push to main); a bump of a
   pinned action makes the record refuse until the script's pin list is edited to match),
   and the path is safe at every site, or one
   site only with its refusal at a second site measured by a named scenario that passes.
   Every scenario a §11 cell names must exist and be neither pending nor failing. The
-  result, only whether each class passed, is committed as
-  `ops/ansible/files/island-write-class-g3.json`; `island-g3-record.yml` checks it is current, and
-  `--explain` lists what holds each class back. A table the script cannot read, a path
+  result is committed as `ops/ansible/files/island-write-class-g3.json`: whether each
+  class passed, and `measured_at`, the one commit on main the counted attestations ran at
+  (`null` when none counts; `--write` refuses counted attestations of two commits).
+  `island-g3-record.yml` checks the record is true of the files at `measured_at`: it
+  computes the classes from the inventory, the scenario lists, the scenario files and the
+  workflow as that commit holds them, with the current script, and requires `measured_at`
+  to be on main. A later change to a path that decides a run therefore leaves the check
+  green, and the pull request merges through the queue like any other; an edited `passed`
+  or `measured_at` fails it. With `measured_at` null the classes are computed from the
+  checkout. `--explain` lists what holds each class back. Built.
+
+  The decision that the record covers the files being deployed is made at deploy time.
+  Every reader opens a class the record passes only when the deciding paths in the
+  working tree of the checkout it runs from (committed, staged and unstaged changes, and
+  untracked files that are not ignored) are the same as at `measured_at`. The deciding
+  paths are the union of the workflow's `pull_request` paths filter at `measured_at` and
+  in the checkout, the workflow itself and the record script, so a filter shortened since
+  opens nothing. A checkout with no git history, a `measured_at` the checkout's history
+  does not hold, a missing or unreadable record and a `measured_at` of null open no class.
+  The refusal is GB-475 and names why, with the first 10 changed files. The readers are
+  `ops/ansible/files/island-write-class-g3-unchanged.sh` (run by the Ansible guards
+  below, the three surface env templates and `ops/e2e/partition-drill.py`) and
+  `goatbuilder join-node` (`crates/goatbuilder/src/joinnode/end_state.rs`,
+  `g3_unchanged`). Built. To deploy with a class open, deploy from `measured_at`, or from
+  a later commit whose deciding paths are unchanged; a record measured at a new commit
+  takes one manual partition harness run on main and one pull request. An offline site
+  bundle carries no git history: the design is that `goatbuilder bundle` writes the
+  reader's answer, with `measured_at` and the bundle's source commit, into the bundle at
+  build time, and a checkout with no `.git` accepts only that answer, and only when it
+  names the record's `measured_at`. Designed, not built: the bundle carries no checkout
+  files today (`docs/design/site-bundle.md`), so a checkout with no `.git` opens no class. A table the script cannot read, a path
   with two §11 rows, and a §11 class that differs from §3 to §7 are refused, never
   passed. `assert-admin-write-host.yml` refuses (GB-475) a class the record does not
   pass, or a missing record, whenever `island_write_classes` or a surface's own
-  `<surface>_island_write_classes` holds it, in every play that includes the guard; it
-  reads the file and the classes inside the task's condition so no variable stands in
-  for them, and refuses a surface list set apart from `island_write_classes`. The id
+  `<surface>_island_write_classes` holds it, or whose files the record does not cover,
+  in every play that includes the guard; it
+  reads the file, the classes and the reader's answer inside the task's condition so no
+  variable stands in for them, and refuses a surface list set apart from `island_write_classes`. The id
   console, portal and onboard-runner roles start with the same G3 check
   (`ops/ansible/tasks/assert-island-write-class-g3.yml`, every tag), so a play that runs
   them without the guard, such as `site-refresh.yml`, refuses too, and their env
   templates never render a class the record does not pass, whatever tags a run skips.
-  `goatbuilder join-node` refuses a listed class the same way before any phase. Built; classes 1 to 5 pass (#2689).
+  `goatbuilder join-node` refuses a listed class the same way before any phase. Built.
 
 - **The list.** `island_write_classes` defaults to `[]` in `ops/ansible/group_vars/all.yml`.
   `tasks/assert-admin-write-host.yml` refuses a value that is not a list of 1 to 5, a
@@ -1369,8 +1397,7 @@ Status: built in code; no goatnet sets the list.
     and any route with no entry, it is answered 409 `write_class_closed`, naming the
     site and the class, before its handler runs. A route under both `/api/vendors` and
     `/api/orgs` has one entry. A route that writes no replicated store (the browser
-    session, the peering workbench) is not gated. Built; classes 1 to 5 pass G3 (#2689),
-    and no class is open on any goatnet, so away from the hub every portal write is still refused. Reads are not gated, by
+    session, the peering workbench) is not gated. Built; no class is open on any goatnet, so away from the hub every portal write is still refused. Reads are not gated, by
     design, including the three reads that write: gating them would refuse the read
     itself at a site that is not the hub, and a class 5 read (P55) for good. What guards
     each: P48, the pod's generation, is numbered only at the pod's owner site, and

@@ -425,7 +425,7 @@ class Record(unittest.TestCase):
             g3.workflow_at = lambda sha: wf if at is None else at
             g3.other_workflows_at = lambda sha: {} if others is None else others
             g3.on_main = lambda sha: on_main
-            g3.tree_equal = lambda sha, paths: tree
+            g3.tree_equal = lambda sha, paths, base="HEAD": tree
             g3.links_at = lambda rev, paths: (links or {}).get(rev, [])
         import os
         try:
@@ -1018,6 +1018,149 @@ class Record(unittest.TestCase):
                 self.assertEqual((self.root / g3.RECORD).read_text(), before, (missing, argv))
         with unittest.mock.patch.dict(os.environ, bare, clear=True):
             self.assertEqual(g3.main([]), 0, "without --verify the unverified check still runs")
+
+
+class MeasuredAt(unittest.TestCase):
+    """The record names the commit on main its runs measured (measured_at),
+    and the check computes the classes from the files there: a later change
+    to a path that decides a run leaves the record true, and a record whose
+    passed or measured_at is edited is refused."""
+    setUp, tearDown, lists, classes = Record.setUp, Record.tearDown, Record.lists, Record.classes
+    attest, harness = Record.attest, Record.harness
+
+    def git(self, *args):
+        import subprocess
+        return subprocess.run(GIT + ["-C", str(self.root)] + list(args), check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, why, main=True):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", why)
+        sha = self.git("rev-parse", "HEAD")
+        if main:
+            self.git("update-ref", "refs/remotes/origin/main", sha)
+        return sha
+
+    def main_verified(self, argv, sha):
+        """g3.main(argv) with --verify, the Actions API answering for a
+        successful delay job at `sha`, and git answering the rest."""
+        job = {"id": 11, "run_id": 22, "run_attempt": 1, "head_sha": sha, "name": "harness",
+               "head_branch": "main", "workflow_name": "partition harness", "status": "completed",
+               "conclusion": "success", "steps": [{"name": "inside a delay", "conclusion": "success"}]}
+        run = {"id": 22, "name": "partition harness", "event": "workflow_dispatch", "path": g3.WORKFLOW,
+               "head_repository": {"full_name": "o/r"}, "head_branch": "main", "head_sha": sha,
+               "run_attempt": 1, "conclusion": "success"}
+        old = g3.fetch_job, g3.fetch_run
+        g3.fetch_job, g3.fetch_run = (lambda i, t: job), (lambda i, t: run)
+        err = io.StringIO()
+        try:
+            with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}), \
+                    contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                return g3.main(["--verify", *argv]), err.getvalue()
+        finally:
+            g3.fetch_job, g3.fetch_run = old
+
+    def measured_record(self):
+        """A checkout on main whose delay run at M passes class 1, with the
+        record written from it and committed. Returns M."""
+        self.harness(["portal-c1-a"], ["portal-c1-a"])
+        (self.root / g3.INVENTORY).write_text(inventory([("P1", "1")], [measured("P1", "1", "portal-c1-a")]))
+        (self.root / g3.ATTESTATIONS).unlink()
+        self.git("init", "-q")
+        m = self.commit("measured")
+        self.attest(["portal-c1-a"], head_sha=m)
+        rc, err = self.main_verified(["--write"], m)
+        self.assertEqual(rc, 0, err)
+        record = json.loads((self.root / g3.RECORD).read_text())
+        self.assertEqual(record["measured_at"], m)
+        self.assertTrue(record["passed"]["1"])
+        self.commit("the record")
+        self.assertEqual(self.main_verified([], m)[0], 0)
+        return m
+
+    def test_a_deciding_change_after_the_measured_commit_leaves_the_check_green(self):
+        m = self.measured_record()
+        # The workflow drops the scenario from its delay step, and a scenario
+        # of class 1 becomes pending: at HEAD class 1 would not pass.
+        wf = self.root / g3.WORKFLOW
+        wf.write_text(wf.read_text().replace("          portal-c1-a\n", "          portal-c1-b\n"))
+        self.lists(pending=["portal-c1-z"])
+        self.commit("a deciding change")
+        rc, err = self.main_verified([], m)
+        self.assertEqual(rc, 0, err)
+
+    def test_a_record_whose_passed_is_edited_fails(self):
+        m = self.measured_record()
+        rec = self.root / g3.RECORD
+        doc = json.loads(rec.read_text())
+        doc["passed"]["2"] = False
+        rec.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        self.commit("passed edited")
+        rc, err = self.main_verified([], m)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is stale", err)
+
+    def test_a_record_whose_measured_at_is_edited_fails(self):
+        m = self.measured_record()
+        recorded = self.git("rev-parse", "HEAD")
+        rec = self.root / g3.RECORD
+        original = rec.read_text()
+        # Another commit on main, after a deciding change.
+        self.lists(pending=["portal-c1-z"])
+        other = self.commit("a deciding change")
+        rec.write_text(original.replace(m, other))
+        self.commit("measured_at edited to another commit on main")
+        rc, err = self.main_verified([], m)
+        self.assertEqual(rc, 1, err)
+        # A commit on main whose deciding files are the same as M's: the
+        # attested run was at M, so the record must say M.
+        self.git("reset", "-q", "--hard", recorded)
+        same = self.commit("nothing deciding")
+        rec.write_text(original.replace(m, same))
+        self.commit("measured_at edited to an equal commit")
+        rc, err = self.main_verified([], m)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is stale", err)
+        # A commit not on main.
+        self.git("reset", "-q", "--hard", recorded)
+        self.git("update-ref", "refs/remotes/origin/main", recorded)
+        self.git("checkout", "-q", "-b", "side")
+        side = self.commit("side", main=False)
+        self.git("checkout", "-q", "-")
+        rec.write_text(original.replace(m, side))
+        self.commit("measured_at edited to a commit off main")
+        rc, err = self.main_verified([], m)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is not on main", err)
+        # Not a commit at all.
+        rec.write_text(original.replace(m, "b" * 40))
+        rc, err = self.main_verified([], m)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("not a commit in this checkout's history", err)
+
+    def test_write_refuses_attestations_of_two_commits(self):
+        m = self.measured_record()
+        before = (self.root / g3.RECORD).read_text()
+        later = self.commit("later")
+        a = json.loads((self.root / g3.ATTESTATIONS).read_text())["attestations"][0]
+        (self.root / g3.ATTESTATIONS).write_text(json.dumps({"attestations": [a, dict(a, head_sha=later, job_id=12)]}))
+        for argv, verified in ((["--write"], True), (["--write"], False)):
+            if verified:
+                rc, err = self.main_verified(argv, m)
+            else:
+                e = io.StringIO()
+                with contextlib.redirect_stderr(e), contextlib.redirect_stdout(io.StringIO()):
+                    rc, err = g3.main(argv), e.getvalue()
+            self.assertEqual(rc, 1, err)
+            self.assertIn("a record states what one run measured", err)
+            self.assertEqual((self.root / g3.RECORD).read_text(), before)
+
+    def test_a_null_measured_at_is_computed_at_the_checkout(self):
+        self.classes([("P1", "1")], [measured("P1", "1", "portal-c1-a")])
+        self.assertEqual(g3.main(["--write"]), 0)
+        self.assertIsNone(json.loads((self.root / g3.RECORD).read_text())["measured_at"])
+        self.lists(pending=["portal-c1-z"])
+        self.assertEqual(g3.main([]), 1)
 
 
 class Committed(unittest.TestCase):

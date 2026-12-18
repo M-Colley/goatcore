@@ -13,34 +13,36 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "island-write-class-g3"))
+from g3_checkout import CHANGED, CHANGES, measured_checkout  # noqa: E402
 
 
 ALL_PASSED = {c: True for c in "12345"}
 
 
-def run(hosts, group_vars=None, g3=ALL_PASSED, extra=()):
+def run(hosts, group_vars=None, g3=ALL_PASSED, extra=(), change=None, measured=True):
     """hosts: {name: {var: value}}. Returns (returncode, installed hosts, output).
 
-    The play runs from a copy laid out as ops/ansible is (playbook, tasks/,
-    files/), with g3 as the G3 record's "passed" map (None: no record). Every
-    class passes by default, so a case about another rule is not refused by G3.
+    The play runs from the ops/ansible of a git checkout (playbook, tasks/,
+    files/), with g3 as the G3 record's "passed" map (None: no record),
+    measured at the checkout's commit, and `change` one of g3_checkout.CHANGES
+    made since. Every class passes by default, so a case about another rule is
+    not refused by G3.
     """
     inv = {"all": {"hosts": hosts, "vars": group_vars or {}}}
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
                    ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_ENABLED="yaml,ini")
-        root = Path(tmp)
+        root = measured_checkout(tmp, g3, change, measured)
         (root / "tasks").mkdir()
         shutil.copy(HERE.parents[1] / "tasks/assert-admin-write-host.yml", root / "tasks")
         play = root / "playbook.yml"
         play.write_text((HERE / "playbook.yml").read_text().replace("../../tasks/", "tasks/"))
-        if g3 is not None:
-            (root / "files").mkdir()
-            (root / "files/island-write-class-g3.json").write_text(json.dumps({"passed": g3}))
         # A JSON document is YAML, so the yaml inventory plugin reads it.
         yml = root / "inventory.yml"
         yml.write_text(json.dumps(inv))
@@ -364,6 +366,23 @@ class AdminWriteGuard(unittest.TestCase):
                                  g3=dict({c: False for c in "12345"}, **{"1": True}))
         self.assertEqual(rc, 0, out)
         self.assertEqual(installed, ["a", "b"])
+
+    def test_a_passed_class_opens_only_on_the_files_it_was_measured_on(self):
+        # A file that decides a harness run changed since the record's
+        # measured_at (committed, not committed, a new untracked file, or under
+        # a path the checkout's filter no longer names) refuses the class.
+        for change in CHANGES:
+            rc, installed, out = run(self.two_sites(), {"goatnet_hub_site": "zagros_a", "island_write_classes": [1]},
+                                     change=change)
+            self.assertNotEqual(rc, 0, f"{change}: {out}")
+            self.assertEqual(installed, [], change)
+            self.assertIn("GB-475", out, change)
+            self.assertIn("deciding files changed since the measured commit", out, change)
+            self.assertIn(CHANGED[change], out, change)
+        rc, installed, out = run(self.two_sites(), {"goatnet_hub_site": "zagros_a", "island_write_classes": [1]},
+                                 measured=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("names no measured commit", out)
 
     def test_empty_list_needs_no_g3_record(self):
         rc, installed, out = run(self.two_sites(), {"goatnet_hub_site": "zagros_a", "island_write_classes": []}, g3=None)

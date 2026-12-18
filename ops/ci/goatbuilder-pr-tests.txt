@@ -13,6 +13,7 @@ path .github/workflows/goat-relay-image.yml
 path .github/workflows/goat-relay.yml
 path .github/workflows/goatbuilder-pr.yml
 path .github/workflows/goatbuilder-release.yml
+path .github/workflows/partition-harness.yml
 path .gitignore
 path CLAUDE.md
 path Cargo.toml
