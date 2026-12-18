@@ -93,7 +93,12 @@ pub(crate) fn max_conns_per_shard() -> usize {
 /// slow-loris peer holds a task + buffers indefinitely before auth ever
 /// runs. The auth handshake itself is separately bounded by
 /// `HANDSHAKE_TIMEOUT`.
+#[cfg(not(test))]
 const PREAUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Tests wait for this deadline to pass, so it is shorter there. Loopback
+/// handshakes finish in milliseconds.
+#[cfg(test)]
+const PREAUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Graceful-shutdown drain window (C7, F-223). On cancel the accept loop
 /// signals every in-flight connection to close, then waits up to this long
@@ -645,6 +650,21 @@ pub async fn serve_uring<C>(
 where
     C: std::future::Future<Output = ()>,
 {
+    serve_uring_capped(config, cancel, bound_addr_tx, max_conns_per_shard()).await
+}
+
+/// [`serve_uring`] with the per-shard connection cap as an argument, so a
+/// test sets it without the process-wide environment variable.
+#[cfg(target_os = "linux")]
+async fn serve_uring_capped<C>(
+    config: WsListenerConfig,
+    cancel: C,
+    bound_addr_tx: tokio::sync::oneshot::Sender<Option<SocketAddr>>,
+    max_conns: usize,
+) -> io::Result<()>
+where
+    C: std::future::Future<Output = ()>,
+{
     let listener = match bind_uring_listener_reuseport(config.bind_addr) {
         Ok(l) => l,
         Err(e) => {
@@ -665,6 +685,11 @@ where
         );
     }
     eprintln!("ws-uring listener bound on {local_addr} (L5 path; userspace TLS)");
+
+    // Admission control: the same per-shard cap as the mio path. A
+    // connection takes its slot before any task or TLS state exists for it.
+    let conn_limit = Arc::new(tokio::sync::Semaphore::new(max_conns));
+    eprintln!("ws-uring listener: admission control = {max_conns} concurrent connections/shard");
 
     // C7 graceful drain — same bounded shutdown as the mio path.
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -688,6 +713,16 @@ where
             accept_result = listener.accept() => {
                 match accept_result {
                     Ok((uring_stream, peer)) => {
+                        // Refuse, never queue, at the per-shard cap.
+                        // Nothing is in flight on the socket yet, so the
+                        // drop closes it.
+                        let permit = match Arc::clone(&conn_limit).try_acquire_owned() {
+                            Ok(p) => p,
+                            Err(_) => {
+                                drop(uring_stream);
+                                continue;
+                            }
+                        };
                         let acceptor = acceptor.clone();
                         let advertised = Arc::clone(&advertised_addr);
                         let routing = routing_table.clone();
@@ -695,6 +730,9 @@ where
                         let conn_shutdown_rx = shutdown_rx.clone();
                         let conn_active = Rc::clone(&active);
                         tokio::task::spawn_local(async move {
+                            // Held for the whole connection; the slot
+                            // frees when this task ends.
+                            let _permit = permit;
                             // F-041 mitigation — same bias as the mio path.
                             if prefer_quic_bias_ms > 0 {
                                 tokio::time::sleep(
@@ -742,13 +780,25 @@ async fn handle_connection_uring(
 ) {
     use crate::listener::uring_compat::UringTcpStream;
     let async_stream = UringTcpStream::new(uring_stream);
-    let tls_stream = match acceptor.accept(async_stream).await {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("ws-uring: TLS handshake failed for {peer}: {e}");
-            return;
-        }
-    };
+    // The same deadline as the mio path: a peer that completes the TCP
+    // handshake and then stalls the TLS handshake is closed. Dropping the
+    // timed-out accept drops `UringTcpStream`, which shuts the socket down
+    // (an io_uring read still in flight would otherwise keep it open).
+    let tls_stream =
+        match tokio::time::timeout(PREAUTH_TIMEOUT, acceptor.accept(async_stream)).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => {
+                eprintln!("ws-uring: TLS handshake failed for {peer}: {e}");
+                return;
+            }
+            Err(_) => {
+                eprintln!(
+                    "ws-uring: TLS handshake timed out for {peer} (>{}s)",
+                    PREAUTH_TIMEOUT.as_secs()
+                );
+                return;
+            }
+        };
     handle_post_tls(
         tls_stream,
         peer,
@@ -1734,5 +1784,120 @@ mod tests {
             tokio::task::yield_now().await;
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
+    }
+
+    /// Read until the server closes the socket. `true` when it closed
+    /// (EOF or reset) inside `within`, `false` when the socket was still
+    /// open and silent at the end of it.
+    #[cfg(target_os = "linux")]
+    async fn closed_by_server(
+        sock: &mut tokio::net::TcpStream,
+        within: std::time::Duration,
+    ) -> bool {
+        use tokio::io::AsyncReadExt;
+        let mut buf = [0u8; 64];
+        match tokio::time::timeout(within, sock.read(&mut buf)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => true,
+            Ok(Ok(n)) => panic!("server sent {n} bytes to a client that sent none"),
+            Err(_) => false,
+        }
+    }
+
+    /// The io_uring listener bounds what a client that has not
+    /// authenticated can hold, as the default listener does: with a cap of
+    /// one, a second connection is refused while the first holds the slot;
+    /// a client that sends no TLS bytes is closed at the pre-auth deadline
+    /// and its socket really closes; the slot is then free for a client
+    /// that authenticates.
+    ///
+    /// Needs `io_uring_setup(2)`. Where the kernel or a seccomp profile
+    /// refuses it the test FAILS: a skip would report the io_uring path as
+    /// covered when it never ran.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ws_uring_bounds_pre_auth_connections() {
+        let (certs, key) = self_signed_localhost();
+        let server_cert = certs[0].clone();
+        let server_config = test_server_config(certs, key);
+        let client_config = test_client_config(server_cert);
+
+        let rt = tokio_uring::Runtime::new(&tokio_uring::builder()).expect(
+            "io_uring is required for this test (kernel support, seccomp allowing io_uring_setup)",
+        );
+        rt.block_on(async move {
+            let bind_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+            let advertised = "test-relay.example.invalid:33073".to_string();
+            let advertised_for_assert = advertised.clone();
+            let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
+            let (bound_tx, bound_rx) = oneshot::channel::<Option<SocketAddr>>();
+
+            let server_handle = tokio::task::spawn_local(async move {
+                let cfg = WsListenerConfig {
+                    bind_addr,
+                    tls_config: server_config,
+                    advertised_addr: advertised,
+                    routing_table: RoutingTable::new(),
+                    cbpf_steering_num_sockets: None,
+                    prefer_quic_bias_ms: 0,
+                    validator: std::sync::Arc::new(crate::auth::TimedHmacValidator::from_secret(
+                        TEST_AUTH_SECRET,
+                    )),
+                };
+                let cancel_fut = async move {
+                    let _ = cancel_rx.await;
+                };
+                // Cap of one connection for the shard.
+                serve_uring_capped(cfg, cancel_fut, bound_tx, 1).await
+            });
+
+            let bound = bound_rx
+                .await
+                .expect("server reported bind result")
+                .expect("server bound");
+
+            // Client 1 connects and sends nothing: it holds the only slot.
+            let started = std::time::Instant::now();
+            let mut silent = tokio::net::TcpStream::connect(bound)
+                .await
+                .expect("tcp connect 1");
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+            // Client 2 is refused at once, well inside the deadline.
+            let mut second = tokio::net::TcpStream::connect(bound)
+                .await
+                .expect("tcp connect 2");
+            assert!(
+                closed_by_server(&mut second, PREAUTH_TIMEOUT / 4).await,
+                "a connection over the per-shard cap must be refused, not admitted"
+            );
+            assert!(
+                started.elapsed() < PREAUTH_TIMEOUT,
+                "the refusal must come from the cap, before the deadline frees the slot"
+            );
+
+            // Client 1 is closed at the pre-auth deadline.
+            assert!(
+                closed_by_server(
+                    &mut silent,
+                    PREAUTH_TIMEOUT + std::time::Duration::from_secs(3)
+                )
+                .await,
+                "a client that sends no TLS bytes must be closed at the pre-auth deadline"
+            );
+            assert!(
+                started.elapsed() >= PREAUTH_TIMEOUT - std::time::Duration::from_millis(500),
+                "the silent client was closed by the deadline, not refused"
+            );
+
+            // The slot is free again: a real client authenticates.
+            let ws = connect_and_auth(bound, client_config, 0xAA, &advertised_for_assert).await;
+            drop(ws);
+
+            let _ = cancel_tx.send(());
+            server_handle
+                .await
+                .expect("server task joined")
+                .expect("server returned Ok");
+        });
     }
 }

@@ -120,6 +120,18 @@ impl UringTcpStream {
     }
 }
 
+/// Close on drop. A tokio-uring read that is still in flight holds its own
+/// reference to the fd, so dropping the stream alone leaves the socket open
+/// until the peer sends a byte or closes: a silent peer would keep an fd for
+/// as long as it liked after the relay had given up on it (a pre-auth
+/// deadline, a refused handshake, a keepalive miss). `shutdown(2)` completes
+/// the pending read, the last reference goes and the fd closes.
+impl Drop for UringTcpStream {
+    fn drop(&mut self) {
+        let _ = self.inner.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 impl AsyncRead for UringTcpStream {
     fn poll_read(
         mut self: Pin<&mut Self>,

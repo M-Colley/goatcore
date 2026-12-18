@@ -98,6 +98,14 @@ Otherwise stay on ring + add `-C target-cpu=x86-64-v3` to release builds; the AE
 
 The Block 33C.1 L5 lever (per [ADR 0711](../adr/0711-tokio-uring-migration-io-uring-sqpoll.md)) lands tokio-uring's runtime. The current shim ([`goat-relay/src/listener/uring_compat.rs`](../../goat-relay/src/listener/uring_compat.rs)) bridges io_uring's owned-buffer model to tokio's borrowed-buffer model so rustls + tokio-tungstenite can drive the stream unchanged. **This shim adds a per-read/write 32 KiB memcpy** — Source 2 in the gap decomposition.
 
+The io_uring listener (`serve_uring` in [`goat-relay/src/listener/ws.rs`](../../goat-relay/src/listener/ws.rs), selected by `GOAT_RELAY_USE_URING`) holds a client that has not authenticated to the same bounds as the default listener. Built:
+
+- **Per-shard connection cap.** A connection takes one of `GOAT_RELAY_MAX_CONNS_PER_SHARD` slots (default 4096) before a task or any TLS state exists for it, and keeps the slot until it ends. At the cap a new connection is refused, never queued.
+- **Pre-auth deadline.** The TLS accept is closed after 10 seconds, as the WebSocket upgrade already is.
+- **Close on drop.** The shim shuts the socket down when the relay drops the stream. An io_uring read that is still in flight holds its own reference to the fd, so without the shutdown a silent peer keeps the fd open after the relay has given up on the connection.
+
+The test `ws_uring_bounds_pre_auth_connections` runs the three on a real io_uring runtime and fails where `io_uring_setup(2)` is refused.
+
 True L5 value materializes when the entire data path operates on owned buffers, eliminating the shim. Combined with kTLS (so the kernel handles AEAD inline at the FD level) and io_uring's `IORING_OP_PROVIDE_BUFFERS` for kernel-managed buffer pools, the bytes flow NIC → kernel ring → userspace pointer with **zero copies** end-to-end on the data path.
 
 This is what hyper-derp does. To match it, we need three integrations to land together:
