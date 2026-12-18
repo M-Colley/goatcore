@@ -59,9 +59,9 @@
 # before it reports success.
 # `timeout` on the three probes below bounds each attempt, the connection to the
 # host included. An attempt that hangs, such as on a connection that stopped
-# passing data, fails the task after 300 s, which leaves room for a door to be
-# reopened and ssh to retry. Each request also gives up after 10 s, so the
-# retries of a probe whose server never answers end on their own.
+# passing data, fails the task after 300 s; the `until` loop retries only failed
+# HTTP answers, not a timed-out attempt. Each request also gives up after 10 s,
+# so the retries of a probe whose server never answers end on their own.
 - name: node-exporter | wait for /metrics to answer
   timeout: 300
   ansible.builtin.uri:
