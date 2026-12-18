@@ -137,6 +137,7 @@ ops/**/*.env*
 ops/**/*compose*.y*
 ops/**/*compose*.yml
 ops/**/*compose*.yml.j2
+ops/**/Dockerfile
 ops/**/env
 ops/**/env.*
 ops/README.md
@@ -152,7 +153,6 @@ ops/bootstrap/build-image-orin.sh
 ops/bootstrap/drill/run-rapid-bringup-drill.sh
 ops/bootstrap/first-boot/first-boot.service
 ops/bootstrap/first-boot/first-boot.sh
-ops/bootstrap/first-boot/integration-test/Dockerfile
 ops/bootstrap/first-boot/integration-test/drive-test.sh
 ops/bootstrap/first-boot/userdata-schema.yml
 ops/bootstrap/hardware-classes.yaml
@@ -327,10 +327,8 @@ ops/smoke-test.sh
 ops/smoketest/apptests/conftest.py
 ops/smoketest/cmd/smoketest/main.go
 ops/snitch/**
-ops/spire-fips/Dockerfile
 ops/spire-fips/tests/probe.sh
 ops/time-hygiene/**
-ops/traefik-fips/Dockerfile
 ops/traefik-fips/tests/dnsadapter/main.go
 ops/traefik-fips/tests/probe.sh
 ops/tutorials/check-hardware-commands.py

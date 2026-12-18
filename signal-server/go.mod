@@ -2,6 +2,10 @@ module github.com/usareur-af/goatcore/signal-server
 
 go 1.26.12
 
+// fips140=only is the binary's built-in default (DefaultGODEBUG): a compose
+// GODEBUG without a fips140 key keeps it. docs/design/validated-encryption-every-hop.md row 8.
+godebug fips140=only
+
 require (
 	github.com/prometheus/client_golang v1.23.2
 	github.com/sony/gobreaker/v2 v2.4.0

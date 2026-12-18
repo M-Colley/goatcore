@@ -125,7 +125,7 @@ class RelayPullFirst(unittest.TestCase):
 
 class SignalFips(unittest.TestCase):
     def test_signal_a_godebug_keeps_the_images_fips140_only(self):
-        self.assertIn("ENV GODEBUG=fips140=only", (ROOT / "signal-server/Dockerfile").read_text())
+        self.assertIn("godebug fips140=only", (ROOT / "signal-server/go.mod").read_text())
         env = yaml.safe_load(COMPOSE.read_text())["services"]["signal-a"]["environment"]
         godebug = [e.split("=", 1)[1] for e in env if isinstance(e, str) and e.startswith("GODEBUG=")]
         self.assertEqual(len(godebug), 1, env)

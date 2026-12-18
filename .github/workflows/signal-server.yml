@@ -93,8 +93,9 @@ jobs:
         run: go test -race -count=1 ./...
 
       # The image builds on the Go Cryptographic Module (FIPS 140-3, CMVP
-      # certificate 5247) and runs with GODEBUG=fips140=only (Dockerfile; row 8
-      # of docs/design/validated-encryption-every-hop.md). The same tests on
+      # certificate 5247) and runs under fips140=only, the binary's built-in
+      # default from go.mod (row 8 of
+      # docs/design/validated-encryption-every-hop.md). The same tests on
       # the module in that mode: a cryptographic call outside approved mode fails.
       - name: go test on the Go Cryptographic Module (fips140=only)
         working-directory: signal-server
@@ -156,8 +157,10 @@ jobs:
             type=match,pattern=signal-server/v(.*),group=1
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
-      # The image as the fleet runs it, on amd64: the process starts under the
-      # image's GODEBUG=fips140=only and reports the module enabled, and two
+      # The image as the fleet runs it, on amd64: the binary carries fips140=only
+      # in its built-in DefaultGODEBUG and the image sets no GODEBUG; the process
+      # starts under a compose file's GODEBUG=multipathtcp=0, which keeps the
+      # built-in fips140=only, and reports the module enabled and enforced, and two
       # NetBird peers exchange an offer and an answer through it, with
       # NetBird's own signal client (testdata/offerprobe, NetBird v0.85.0).
       - name: Build the amd64 image for the FIPS check
@@ -170,20 +173,30 @@ jobs:
           tags: signal-server:fips-check
           cache-from: type=gha,scope=signal-server
 
-      - name: FIPS check (module enabled, peers exchange an offer and an answer)
+      - name: FIPS check (fips140=only under another GODEBUG, peers exchange an offer and an answer)
         env:
           GO_IMAGE: golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
           NETBIRD_VERSION: v0.85.0
         run: |
-          docker run -d --name signal-fips -p 127.0.0.1:10000:10000 signal-server:fips-check
+          if docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' signal-server:fips-check | grep -q '^GODEBUG='; then
+            echo "::error::the image sets GODEBUG; fips140=only belongs in the binary's DefaultGODEBUG"; exit 1
+          fi
+          bin="$(mktemp -d)"
+          docker create --name signal-bin signal-server:fips-check >/dev/null
+          docker cp signal-bin:/signal-server "$bin/signal-server"
+          docker rm signal-bin >/dev/null
+          docker run --rm -v "$bin:/b:ro" "$GO_IMAGE" go version -m /b/signal-server \
+            | grep -qE '^[[:space:]]+build[[:space:]]+DefaultGODEBUG=(.*,)?fips140=only(,.*)?$' \
+            || { echo "::error::signal-server's DefaultGODEBUG does not carry fips140=only"; exit 1; }
+          docker run -d --name signal-fips -e GODEBUG=multipathtcp=0 -p 127.0.0.1:10000:10000 signal-server:fips-check
           trap 'docker rm -f signal-fips >/dev/null 2>&1 || true' EXIT
           ok=""
           for _ in $(seq 1 20); do
-            if docker logs signal-fips 2>&1 | grep '"msg":"grpc server listening"' | grep -q '"fips140":true'; then ok=1; break; fi
+            if docker logs signal-fips 2>&1 | grep '"msg":"grpc server listening"' | grep '"fips140":true' | grep -q '"fips140_enforced":true'; then ok=1; break; fi
             sleep 1
           done
           docker logs signal-fips 2>&1 | tail -20
-          [ -n "$ok" ] || { echo "::error::signal-server did not report fips140 enabled at startup"; exit 1; }
+          [ -n "$ok" ] || { echo "::error::under GODEBUG=multipathtcp=0 signal-server did not report fips140=only (enabled and enforced) at startup"; exit 1; }
           docker run --rm --network host -e NETBIRD_VERSION -e CGO_ENABLED=0 \
             -v "$PWD/signal-server/testdata/offerprobe:/src:ro" "$GO_IMAGE" sh -ec '
               mkdir /op && cp /src/main.go /op/ && cd /op

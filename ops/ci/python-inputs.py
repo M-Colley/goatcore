@@ -162,9 +162,10 @@ NARROW = {
         ("ops/ansible/**", "ops/compose/**"),
         "it walks ops/ansible and ops/compose (ROUTER_TEMPLATES, rglob); `ROOT / 'ops'` is the base of relative_to",
     ),
-    ("ops/**", "tests/test_traefik_fips_keeps_fips140_only.py"): (
-        ("ops/**/*compose*.yml", "ops/**/*compose*.yml.j2"),
-        "it walks ops for compose files only (rglob('*compose*'), .yml and .yml.j2) and reads each one's services",
+    ("ops/**", "tests/test_go_fips_services_keep_fips140.py"): (
+        ("ops/**/Dockerfile", "ops/**/*compose*.yml", "ops/**/*compose*.yml.j2"),
+        "it walks ops for Dockerfiles (rglob('Dockerfile')) and compose files (rglob('*compose*'), .yml and "
+        ".yml.j2), and reads each Dockerfile's FIPS settings and each compose file's services",
     ),
     ("ops/**", "tests/test_compose_godebug_is_literal.py"): (
         ("ops/**/*compose*.y*", "ops/**/env", "ops/**/env.*", "ops/**/*.env*", "ops/ansible/**"),
