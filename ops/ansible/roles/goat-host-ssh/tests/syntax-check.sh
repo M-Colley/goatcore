@@ -145,10 +145,20 @@ SETUP
 
   # Stop a first install after copying. A failed retry must undo that write.
   interrupt_install 644
+  # A second link to the record under any other name stays refused.
+  inside ln "$pending" /etc/ssh/other
+  reject 'Unsafe SSH rollback record'
+  inside unlink /etc/ssh/other
+  # Publication can stop before it removes its temporary name. Check mode
+  # leaves that name; the retry removes it.
+  inside ln "$pending" "$pending.x"
+  apply_role --check --diff
+  inside test -e "$pending.x"
   inside sed -i '1iX11Forwarding yes' /etc/ssh/sshd_config
   reject 'Expected x11forwarding no'
   inside test ! -e "$drop"
   inside test ! -e "$pending"
+  inside test ! -e "$pending.x"
   inside test ! -e "$receipt"
   inside test ! -e /run/reloads
   inside sed -i '1d' /etc/ssh/sshd_config

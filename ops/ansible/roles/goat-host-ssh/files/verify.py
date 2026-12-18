@@ -14,6 +14,8 @@ from pathlib import Path
 
 DROP_IN = "/etc/ssh/sshd_config.d/00-goat-host.conf"
 PENDING = Path("/etc/ssh/.goat-host-ssh.pending")
+# Temporary names for the rollback record, so a retry can find one left behind.
+PENDING_TMP = PENDING.name + "."
 RECEIPT = Path("/run/goat-host-ssh.reloaded")
 SETTINGS = ("x11forwarding", "permitemptypasswords", "permituserenvironment")
 
@@ -53,16 +55,37 @@ def snapshot():
     }
 
 
+def temporary_names(info):
+    """Names of the rollback record that only its publication created."""
+    names = []
+    for name in PENDING.parent.glob(PENDING_TMP + "*"):
+        try:
+            other = name.lstat()
+        except FileNotFoundError:
+            continue
+        if (other.st_dev, other.st_ino) == (info.st_dev, info.st_ino):
+            names.append(name)
+    return names
+
+
+def drop_temporary_names():
+    """Remove what an interrupted publication left. Apply runs only."""
+    for name in temporary_names(PENDING.lstat()):
+        name.unlink(missing_ok=True)
+
+
 def pending():
     """Only trust state that root saved outside the included directory."""
     try:
         info = PENDING.lstat()
     except FileNotFoundError:
         return None
+    # Publication may have stopped between linking the record and removing
+    # its temporary name. Accept that name, and no other, as a second link.
     if (
         not stat.S_ISREG(info.st_mode)
         or info.st_uid
-        or info.st_nlink != 1
+        or info.st_nlink != 1 + len(temporary_names(info))
         or stat.S_IMODE(info.st_mode) != 0o600
     ):
         sys.exit("Unsafe SSH rollback record")
@@ -105,11 +128,19 @@ def install(text):
         mode = "0600" if current["mode"] == "0600" else "0644"
         state = {"prior": current, "target": {"mode": mode, "text": text}}
         # Publish a complete record without clobbering another open update.
-        with tempfile.NamedTemporaryFile(dir=PENDING.parent) as tmp:
-            tmp.write(json.dumps(state).encode())
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            os.link(tmp.name, PENDING)
+        # Another run may already have removed the temporary name.
+        with tempfile.NamedTemporaryFile(
+            dir=PENDING.parent, prefix=PENDING_TMP, delete=False
+        ) as tmp:
+            try:
+                tmp.write(json.dumps(state).encode())
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                os.link(tmp.name, PENDING)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+    else:
+        drop_temporary_names()
     if state["target"]["text"] != text or current not in (
         state["prior"],
         state["target"],
@@ -131,6 +162,7 @@ def restore():
         write_fragment(state["prior"])
     elif current != state["prior"]:
         sys.exit("SSH drop-in changed during apply. Inspect it before rollback.")
+    drop_temporary_names()
     PENDING.unlink()
 
 
