@@ -250,6 +250,11 @@ jobs:
           GOAT_TEST_REQUIRE_ANSIBLE: "1"
         run: python3 ops/ansible/tests/door-upstream-network/test_door_upstream_network.py
 
+      - name: An identity console or proxy that does not answer fails its deploy (stand-in services)
+        env:
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: python3 ops/ansible/tests/id-console-health-gate/test_id_console_health_gate.py
+
       - name: node-exporter's textfile directory has one owner, group and mode
         run: python3 ops/ansible/tests/textfile-dir/test_textfile_dir_owner.py
 

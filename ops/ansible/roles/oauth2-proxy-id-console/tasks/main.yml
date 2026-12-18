@@ -125,15 +125,16 @@
 
 # The sidecar publishes no port; the front door asks it for /ping over the
 # network they share.
+# A sidecar that does not answer within the retries fails the play
+# here, so the ledger row below stays pending.
 - name: Wait for the front door to reach oauth2-proxy-id-console on :4180/ping
   ansible.builtin.command:
     argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://oauth2-proxy-id-console:4180/ping"]
-  retries: 10
-  delay: 2
   register: id_console_proxy_ping
   until: id_console_proxy_ping.rc == 0
+  retries: 30
+  delay: 2
   changed_when: false
-  failed_when: false
 
 - name: Print deploy summary
   ansible.builtin.debug:

@@ -308,14 +308,16 @@
   vars:
     frontdoor_network: fd-goat-id-console
 
+# A console that does not answer 200 within the retries fails the play here, so
+# the ledger row below stays pending.
 - name: Wait for id-admin-console healthy on :8080/healthz (loopback diag port)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ id_admin_console_host_port | default(8088) }}/healthz"
     status_code: 200
-  retries: 10
-  delay: 2
   register: id_console_ping
-  failed_when: false
+  until: id_console_ping.status | default(0) == 200
+  retries: 30
+  delay: 2
 
 # The Traefik activation preflight proves readiness only at the moment the gate
 # is first installed. Re-run the classifier check after every later console
