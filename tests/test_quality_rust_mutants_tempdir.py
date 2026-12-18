@@ -129,6 +129,8 @@ class DiffFileRemoved(unittest.TestCase):
             if args[:1] == ["git"] and "diff" in args:
                 return subprocess.CompletedProcess(args, 0, stdout="diff\n" if f"crates/{pkg}/" in args[-1] else "")
             return real_run(args, **kw)
+        # m.subprocess is the process's one subprocess module: put run back for the tests after this one.
+        self.addCleanup(setattr, m.subprocess, "run", real_run)
         m.subprocess.run = git_diff
         seen = []
 
