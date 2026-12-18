@@ -839,3 +839,170 @@ func assertGroupPublicID(t *testing.T, dsn, groupID string) {
 		t.Fatalf("group %s has no public_id; NetBird 0.78+ management cannot read the account", groupID)
 	}
 }
+
+// setupKeyRow reads the stored type, usage limit and use count of a setup key.
+func setupKeyRow(t *testing.T, dsn, skID string) (typ string, limit, used int) {
+	t.Helper()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := db.QueryRowContext(ctx,
+		`SELECT type, usage_limit, used_times FROM setup_keys WHERE id=$1`, skID).Scan(&typ, &limit, &used); err != nil {
+		t.Fatalf("read setup key %s: %v", skID, err)
+	}
+	return typ, limit, used
+}
+
+// TestEndToEnd_BootstrapKeyIsStoredSingleUse mints a bootstrap key the way
+// site-bootstrap.yml used to, with no --usage, against the schema the
+// management image creates. The stored row is one use and one-off, the CLI
+// reports that limit, and a bootstrap key for more than one peer is refused and
+// leaves no row. A peer-role key keeps the reusable default.
+func TestEndToEnd_BootstrapKeyIsStoredSingleUse(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	stk := startStack(t)
+	binPath := buildCLI(t)
+
+	stdout, err := runCapture(t, binPath, "--dsn", stk.DSN, "create-account",
+		"--owner", "test@integration.local", "--site-name", "integ")
+	if err != nil {
+		t.Fatalf("create-account failed: %v\n%s", err, stdout)
+	}
+	accountID := extractField(stdout, "account_id:")
+
+	stdout, err = runCapture(t, binPath, "--dsn", stk.DSN, "create-setup-key",
+		"--account", accountID, "--role", "bootstrap", "--ttl", "24h", "--name", "integ-bootstrap-key")
+	if err != nil {
+		t.Fatalf("create-setup-key --role bootstrap failed: %v\n%s", err, stdout)
+	}
+	if got := extractField(stdout, "usage_limit:"); got != "1" {
+		t.Errorf("the CLI reported usage_limit %q, want 1\nout: %s", got, stdout)
+	}
+	typ, limit, used := setupKeyRow(t, stk.DSN, extractField(stdout, "setup_key_id:"))
+	if typ != "one-off" || limit != 1 || used != 0 {
+		t.Errorf("bootstrap key row: type=%s usage_limit=%d used_times=%d, want one-off, 1, 0", typ, limit, used)
+	}
+
+	stdout, err = runCapture(t, binPath, "--dsn", stk.DSN, "create-setup-key",
+		"--account", accountID, "--role", "bootstrap", "--ttl", "24h", "--usage", "200", "--name", "integ-wide-bootstrap-key")
+	if err == nil || !strings.Contains(stdout, "--role bootstrap is one use") {
+		t.Errorf("a 200-use bootstrap key was not refused: err=%v\n%s", err, stdout)
+	}
+	db, err := sql.Open("pgx", stk.DSN)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM setup_keys WHERE name='integ-wide-bootstrap-key'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the refused key left %d row(s) (err=%v)", n, err)
+	}
+
+	stdout, err = runCapture(t, binPath, "--dsn", stk.DSN, "create-setup-key",
+		"--account", accountID, "--role", "peer", "--ttl", "1h", "--name", "integ-reusable-key")
+	if err != nil {
+		t.Fatalf("create-setup-key --role peer failed: %v\n%s", err, stdout)
+	}
+	typ, limit, _ = setupKeyRow(t, stk.DSN, extractField(stdout, "setup_key_id:"))
+	if typ != "reusable" || limit != 200 {
+		t.Errorf("peer key row: type=%s usage_limit=%d, want reusable, 200", typ, limit)
+	}
+}
+
+// startPeer runs a netbird peer on the stack's network with a setup key and
+// removes it when the test ends.
+func startPeer(t *testing.T, stk *testStack, suffix, hostname, plaintext string) string {
+	t.Helper()
+	peerName := fmt.Sprintf("mgmt-bootstrap-it-%s-%s", suffix, strings.TrimPrefix(stk.NetworkName, "mgmt-host-bootstrap-it-"))
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	//nolint:gosec // test-controlled peerName, hostname and plaintext
+	out, err := exec.CommandContext(ctx, "docker", "run", "--rm", "-d",
+		"--name", peerName,
+		"--cap-add", "NET_ADMIN", "--cap-add", "SYS_ADMIN",
+		"--device", "/dev/net/tun",
+		"--network", stk.NetworkName,
+		"-e", "NB_MANAGEMENT_URL=http://management:80",
+		"-e", "NB_SETUP_KEY="+plaintext,
+		"-e", "NB_HOSTNAME="+hostname,
+		netbirdPeerImg).CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker run %s failed: %v\n%s", peerName, err, out)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		//nolint:gosec // test-controlled peerName
+		_ = exec.CommandContext(ctx, "docker", "rm", "-f", peerName).Run()
+	})
+	return peerName
+}
+
+// TestEndToEnd_BootstrapKeyAdmitsOnePeer enrolls a real peer with a bootstrap
+// key minted with no --usage, then offers the same key from a second peer.
+// Management admits the first and refuses the second: one peer row, one use.
+func TestEndToEnd_BootstrapKeyAdmitsOnePeer(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+
+	stk := startStack(t)
+	binPath := buildCLI(t)
+
+	stdout, err := runCapture(t, binPath, "--dsn", stk.DSN, "create-account",
+		"--owner", "test@integration.local", "--site-name", "integ")
+	if err != nil {
+		t.Fatalf("create-account failed: %v\n%s", err, stdout)
+	}
+	accountID := extractField(stdout, "account_id:")
+	stdout, err = runCapture(t, binPath, "--dsn", stk.DSN, "create-setup-key",
+		"--account", accountID, "--role", "bootstrap", "--ttl", "24h", "--name", "integ-one-peer-key")
+	if err != nil {
+		t.Fatalf("create-setup-key --role bootstrap failed: %v\n%s", err, stdout)
+	}
+	skID := extractField(stdout, "setup_key_id:")
+	plaintext := extractField(stdout, "plaintext:")
+
+	startPeer(t, stk, "first", "integ-first-peer", plaintext)
+	if err := waitForPeerInDB(stk.DSN, accountID, 60*time.Second); err != nil {
+		t.Fatalf("the first peer did not enroll with the bootstrap key: %v", err)
+	}
+
+	second := startPeer(t, stk, "second", "integ-second-peer", plaintext)
+	db, err := sql.Open("pgx", stk.DSN)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	// The second peer retries its login for as long as it runs; 30 s is well
+	// past the time the first peer took to appear.
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var peers int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM peers WHERE account_id=$1`, accountID).Scan(&peers); err != nil {
+			t.Fatalf("count peers: %v", err)
+		}
+		if peers != 1 {
+			t.Fatalf("the bootstrap key admitted %d peers, want 1", peers)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if _, _, used := setupKeyRow(t, stk.DSN, skID); used != 1 {
+		t.Errorf("bootstrap key used_times = %d, want 1", used)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	//nolint:gosec // test-controlled peer name
+	if logs, lerr := exec.CommandContext(ctx, "docker", "logs", "--tail=20", second).CombinedOutput(); lerr == nil {
+		t.Logf("second peer log (tail):\n%s", truncate(string(logs), 2000))
+	}
+}

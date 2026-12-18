@@ -23,7 +23,7 @@ local docker-compose).
 ```
 mgmt-host-bootstrap --help
 mgmt-host-bootstrap create-account     --owner <email> --site-name <short>      [--idempotency-key <key>]
-mgmt-host-bootstrap create-setup-key   --account <id>  --role <peer|admin|operator|bootstrap> --ttl <duration>  [--idempotency-key <key>]
+mgmt-host-bootstrap create-setup-key   --account <id>  --role <peer|admin|operator|bootstrap> --ttl <duration>  [--usage <n>] [--idempotency-key <key>]
 mgmt-host-bootstrap rotate-setup-key   --id <sk_id>                              [--idempotency-key <key>]
 mgmt-host-bootstrap revoke-peer        --id <peer_id>                            [--idempotency-key <key>]
 mgmt-host-bootstrap list-peers         [--account <id>]
@@ -136,6 +136,15 @@ existed. Documenting here for assessor + future maintainer:
    enrollment; pre-existing rows with NULL `service_user_name`,
    `auto_groups`, etc. break the gRPC scan with `cannot scan NULL
    into *string`.
+11. **A `--role bootstrap` key is one use.** `create-setup-key --role
+   bootstrap` stores `usage_limit` 1 with no `--usage`, and refuses any
+   other `--usage` before it opens the database. A key with a limit of 1,
+   under any role, is stored as NetBird's `one-off` type; every other
+   limit is `reusable`. The command prints `usage_limit:` and `type:` as
+   stored, so a caller reports the row and not a constant of its own.
+   Built; tested by `TestSetupKeyUsageLimit` (unit) and
+   `TestEndToEnd_BootstrapKeyAdmitsOnePeer` (a second peer offering the
+   same key is refused by management).
 
 When netbird-mgmt bumps to a version that adds a new NOT-NULL-expected
 column, the CLI must learn it. CI tests pin against specific

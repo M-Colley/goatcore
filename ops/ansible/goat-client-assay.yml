@@ -207,7 +207,8 @@
     # (device id, nonce, expiry) but goat-client enforces no device-uniqueness,
     # so the peers can share a bundle if you want; either way the key behind it
     # must be reusable. `--role peer` is the enrollment role; the CLI writes
-    # type='reusable' with the usage limit passed here.
+    # type='reusable' with the usage limit passed here (a limit of 1 would be
+    # stored as 'one-off').
     - name: Create a reusable peer setup key
       ansible.builtin.command:
         argv:

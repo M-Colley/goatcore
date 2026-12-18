@@ -206,3 +206,77 @@ func TestNewPublicIDHasNetBirdsShape(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+// TestSetupKeyUsageLimit: the bootstrap role carries its own limit. It is one
+// use with no --usage, and any other --usage is refused, so a caller that
+// leaves the flag out cannot mint a 200-use key that is reported as single-use.
+// The other roles keep the limit they are given.
+func TestSetupKeyUsageLimit(t *testing.T) {
+	cases := []struct {
+		name     string
+		role     string
+		usage    int
+		usageSet bool
+		want     int
+		refused  string
+	}{
+		{"bootstrap with no --usage is one use", "bootstrap", defaultSetupKeyUsage, false, 1, ""},
+		{"bootstrap with --usage 1", "bootstrap", 1, true, 1, ""},
+		{"bootstrap with --usage 200 is refused", "bootstrap", 200, true, 0, "--role bootstrap is one use"},
+		{"bootstrap with --usage 2 is refused", "bootstrap", 2, true, 0, "--role bootstrap is one use"},
+		{"bootstrap with --usage 0 (unlimited) is refused", "bootstrap", 0, true, 0, "--role bootstrap is one use"},
+		{"peer with no --usage keeps the default", "peer", defaultSetupKeyUsage, false, 200, ""},
+		{"operator with --usage 25", "operator", 25, true, 25, ""},
+		{"peer with --usage 0 is unlimited", "peer", 0, true, 0, ""},
+		{"a negative limit is refused for any role", "peer", -1, true, 0, "0 (unlimited) or more"},
+		{"a negative limit is refused for bootstrap", "bootstrap", -1, true, 0, "0 (unlimited) or more"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := setupKeyUsageLimit(tc.role, tc.usage, tc.usageSet)
+			if tc.refused != "" {
+				if err == nil {
+					t.Fatalf("setupKeyUsageLimit(%q, %d, %v) = %d, want a refusal", tc.role, tc.usage, tc.usageSet, got)
+				}
+				if !strings.Contains(err.Error(), tc.refused) {
+					t.Fatalf("refusal %q does not say %q", err, tc.refused)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("setupKeyUsageLimit(%q, %d, %v): %v", tc.role, tc.usage, tc.usageSet, err)
+			}
+			if got != tc.want {
+				t.Errorf("setupKeyUsageLimit(%q, %d, %v) = %d, want %d", tc.role, tc.usage, tc.usageSet, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSetupKeyType: a one-use key is stored as NetBird's one-off type, every
+// other limit as reusable.
+func TestSetupKeyType(t *testing.T) {
+	for usage, want := range map[int]string{1: "one-off", 0: "reusable", 2: "reusable", 200: "reusable"} {
+		if got := setupKeyType(usage); got != want {
+			t.Errorf("setupKeyType(%d) = %q, want %q", usage, got, want)
+		}
+	}
+}
+
+// TestCreateSetupKeyRefusesAReusableBootstrapKey runs the command as an
+// operator would. The refusal comes before the database is opened: the DSN
+// names no server, and the error is the usage refusal, not a connection error.
+func TestCreateSetupKeyRefusesAReusableBootstrapKey(t *testing.T) {
+	dsn := "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"
+	cmd := cmdCreateSetupKey(&dsn)
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--account", "acc_zagros_00000000", "--role", "bootstrap", "--ttl", "24h", "--usage", "200"})
+	err := cmd.Execute()
+	if err == nil {
+		t.Fatal("create-setup-key --role bootstrap --usage 200 was accepted")
+	}
+	if !strings.Contains(err.Error(), "--role bootstrap is one use") {
+		t.Fatalf("refused with %q, want the one-use refusal", err)
+	}
+}

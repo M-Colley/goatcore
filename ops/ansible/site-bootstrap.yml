@@ -849,7 +849,9 @@
 #
 # Runs on the FIRST host in the site's host group. Idempotent: create-account
 # is no-op if the site already has an account; create-setup-key always creates
-# a new key (intentionally — fresh single-use bootstrap key per run).
+# a new key (intentionally — fresh single-use bootstrap key per run). The key
+# is minted with --usage 1, and the play refuses a key whose stored limit, as
+# the CLI reports it, is not 1.
 # ============================================================================
 - name: "site-bootstrap: seed account + bootstrap setup key (when has_mgmt_api)"
   tags: [after-ory]
@@ -1007,9 +1009,34 @@
               --account {{ site_account_id | quote }}
               --role bootstrap
               --ttl {{ bootstrap_key_ttl_hours }}h
+              --usage 1
           register: create_key
           changed_when: true
           no_log: true
+
+        # The limit shown to the operator is the one the CLI stored and
+        # reported (its `usage_limit:` line), never a constant written here. An
+        # image older than that line reports nothing: the key was still minted
+        # with --usage 1, and the notice says the limit was requested and not
+        # read back.
+        - name: read the usage limit the CLI stored for the bootstrap setup key
+          ansible.builtin.set_fact:
+            bootstrap_key_usage_limit: >-
+              {{ create_key.stdout | regex_findall('^usage_limit: *(-?[0-9]+) *$', multiline=true) | first | default('') }}
+            bootstrap_key_id: >-
+              {{ create_key.stdout | regex_search('sk_[a-zA-Z0-9]+') | default('<sk_...>', true) }}
+
+        - name: refuse a bootstrap setup key that is not single-use
+          ansible.builtin.fail:
+            msg: |
+              The bootstrap setup key {{ bootstrap_key_id }} was stored with a usage
+              limit of {{ bootstrap_key_usage_limit }}, not 1. A bootstrap key enrolls
+              one peer. Its plaintext is not shown. Delete the key in the NetBird
+              dashboard (Setup Keys), then run this play again with a
+              mgmt-host-bootstrap image that stores one use for --role bootstrap.
+          when:
+            - bootstrap_key_usage_limit | length > 0
+            - bootstrap_key_usage_limit != '1'
 
         - name: show bootstrap setup key
           ansible.builtin.debug:
@@ -1020,7 +1047,12 @@
               Account:     {{ site_account_id }}
               Role:        bootstrap
               TTL:         {{ setup_key_ttl_days_bootstrap | default(1) }} day(s)
-              Usage limit: 1 peer (single-use)
+              {% if bootstrap_key_usage_limit | length > 0 %}
+              Usage limit: {{ bootstrap_key_usage_limit }} peer (single-use, as stored)
+              {% else %}
+              Usage limit: 1 peer requested (--usage 1); this mgmt-host-bootstrap
+                           image does not report the stored limit
+              {% endif %}
               Management:  https://{{ site_enrollment_dns | default('<undefined>') }}
               CLI output (key plaintext is in here):
               {{ create_key.stdout }}

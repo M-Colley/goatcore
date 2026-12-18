@@ -512,7 +512,11 @@ func cmdCreateSetupKey(dsn *string) *cobra.Command {
 			return withSpan(cmd.Context(), "create-setup-key",
 				[]attribute.KeyValue{attribute.String(attrDSNHost, dsnHost(*dsn))},
 				func(ctx context.Context, span trace.Span) error {
-					return runCreateSetupKey(ctx, span, *dsn, accountID, role, ttl, name, usage, idempotencyKey, autoGroups)
+					limit, lErr := setupKeyUsageLimit(role, usage, cmd.Flags().Changed("usage"))
+					if lErr != nil {
+						return lErr
+					}
+					return runCreateSetupKey(ctx, span, *dsn, accountID, role, ttl, name, limit, idempotencyKey, autoGroups)
 				})
 		},
 	}
@@ -520,7 +524,8 @@ func cmdCreateSetupKey(dsn *string) *cobra.Command {
 	cmd.Flags().StringVar(&role, "role", "peer", "Role: bootstrap|admin|operator|peer")
 	cmd.Flags().StringVar(&ttl, "ttl", "", "Time-to-live (e.g. 24h, 168h, 720h, 2160h). Required.")
 	cmd.Flags().StringVar(&name, "name", "", "Display name for this key")
-	cmd.Flags().IntVar(&usage, "usage", 200, "Usage limit (0 = unlimited; default 200)")
+	cmd.Flags().IntVar(&usage, "usage", defaultSetupKeyUsage,
+		"Usage limit (0 = unlimited; default 200). --role bootstrap is one use: it defaults to 1 and any other value is refused")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
 		"Explicit idempotency key (default: sha256 of inputs)")
 	cmd.Flags().StringSliceVar(&autoGroups, "auto-groups", nil,
@@ -529,6 +534,44 @@ func cmdCreateSetupKey(dsn *string) *cobra.Command {
 			"which grants no peers; a mgmt host must be given its site's INFRA group id "+
 			"(read it off a live peer, see node-addition.md step 8).")
 	return cmd
+}
+
+// defaultSetupKeyUsage is the --usage default for every role but bootstrap.
+const defaultSetupKeyUsage = 200
+
+// setupKeyUsageLimit returns the usage limit create-setup-key stores.
+//
+// A bootstrap key enrolls the first peer of a fresh site and nothing else
+// (docs/operations/setup-key-rotation.md), so the role itself carries the
+// limit: with no --usage it is 1, and a --usage other than 1 is refused. The
+// role used to be a label only, and a caller that left --usage out got the
+// 200-use default on a key reported as single-use. A negative limit is refused
+// for every role: NetBird reads a limit of 0 or less as unlimited.
+func setupKeyUsageLimit(role string, usage int, usageSet bool) (int, error) {
+	if usage < 0 {
+		return 0, fmt.Errorf("--usage %d: a usage limit is 0 (unlimited) or more", usage)
+	}
+	if role != "bootstrap" {
+		return usage, nil
+	}
+	if !usageSet {
+		return 1, nil
+	}
+	if usage != 1 {
+		return 0, fmt.Errorf("--role bootstrap is one use: --usage %d refused (leave --usage out or pass 1; "+
+			"a key for more than one peer takes --role admin, operator or peer)", usage)
+	}
+	return 1, nil
+}
+
+// setupKeyType is the NetBird key type stored for a usage limit. A one-use key
+// is stored as NetBird's one-off type, which management holds to one use
+// whatever usage_limit later reads; every other limit is a reusable key.
+func setupKeyType(usage int) string {
+	if usage == 1 {
+		return "one-off"
+	}
+	return "reusable"
 }
 
 func runCreateSetupKey(ctx context.Context, span trace.Span, dsn, accountID, role, ttl, name string, usage int, idempotencyKey string, autoGroups []string) error {
@@ -585,12 +628,12 @@ INSERT INTO setup_keys (
   revoked, used_times, usage_limit, ephemeral,
   auto_groups
 ) VALUES (
-  $1, $2, $3, $4, $5, 'reusable',
+  $1, $2, $3, $4, $5, $9,
   NOW(), NOW() + $6::interval, NOW(),
   false, 0, $7, false,
   $8
 ) ON CONFLICT (id) DO NOTHING`, skID, accountID, keyHash, keySecret, name,
-				fmt.Sprintf("%d seconds", int(d.Seconds())), usage, autoGroupsJSON)
+				fmt.Sprintf("%d seconds", int(d.Seconds())), usage, autoGroupsJSON, setupKeyType(usage))
 			if err != nil {
 				return "", fmt.Errorf("insert setup_key: %w", err)
 			}
@@ -602,6 +645,10 @@ INSERT INTO setup_keys (
 			fmt.Printf("setup_key_id: %s\n", skID)
 			fmt.Printf("plaintext:    %s\n", plaintext)
 			fmt.Printf("expires_in:   %s\n", d)
+			// The limit and type as stored, so a caller reports what the row
+			// holds and never a constant of its own.
+			fmt.Printf("usage_limit:  %d\n", usage)
+			fmt.Printf("type:         %s\n", setupKeyType(usage))
 			fmt.Println()
 			fmt.Println("IMPORTANT: plaintext is shown ONCE. Hand it to the peer; the DB only")
 			fmt.Println("stores the SHA256 hash. Use it with: netbird up --setup-key <plaintext>")

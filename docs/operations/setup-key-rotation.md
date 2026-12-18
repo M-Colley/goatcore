@@ -36,6 +36,12 @@ Four roles with distinct TTLs + usage-limits. All defined in
 | `operator` | 30 days | 25 peers | Regional-ops engineer bringing up peers over a rollout window. Rotated monthly. |
 | `peer` | 7 days | 1 peer | One-time single-device key baked into an offline enrollment bundle OR handed out for a single device enrollment. Revoked on first use. |
 
+**The `bootstrap` limit is enforced where the key is minted.** `mgmt-host-bootstrap
+create-setup-key --role bootstrap` stores one use (NetBird type `one-off`) and
+refuses any other `--usage`. `site-bootstrap.yml` passes `--usage 1`, shows the
+limit the CLI reports for the stored row, and stops before showing the plaintext
+if that limit is not 1. Built.
+
 **Why `peer` is 7 days, and how to ask for longer.** This default was 90 days
 until 2026-08-18. A welcome package is written to be acted on the day it lands —
 the credential is emailed alongside the instructions for using it — so a
