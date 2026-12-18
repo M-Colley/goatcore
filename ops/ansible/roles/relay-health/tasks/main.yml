@@ -1352,15 +1352,16 @@
     - not (relay_health_standalone | bool)
     - relay_health_oauth2_proxy_listener_plain | bool
 
+# An ingest that does not answer within the retries fails the play here, so the
+# ledger row below stays pending.
 - name: relay-health | wait for the front door to reach relay-metrics-ingest on :8090/healthz
   ansible.builtin.command:
     argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://relay-metrics-ingest:8090/healthz"]
-  retries: 10
-  delay: 2
   register: relay_metrics_ingest_ping
   until: relay_metrics_ingest_ping.rc == 0
+  retries: 30
+  delay: 2
   changed_when: false
-  failed_when: false
   when:
     - not (relay_health_standalone | bool)
     - relay_metrics_ingest_enabled | default(true) | bool

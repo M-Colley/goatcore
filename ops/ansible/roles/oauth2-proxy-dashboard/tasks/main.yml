@@ -132,16 +132,16 @@
     frontdoor_network: "{{ dashboard_oauth2_proxy_frontdoor_network }}"
 
 # The sidecar publishes no port; the front door asks it for /ping over the
-# network they share.
+# network they share. A sidecar that does not answer within the retries fails
+# the play here, so the ledger row below stays pending.
 - name: Wait for the front door to reach {{ dashboard_oauth2_proxy_service }} on :4180/ping
   ansible.builtin.command:
     argv: [docker, exec, traefik, wget, -q, -T, "5", -O, /dev/null, "http://{{ dashboard_oauth2_proxy_service }}:4180/ping"]
-  retries: 10
-  delay: 2
   register: dashboard_proxy_ping
   until: dashboard_proxy_ping.rc == 0
+  retries: 30
+  delay: 2
   changed_when: false
-  failed_when: false
 
 - name: Print deploy summary
   ansible.builtin.debug:

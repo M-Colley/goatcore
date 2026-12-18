@@ -314,6 +314,7 @@
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ id_admin_console_host_port | default(8088) }}/healthz"
     status_code: 200
+    timeout: 5
   register: id_console_ping
   until: id_console_ping.status | default(0) == 200
   retries: 30

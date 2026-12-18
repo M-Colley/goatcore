@@ -1,9 +1,11 @@
-"""id-admin-console and oauth2-proxy-id-console: an unhealthy service fails the deploy.
+"""Roles that probe a web service after they start it: an unhealthy service fails the deploy.
 
-Each role probes its service after it starts it and then promotes its rollback
-ledger row. The probe task is taken out of the role's tasks/main.yml by its
-register name and run in a play on localhost: the console's against a stand-in
-HTTP server, the proxy's with a stand-in `docker` on PATH. Only the delay and
+Covers id-admin-console, oauth2-proxy-id-console, oauth2-proxy-dashboard and the
+metrics ingest of relay-health. Each role probes its service after it starts it
+and then promotes its rollback ledger row. The probe task is taken out of the
+role's tasks/main.yml by its register name and run in a play on localhost: the
+console's against a stand-in HTTP server, the others, which ask from inside the
+front door's container, with a stand-in `docker` on PATH. Only the delay and
 the retry count are changed. The play must stop at a service that never
 answers, and go on once it does. Also checks that the ledger promotion comes
 after the probe.
@@ -27,7 +29,14 @@ import yaml
 
 ROLES = Path(__file__).resolve().parents[2] / "roles"
 CONSOLE = ("id-admin-console", "id_console_ping")
-PROXY = ("oauth2-proxy-id-console", "id_console_proxy_ping")
+# role, register, the address the front door asks, the variables the task reads
+FROM_FRONT_DOOR = (
+    ("oauth2-proxy-id-console", "id_console_proxy_ping", "http://oauth2-proxy-id-console:4180/ping", {}),
+    ("oauth2-proxy-dashboard", "dashboard_proxy_ping", "http://oauth2-proxy-dashboard-admin:4180/ping",
+     {"dashboard_oauth2_proxy_service": "oauth2-proxy-dashboard-admin"}),
+    ("relay-health", "relay_metrics_ingest_ping", "http://relay-metrics-ingest:8090/healthz",
+     {"relay_health_standalone": False, "relay_metrics_ingest_enabled": True}),
+)
 RETRIES = 2  # so a probe asks three times
 
 
@@ -133,44 +142,41 @@ class ConsoleHealthGate(NeedsAnsible):
         self.assertFalse(past, out)
 
 
-class ProxyHealthGate(NeedsAnsible):
-    def probe(self, fails):
-        """The stand-in docker fails the first `fails` probes. Returns also the number of probes."""
-        with tempfile.TemporaryDirectory() as tmp:
-            calls = Path(tmp) / "calls"
-            calls.touch()
-            fake = Path(tmp) / "docker"
-            fake.write_text(textwrap.dedent(f"""\
-                #!/bin/sh
-                case "$*" in
-                  "exec traefik wget "*" http://oauth2-proxy-id-console:4180/ping") ;;
-                  *) echo "unexpected: $*" >&2; exit 2 ;;
-                esac
-                echo asked >> '{calls}'
-                [ "$(wc -l < '{calls}')" -gt {fails} ]
-                """))
-            fake.chmod(0o755)
-            rc, past, out = run_probe(*PROXY, path=tmp)
-            return rc, past, out, len(calls.read_text().splitlines())
+class FrontDoorHealthGate(NeedsAnsible):
+    def check(self, fails, rc_is_zero, asked):
+        """The stand-in docker fails the first `fails` probes of each role's service."""
+        for role, register, url, play_vars in FROM_FRONT_DOOR:
+            with self.subTest(role=role), tempfile.TemporaryDirectory() as tmp:
+                calls = Path(tmp) / "calls"
+                calls.touch()
+                fake = Path(tmp) / "docker"
+                fake.write_text(textwrap.dedent(f"""\
+                    #!/bin/sh
+                    case "$*" in
+                      "exec traefik wget "*" {url}") ;;
+                      *) echo "unexpected: $*" >&2; exit 2 ;;
+                    esac
+                    echo asked >> '{calls}'
+                    [ "$(wc -l < '{calls}')" -gt {fails} ]
+                    """))
+                fake.chmod(0o755)
+                rc, past, out = run_probe(role, register, path=tmp, **play_vars)
+                self.assertEqual(len(calls.read_text().splitlines()), asked, out)
+                self.assertEqual((rc == 0, past), (rc_is_zero, rc_is_zero), out)
 
-    def test_a_proxy_that_answers_passes(self):
-        rc, past, out, asked = self.probe(fails=0)
-        self.assertEqual((rc, past, asked), (0, True, 1), out)
+    def test_a_service_that_answers_passes(self):
+        self.check(fails=0, rc_is_zero=True, asked=1)
 
-    def test_a_proxy_that_becomes_healthy_passes(self):
-        rc, past, out, asked = self.probe(fails=1)
-        self.assertEqual((rc, past, asked), (0, True, 2), out)
+    def test_a_service_that_becomes_healthy_passes(self):
+        self.check(fails=1, rc_is_zero=True, asked=2)
 
-    def test_a_proxy_that_never_answers_fails_the_play(self):
-        rc, past, out, asked = self.probe(fails=99)
-        self.assertEqual(asked, RETRIES + 1, out)
-        self.assertNotEqual(rc, 0, out)
-        self.assertFalse(past, out)
+    def test_a_service_that_never_answers_fails_the_play(self):
+        self.check(fails=99, rc_is_zero=False, asked=RETRIES + 1)
 
 
 class LedgerAfterHealth(unittest.TestCase):
     def test_the_ledger_is_promoted_after_the_probe(self):
-        for role, register in (CONSOLE, PROXY):
+        for role, register in (CONSOLE, *(probe[:2] for probe in FROM_FRONT_DOOR)):
             with self.subTest(role=role):
                 promotes = [i for i, t in enumerate(role_tasks(role))
                             if t.get("ansible.builtin.include_role", {}).get("tasks_from") == "promote"]
