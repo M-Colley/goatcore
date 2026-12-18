@@ -76,9 +76,9 @@ canonical_set:
     notes:
       - "Docker Hub upstream; multi-arch index preserved by crane copy."
 
-  - upstream_name: ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9
+  - upstream_name: ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5563db1
     canonical_name: kratos
-    digest: sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409
+    digest: sha256:c67010fd1fa59d2f37c0b8329aec1f343c0275c28aee2486ee5f5b8c6ceb01ef
     sign_anchor: goat-first-party
     consumers: [mgmt-host]
     notes:

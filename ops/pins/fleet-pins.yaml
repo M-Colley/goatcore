@@ -159,9 +159,9 @@ components:
     image_workflow: .github/workflows/ory-fips-image.yml
     ledger_component: ory-kratos
     deploy_playbook: ory-deploy.yml
-    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409
-    # the commit its sha-5e257e9 image was built from
-    source_commit: 5e257e97855b46bb0ba3f087882d04056a6d7e5e
+    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-kratos-fips:sha-5563db1@sha256:c67010fd1fa59d2f37c0b8329aec1f343c0275c28aee2486ee5f5b8c6ceb01ef
+    # the commit its sha-5563db1 image was built from
+    source_commit: 5563db177aedabd055652e01d01d821937629199
   ory-hydra:
     owns_state: true
     rollback: pin-revert

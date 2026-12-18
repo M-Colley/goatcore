@@ -1,6 +1,6 @@
 ---
 # Defaults for the `ory` role. Per-site overrides via group_vars or -e.
-ory_kratos_image: "ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409"
+ory_kratos_image: "ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5563db1@sha256:c67010fd1fa59d2f37c0b8329aec1f343c0275c28aee2486ee5f5b8c6ceb01ef"
 ory_hydra_image: "ghcr.io/usareur-af/goat-ory-hydra-fips:sha-5e257e9@sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9"
 # Patched consent UI per ADR 0857 — overlay-only image that forwards
 # Kratos `metadata_public.groups` (never traits, GHSA-9v3v) into the OIDC

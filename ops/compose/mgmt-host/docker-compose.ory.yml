@@ -49,7 +49,7 @@ services:
   # One-shot migration container — applies Kratos schema, then exits.
   # Re-runs are idempotent (Kratos's migrate is safe to re-apply).
   kratos-migrate:
-    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409}
+    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5563db1@sha256:c67010fd1fa59d2f37c0b8329aec1f343c0275c28aee2486ee5f5b8c6ceb01ef}
     # GHSA-6x9h: no capabilities. In particular no CAP_NET_RAW, which a
     # container on the shared mgmt bridge could use to ARP-spoof a
     # neighbour's address. Verified to start and serve without any.
@@ -71,7 +71,7 @@ services:
   # Kratos — identity management. Public API for browser flows; admin API
   # for `kratos identity import` and similar.
   kratos:
-    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409}
+    image: ${ORY_KRATOS_IMAGE:-ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5563db1@sha256:c67010fd1fa59d2f37c0b8329aec1f343c0275c28aee2486ee5f5b8c6ceb01ef}
     # GHSA-6x9h: no capabilities. In particular no CAP_NET_RAW, which a
     # container on the shared mgmt bridge could use to ARP-spoof a
     # neighbour's address. Verified to start and serve without any.
