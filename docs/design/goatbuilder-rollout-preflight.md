@@ -137,7 +137,38 @@ The script avenue is `ops/scripts/deploy-component.sh --preflight` and the share
 prints the same three facts ([ADR 1201](../adr/1201-two-avenues-scripts-documented-cli-supported.md)).
 The CLI verb is the supported path; the script is documented and kept coherent.
 
+## The whole goatnet, every night: `deployability`
+
+Status: **designed, not built** ([ADR 1354](../adr/1354-a-read-only-verb-checks-every-night-that-each-goatnet-can-be-deployed.md)).
+
+`preflight` answers for one component, when a person is about to deploy it. `goatbuilder deployability
+--env <goatnet>` will answer for every pinned component and every member group, and a timer will run it
+each night. It changes nothing on the goatnet.
+
+```text
+goatbuilder deployability --env zagros_dev
+ok        secret     GRAFANA_ADMIN_PASS
+fail      secret     PORTAL_DB_PASS          the store has no such item                 owner: platform
+fail      host       mgmt-zagros-dev-02      no data within 15 s through the door       owner: network
+unknown   ladder     portal                  the rung below did not answer              owner: platform
+excluded  exclusion  zagros_dev_c_hosts      hardware returned for repair
+```
+
+| Part | Where it comes from | Status |
+|---|---|---|
+| the plan, the pins and the ladder gate | `push::plan`, `pins.rs`, `ladder.rs` | built, used by `deploy` |
+| the source check | `fresh.rs` | built, used by `deploy` |
+| whether a host answers, and whether it is the host the inventory names | new, and `deploy` calls the same function | designed |
+| one row per secret reference, resolved without showing a value | `ops/secrets/posture.py` proves one 1Password reference today | designed |
+| owners and exclusions | `ops/goatbuilder/deployability.yaml` in the overlay | designed |
+| new, standing and cleared rows, and the timer | `--since`, `ops/scripts/systemd/` | designed |
+
+`preflight` and `deploy` keep their own checks. A clean night does not replace them, because a host or a
+pin can change before the deploy starts.
+
 ## Exit codes
+
+These are `preflight`'s codes.
 
 | Exit | Meaning |
 |---|---|
