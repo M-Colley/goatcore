@@ -1,0 +1,13 @@
+code: GB-653
+tool: goatbuilder
+title: an octo-pod's receiving site is not supplied
+what: "An octo-pod's audit records name the site that receives its data, and octo-pod has no default for it. ops/ansible/octo-pod-deploy.yml takes the name from `octo_pod_receiving_site` in the group_vars of the pod's group, or from the group's `site_id`. The group has neither, or the value is not a site name. The play stopped before it installed anything."
+causes:
+  - "the pod's group is not a child of its site's group, so it has no `site_id`, and it declares no `octo_pod_receiving_site`"
+  - the name has a character other than letters, digits, dots, dashes and underscores, or does not start with a letter or digit
+fixes:
+  - "set `octo_pod_receiving_site: <site>` in the group_vars of the pod's group, then deploy again"
+read: ops/goatbuilder/targets/README.md
+matches:
+  - "GB-653 the pod's receiving site is not supplied"
+exit: 1

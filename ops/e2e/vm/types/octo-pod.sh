@@ -13,6 +13,8 @@ OCTO_POD_NEXT_DEB="octo-pod_0.6.1_all.deb"
 # small-computer on arm64.
 VM_FAMILY="${VM_FAMILY:-$([ "$VM_ARCH" = arm64 ] && echo small-computer || echo host-class)}"
 HOST_VARS="platform_family: $VM_FAMILY"
+# The site that receives the pod's data; the play refuses a pod with none (GB-653).
+GROUP_VARS="octo_pod_receiving_site: $SITE"
 # The pod's containers and their images.
 VM_MEM=4096
 COMPONENTS="  octo-pod:

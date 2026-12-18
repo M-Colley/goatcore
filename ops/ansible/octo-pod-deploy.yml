@@ -19,15 +19,22 @@
 #   3. `octo-pod bootstrap` prepares the box;
 #   4. a machine with no pod identity gets one, named for the machine, with
 #      `octo-pod init`; one that has an identity keeps it;
-#   5. `octo-pod apply` converges it and `octo-pod verify` must pass.
-# When step 2 to 5 fails, the play removes the component's `current` link
+#   5. where the release has `octo-pod set-site`, the pod's receiving site is
+#      set to the deployment's; a release without it has no site to set;
+#   6. `octo-pod apply` converges it and `octo-pod verify` must pass.
+# When step 2 to 6 fails, the play removes the component's `current` link
 # before it fails, so `goatbuilder verify` reports the host not converged
 # rather than reading the package that is in place. The ledger row of the
 # attempt stays.
 # A rollback installs the package before and converges again: octo-pod's
 # identity and what the pod kept stay as they are, as octo-pod's own rollback
-# leaves them. The pod captures and keeps locally; it releases no feed to the
+# leaves them, but for the receiving site, which is the deployment's. The pod captures and keeps locally; it releases no feed to the
 # fabric until its owner gives it a fabric slot, which is not this play's.
+#
+# What a deployment supplies, in the group_vars of the pod's group (GB-653 names it):
+#   octo_pod_receiving_site   the site that receives the pod's data, which its audit
+#                             records name; unset, the group's site_id
+# With neither, the play stops before it installs anything.
 - name: octo-pod | install the verified release, then the pod's own steps
   hosts: "{{ target | mandatory }}"
   gather_facts: true
@@ -35,7 +42,21 @@
   vars:
     octo_pod_cli: /opt/octo-pod/bin/octo-pod
     octo_pod_etc: /etc/octo-pod
+    _op_site: "{{ octo_pod_receiving_site | default(site_id | default('', true), true) | string }}"
     _op_current: "{{ release_file_root | default('/opt/goat/releases') }}/{{ release_file_component }}/current"
+  pre_tasks:
+    # octo-pod's own rule for a site's name.
+    - name: octo-pod | the deployment supplies the pod's receiving site
+      ansible.builtin.assert:
+        that:
+          - "_op_site is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')"
+          - "'\n' not in _op_site"
+        fail_msg: >-
+          GB-653 the pod's receiving site is not supplied: set octo_pod_receiving_site in the
+          group_vars of {{ target }} to the name of the site that receives the pod's data
+          (letters, digits, dots, dashes and underscores, the first a letter or digit).
+          Nothing was installed.
+        quiet: true
   roles:
     - role: release-file
   tasks:
@@ -121,6 +142,28 @@
         - name: octo-pod | an identity for a pod that has none
           ansible.builtin.command: "{{ octo_pod_cli }} init --pod {{ inventory_hostname }}"
           when: not _op_inventory.stat.exists
+          changed_when: true
+
+        # `octo-pod help` lists the release's commands and exits 1. apply refuses a
+        # pod with no site where the release needs one, so a wrong answer here stops there.
+        - name: octo-pod | the commands this release has
+          ansible.builtin.command: "{{ octo_pod_cli }} help"
+          register: _op_help
+          changed_when: false
+          failed_when: _op_help.rc not in [0, 1]
+
+        - name: octo-pod | whether the pod declares this site
+          ansible.builtin.command:
+            argv: [grep, -rqsxF, --include=00-site.yml, 'audit_receiving_site: "{{ _op_site }}"', "{{ octo_pod_etc }}/host_vars"]
+          register: _op_site_declared
+          changed_when: false
+          failed_when: _op_site_declared.rc not in [0, 1]
+          when: "'octo-pod set-site' in _op_help.stdout ~ _op_help.stderr"
+
+        - name: octo-pod | the pod's receiving site is the deployment's
+          ansible.builtin.command:
+            argv: ["{{ octo_pod_cli }}", set-site, "{{ _op_site }}"]
+          when: _op_site_declared.rc | default(0) == 1
           changed_when: true
 
         - name: octo-pod | apply (converge the pod)

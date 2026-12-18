@@ -241,9 +241,21 @@ entry's own keys when it starts. As with `tap`, one host_vars file sets it.
 `octo-pod.yaml` names the release component `octo-pod`, as the tap names
 goatrope. Where the pins have a release pin of it for the pod's group, phase 13
 runs `ops/ansible/octo-pod-deploy.yml`: the verified package, then octo-pod's
-own `bootstrap`, `init --pod <machine>` for a pod with no identity, `apply` and
-`verify`. Where they have none, phase 13 is a declared skip. The public pins have
-no octo-pod row; a deployment with pods declares it in its own:
+own `bootstrap`, `init --pod <machine>` for a pod with no identity, `set-site`
+where the release has it, `apply` and `verify`. Where they have none, phase 13 is
+a declared skip.
+
+The group_vars of the pod's group name the site that receives the pod's data,
+which the pod's audit records carry:
+
+```yaml
+octo_pod_receiving_site: zagros
+```
+
+Unset, it is the group's `site_id`. With neither, phase 13 stops before it
+installs anything (GB-653). The deployment's value replaces one set on the pod.
+
+The public pins have no octo-pod row; a deployment with pods declares it in its own:
 
 ```yaml
   octo-pod:
