@@ -22,6 +22,13 @@
 # `--check` compares against the committed file so drift is caught; it cannot
 # catch a variable no code names literally.
 #
+# WHAT --check COMPARES. Every variable, family template, goatnet prefix and
+# each variable's own documentation, exactly. It does not compare the line
+# above each singleton that names the files reading it: that line changes when
+# any pull request adds or moves a reader, and comparing it made the committed
+# file stale for every other open pull request at once. A regeneration still
+# writes the reader lines; --check alone ignores them.
+#
 # THE PER-GOATNET SECTION is the part that matters for standing up a new
 # environment. Most secrets come in families — ZAGROS_PROD_PG_PASS,
 # VEGA_PG_PASS, NOVA_PG_PASS — so the file emits the FAMILY once as
@@ -37,6 +44,7 @@
 #   ops/scripts/generate-envrc-example.py --stdout   # print, write nothing
 
 import argparse
+import difflib
 import os
 import re
 import subprocess
@@ -308,6 +316,42 @@ def render(found):
     return "\n".join(L).rstrip() + "\n"
 
 
+# The line render() writes above a singleton: the files that read it, comma-
+# separated, " …" when there are more. A first line of any other shape (a note
+# written by hand) is compared, not dropped.
+READER_LINE = re.compile(r"# ([^\s,]+(?:, [^\s,]+)*)(?: …)?")
+
+
+def is_reader_line(line, readers):
+    """True when `line` lists files: each entry holds a "/" or a "." (a path),
+    or is a file the scan found reading a variable (a root file: Makefile)."""
+    m = READER_LINE.fullmatch(line)
+    return bool(m) and all("/" in f or "." in f or f in readers
+                           for f in m.group(1).split(", "))
+
+
+def without_reader_lines(text, readers=frozenset()):
+    """`text` minus each singleton's reader-file line, for --check.
+
+    A singleton is a blank-line-separated block whose last line is
+    `export NAME=""`; render() writes the files that read NAME as its first
+    line. Only a line of that shape is dropped: `# source:` notes and any
+    other comment stay and are compared. Family templates end in a commented
+    `# export <ENV>_...` and are left whole. The text's trailing newlines are
+    kept, so a lost or added final newline still differs.
+    """
+    body = text.rstrip("\n")
+    tail = text[len(body):]
+    out = []
+    for b in body.split("\n\n"):
+        lines = b.split("\n")
+        if (len(lines) >= 2 and lines[-1].startswith("export ")
+                and is_reader_line(lines[0], readers)):
+            lines = lines[1:]
+        out.append("\n".join(lines))
+    return "\n\n".join(out) + tail
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -316,7 +360,9 @@ def main():
     ap.add_argument("--stdout", action="store_true", help="print, write nothing")
     args = ap.parse_args()
 
-    body = render(scan())
+    found = scan()
+    body = render(found)
+    readers = frozenset(f for meta in found.values() for f in meta["files"])
 
     if args.stdout:
         sys.stdout.write(body)
@@ -330,11 +376,18 @@ def main():
             print("FAIL: .envrc.example is missing. Run "
                   "ops/scripts/generate-envrc-example.py", file=sys.stderr)
             return 1
-        if current != body:
+        want = without_reader_lines(body, readers)
+        have = without_reader_lines(current, readers)
+        if want != have:
             print("FAIL: .envrc.example is stale — the repo reads a different set "
                   "of environment variables than the file documents.\n"
                   "      Run: ops/scripts/generate-envrc-example.py",
                   file=sys.stderr)
+            diff = difflib.unified_diff(have.splitlines(), want.splitlines(),
+                                        ".envrc.example (committed)",
+                                        ".envrc.example (generated)", lineterm="", n=1)
+            for line in list(diff)[:60]:
+                print(line, file=sys.stderr)
             return 1
         n = body.count("\nexport ") + body.count("\n# export <ENV>_")
         print(f"ok: .envrc.example matches the {n} variables the repo reads")
