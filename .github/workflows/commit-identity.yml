@@ -27,11 +27,9 @@ on:
     types: [created, deleted]
   merge_group:
 
+# Read-only at the top; the one job holds the writes it needs (rule W3).
 permissions:
   contents: read
-  statuses: write        # the verdict
-  pull-requests: write   # one comment that says what to do
-  issues: write          # the same comment, through the issues API
 
 concurrency:
   group: commit-identity-${{ github.event.pull_request.number || github.event.issue.number || github.sha }}
@@ -48,6 +46,11 @@ jobs:
           && startsWith(github.event.comment.body, '/email-ok'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write        # the verdict
+      pull-requests: write   # one comment that says what to do
+      issues: write          # the same comment, through the issues API
     steps:
       - name: the check, from goatcore main
         # nosemgrep: yaml.github-actions.security.pull-request-target-code-checkout.pull-request-target-code-checkout
