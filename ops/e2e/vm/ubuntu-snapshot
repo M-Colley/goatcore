@@ -1,0 +1,10 @@
+# The dated Ubuntu the VM harness (vm.sh) builds every machine from, so a run never
+# reads an archive that moves under it. Moved together, by a pull request:
+#   snapshot  the snapshot.ubuntu.com point in time every amd64 guest's apt reads;
+#             it must not be older than any image below.
+#   image     each release's dated cloud-image build directory under
+#             cloud-images.ubuntu.com/releases/<release>/.
+# arm64 guests keep ports.ubuntu.com: snapshot.ubuntu.com serves no ports archive.
+snapshot 20261215T000000Z
+image 24.04 release-20261213
+image 26.04 release-20261212

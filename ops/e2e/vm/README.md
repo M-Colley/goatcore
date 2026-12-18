@@ -9,6 +9,14 @@ cache (`VM_IMAGES`, default `~/.cache/goat-vm-images`).
 - The image is held to the release's `SHA256SUMS`, and that file to Ubuntu's
   signature where `gpgv` and the `ubuntu-cloudimage-keyring` package are
   installed. The record says which.
+- Every machine is built from the dated Ubuntu in `ubuntu-snapshot`: the
+  release's dated cloud-image build (`release-YYYYMMDD/`), and on amd64 an apt
+  that reads `snapshot.ubuntu.com` at the pinned time, set by the cloud-init seed,
+  so a run never reads an archive that moves under it. arm64 machines keep
+  `ports.ubuntu.com`, which the snapshot service does not serve.
+  `VM_SNAPSHOT=none` leaves apt on the image's own sources. A pull request moves
+  the pins; `tests/test_vm_ubuntu_snapshot.py` refuses a snapshot time older
+  than an image it serves.
 - KVM when the VM's architecture is this machine's and `/dev/kvm` is usable, else
   emulation. A machine with no emulator for the architecture runs it from the
   container in `Dockerfile`. The record's `accel` says which.

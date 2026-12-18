@@ -4053,6 +4053,9 @@ export VM_MEM=""
 # ops/e2e/vm/vm.sh
 export VM_PID=""
 
+# ops/e2e/vm/vm.sh
+export VM_PIN=""
+
 # ops/e2e/vm/run.sh
 export VM_PORT=""
 
@@ -4064,6 +4067,9 @@ export VM_ROOT_BUS=""
 
 # ops/e2e/vm/types/simple-boundary.sh
 export VM_SBN_FIPS=""
+
+# ops/e2e/vm/vm.sh
+export VM_SNAPSHOT=""
 
 # ops/e2e/vm/vm.sh
 export VM_TAP_FAREND=""

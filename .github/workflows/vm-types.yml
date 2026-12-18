@@ -476,7 +476,9 @@ jobs:
         id: base
         run: |
           set -euo pipefail
-          sha="$(curl -fsSL --retry 3 https://cloud-images.ubuntu.com/releases/24.04/release/SHA256SUMS | sed -n 's/^\([0-9a-f]\{64\}\) [ *]ubuntu-24.04-server-cloudimg-arm64.img$/\1/p')"
+          dated="$(awk '$1 == "image" && $2 == "24.04" {print $3; exit}' ops/e2e/vm/ubuntu-snapshot)"
+          [ -n "$dated" ]
+          sha="$(curl -fsSL --retry 3 "https://cloud-images.ubuntu.com/releases/24.04/$dated/SHA256SUMS" | sed -n 's/^\([0-9a-f]\{64\}\) [ *]ubuntu-24.04-server-cloudimg-arm64.img$/\1/p')"
           [ -n "$sha" ] && echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Cache the prepared image
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -15,6 +15,12 @@ VM_TAP_MODEL="${VM_TAP_MODEL:-e1000}"
 # Sets: VM_ACCEL (kvm|tcg), VM_PID.
 
 VM_BASE="${VM_BASE:-https://cloud-images.ubuntu.com/releases}"
+# VM_PIN: the dated Ubuntu every machine is built from (ops/e2e/vm/ubuntu-snapshot).
+# VM_SNAPSHOT=none leaves a guest's apt on the image's own sources.
+VM_PIN="${VM_PIN:-$(dirname "${BASH_SOURCE[0]}")/ubuntu-snapshot}"
+vm_pin() { # KEY [RELEASE]: the pin file's value for KEY (and RELEASE)
+  awk -v k="$1" -v r="${2:-}" '$1 == k && (r == "" || $2 == r) {print $NF; exit}' "$VM_PIN"
+}
 
 vm_die() { echo "vm: $*" >&2; return 1; }
 
@@ -22,7 +28,10 @@ vm_die() { echo "vm: $*" >&2; return 1; }
 # every use, a cached one included; SHA256SUMS held to Ubuntu's signature where
 # gpgv and the cloud-image keyring are here. VM_SIGNED says whether it was.
 vm_image() {
-  local f="ubuntu-$VM_UBUNTU-server-cloudimg-$VM_ARCH.img" d="$VM_IMAGES/$VM_UBUNTU" base="$VM_BASE/$VM_UBUNTU/release" want got
+  local f="ubuntu-$VM_UBUNTU-server-cloudimg-$VM_ARCH.img" d="$VM_IMAGES/$VM_UBUNTU" base dated want got
+  dated="$(vm_pin image "$VM_UBUNTU")"
+  [ -n "$dated" ] || vm_die "$VM_PIN pins no image for $VM_UBUNTU" || return 1
+  base="$VM_BASE/$VM_UBUNTU/$dated"
   mkdir -p "$d"
   curl -fsSL --retry 3 -o "$VM_WORK/SHA256SUMS" "$base/SHA256SUMS" || vm_die "cannot read $base/SHA256SUMS" || return 1
   export VM_SIGNED=no
@@ -68,6 +77,12 @@ users:
     ssh_authorized_keys: ["$(cat "$VM_WORK/key.pub")"]
 ssh_pwauth: false
 EOF
+  # amd64 apt reads the pinned snapshot: a fixed archive whose indexes and pool agree.
+  local snap="${VM_SNAPSHOT:-$(vm_pin snapshot)}"
+  if [ "$VM_ARCH" = amd64 ] && [ "$snap" != none ]; then
+    [[ "$snap" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || vm_die "snapshot '$snap' is not a YYYYMMDDTHHMMSSZ time" || return 1
+    printf 'apt:\n  primary:\n    - arches: [default]\n      uri: https://snapshot.ubuntu.com/ubuntu/%s\n  security:\n    - arches: [default]\n      uri: https://snapshot.ubuntu.com/ubuntu/%s\n' "$snap" "$snap" >> "$s/user-data"
+  fi
   printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$VM_NAME" "$(date +%s)" "$VM_NAME" > "$s/meta-data"
   # The extra interfaces come up with no address and are not waited for at boot.
   # They are named by their place on the bus, the management one first.
