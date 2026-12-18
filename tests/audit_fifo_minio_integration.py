@@ -74,17 +74,21 @@ def main():
             policy = directory / "policy.json"
             policy.write_bytes(args.policy.read_bytes())
             root.command("admin", "user", "add", "fixture", "fixture-evictor", evict_password)
-            root.command("admin", "policy", "create", "fixture", "fixture-evict", "/tmp/trail.json", source=policy)
+            with open(policy, "rb") as stream:
+                root.command("admin", "policy", "create", "fixture", "fixture-evict", "/dev/stdin", stdin=stream)
             root.command("admin", "policy", "attach", "fixture", "fixture-evict", "--user", "fixture-evictor")
             data = directory / "data.bin"
             data.write_bytes(b"a" * (5 * mib))
             oldest = "z-site/2026/01/01/00/event.ndjson"
-            root.command("cp", "/tmp/trail.json", target + "/" + oldest, source=data)
+            with open(data, "rb") as stream:
+                root.command("pipe", "--quiet", target + "/" + oldest, stdin=stream)
             data.write_bytes(b"b" * (5 * mib))
-            root.command("cp", "/tmp/trail.json", target + "/" + oldest, source=data)
+            with open(data, "rb") as stream:
+                root.command("pipe", "--quiet", target + "/" + oldest, stdin=stream)
             data.write_bytes(b"c" * (30 * mib))
             newest = "a-site/2026/01/01/01/event.ndjson"
-            root.command("cp", "/tmp/trail.json", target + "/" + newest, source=data)
+            with open(data, "rb") as stream:
+                root.command("pipe", "--quiet", target + "/" + newest, stdin=stream)
             before_rows = backend.versions(target)
             old_ids = {row["versionId"] for row in before_rows if row["key"] == oldest}
             assert len(old_ids) == 2, before_rows
@@ -114,7 +118,8 @@ def main():
             cold = "fixture/audit-cold-fixture"
             root.command("mb", "--with-lock", cold)
             root.command("retention", "set", "--default", "COMPLIANCE", "30d", cold)
-            root.command("cp", "/tmp/trail.json", cold + "/evidence.bin", source=data)
+            with open(data, "rb") as stream:
+                root.command("pipe", "--quiet", cold + "/evidence.bin", stdin=stream)
             cold_before = root.used(cold)
             cold_version = root.versions(cold)[0]["versionId"]
             for client in (backend, root):

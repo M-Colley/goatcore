@@ -18,6 +18,33 @@ class Failure(RuntimeError):
     code = 3
 
 
+class QuotaRefused(Failure):
+    """The store refused a write because the bucket is at its hard quota."""
+
+
+# The error code the object store answers a write with when the bucket is at its
+# hard quota (measured on the pinned MinIO server with the pinned mc client).
+QUOTA_CODES = frozenset({"XMinioAdminBucketQuotaExceeded"})
+# After a delete at the quota, the same store accepted writes again about 10 s
+# later. A pass that has freed an hour at the quota retries its record that
+# long before it keeps the record on this host for the next run.
+QUOTA_RETRIES, QUOTA_RETRY_SECONDS = 3, 10
+
+
+def error_codes(output):
+    """The S3 error codes in mc's JSON error rows, ignoring anything unparseable."""
+    codes = set()
+    for line in output.splitlines():
+        try:
+            row = json.loads(line)
+            code = row["error"]["cause"]["error"]["Code"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if isinstance(code, str):
+            codes.add(code)
+    return codes
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Failure("invalid command line: " + message)
@@ -48,11 +75,11 @@ class MC:
     def __init__(self, config):
         self.config = config
 
-    def command(self, *args, source=None):
+    def command(self, *args, stdin=None):
         argv = ["docker", "run", "--rm", "--network", "host", "--env-file",
                 self.config["env_file"]]
-        if source is not None:
-            argv += ["-v", str(source) + ":/tmp/trail.json:ro"]
+        if stdin is not None:
+            argv += ["--interactive"]
         ca_path = self.config.get("ca_path") or ""
         config_dir = []
         if ca_path:
@@ -75,7 +102,8 @@ class MC:
         output = bytearray()
         selector = selectors.DefaultSelector()
         try:
-            process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            process = subprocess.Popen(argv, stdin=stdin if stdin is not None else subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             selector.register(process.stdout, selectors.EVENT_READ)
             deadline = time.monotonic() + self.TIMEOUT
             while selector.get_map():
@@ -102,6 +130,8 @@ class MC:
                     process.wait()
                 process.stdout.close()
         if process.returncode:
+            if error_codes(output) & QUOTA_CODES:
+                raise QuotaRefused("mc " + args[0] + " refused: the bucket is at its quota")
             raise Failure("mc " + args[0] + " failed; credentials and provider output withheld")
         try:
             rows = [json.loads(line) for line in output.splitlines() if line.strip()]
@@ -125,8 +155,12 @@ class MC:
             raise Failure("version removal returned no confirmation")
 
     def trail(self, source, target):
-        if not self.command("cp", "/tmp/trail.json", target, source=source):
-            raise Failure("eviction trail upload returned no confirmation")
+        # The journal stays 0600 root: the evictor opens it and streams it to
+        # mc on standard input, so the non-root client image never reads a
+        # host file.
+        with open(source, "rb") as stream:
+            if not self.command("pipe", "--quiet", target, stdin=stream):
+                raise Failure("eviction trail upload returned no confirmation")
 
 
 def validate(config):
@@ -204,6 +238,29 @@ def metrics(config, used, prefixes, freed, result, total, over_high=0):
     os.replace(name, directory / "audit_fifo_evict.prom")
 
 
+def report_held(pending):
+    """The eviction record is on this host only. Say so on every run, until it
+    uploads; the run publishes last_result 3, which AuditEvictorOperationFailed
+    alerts on."""
+    if pending.exists():
+        print("audit-fifo-evict: ERROR the eviction record is held on this host, "
+              "not yet in the bucket; it is retried first on every run: " + str(pending))
+
+
+def upload_record(backend, source, target, freed_at_quota):
+    """Upload the eviction record; retry a quota refusal only after this pass
+    has deleted at the quota, when room is on its way."""
+    left = QUOTA_RETRIES if freed_at_quota else 0
+    while True:
+        try:
+            return backend.trail(source, target)
+        except QuotaRefused:
+            if not left:
+                raise
+            left -= 1
+            time.sleep(QUOTA_RETRY_SECONDS)
+
+
 def run(config, backend, evict=False):
     validate(config)
     directory = Path(config["state_dir"])
@@ -221,9 +278,35 @@ def run(config, backend, evict=False):
     journal = None
     over = lambda: 1 if used >= quota * config["high_pct"] // 100 else 0
     try:
+        result = 3
+        # The record of an earlier pass that is still on this host goes to the
+        # bucket first, on every run, measure-only ones included, before even
+        # the usage read, so a failed measurement never keeps it here. A journal
+        # surviving a crash records both confirmed and pending actions.
+        # quota_full: the store refuses every write, the trail included, until
+        # something is deleted. Refusing to delete then would leave the bucket
+        # full for good, so the pass frees the oldest hour only, with its record
+        # kept on this host, and uploads the record once there is room. Any
+        # other upload failure raises here, before anything is deleted.
+        quota_full, held = False, None
+        if pending.exists():
+            previous = json.loads(pending.read_text())
+            if not previous["trail_key"].startswith(config["trail_prefix"] + "/"):
+                raise Failure("pending trail target is outside the configured trail")
+            try:
+                backend.trail(pending, target + "/" + previous["trail_key"])
+                pending.unlink()
+            except QuotaRefused:
+                held = previous
+        # With nothing held, a failed usage read is a measurement failure (1);
+        # with a record still held, it is an operation failure (3).
+        result = 3 if held is not None else 1
         used = backend.used(target)
         result = 3
         if not evict:
+            if held is not None:
+                # A held record is an operation failure, whatever the mode.
+                return 3
             # The finally block publishes `result`, so it carries this pass's
             # outcome: 4 over high-water, 0 below it.
             result = 4 if over() else 0
@@ -236,14 +319,10 @@ def run(config, backend, evict=False):
                       "high-water mark and eviction is DISABLED (measure-only)")
                 return 4
             return 0
-        # A previous pass must be auditable before a new destructive pass.
-        # A journal surviving a crash records both confirmed and pending actions.
-        if pending.exists():
-            previous = json.loads(pending.read_text())
-            if not previous["trail_key"].startswith(config["trail_prefix"] + "/"):
-                raise Failure("pending trail target is outside the configured trail")
-            backend.trail(pending, target + "/" + previous["trail_key"])
-            pending.unlink()
+        if held is not None:
+            # This pass continues the held record under the same key.
+            journal, quota_full = held, True
+            journal["quota_refused_passes"] = journal.get("quota_refused_passes", 0) + 1
         if used < quota * config["high_pct"] // 100:
             result = 0
             return 0
@@ -251,12 +330,15 @@ def run(config, backend, evict=False):
         limit = max(quota * config["low_pct"] // 100, used - budget)
         groups = oldest_groups(backend.versions(target), config["trail_prefix"])
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y/%m/%d")
-        journal = {"event": "AuditMiddleTierEviction", "bucket": config["bucket"],
-                   "trail_key": config["trail_prefix"] + "/" + stamp + "/" + str(uuid.uuid4()) + ".json",
-                   "used_before_bytes": used, "byte_budget": budget, "attempts": []}
+        if journal is None:
+            journal = {"event": "AuditMiddleTierEviction", "bucket": config["bucket"],
+                       "trail_key": config["trail_prefix"] + "/" + stamp + "/" + str(uuid.uuid4()) + ".json",
+                       "used_before_bytes": used, "byte_budget": budget, "attempts": []}
         charged = 0
         for group in groups:
             if used <= limit or prefixes >= config["batch_hours"]:
+                break
+            if quota_full and prefixes:
                 break
             if group["size"] > budget - charged:
                 # Never leap over an oversized oldest hour to delete newer data.
@@ -265,6 +347,21 @@ def run(config, backend, evict=False):
             group_attempts = [{**version, "confirmed": False} for version in group["versions"]]
             journal["attempts"].extend(group_attempts)
             atomic_json(pending, journal)
+            if not quota_full:
+                # The plan for this hour is in the bucket before any of its
+                # versions is deleted, so a pass that cannot write its trail
+                # deletes nothing. Any other upload failure ends the pass here.
+                try:
+                    backend.trail(pending, target + "/" + journal["trail_key"])
+                except QuotaRefused:
+                    quota_full = True
+                    journal["quota_refused_passes"] = journal.get("quota_refused_passes", 0) + 1
+                    if prefixes:
+                        # This pass has already made room; the record lands first.
+                        del journal["attempts"][-len(group_attempts):]
+                        atomic_json(pending, journal)
+                        break
+                    atomic_json(pending, journal)
             try:
                 for attempt in group_attempts:
                     backend.remove(target + "/" + attempt["key"], attempt["version"])
@@ -294,7 +391,8 @@ def run(config, backend, evict=False):
             if journal is not None and journal["attempts"]:
                 journal.update(data_used_after_bytes=used, result_before_trail=result)
                 atomic_json(pending, journal)
-                backend.trail(pending, target + "/" + journal["trail_key"])
+                upload_record(backend, pending, target + "/" + journal["trail_key"],
+                              quota_full and prefixes > 0)
                 pending.unlink()
                 used = backend.used(target)
                 freed = max(0, journal["used_before_bytes"] - used)
@@ -302,8 +400,12 @@ def run(config, backend, evict=False):
                     result = 0 if used <= config["quota_gib"] * 2**30 * config["low_pct"] // 100 else 2
         except Failure:
             result = 3
+            report_held(pending)
             metrics(config, used, prefixes, freed, result, total, over_high=over())
             raise
+        if pending.exists():
+            result = 3
+            report_held(pending)
         try:
             metrics(config, used, prefixes, freed, result, total, over_high=over())
         except (OSError, Failure):

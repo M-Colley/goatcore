@@ -113,11 +113,35 @@ admin right):
   The textfile publishes the same value (`last_result` 4) and raises
   `over_high_water`, so the exit code, the metrics and the alerts agree
   (built).
-- Journal each attempted version on local durable storage before removal.
-  Confirmed outcomes are uploaded beneath `ops/eviction/`; failed trail
-  uploads remain pending and block the next destructive pass. The evictor's
-  policy (`ops/minio/policies/audit-evict.json`) explicitly denies deletion of
-  its own trail. Metrics remeasure usage after publishing the trail.
+- Journal each attempted version on local durable storage before removal,
+  and upload that plan beneath `ops/eviction/` before any version of the hour
+  is deleted, so a pass that cannot write its trail deletes nothing (built).
+  Each pass writes one key; every upload is a newer version of it, and the
+  last carries the confirmed outcomes. A failed upload stays pending on the
+  host and blocks the next destructive pass. The evictor's policy
+  (`ops/minio/policies/audit-evict.json`) explicitly denies deletion of its
+  own trail. Metrics remeasure usage after publishing the trail.
+- At the hard quota the store refuses every write, the trail included
+  (`XMinioAdminBucketQuotaExceeded`, measured on the pinned server and client).
+  Deleting nothing then would leave the bucket full for good, so a pass whose
+  plan is refused for that reason alone deletes the oldest hour only, keeps
+  its record on the host, and uploads it when the store has room again; the
+  store accepted writes about 10 seconds after a delete. A pass that still
+  finds the store full continues the same record with one more hour, counted
+  in `quota_refused_passes`. A pass that has freed an hour at the quota
+  retries its record upload 3 times, 10 seconds apart, before it keeps the
+  record on the host. Any other upload failure deletes nothing (built).
+- A record kept on the host is uploaded first on every run, measure-only runs
+  included, before the run does anything else. While it is held, each run
+  prints an `ERROR` line naming it and exits 3, publishing `last_result` 3,
+  so `AuditEvictorOperationFailed` fires until the record is in the bucket.
+  The installation probe accepts only 0 or 4, so a converge while a record
+  is held fails at the probe as well (built).
+- The client image runs as a non-root user (uid 65532 in the pinned image),
+  so the evictor never mounts the journal: it opens the file as root and
+  streams it to `mc pipe` on standard input. The journal stays 0600 in a
+  root-only directory. The integration fixture's client runs as the same uid
+  (built).
 - Persist an actual cumulative hour-prefix counter. Alerting uses its
   `increase` over six hours, so repeated scrapes do not multiply a single pass.
 

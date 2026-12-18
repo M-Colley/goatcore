@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Execute the eviction engine against versioned, mutable fixture state."""
+import contextlib
 import copy
+import io
 import importlib.util
 import json
 import os
@@ -32,6 +34,10 @@ class Backend:
         self.removed = []
         self.trails = []
         self.measure_error = self.delete_error = self.trail_error = False
+        # The number of trail uploads the store refuses as over quota before it
+        # has room again; each deletion frees room in a real store.
+        self.quota_refusals = 0
+        self.events = []
 
     def used(self, target):
         if self.measure_error:
@@ -49,15 +55,28 @@ class Backend:
             raise engine.Failure("wrong version target")
         self.removed.append(matches[0])
         self.rows.remove(matches[0])
+        self.events.append(("remove", identity))
 
     def trail(self, source, target):
         if self.trail_error:
             raise engine.Failure("fixture trail failed")
+        if self.quota_refusals:
+            self.quota_refusals -= 1
+            raise engine.QuotaRefused("fixture bucket at quota")
         self.trails.append((json.loads(source.read_text()), target))
+        self.events.append(("trail", len(self.trails) - 1))
+
+
+# A pass the full store refuses throughout: the plan, then the record and its
+# retries at the end of the pass.
+REFUSED_PASS = 2 + engine.QUOTA_RETRIES
 
 
 class Eviction(unittest.TestCase):
     def setUp(self):
+        delay = engine.QUOTA_RETRY_SECONDS
+        engine.QUOTA_RETRY_SECONDS = 0
+        self.addCleanup(setattr, engine, "QUOTA_RETRY_SECONDS", delay)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name)
@@ -223,10 +242,174 @@ class Eviction(unittest.TestCase):
         with self.assertRaises(engine.Failure):
             engine.run(self.config, backend, evict=True)
         self.assertTrue((self.directory / "pending-pass.json").exists())
-        deleted = len(backend.removed)
+        # A pass that cannot write its trail deletes nothing.
+        self.assertEqual(backend.removed, [])
         with self.assertRaises(engine.Failure):
             engine.run(self.config, backend, evict=True)
-        self.assertEqual(len(backend.removed), deleted)
+        self.assertEqual(backend.removed, [])
+        backend.trail_error = False
+        self.assertEqual(engine.run(self.config, backend, evict=True), 2)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["v1"])
+
+    def test_plan_is_in_the_bucket_before_each_hour_is_deleted(self):
+        backend = Backend([version("site", 1, 40 * MIB, "v1"), version("site", 1, 40 * MIB, "v2"),
+                           version("site", 2, 80 * MIB, "v3")])
+        self.assertEqual(engine.run(self.config, backend, evict=True), 0)
+        kinds = [kind for kind, _ in backend.events]
+        self.assertEqual(kinds, ["trail", "remove", "remove", "trail", "remove", "trail"])
+        first_plan = backend.trails[0][0]["attempts"]
+        self.assertEqual({(a["version"], a["confirmed"]) for a in first_plan},
+                         {("v1", False), ("v2", False)})
+        # One key per pass: each upload is a newer version of the same record.
+        self.assertEqual(len({target for _, target in backend.trails}), 1)
+        self.assertTrue(all(a["confirmed"] for a in backend.trails[-1][0]["attempts"]))
+
+    def test_full_store_frees_only_the_oldest_hour_until_its_record_lands(self):
+        backend = Backend([version("site", hour, 40 * MIB, f"v{hour}") for hour in (1, 2, 3)],
+                          used=1024 * MIB)
+        # The plan, and the record at the end of the pass, are both refused.
+        backend.quota_refusals = REFUSED_PASS
+        with self.assertRaises(engine.QuotaRefused):
+            engine.run(self.config, backend, evict=True)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["v1"])
+        pending = json.loads((self.directory / "pending-pass.json").read_text())
+        self.assertEqual([(a["version"], a["confirmed"]) for a in pending["attempts"]], [("v1", True)])
+        self.assertEqual(pending["quota_refused_passes"], 1)
+        # Still full at the next pass: it frees one more hour under the same record.
+        backend.quota_refusals = REFUSED_PASS
+        with self.assertRaises(engine.QuotaRefused):
+            engine.run(self.config, backend, evict=True)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["v1", "v2"])
+        again = json.loads((self.directory / "pending-pass.json").read_text())
+        self.assertEqual(again["trail_key"], pending["trail_key"])
+        self.assertEqual(again["quota_refused_passes"], 2)
+        # Room again: the record lands first, with both hours, before anything else.
+        backend.ballast -= 200 * MIB
+        self.assertEqual(engine.run(self.config, backend, evict=True), 0)
+        self.assertFalse((self.directory / "pending-pass.json").exists())
+        landed, target = backend.trails[0]
+        self.assertTrue(target.endswith(pending["trail_key"]))
+        self.assertEqual([a["version"] for a in landed["attempts"]], ["v1", "v2"])
+
+    def test_record_lands_in_the_same_pass_once_the_store_accepts_again(self):
+        backend = Backend([version("site", hour, 40 * MIB, f"v{hour}") for hour in (1, 2, 3)],
+                          used=1024 * MIB)
+        # The plan is refused, then the record twice more after the delete.
+        backend.quota_refusals = 3
+        self.assertEqual(engine.run(self.config, backend, evict=True), 2)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["v1"])
+        self.assertFalse((self.directory / "pending-pass.json").exists())
+        self.assertEqual([a["version"] for a in backend.trails[-1][0]["attempts"]], ["v1"])
+
+    def test_a_refused_plan_is_never_retried_before_a_delete(self):
+        # Retries follow a delete only: with nothing freed, one refusal is final.
+        backend = self.held_record()
+        backend.quota_refusals = 1
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(engine.run(self.config, backend), 3)
+        self.assertEqual(backend.quota_refusals, 0)
+
+    def held_record(self):
+        """Leave a record held on the host by a pass the full store refused."""
+        backend = Backend([version("site", hour, 40 * MIB, f"v{hour}") for hour in (1, 2, 3)],
+                          used=1024 * MIB)
+        backend.quota_refusals = REFUSED_PASS
+        with self.assertRaises(engine.QuotaRefused):
+            engine.run(self.config, backend, evict=True)
+        self.assertTrue((self.directory / "pending-pass.json").exists())
+        return backend
+
+    def last_result(self):
+        prom = (self.directory / "audit_fifo_evict.prom").read_text()
+        line = next(l for l in prom.splitlines() if l.startswith("goat_audit_evict_last_result"))
+        return int(line.rsplit(" ", 1)[1])
+
+    def test_a_held_record_uploads_before_the_usage_read(self):
+        # The store has room again but cannot be measured: the record still lands.
+        backend = self.held_record()
+        backend.ballast -= 200 * MIB
+        backend.measure_error = True
+        with self.assertRaises(engine.Failure) as caught:
+            engine.run(self.config, backend)
+        self.assertEqual(caught.exception.code, 1)
+        self.assertFalse((self.directory / "pending-pass.json").exists())
+        self.assertEqual(len(backend.trails), 1)
+        # Still refused and unmeasurable: the record stays held and the run exits 3.
+        backend = self.held_record()
+        backend.quota_refusals = 1
+        backend.measure_error = True
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(engine.Failure) as caught:
+            engine.run(self.config, backend)
+        self.assertEqual(caught.exception.code, 3)
+        self.assertTrue((self.directory / "pending-pass.json").exists())
+        self.assertEqual(self.last_result(), 3)
+
+    def test_only_a_quota_refusal_lets_a_held_record_continue(self):
+        # Condition 1: any other upload failure deletes nothing, held record or not.
+        backend = self.held_record()
+        deleted = list(backend.removed)
+        backend.trail_error = True
+        with self.assertRaises(engine.Failure) as caught:
+            engine.run(self.config, backend, evict=True)
+        self.assertNotIsInstance(caught.exception, engine.QuotaRefused)
+        self.assertEqual(backend.removed, deleted)
+
+    def test_held_record_is_retried_first_on_every_run(self):
+        # Condition 2: the host keeps the record until its upload succeeds, and
+        # each run, measure-only included, uploads it before anything else.
+        backend = self.held_record()
+        key = json.loads((self.directory / "pending-pass.json").read_text())["trail_key"]
+        backend.quota_refusals = 1
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(engine.run(self.config, backend), 3)
+        self.assertTrue((self.directory / "pending-pass.json").exists())
+        backend.events.clear()
+        backend.ballast -= 200 * MIB
+        self.assertEqual(engine.run(self.config, backend), 0)
+        self.assertEqual(backend.events, [("trail", 0)])
+        self.assertTrue(backend.trails[0][1].endswith(key))
+        self.assertFalse((self.directory / "pending-pass.json").exists())
+
+    def test_held_record_logs_an_error_and_raises_the_failed_operation_alert(self):
+        # Condition 3: an error line on every run and last_result 3, which
+        # AuditEvictorOperationFailed alerts on, while the record is held.
+        for evict in (True, False):
+            with self.subTest(evict=evict):
+                self.setUp()
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    backend = self.held_record()
+                self.assertIn("ERROR the eviction record is held on this host", out.getvalue())
+                self.assertEqual(self.last_result(), 3)
+                backend.quota_refusals = REFUSED_PASS
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    try:
+                        result = engine.run(self.config, backend, evict=evict)
+                    except engine.QuotaRefused:
+                        result = 3
+                self.assertEqual(result, 3)
+                self.assertIn("ERROR the eviction record is held on this host", out.getvalue())
+                self.assertEqual(self.last_result(), 3)
+        rules = yaml.safe_load((ROOT / "ops/compose/goat-obs/prometheus/rules/audit-fifo-evict.yml").read_text())
+        exprs = {rule["alert"]: rule["expr"] for group in rules["groups"] for rule in group["rules"]}
+        self.assertEqual(exprs["AuditEvictorOperationFailed"], "goat_audit_evict_last_result == 3")
+
+    def test_quota_refusal_after_room_was_made_stops_the_pass(self):
+        backend = Backend([version("site", hour, 40 * MIB, f"v{hour}") for hour in (1, 2, 3)])
+        calls = []
+        original = backend.trail
+
+        def refuse_second_plan(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise engine.QuotaRefused("fixture bucket at quota")
+            return original(source, target)
+
+        backend.trail = refuse_second_plan
+        self.assertEqual(engine.run(self.config, backend, evict=True), 2)
+        self.assertEqual([row["versionId"] for row in backend.removed], ["v1"])
+        self.assertEqual([a["version"] for a in backend.trails[-1][0]["attempts"]], ["v1"])
 
     def test_duplicate_or_unversioned_listing_refused(self):
         for rows in ([version("site", 1, MIB, "")],
@@ -291,6 +474,63 @@ class Eviction(unittest.TestCase):
                          "no task may fail the converge on a measurement")
         defaults = yaml.safe_load((ROOT / "ops/ansible/roles/audit-fifo-evict/defaults/main.yml").read_text())
         self.assertIs(defaults["audit_fifo_evict_enabled"], False)
+
+
+class Client(unittest.TestCase):
+    """The mc wrapper, with a stand-in docker that prints what mc prints."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.config = dict(env_file=tmp.name + "/fixture.env", mc_image="fixture/mc")
+
+    def docker(self, line, code):
+        command = self.directory / "docker"
+        command.write_text("#!/bin/sh\ncat <<'EOF'\n" + line + "\nEOF\nexit " + str(code) + "\n")
+        command.chmod(0o755)
+        return patch.dict(os.environ, {"PATH": str(self.directory) + os.pathsep + os.environ["PATH"]})
+
+    # What the pinned mc client printed when the pinned MinIO server refused a
+    # write to a bucket at its hard quota.
+    QUOTA = ('{"status":"error","error":{"message":"Unable to write to one or more targets.","cause":'
+             '{"message":"Bucket quota exceeded","error":{"Code":"XMinioAdminBucketQuotaExceeded",'
+             '"Message":"Bucket quota exceeded","BucketName":"audit-integrity"}}},"type":"error"}')
+    DENIED = ('{"status":"error","error":{"message":"Unable to write to one or more targets.","cause":'
+              '{"message":"Access Denied.","error":{"Code":"AccessDenied"}}},"type":"error"}')
+
+    def test_quota_refusal_is_told_apart(self):
+        journal = self.directory / "pending-pass.json"
+        journal.write_text("{}")
+        with self.docker(self.QUOTA, 1):
+            with self.assertRaises(engine.QuotaRefused):
+                engine.MC(self.config).trail(journal, "fixture/audit-integrity/ops/eviction/x.json")
+        with self.docker(self.DENIED, 1):
+            with self.assertRaises(engine.Failure) as caught:
+                engine.MC(self.config).trail(journal, "fixture/audit-integrity/ops/eviction/x.json")
+            self.assertNotIsInstance(caught.exception, engine.QuotaRefused)
+
+    def test_trail_streams_a_private_journal_on_stdin(self):
+        # The pinned client image runs as uid 65532; the journal stays 0600 and
+        # reaches mc on standard input, never as a mounted host file.
+        journal = self.directory / "pending-pass.json"
+        engine.atomic_json(journal, {"attempts": ["v1"]})
+        received = self.directory / "received"
+        argv = self.directory / "argv"
+        command = self.directory / "docker"
+        command.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + str(argv) + "'\ncat > '" + str(received)
+                           + "'\necho '{\"status\":\"success\"}'\n")
+        command.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": str(self.directory) + os.pathsep + os.environ["PATH"]}):
+            engine.MC(self.config).trail(journal, "fixture/audit-integrity/ops/eviction/x.json")
+        self.assertEqual(journal.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(received.read_bytes(), journal.read_bytes())
+        words = argv.read_text().split("\n")
+        self.assertIn("--interactive", words)
+        self.assertNotIn("-v", words)
+        # mc pipe prints a progress bar on stdout, --json or not, unless the
+        # command itself is given --quiet.
+        self.assertEqual(words[-4:-1], ["pipe", "--quiet", "fixture/audit-integrity/ops/eviction/x.json"])
 
 
 class StorageTLS(unittest.TestCase):

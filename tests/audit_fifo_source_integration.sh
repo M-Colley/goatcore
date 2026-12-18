@@ -34,11 +34,16 @@ FROM scratch
 COPY minio /minio
 ENTRYPOINT ["/minio"]
 DOCKER
+# The client runs as uid 65532, as the pinned client image the role deploys
+# does; the evictor streams its journal on stdin, so no host file is mounted.
+mkdir "$scratch/home"
 cat > "$scratch/Dockerfile.client" <<'DOCKER'
 FROM scratch
-ENV HOME=/root
-ENV MC_CONFIG_DIR=/tmp/mc
+ENV HOME=/home/nonroot
+ENV MC_CONFIG_DIR=/home/nonroot/.mc
+COPY --chown=65532:65532 home /home/nonroot
 COPY mc /usr/bin/mc
+USER 65532:65532
 ENTRYPOINT ["/usr/bin/mc"]
 DOCKER
 docker build -q -f "$scratch/Dockerfile.server" -t "$server_image" "$scratch"
