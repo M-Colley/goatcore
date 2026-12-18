@@ -104,7 +104,7 @@ def main():
         check("no --into is refused", code == 1 and "--into" in err, err)
         inside = os.path.join(str(g.REPO), "ops", "release")
         code, err, _ = run(STATELESS, args(inside))
-        check("--into inside the checkout is refused", code == 1 and "inside this checkout" in err, err)
+        check("--into inside the checkout is refused", code == 1 and "inside a goatcore checkout" in err, err)
         check("the refusal names the private overlay", "private overlay repository" in err, err)
         check("nothing was written inside the checkout",
               not os.path.exists(os.path.join(inside, "example", NAME)))
@@ -125,6 +125,29 @@ def main():
         code, err, _ = run(IRREVERSIBLE, args(out))
         check("reversible: false needs the restore point too", code == 1 and "--restore-confirmed" in err, err)
         check("a pin-revert component needs no restore point", not g.needs_restore_point(STATELESS))
+
+        # Another clone of goatcore is refused as this one is; a private work tree is not.
+        other = os.path.join(out, "another-goatcore-clone")
+        os.makedirs(os.path.join(other, ".git"))
+        os.makedirs(os.path.join(other, "ops", "release"))
+        with open(os.path.join(other, "ops", "release", "graduate.py"), "w"):
+            pass
+        code, err, _ = run(STATELESS, args(os.path.join(other, "ops", "release", "records")))
+        check("--into inside another goatcore clone is refused",
+              code == 1 and "inside a goatcore checkout" in err, err)
+        private = os.path.join(out, "private-tree")
+        os.makedirs(os.path.join(private, ".git"))
+        code, _, rec = run(STATELESS, args(os.path.join(private, "train")))
+        check("--into inside a work tree that is not goatcore is written", code == 0 and rec is not None)
+
+        # A copy under the overlay's ops/release/records/ grades as any hotfix: every rung on
+        # its ref, and the backfill owed until it graduates.
+        copied = dict(rec or {}, candidate_ref="ghcr.io/example/app@sha256:" + "b" * 64, state="candidate")
+        ref = copied["candidate_ref"]
+        check("a copied urgent record shows hotfix-backfill-owed",
+              g.grade_pair("example", ref, ref, [copied], False, True) == "hotfix-backfill-owed")
+        check("a graduated urgent record no longer does",
+              g.grade_pair("example", ref, ref, [dict(copied, state="graduated")], False, True) == "aligned")
     finally:
         shutil.rmtree(out, ignore_errors=True)
 

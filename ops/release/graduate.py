@@ -926,6 +926,16 @@ def needs_restore_point(comp):
     return comp.get("rollback", "pin-revert") != "pin-revert" or comp.get("reversible") is False
 
 
+def goatcore_checkout(p):
+    """The goatcore work tree that holds `p`, or None: this checkout, or any other clone or
+    worktree of goatcore, known by the file this tool is. The private directory that holds an
+    urgent record may itself be a git work tree; it is refused only when it is goatcore."""
+    for d in (p, *p.parents):
+        if d == REPO or ((d / ".git").exists() and (d / "ops/release/graduate.py").is_file()):
+            return d
+    return None
+
+
 def write_urgent(args, comp, rec, name, today):
     if not ADVISORY_ID_RE.fullmatch(args.reason):
         die("--urgent-security: the reason must be one advisory id (a GitHub advisory or CVE id), no description")
@@ -936,8 +946,9 @@ def write_urgent(args, comp, rec, name, today):
     if not args.into:
         die("--urgent-security requires --into DIR: the record is written there, outside this checkout")
     into = pathlib.Path(args.into).resolve()
-    if into == REPO or REPO in into.parents:
-        die(f"--into {args.into} is inside this checkout; the urgent record belongs in the "
+    tree = goatcore_checkout(into)
+    if tree:
+        die(f"--into {args.into} is inside a goatcore checkout ({tree}); the urgent record belongs in the "
             "deployment's private overlay repository")
     if needs_restore_point(comp):
         r = comp.get("restore_from")
@@ -974,11 +985,8 @@ def cmd_hotfix(args):
         die("hotfix requires --ack '<name>' — it is a prod change")
     if not args.urgent_security and (args.approved_by or args.into or args.restore_confirmed):
         die("--approved-by, --into and --restore-confirmed belong to --urgent-security")
-    pre, prod = preprod_prod(live)
     today = dt.date.today().isoformat()
     name = f"{today.replace('-','')}-hotfix-{args.ref.split(':')[-1][:12]}.yaml"
-    # The urgent form writes outside this checkout, so it makes no directory here.
-    path = (RECORDS / args.component / name) if args.urgent_security else (record_dir(args.component) / name)
     rec = {
         "component": args.component,
         "class": "hotfix",
@@ -1006,6 +1014,10 @@ def cmd_hotfix(args):
         )
     if args.urgent_security:
         return write_urgent(args, comp, rec, name, today)
+    # The urgent form writes outside this checkout, so only the ordinary hotfix makes a
+    # record directory here or reads the prod rung.
+    _, prod = preprod_prod(live)
+    path = record_dir(args.component) / name
     path.write_text(yaml.safe_dump(rec, sort_keys=False))
     print(f"hotfix record written: {path.relative_to(REPO)} (backfill owed — "
           f"status shows hotfix-backfill-owed until this ref graduates normally)")

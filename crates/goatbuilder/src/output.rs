@@ -2380,14 +2380,14 @@ fn table(report: &Report, color: bool, titles: bool) -> String {
 }
 
 /// `mitigate --list`: one component a line when its stanza fits the width;
-/// otherwise the stanza wraps under the name. The summary row closes the page.
+/// otherwise the stanza wraps under the name. The summary row, which `mitigate::list` always
+/// pushes last, closes the page; it is found by place, so a component named `summary` is a row.
 fn mitigate_page(report: &Report, color: bool) -> String {
     const WIDTH: usize = 80;
-    let rows: Vec<&Check> = report
-        .checks
-        .iter()
-        .filter(|c| c.name != "summary")
-        .collect();
+    let (summary, rows) = match report.checks.split_last() {
+        Some((s, rest)) if s.name == "summary" => (Some(s), rest),
+        _ => (None, &report.checks[..]),
+    };
     let col = rows
         .iter()
         .map(|c| c.name.chars().count())
@@ -2408,7 +2408,7 @@ fn mitigate_page(report: &Report, color: bool) -> String {
             out.push('\n');
         }
     }
-    if let Some(s) = report.checks.iter().find(|c| c.name == "summary") {
+    if let Some(s) = summary {
         out.push('\n');
         out.push_str(&plain(&s.detail));
         out.push('\n');
@@ -3679,5 +3679,21 @@ mod tests {
         assert!(page.starts_with("example-web"), "{page}");
         assert!(page.contains("\nexample-a-component-with-a-long-name\n    exposure partner"));
         assert!(page.ends_with("1 of 2 components declare a mitigation\nmitigate: ok"));
+
+        // A component named `summary` is a row; only the last row closes the page.
+        let r = Report::new(
+            "mitigate",
+            vec![
+                row("summary", "exposure none: no listener to close"),
+                row("summary", "0 of 1 components declare a mitigation"),
+            ],
+            EXIT_REFUSED,
+        );
+        let page = mitigate_page(&r, false);
+        assert!(page.starts_with("summary  exposure none"), "{page}");
+        assert!(
+            page.ends_with("\n\n0 of 1 components declare a mitigation\nmitigate: ok"),
+            "{page}"
+        );
     }
 }

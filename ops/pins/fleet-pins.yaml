@@ -12,6 +12,9 @@ components:
   netbird-mgmt:
     owns_state: true
     rollback: none
+    restore_from:
+      pointer: pgBackRest stanza {{ site_id }}-netbird (the netbird database in postgres-a)
+      retention_days: 28
     var: netbird_mgmt_image
     image_workflow: .github/workflows/netbird-mgmt.yml
     source_commit: ab6bb05073cbdcdb61046dad92ba972c13e9a447
@@ -176,6 +179,9 @@ components:
   spire:
     owns_state: true
     rollback: none
+    restore_from:
+      pointer: pgBackRest stanza {{ site_id }}-netbird (the spire database in postgres-a)
+      retention_days: 28
     var: spire_server_image
     image_name: spire-fips
     image_workflow: .github/workflows/spire-fips-image.yml
@@ -450,6 +456,9 @@ components:
   kratos-selfservice-ui:
     owns_state: true
     rollback: none
+    restore_from:
+      pointer: pgBackRest stanza {{ site_id }}-netbird (the kratos database in postgres-a)
+      retention_days: 28
     var: kratos_selfservice_ui_image
     image_name: ory-consent
     image_workflow: .github/workflows/ory-consent-image.yml

@@ -163,6 +163,11 @@ mod tests {
         assert_eq!(st.target.as_deref(), Some("7447"));
         let bare = stanza(&json!({"mitigation": {"switch": "stop"}})).unwrap();
         assert_eq!(bare.exposure, "(missing)");
+        let empty = stanza(&json!({"mitigation": {"exposure": null, "switch": "stop",
+            "service": null}}))
+        .unwrap();
+        assert_eq!(empty.exposure, "(empty)");
+        assert_eq!(empty.target.as_deref(), Some("(empty)"));
     }
 
     #[test]
