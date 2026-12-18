@@ -43,6 +43,14 @@ compliance_proxy_oidc_client_id: "oauth2-proxy-compliance"
 # `COMPLIANCE` group, granted/revoked via `goat admin onboard` (ADR 1029).
 compliance_proxy_allowed_groups: "COMPLIANCE"
 
+# Sign-in lifetime at the proxy (OAUTH2_PROXY_COOKIE_EXPIRE), whole minutes,
+# 1m to 60m. The cookie holds what the proxy read at sign-in and nothing
+# re-reads it, so this is how long a person removed from a group keeps the
+# access; the role refuses a longer value (X-ANSIBLE-031). After it ends the
+# browser is sent through Hydra again, which reads the groups as they are now.
+# 15m: the group list is the whole authorization of this read-only page.
+compliance_proxy_cookie_expire: "15m"
+
 # The Traefik route file's name before it became compliance.yml, removed from
 # the host on deploy. Empty removes nothing; a goatnet whose hosts once carried
 # the route under another name sets that name in its group_vars.

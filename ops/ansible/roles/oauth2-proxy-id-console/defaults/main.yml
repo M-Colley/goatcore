@@ -35,6 +35,10 @@ id_admin_console_oauth2_proxy_cookie_domain: "{{ id_admin_console_oauth2_proxy_f
 # session is not renewed (no COOKIE_REFRESH), so this is how long an admin
 # stays signed in before Hydra is asked again. A goatnet sets its own value
 # in group_vars.
+# Not held to the 60-minute limit of the other proxies (X-ANSIBLE-031): the
+# console re-reads the signed-in identity from Kratos on every request, at
+# most 15 s old (ADMIN_LIVE_IDENTITY_CHECK), so a removed group stops working
+# there whatever this lifetime is.
 oauth2_proxy_id_console_cookie_expire: "8h"
 
 # Hydra issuer + client ID (must match the oauth2-proxy-id-console-oidc-client

@@ -117,6 +117,14 @@ consistency_console_oauth2_proxy_oidc_host_entry: "oauth2.{{ site_id | mandatory
 # asserts it equals the matrix grant set exactly.
 consistency_console_oauth2_proxy_allowed_groups: "PLATFORM-ADMIN,IAM-ADMIN"
 
+# Sign-in lifetime at the proxy (OAUTH2_PROXY_COOKIE_EXPIRE), whole minutes,
+# 1m to 60m. The cookie holds what the proxy read at sign-in and nothing
+# re-reads it, so this is how long a person removed from a group keeps the
+# access; the role refuses a longer value (X-ANSIBLE-031). After it ends the
+# browser is sent through Hydra again, which reads the groups as they are now.
+# 15m: the group list is the whole authorization of this read-only page.
+consistency_console_oauth2_proxy_cookie_expire: "15m"
+
 # --- Block 94 sibling base URLs (§7.7; empty = link hidden, never dead) ---
 # Per-site convention is <surface>.<site_id>.<site_dns_zone> — NOT
 # <surface>.<site_dns_zone>, the panoscope role's documented Phase-B mistake.
@@ -246,6 +254,14 @@ consistency_aggregator_oauth2_proxy_oidc_host_entry: ""
 # kept parity-ratcheted with the matrix so a gate-mode flip-back restores the
 # widened admin fence (decision), not a stale or open door.
 consistency_aggregator_oauth2_proxy_allowed_groups: "PLATFORM-ADMIN,IAM-ADMIN"
+
+# Sign-in lifetime at the proxy (OAUTH2_PROXY_COOKIE_EXPIRE), whole minutes,
+# 1m to 60m. The cookie holds what the proxy read at sign-in and nothing
+# re-reads it, so this is how long a person removed from a group keeps the
+# access; the role refuses a longer value (X-ANSIBLE-031). After it ends the
+# browser is sent through Hydra again, which reads the groups as they are now.
+# 15m: the group list is the whole authorization of this read-only page.
+consistency_aggregator_oauth2_proxy_cookie_expire: "15m"
 
 # dex-allowlist mode inputs (used only when consistency_aggregator_gate is
 # dex-allowlist). Client = the SHARED public-Dex `oauth2-proxy` static client

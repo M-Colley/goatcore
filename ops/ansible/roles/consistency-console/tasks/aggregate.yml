@@ -31,6 +31,19 @@
 #      the fleet read token) — the console image is private and compose
 #      pull 401s without it.
 
+# The proxy's cookie holds the groups read at sign-in and nothing re-reads
+# them, so its lifetime is how long a removed group keeps admitting. A value
+# over 60 minutes is refused, never shortened here.
+- name: "consistency-aggregator | the proxy sign-in lifetime is at most 60 minutes (X-ANSIBLE-031)"
+  ansible.builtin.assert:
+    that:
+      - (consistency_aggregator_oauth2_proxy_cookie_expire | string) is match('^([1-9]|[1-5][0-9]|60)m$')
+    fail_msg: >-
+      X-ANSIBLE-031 {{ inventory_hostname }}: consistency_aggregator_oauth2_proxy_cookie_expire is
+      '{{ consistency_aggregator_oauth2_proxy_cookie_expire }}'. The proxy keeps the groups it read at sign-in for
+      this long, so a person removed from a group keeps the access until it
+      ends. Set it to whole minutes from 1m to 60m.
+
 - name: consistency-aggregator | require enablement + a PINNED image (fail-closed)
   ansible.builtin.assert:
     that:

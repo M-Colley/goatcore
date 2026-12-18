@@ -96,6 +96,14 @@ relay_health_public_cloudflare_dns_api_token: ""
 relay_health_public_allowed_emails: []
 relay_health_public_authenticated_emails_file: /opt/relay-health/authenticated-emails.txt
 
+# Sign-in lifetime at the proxy (OAUTH2_PROXY_COOKIE_EXPIRE), whole minutes,
+# 1m to 60m. The cookie holds what the proxy read at sign-in and nothing
+# re-reads it, so this is how long a person taken off the allowlist keeps the
+# access; the role refuses a longer value (X-ANSIBLE-031). After it ends the
+# browser is sent through the public sign-in again and the allowlist is read
+# as it is now. 60m: the public gate serves the reduced document only.
+relay_health_public_cookie_expire: "60m"
+
 # Compose invocation differs by mode; computed here so the handler + bring-up +
 # smoke share one source of truth (Thor default renders the identical command).
 # Precedence: public (implies standalone) → standalone → Thor.
@@ -250,6 +258,13 @@ relay_health_oauth2_proxy_mtls_compose_file: /opt/mgmt-host/docker-compose.relay
 # Written by the spiffe-helper as 65532, the image's uid, so the gate reads the 0600 key.
 relay_health_oauth2_proxy_svid_dir: "{{ relay_health_dir }}/oauth2-proxy-svid"
 relay_health_oauth2_proxy_spiffe_helper_memory_limit: 512M  # its spiffe-helper container
+# Sign-in lifetime at the proxy (OAUTH2_PROXY_COOKIE_EXPIRE), whole minutes,
+# 1m to 60m. The cookie holds what the proxy read at sign-in and nothing
+# re-reads it, so this is how long a person removed from a group keeps the
+# access; the role refuses a longer value (X-ANSIBLE-031). After it ends the
+# browser is sent through Hydra again, which reads the groups as they are now.
+# 15m: the groups in the cookie choose the full relay-health document.
+relay_health_oauth2_proxy_cookie_expire: "15m"
 
 # On-host DNS override for OIDC discovery.
 relay_health_oauth2_proxy_oidc_host_entry: "oauth2.{{ site_id }}.{{ public_mgmt_fqdn | default(site_dns_zone) }}:{{ mesh_ip_a }}"

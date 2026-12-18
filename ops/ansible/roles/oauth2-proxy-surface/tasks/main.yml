@@ -8,6 +8,19 @@
 # catch it — only loading the page can, which is why the verify step at the end
 # of this role asks the proxy to start an OIDC flow rather than asking whether it is up.
 
+# The proxy's cookie holds the groups read at sign-in and nothing re-reads
+# them, so its lifetime is how long a removed group keeps admitting. A value
+# over 60 minutes is refused, never shortened here.
+- name: "oauth2-proxy-surface | the proxy sign-in lifetime is at most 60 minutes (X-ANSIBLE-031)"
+  ansible.builtin.assert:
+    that:
+      - (oauth2_proxy_surface_cookie_expire | string) is match('^([1-9]|[1-5][0-9]|60)m$')
+    fail_msg: >-
+      X-ANSIBLE-031 {{ inventory_hostname }}: oauth2_proxy_surface_cookie_expire is
+      '{{ oauth2_proxy_surface_cookie_expire }}'. The proxy keeps the groups it read at sign-in for
+      this long, so a person removed from a group keeps the access until it
+      ends. Set it to whole minutes from 1m to 60m.
+
 - name: oauth2-proxy-surface | require the per-surface inputs
   ansible.builtin.assert:
     that:

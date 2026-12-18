@@ -36,6 +36,33 @@
 #    maintenance is wanted (the follow-up noted in the design doc). The probe's
 #    ingest URL was already narrowed to cloud-only in group_vars, so its POST to
 #    the retired Thor ingest just best-effort-fails; the cloud band is unaffected.
+
+# The proxy's cookie holds the groups read at sign-in and nothing re-reads
+# them, so its lifetime is how long a removed group keeps admitting. A value
+# over 60 minutes is refused, never shortened here.
+- name: "relay-health | public gate: the proxy sign-in lifetime is at most 60 minutes (X-ANSIBLE-031)"
+  ansible.builtin.assert:
+    that:
+      - (relay_health_public_cookie_expire | string) is match('^([1-9]|[1-5][0-9]|60)m$')
+    fail_msg: >-
+      X-ANSIBLE-031 {{ inventory_hostname }}: relay_health_public_cookie_expire is
+      '{{ relay_health_public_cookie_expire }}'. The proxy keeps the address it read at sign-in for
+      this long, so a person taken off the allowlist keeps the access until it
+      ends. Set it to whole minutes from 1m to 60m.
+
+# The proxy's cookie holds the groups read at sign-in and nothing re-reads
+# them, so its lifetime is how long a removed group keeps admitting. A value
+# over 60 minutes is refused, never shortened here.
+- name: "relay-health | the proxy sign-in lifetime is at most 60 minutes (X-ANSIBLE-031)"
+  ansible.builtin.assert:
+    that:
+      - (relay_health_oauth2_proxy_cookie_expire | string) is match('^([1-9]|[1-5][0-9]|60)m$')
+    fail_msg: >-
+      X-ANSIBLE-031 {{ inventory_hostname }}: relay_health_oauth2_proxy_cookie_expire is
+      '{{ relay_health_oauth2_proxy_cookie_expire }}'. The proxy keeps the groups it read at sign-in for
+      this long, so a person removed from a group keeps the access until it
+      ends. Set it to whole minutes from 1m to 60m.
+
 # The registry WAL gauge (§2c / sunset §0) needs somewhere to write. Checked
 # up front, on BOTH paths, because the failure mode of an unset dir is silent:
 # dirname('') is '', the .prom lands at /registry-wal.prom where nothing

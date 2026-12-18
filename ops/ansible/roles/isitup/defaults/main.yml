@@ -195,6 +195,14 @@ isitup_traefik_ratelimit_middleware: "goat-ratelimit@file"
 # production serving HTTP 200 to any caller.
 isitup_oauth2_proxy_allowed_groups: ""
 
+# Sign-in lifetime at the proxy (OAUTH2_PROXY_COOKIE_EXPIRE), whole minutes,
+# 1m to 60m. The cookie holds what the proxy read at sign-in and nothing
+# re-reads it, so this is how long a person removed from a group keeps the
+# access; the role refuses a longer value (X-ANSIBLE-031). After it ends the
+# browser is sent through Hydra again, which reads the groups as they are now.
+# 60m: the page is interactive or open to every signed-in person.
+isitup_oauth2_proxy_cookie_expire: "60m"
+
 # The packages this role installs, each list in one variable (docs/design/site-bundle.md
 # section 4): the role's package task installs from it, and nothing else.
 isitup_packages:

@@ -29,6 +29,21 @@
 #   5. The dashboard Lambda trusts the forwarded X-Auth-Request-* identity
 #      (Stage-2 app change).
 
+# The proxy's cookie holds the groups read at sign-in and nothing re-reads
+# them, so its lifetime is how long a removed group keeps admitting. A value
+# over 60 minutes is refused, never shortened here.
+- name: "compliance-proxy | the proxy sign-in lifetime is at most 60 minutes (X-ANSIBLE-031)"
+  ansible.builtin.assert:
+    that:
+      - (compliance_proxy_cookie_expire | string) is match('^([1-9]|[1-5][0-9]|60)m$')
+    fail_msg: >-
+      X-ANSIBLE-031 {{ inventory_hostname }}: compliance_proxy_cookie_expire is
+      '{{ compliance_proxy_cookie_expire }}'. The proxy keeps the groups it read at sign-in for
+      this long, so a person removed from a group keeps the access until it
+      ends. Set it to whole minutes from 1m to 60m.
+  # The tasks below run under --tags sidecars; the refusal runs with any tag.
+  tags: [always]
+
 - name: Require compliance-proxy inputs
   ansible.builtin.assert:
     that:

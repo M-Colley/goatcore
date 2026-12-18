@@ -136,10 +136,15 @@ oauth2_proxy_surface_api_routes: ""
 oauth2_proxy_surface_skip_auth_routes: ""
 
 # ----- Cookie / session ----------------------------------------------------
-oauth2_proxy_surface_cookie_expire: "8h"
+# Sign-in lifetime (OAUTH2_PROXY_COOKIE_EXPIRE), whole minutes, 1m to 60m. The
+# cookie holds the groups read at sign-in and nothing re-reads them, so this
+# is how long a person removed from a group keeps the access; the role refuses
+# a longer value (X-ANSIBLE-031). After it ends the browser is sent through
+# Hydra again, which reads the groups as they are now.
+oauth2_proxy_surface_cookie_expire: "60m"
 # F-310: without minimal, oauth2-proxy packs id_token + access_token +
 # refresh_token into the cookie, the browser drops it for size, and the session
-# evaporates ~86 s into an 8 h expiry. The proxy logs NO warning — it warns
+# evaporates ~86 s after sign-in. The proxy logs NO warning — it warns
 # when it SPLITS a cookie, never when the browser declines to keep it.
 # Mutually exclusive with COOKIE_REFRESH, which is therefore not set anywhere
 # in this role: the session lives to COOKIE_EXPIRE and the re-auth after that

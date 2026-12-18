@@ -451,6 +451,27 @@ Panoscope derives a `ViewerScope` from the JWT groups
   `ops/permissions/data-access-roles.yaml:269`). `IAM-ADMIN` implies **no** data
   access (`data-access-roles.yaml:262-266`; `viewer.rs:105-107`).
 
+**How long a removed group keeps working at a web surface.** Each web surface
+sits behind an oauth2-proxy sidecar. The sidecar reads the `groups` claim once,
+at sign-in, keeps it in its own signed cookie, and decides every later request
+from that cookie: it does not ask Kratos again, and revoking the person's Kratos
+sessions does not touch it. The cookie's lifetime is therefore how long a
+removed group still admits, and how long the forwarded group headers still
+carry it.
+
+| Part | Status |
+|---|---|
+| Every sidecar role takes the lifetime from a variable, in whole minutes, and refuses a value over 60 minutes with [`X-ANSIBLE-031`](../reference/errors/X-ANSIBLE-031.md) instead of shortening it. 60 minutes is the lifetime of the Hydra `id_token` the groups were read from. | built |
+| Default 15 minutes where the group list is the whole authorization or chooses what is served: `consistency-console` (console and cross-goatnet aggregator), `relay-health` (mesh gate), `compliance-proxy`. Default 60 minutes for `oauth2-proxy-dashboard`, `oauth2-proxy-surface`, `isitup` and the `relay-health` public gate, which had no lifetime set and now has one. | built |
+| The identity console is not held to the limit: it reads the signed-in identity from Kratos on every request, at most 15 seconds old (`ops/goat-id-console/internal/handlers/live_actor.go`), and refuses when Kratos cannot be read. | built |
+| `tests/test_proxy_signin_lifetime.py` finds every oauth2-proxy configuration in `ops/ansible/roles` and fails when one sets the lifetime any other way, when a default is over the limit, or when a role lacks the refusal. | built |
+| A removed group refused on the next request at every surface: the group-change handler ends the person's proxy sessions together with their Kratos sessions, or each surface reads the identity as the identity console does. | designed, not built |
+
+When the cookie ends, the browser is sent through Hydra again; the consent step
+reads the identity as it is then, so the new cookie carries the current groups.
+A page that polls in the background stops updating at that point until it is
+reloaded.
+
 ### 4.5 Zenoh wire ACL
 - **Writes** are per-producer, matched by the cert **CN**: one write rule per
   vendor/slot, `<prefix>/**` + `volatile/<prefix>/**`
