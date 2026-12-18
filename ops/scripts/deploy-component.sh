@@ -68,7 +68,7 @@ PINS="$REPO/ops/pins/fleet-pins.yaml"
 die() { echo "deploy-component: $*" >&2; exit 1; }
 note() { printf '    %s\n' "$*"; }
 COMP=""; GOATNET=""; ONLY_GROUP=""; DRY=0; VERIFY_ONLY=0; OFFLINE=0; PREFLIGHT_ONLY=0
-SKIP_RUNG=0; SKIP_REASON=""; SKIP_ACK=""; RELEASE_MODE=""; PLAY_MODE=""; NODE=""
+SKIP_RUNG=0; SKIP_REASON=""; SKIP_ACK=""; RELEASE_MODE=""; PLAY_MODE=""; NODE=""; ROLL_TO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --goatnet) GOATNET="$2"; shift 2 ;;
@@ -79,6 +79,7 @@ while [ $# -gt 0 ]; do
     --preflight) PREFLIGHT_ONLY=1; shift ;;
     --offline) OFFLINE=1; shift ;;
     --release-rollback|--release-list|--release-status) RELEASE_MODE="${1#--release-}"; shift ;;
+    --to) ROLL_TO="${2:-}"; [ -n "$ROLL_TO" ] || { echo "deploy-component: --to names the image a play rollback goes to" >&2; exit 2; }; shift 2 ;;
     --play-rollback|--play-list|--play-status) PLAY_MODE="${1#--play-}"; shift ;;
     --skip-rung) SKIP_RUNG=1; shift ;;
     --reason)  SKIP_REASON="$2"; shift 2 ;;
@@ -302,6 +303,10 @@ if [ -n "$PLAY_MODE" ]; then
   [ "$("$PY" -c 'import sys, yaml; c = ((yaml.safe_load(open(sys.argv[1])) or {}).get("components") or {}).get(sys.argv[2]) or {}; print(c.get("rollback_via") or "")' "$REPO/ops/pins/fleet-pins.yaml" "$COMP")" = play ] \
     || die "$COMP does not declare rollback_via: play in ops/pins/fleet-pins.yaml; use rollback.sh"
   VERIFY_ONLY=1
+fi
+if [ -n "$ROLL_TO" ]; then
+  [ "$PLAY_MODE" = rollback ] && [ -n "$NODE" ] || die "--to names the image for a play rollback of one machine: rollback.sh <component> 1 --site <goatnet> --group <group> --node <host> --to <image>@sha256:<digest>"
+  printf '%s' "$ROLL_TO" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$' || die "--to $ROLL_TO is not an image pinned by digest (<image>@sha256:<64 hex digits>)"
 fi
 # A component whose playbook is named after neither its ledger nor itself
 # declares it: zenoh-router is deployed by zenoh-deploy.yml, while its ledger is
@@ -770,13 +775,19 @@ may_roll() {
 }
 # rolled_who — the hosts a rollback was asked to move, for its first and last line.
 rolled_who() { if [ -n "$NODE" ]; then printf '%s' "$NODE"; elif [ -n "$ONLY_GROUP" ]; then printf 'every %s host' "$ONLY_GROUP"; else printf 'every host'; fi; }
+# reconfirm <group> — the names once more before a rollback's result is read. A row
+# counts only from a host that still gives its name: MOVING keeps the hosts the play
+# was for, so one that does not is reported as not confirmed.
+reconfirm() { MOVING="$CARRY"; confirm_hosts "$1" "$NODE" "$READONLY_AWS_MODE" || true; }
 MESH_INV="-i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini"
 ON_PROFILE=0; if [ "$PROFILE" = "$NAME" ] && [ "$MGMT" = "Connected" ]; then ON_PROFILE=1; fi
 REACH=norows; REACH_WHAT=""
 if [ "${GOAT_MESH_PROBE:-1}" != 0 ]; then
   READ_GROUPS=""
   for G in $MEMBERS; do [ -z "$(pin_ref "$G")" ] || READ_GROUPS="$READ_GROUPS $G"; done
-  _reach="$("$PY" "$HOST_IDENTITY" mesh --ansible-dir "$REPO/ops/ansible" --groups "$READ_GROUPS" --node "$NODE")" \
+  # A play rollback of one machine reads the group's other hosts too.
+  _mesh_node="$NODE"; [ "$PLAY_MODE" != rollback ] || _mesh_node=""
+  _reach="$("$PY" "$HOST_IDENTITY" mesh --ansible-dir "$REPO/ops/ansible" --groups "$READ_GROUPS" --node "$_mesh_node" --write-role "$WRITE_ROLE" --group-vars "$REPO/ops/ansible/group_vars")" \
     || die "which hosts answer on the mesh could not be read ($HOST_IDENTITY)"
   REACH="${_reach%%$'\t'*}"; REACH_WHAT="${_reach#*$'\t'}"
 fi
@@ -883,6 +894,11 @@ def short(r):
     n = r.split("@")[0].rsplit("/", 1)[-1]
     d = r.split("@", 1)[1] if "@" in r else ""
     return n + "@" + d[:19] if d.startswith("sha256:") and len(d) > 19 else n
+def repo(r):
+    # the image without its tag and digest
+    head, sep, name = str(r or "").split("@")[0].rpartition("/")
+    return head + sep + name.split(":")[0]
+def digest(r): return str(r or "").split("@")[-1]
 def rows(text):
     out = []
     for l in text.splitlines():
@@ -931,17 +947,36 @@ if [ "$PLAY_MODE" = rollback ]; then
       continue
     fi
     [ "$TRANSPORT_KIND" != door ] || [ "$WROTE" = 0 ] || open_door || true
+    # One machine: the group's other hosts say which image an earlier rollback took them to.
+    OTHERS=""; OTHERS_ROWS=""
+    if [ -n "$NODE" ]; then
+      confirm_hosts "$G" "" "$READONLY_AWS_MODE" && _rc=0 || _rc=$?
+      [ "$_rc" != 2 ] || [ -n "$ROLL_TO" ] || die "GB-554 $G: the names of its other hosts could not be read, so it is not known which image the group was rolled back to. Name the image with --to <image>@sha256:<digest>; nothing moved"
+      for _h in $CARRY $DOWN $WRONG; do [ "$_h" = "$NODE" ] || OTHERS="$OTHERS $_h"; done
+      _read=""; for _h in $CARRY; do [ "$_h" = "$NODE" ] || _read="$_read $_h"; done
+      [ -z "$_read" ] || OTHERS_ROWS="$(ansible_read "$(comma_list "$_read")" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null || true)"
+    fi
     may_roll "$G" && _may=0 || _may=$?
     case "$_may" in 1) continue ;; 2) RC=1; break ;; esac
     BEFORE="$(ansible_read "$WHO" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" \
       || die "GB-554 $G: the ledgers could not be read, so the earlier image is not known; nothing moved"
     # The one earlier image: every host's newest row a deploy (or a pending one),
     # all naming the same prior_ref. Anything else is refused by name.
-    TARGET="$(pl_rows="$BEFORE" pl_comp="$COMP" pl_grp="$G" "$PY" -c "import json, os, sys
+    TARGET="$(pl_to="$ROLL_TO" pl_others="$OTHERS_ROWS" pl_rows="$BEFORE" pl_comp="$COMP" pl_grp="$G" "$PY" -c "import json, os, sys
 $play_short_py
 comp, grp = os.environ['pl_comp'], os.environ['pl_grp']
 rs = [x for x in rows(os.environ['pl_rows'])]
 if not rs: sys.exit('%s: no host answered with a ledger row, so there is no earlier %s image to go back to' % (grp, comp))
+to = os.environ['pl_to']
+if to:
+    # The operator named the image: only one that a ledger of this group names, so no
+    # image runs here that was not deployed to the group before.
+    has = {}
+    for host, l, r in rs + rows(os.environ['pl_others']):
+        for x in ((r.get('ref'), r.get('prior_ref')) if isinstance(r, dict) else ()):
+            if '@' in str(x or ''): has[(repo(x), digest(x))] = x
+    if (repo(to), digest(to)) not in has: sys.exit('%s: --to %s is not an image a ledger of this group names (they name %s)' % (grp, short(to), ', '.join(sorted(short(x) for x in has.values())) or 'none'))
+    print(to); sys.exit()
 priors = set()
 for host, l, r in rs:
     r = r if isinstance(r, dict) else {}
@@ -954,9 +989,31 @@ if len(priors) != 1:
     sys.exit('%s: the hosts go back to different images (%s); a rollback moves a site to one. Deploy the earlier pin instead' % (grp, ', '.join('%s -> %s' % (h, short((r or {}).get('prior_ref'))) for h, l, r in rs)))
 print(priors.pop())
 " 2>&1)" || die "GB-554 $TARGET; nothing moved"
+    if [ -n "$NODE" ]; then
+      _split="$(pl_rows="$OTHERS_ROWS" pl_others="$OTHERS" pl_want="$TARGET" pl_node="$NODE" pl_to="$ROLL_TO" "$PY" -c "import json, os
+$play_short_py
+want, node, seen, moved, unread, on = os.environ['pl_want'], os.environ['pl_node'], {}, [], [], set()
+for host, l, r in rows(os.environ['pl_rows']):
+    if isinstance(r, dict) and r.get('ref'): seen[host] = r
+for h in os.environ['pl_others'].split():
+    if h not in seen: unread.append(h)
+    elif seen[h].get('action') == 'rollback':
+        on.add(digest(seen[h]['ref']))
+        if digest(seen[h]['ref']) != digest(want): moved.append((h, seen[h]['ref']))
+# The others can have been rolled back to two images already: no image agrees with
+# both, so the one the operator names is taken.
+if moved and not (len(on) > 1 and os.environ['pl_to']):
+    print('%s would go back to %s, and %s; the group would run two images. To take %s to the same image, add --to %s' % (
+        node, short(want), ', '.join('%s was rolled back to %s' % (h, short(x)) for h, x in moved), node, moved[0][1]))
+elif unread and not os.environ['pl_to']:
+    print('the ledger of %s could not be read, so it is not known which image the group was rolled back to. Name the image for %s with --to <image>@sha256:<digest> (its own earlier image is %s)' % (', '.join(unread), node, want))
+")"
+      [ -z "$_split" ] || die "GB-554 $G: $_split; nothing moved"
+    fi
     note "$G: back to $("$PY" -c "import json,sys
 $play_short_py
 print(short(sys.argv[1]))" "$TARGET")"
+    [ -z "$DOWN" ] || note "$G: once$DOWN answers, take it to the same image: --group $G --node <host> --to $TARGET"
     _vars="$("$PY" -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2], "rollback_row_action": "rollback"}))' "$VAR" "$TARGET")"
     LOG="$LOGDIR/goat-rollback-$COMP-$G-$TS.log"
     WROTE=1
@@ -968,8 +1025,10 @@ print(short(sys.argv[1]))" "$TARGET")"
     if [ "$PLAY_RC" != 0 ] || [ -z "$RECAP" ]; then
       note "$G: rollback FAILED: $(grep -E 'fatal:|REFUSE' "$LOG" | head -3 | cut -c1-300 | paste -sd'|' - | sed 's/|/ | /g') — log $LOG"; RC=1
     fi
+    reconfirm "$G"
     ROWS="$(ansible_read "$WHO" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" && LEDGER_RC=0 || LEDGER_RC=$?
-    _said="$(pl_rows="$ROWS" pl_before="$BEFORE" pl_want="$TARGET" pl_hosts="$CARRY" "$PY" -c "import json, os
+    ROWS="$(confirmed_rows "$CARRY" <<< "$ROWS")"
+    _said="$(pl_rows="$ROWS" pl_before="$BEFORE" pl_want="$TARGET" pl_hosts="$MOVING" "$PY" -c "import json, os
 $play_short_py
 before, want, seen = set(os.environ['pl_before'].splitlines()), os.environ['pl_want'], set()
 for host, l, r in rows(os.environ['pl_rows']):
@@ -979,11 +1038,23 @@ for host, l, r in rows(os.environ['pl_rows']):
     else:
         print('NO %s: NOT rolled back — ledger tail: %s' % (host, (l.split('>>', 1)[1] if '>>' in l else l).strip()[:140]))
 for h in os.environ['pl_hosts'].split():
-    if h not in seen: print('NO %s: NOT rolled back — no ledger row came back from this host' % h)
+    if h not in seen: print('NO %s: NOT confirmed — its name or its ledger row could not be confirmed after the play' % h)
 ")"
     if [ -n "$_said" ]; then printf '%s\n' "$_said" | while IFS= read -r l; do note "${l#?? }"; done; fi
     if printf '%s\n' "$_said" | grep -q '^NO '; then RC=1; fi
     if [ "$LEDGER_RC" != 0 ]; then note "$G: ledger read FAILED (exit $LEDGER_RC)"; RC=1; fi
+    # One machine moved: say it when the group is not on one image now.
+    if [ -n "$NODE" ] && printf '%s\n' "$_said" | grep -q '^OK '; then
+      _mix="$(pl_rows="$OTHERS_ROWS" pl_others="$OTHERS" pl_node="$NODE" pl_want="$TARGET" "$PY" -c "import json, os
+$play_short_py
+on = {os.environ['pl_node']: os.environ['pl_want']}
+for host, l, r in rows(os.environ['pl_rows']):
+    if isinstance(r, dict) and r.get('ref'): on[host] = r['ref']
+if len({digest(x) for x in on.values()}) > 1:
+    print(', '.join('%s %s' % (h, short(on[h]) if h in on else 'not read') for h in sorted(set(on) | set(os.environ['pl_others'].split()))))
+")"
+      [ -z "$_mix" ] || note "$G: its hosts are on different images now: $_mix"
+    fi
     MOVED=$((MOVED + $(printf '%s\n' "$_said" | grep -c '^OK ' || true)))
   done
   if [ "$DRY" = 1 ]; then note "$COMP on $GOATNET: DRY: nothing was read or changed"; exit 0; fi
@@ -1038,8 +1109,10 @@ if [ "$RELEASE_MODE" = rollback ]; then
       note "$G: rollback FAILED — log $LOG"; grep -n -E 'fatal:|REFUSE' "$LOG" | head -3 | sed 's/^/      /'; RC=1
     fi
     # Each host's own ledger says whether it moved, a failed play included.
+    reconfirm "$G"
     ROWS="$(ansible_read "$WHO" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" && LEDGER_RC=0 || LEDGER_RC=$?
-    _said="$(rb_hosts="$CARRY" rb_rows="$ROWS" rb_before="$BEFORE" "$PY" -c '
+    ROWS="$(confirmed_rows "$CARRY" <<< "$ROWS")"
+    _said="$(rb_hosts="$MOVING" rb_rows="$ROWS" rb_before="$BEFORE" "$PY" -c '
 import json, os
 def short(r):
     n, sep, h = r.partition("@sha256:")
@@ -1059,7 +1132,7 @@ for line in os.environ["rb_rows"].splitlines():
         tail = (line.split(">>", 1)[1] if ">>" in line else line).strip()[:140]
         print("NO %s: NOT rolled back — ledger tail: %s" % (host, tail))
 for h in os.environ["rb_hosts"].split():
-    if h not in seen: print("NO %s: NOT rolled back — no ledger row came back from this host" % h)
+    if h not in seen: print("NO %s: NOT confirmed — its name or its ledger row could not be confirmed after the play" % h)
 ')"
     if [ -n "$_said" ]; then printf '%s\n' "$_said" | while IFS= read -r l; do note "${l#?? }"; done; fi
     if printf '%s\n' "$_said" | grep -q '^NO '; then RC=1; fi

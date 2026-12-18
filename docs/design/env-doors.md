@@ -61,9 +61,10 @@ address that changes on re-enrolment reaches `doors.yaml` but not a host line
 the door inventories already carry.
 
 **How the driver decides, per goatnet** (`deploy-component.sh`, in this order):
-the mesh when every host the run reads (the pinned groups' hosts, or the
-`--node` machine) answers there on its SSH port within three seconds, whatever
-the laptop's NetBird profile is called; the mesh too when the profile *is* that
+the mesh when every host the run reads (the pinned groups' hosts that carry the
+component, or the `--node` machine; a play rollback with `--node` reads its
+whole group) answers there on its SSH port within three seconds, whatever the
+laptop's NetBird profile is called; the mesh too when the profile *is* that
 goatnet with `Management: Connected` and the mesh inventory has no address for
 those groups; otherwise the door when the registry has one; otherwise, or when
 that door does not open, the mesh when some of the hosts answered there;
@@ -71,8 +72,8 @@ otherwise the base inventory row. `GOAT_MESH_PROBE=0` asks no host and goes by
 the profile. `goatbuilder` decides by the profile or the goatnet's first mesh
 host; the rule above is **designed, not built** there. Since 2026-10-27 every
 management host's base row carries its mesh IP, and a CI gate
-(`ops/ci/check-goatnet-addresses.py`) refuses any inventory row that addresses
-a management host elsewhere, and any use of a bad-day address (the
+(`ops/ci/check-goatnet-addresses.py`) refuses any inventory row that addresses a
+management host elsewhere, and any use of a bad-day address (the
 `breakglass-path` entries in `group_vars`) outside its declaration.
 
 **The deploy confirms the host's name before it writes.** Over the transport it
@@ -80,7 +81,7 @@ chose, `deploy-component.sh` reads `/etc/hostname` on every host of the run, all
 its groups or the `--node` machine, and compares it with the inventory name,
 which `mgmt-host-baseline.yml` set it from (`ops/scripts/lib/host_identity.py`).
 It does this before the first write of a deploy or a rollback, and again before
-each later group, after a dropped connection, and before the ledgers are read.
+each later group, after a dropped connection, and before the ledgers are read, a rollback's result included.
 
 | A host | Deploy | Rollback (both modes) | Verify |
 |---|---|---|---|
@@ -98,6 +99,27 @@ that changes after the first write stops the run there: the groups before it are
 done, and no later one is touched. **Built** in `deploy-component.sh`, tested by
 `tests/deploy-component-host-identity.bats`; **designed, not built** in
 `goatbuilder`.
+
+**One image per group after a play rollback.** With `--node`, a `rollback_via:
+play` rollback reads the newest ledger row of the group's other hosts first. It
+refuses when one of them was rolled back to another image, and names both images
+(GB-554). It also refuses when one of them cannot be read. `--to
+<image>@sha256:<digest>` names the image for the machine. It is accepted only
+when the ledger rows just read name that repository and digest; another image
+goes through a deploy and its ladder. When the others were already rolled back
+to two images, the image it names is taken. When the machine has moved and the
+group is on different images, the output names each host and its image. A
+rollback that leaves a host behind prints that option with the image. **Built**
+in `deploy-component.sh`; `goatbuilder rollback` has no `--node`.
+
+**`door-open.sh` closes only a session it started.** That is a listener in the
+process group of the door it recorded. Any other listener on the port is left
+alone and the door is refused, also when the host behind it gives no name, or
+when another session takes the port while the door starts. `--close` is the
+operator's own word and also stops a session-manager process on the port.
+`door-proxy.sh` uses the recorded listener only while the registry still names
+the same target. **Built**, tested by `tests/door-open-close.bats` and
+`tests/door-proxy-reopen.bats`.
 
 Two transport types:
 

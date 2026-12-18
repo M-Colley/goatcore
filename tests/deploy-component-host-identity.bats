@@ -56,7 +56,13 @@ for w in "$@"; do
   prev="$w"
 done
 case "$cmd" in
-  ansible-inventory) cat "$STUBS/inventory" ;;
+  ansible-inventory)
+    # inventory-fails-at: the number of the read that fails, counted down to it.
+    if [ -e "$STUBS/inventory-fails-at" ]; then
+      n=$(($(cat "$STUBS/inventory-fails-at") - 1)); echo "$n" > "$STUBS/inventory-fails-at"
+      [ "$n" != 0 ] || { echo "ERROR! no inventory" >&2; exit 1; }
+    fi
+    cat "$STUBS/inventory" ;;
   ansible)
     kind=read; case "$words" in *GBNAME*) kind=names ;; *GBSTANDBY*) kind=standby ;; esac
     echo "$kind $pattern" >> "$STUBS/calls"; rc=0
@@ -76,6 +82,7 @@ case "$cmd" in
             *) echo "$h | CHANGED | rc=0 | (stdout) GBSTANDBY true streaming 10.20.0.11 ADDRS 10.20.0.12" ;; esac ;;
         read)
           if [ -e "$STUBS/no-ledger-$h" ]; then echo "$h | CHANGED | rc=0 | (stdout) NO_LEDGER"
+          elif [ -e "$STUBS/row-$h" ]; then echo "$h | CHANGED | rc=0 | (stdout) $(cat "$STUBS/row-$h")"
           elif [ -e "$STUBS/rolled-$h" ]; then echo "$h | CHANGED | rc=0 | (stdout) {\"ref\":\"example/widget@sha256:00\",\"prior_ref\":\"example/widget@$DIGEST\",\"action\":\"rollback\"}"
           else echo "$h | CHANGED | rc=0 | (stdout) {\"ref\":\"example/widget@$DIGEST\",\"prior_ref\":\"example/widget@sha256:00\",\"action\":\"deploy\"}"; fi ;;
       esac
@@ -92,8 +99,10 @@ case "$cmd" in
     for h in $(hosts_of "$pattern"); do
       case "$words" in *rollback*) : > "$STUBS/rolled-$h" ;; esac
       [ "$kind" = image ] || echo "$h" >> "$STUBS/written"
+      [ "$kind" = image ] || [ ! -e "$STUBS/after-$h" ] || mv "$STUBS/after-$h" "$STUBS/row-$h"
       echo "$h : ok=1 changed=1 unreachable=0 failed=0"
-    done ;;
+    done
+    [ ! -e "$STUBS/swap-after-play" ] || mv "$STUBS/swap-after-play" "$STUBS/names" ;;
   *) exit 91 ;;
 esac
 SH
@@ -131,6 +140,10 @@ deploy() {
     "${BASH_UNDER_TEST:-/bin/bash}" ./ops/scripts/deploy-component.sh widget --goatnet test_site "$@"
 }
 kinds() { cut -d' ' -f1 "$STUBS/calls" | tr '\n' ' '; }
+# row <host> <action> <its image> <the one before> [after] — the newest ledger row of a
+# host, or with "after" the row it has once a play ran on it.
+row() { printf '{"ref":"example/widget@sha256:%s","prior_ref":"example/widget@sha256:%s","action":"%s"}\n' "$3" "$4" "$2" > "$STUBS/${5:-row}-$1"; }
+image() { printf "$1%.0s" $(seq 64); }
 # written — the hosts a play ran on, in order.
 written() { tr '\n' ' ' < "$STUBS/written"; }
 RELEASE="    artifact_type: release"
@@ -308,13 +321,135 @@ PLAY="    rollback_via: play"
   [ "$status" -eq 0 ]; [ "$(written)" = "host-a " ]
   [[ "$output" == *"widget on test_site: host-a is on the file before"* ]]
   [[ "$output" != *"every host"* ]]
-  : > "$STUBS/written"; rm -f "$STUBS"/rolled-*; down host-b
+  : > "$STUBS/written"; : > "$STUBS/calls"; rm -f "$STUBS"/rolled-*; down host-b
   deploy --release-rollback --group test_hosts --node host-a
   [ "$status" -eq 0 ]; [ "$(written)" = "host-a " ]
   ! grep -qE '^names (test_hosts|.*host-b)' "$STUBS/calls"
 }
 
+@test "another host answers after the rollback's play: its ledger row does not count, in either mode" {
+  # swap-after-play: the names once the play has run.
+  printf 'host-a other-host\nhost-b host-b\n' > "$STUBS/swap-after-play"
+  deploy --play-rollback
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"host-a: NOT confirmed"* ]]; [[ "$output" == *"host-b: rolled back"* ]]
+  printf 'host-a host-a\nhost-b host-b\n' > "$STUBS/names"; rm -f "$STUBS"/rolled-*
+  printf 'host-a other-host\nhost-b host-b\n' > "$STUBS/swap-after-play"
+  declare_component "[test_hosts]" "$RELEASE"
+  deploy --release-rollback
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"host-a: NOT confirmed"* ]]; [[ "$output" == *"host-b: rolled back"* ]]
+}
+
+# --- a play rollback of one machine leaves its group on one image
+@test "a play rollback with a host down, then --node on its return: refused when it would go to another image" {
+  row host-a deploy "$(image 9)" "$(image 1)"; row host-b deploy "$(image 9)" "$(image 2)"; down host-b
+  deploy --play-rollback
+  [ "$status" -ne 0 ]; [ "$(written)" = "host-a " ]
+  [[ "$output" == *"once host-b answers, take it to the same image: --group test_hosts --node <host> --to example/widget@sha256:$(image 1)"* ]]
+  # host-a has moved, and host-b is back
+  row host-a rollback "$(image 1)" "$(image 9)"; named host-b host-b; : > "$STUBS/written"
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -ne 0 ]; [ "$(written)" = "" ]
+  [[ "$output" == *"host-b would go back to widget@sha256:222222222222, and host-a was rolled back to widget@sha256:111111111111"* ]]
+  [[ "$output" == *"nothing moved"* ]]
+  # the way the refusal names
+  deploy --play-rollback --group test_hosts --node host-b --to "example/widget@sha256:$(image 1)"
+  [ "$(written)" = "host-b " ]
+  grep '^play' "$STUBS/calls" | tail -1 | grep -q "example/widget@sha256:$(image 1)"
+}
+
+@test "a play rollback of one machine goes on when the group went back to the same image, or did not move" {
+  row host-a rollback "$(image 1)" "$(image 9)"; row host-b deploy "$(image 9)" "$(image 1)"
+  row host-b rollback "$(image 1)" "$(image 9)" after
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -eq 0 ]; [ "$(written)" = "host-b " ]
+  [[ "$output" != *"different images"* ]]
+  # host-a did not move: the output says which image each host is on
+  : > "$STUBS/written"; row host-a deploy "$(image 9)" "$(image 2)"; row host-b deploy "$(image 9)" "$(image 1)"
+  row host-b rollback "$(image 1)" "$(image 9)" after
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -eq 0 ]; [ "$(written)" = "host-b " ]
+  [[ "$output" == *"test_hosts: its hosts are on different images now: host-a widget@sha256:999999999999, host-b widget@sha256:111111111111"* ]]
+}
+
+@test "the others were already rolled back to two images: the image --to names is taken, and only one a ledger names" {
+  # host-c is a third host of the group here
+  sed -i.bak "s/host-a\\\\nhost-b\\\\n/host-a\\\\nhost-b\\\\nhost-c\\\\n/" "$FIXTURE/ops/scripts/with-aws"
+  grep -q 'host-b.nhost-c' "$FIXTURE/ops/scripts/with-aws"
+  echo '{"test_hosts":{"hosts":["host-a","host-b","host-c"]},"_meta":{"hostvars":{}}}' > "$STUBS/inventory"; commit
+  row host-a rollback "$(image 1)" "$(image 9)"; row host-c rollback "$(image 2)" "$(image 9)"; row host-b deploy "$(image 9)" "$(image 3)"
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -ne 0 ]; [ "$(written)" = "" ]
+  [[ "$output" == *"host-a was rolled back to widget@sha256:111111111111, host-c was rolled back to widget@sha256:222222222222"* ]]
+  deploy --play-rollback --group test_hosts --node host-b --to "example/widget@sha256:$(image 5)"
+  [ "$status" -ne 0 ]; [ "$(written)" = "" ]
+  # its own earlier image, a third one: taken, and the output names every host's image
+  row host-b rollback "$(image 3)" "$(image 9)" after
+  deploy --play-rollback --group test_hosts --node host-b --to "example/widget@sha256:$(image 3)"
+  [ "$status" -eq 0 ]; [ "$(written)" = "host-b " ]
+  grep '^play' "$STUBS/calls" | tail -1 | grep -q "example/widget@sha256:$(image 3)"
+  [[ "$output" == *"on different images now: host-a widget@sha256:111111111111, host-b widget@sha256:333333333333, host-c widget@sha256:222222222222"* ]]
+}
+
+@test "a play rollback of one machine is refused while another host cannot be read, until the image is named" {
+  row host-b deploy "$(image 9)" "$(image 2)"; down host-a
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -ne 0 ]; [ "$(written)" = "" ]
+  [[ "$output" == *"the ledger of host-a could not be read"* ]]
+  named host-a host-a; : > "$STUBS/no-ledger-host-a"
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -ne 0 ]; [ "$(written)" = "" ]
+  [[ "$output" == *"the ledger of host-a could not be read"* ]]
+  deploy --play-rollback --group test_hosts --node host-b --to "example/widget:v1@sha256:$(image 2)"
+  [ "$(written)" = "host-b " ]
+}
+
+@test "a play rollback of one machine stops when the names of the other hosts cannot be read" {
+  row host-a rollback "$(image 1)" "$(image 9)"; row host-b deploy "$(image 9)" "$(image 2)"
+  # The first read confirms host-b, the second the whole group.
+  echo 2 > "$STUBS/inventory-fails-at"
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -ne 0 ]; [ "$(written)" = "" ]
+  [[ "$output" == *"the names of its other hosts could not be read"* ]]
+}
+
+@test "a play rollback of one machine takes the door when another host of the group is not on the mesh" {
+  row host-b deploy "$(image 9)" "$(image 2)"; row host-b rollback "$(image 2)" "$(image 9)" after
+  echo 100.127.0.2 > "$STUBS/up"; : > "$STUBS/has-door"
+  deploy --play-rollback --group test_hosts --node host-b
+  [ "$status" -eq 0 ]; [ "$(written)" = "host-b " ]
+  [[ "$output" == *"via door ("* ]]
+}
+
+@test "--to is refused for another image, an unpinned one, and outside a play rollback of one machine" {
+  row host-b deploy "$(image 9)" "$(image 2)"
+  deploy --play-rollback --group test_hosts --node host-b --to "example/other@sha256:$(image 2)"
+  [ "$status" -ne 0 ]; [[ "$output" == *"is not an image a ledger of this group names"* ]]
+  # the right repository, and a digest no ledger of the group names
+  deploy --play-rollback --group test_hosts --node host-b --to "example/widget@sha256:$(image 5)"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--to widget@sha256:555555555555 is not an image a ledger of this group names (they name "*"widget@sha256:222222222222"* ]]
+  deploy --play-rollback --group test_hosts --node host-b --to example/widget:latest
+  [ "$status" -ne 0 ]; [[ "$output" == *"not an image pinned by digest"* ]]
+  deploy --play-rollback --to "example/widget@sha256:$(image 2)"
+  [ "$status" -ne 0 ]; [[ "$output" == *"--to names the image for a play rollback of one machine"* ]]
+  deploy --group test_hosts --node host-b --to "example/widget@sha256:$(image 2)"
+  [ "$status" -ne 0 ]
+  [ "$(written)" = "" ]
+}
+
 # --- only the hosts that carry the component count
+@test "a down host that does not carry the component leaves the run on the mesh, though there is a door" {
+  sed -i.bak 's/^host-a .*/& router_role=A/; s/^host-b .*/& router_role=B/' "$FIXTURE/ops/ansible/inventory/mgmt-hosts.ini"
+  declare_component "[test_hosts]" "    single_homed_role: A"; down host-b
+  echo 100.127.0.1 > "$STUBS/up"; : > "$STUBS/has-door"
+  deploy
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via mesh (this laptop reaches 100.127.0.1:22;"* ]]
+  [ ! -e "$STUBS/door-calls" ]
+}
+
 @test "a down host that does not carry the component stops neither deploy nor verify" {
   declare_component "[test_hosts]" "    single_homed_role: A"; down host-b
   deploy

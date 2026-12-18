@@ -21,7 +21,7 @@ setup() {
   cat > "$FIXTURE/ops/scripts/env-door.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${2:-}" = --print ]; then
-  echo "# door: $1 -> door-target via local port $PORT"
+  echo "# door: $1 -> $(cat "$FIXTURE/target" 2>/dev/null || echo door-target) via local port $PORT"
   echo "#   ssh -p $PORT tester@127.0.0.1"
   exit 0
 fi
@@ -224,4 +224,19 @@ open_door() {
   run proxy; [ "$status" -eq 0 ]
   run proxy; [ "$status" -eq 0 ]
   [ "$(wc -l < "$FIXTURE/asked" | tr -d ' ')" = 1 ]
+}
+
+@test "the registry names another target for a live door: the recorded one is not used" {
+  open_door
+  run proxy
+  [ "$status" -eq 0 ]
+  first=$(cat "$FIXTURE/listener.pid")
+  echo new-target > "$FIXTURE/target"; echo new-target > "$FIXTURE/lands-on"
+  : > "$FIXTURE/asked"
+  run proxy
+  [ "$status" -eq 0 ]
+  [ -s "$FIXTURE/asked" ]   # asked again, for the new target
+  echo old-target > "$FIXTURE/lands-on"; echo third-target > "$FIXTURE/target"
+  run proxy
+  [ "$status" -ne 0 ]
 }

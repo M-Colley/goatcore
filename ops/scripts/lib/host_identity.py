@@ -85,7 +85,7 @@ def read_ini(path):
             children.setdefault(section, []).append(word)
         elif kind == "hosts" and section:
             hosts.setdefault(section, []).append(word)
-            hostvars.setdefault(word, {}).update(re.findall(r"(ansible_host|ansible_port)=[\"']?([^\s\"']+)", line))
+            hostvars.setdefault(word, {}).update(re.findall(r"(ansible_host|ansible_port|router_role)=[\"']?([^\s\"']+)", line))
     return hosts, children, hostvars
 
 
@@ -103,7 +103,9 @@ def mesh(a):
     children = {g: base[1].get(g, []) + over[1].get(g, []) for g in {**base[1], **over[1]}}
     want = []
     for g in a.groups.split():
-        want += members(children, hosts, g)
+        in_group = members(children, hosts, g)
+        want += in_group if a.node else placed(in_group, {h: {**base[2].get(h, {}), **over[2].get(h, {})} for h in in_group},
+                                               a.write_role, g, a.group_vars)
     want = list(dict.fromkeys(want))
     if a.node:
         want = [h for h in want if h == a.node]
@@ -186,6 +188,14 @@ def carriers(hosts, hostvars, role, group, group_vars):
     return [value] if value in hosts else hosts
 
 
+def placed(hosts, hostvars, role, group, group_vars):
+    """carriers(), from the inventory files alone: a host whose router_role they do not
+    give is kept, and so is every host when none would be left."""
+    unknown = [] if role.startswith("host:") else [h for h in hosts if "router_role" not in hostvars[h]]
+    carry = set(carriers(hosts, hostvars, role, group, group_vars)) | set(unknown)
+    return [h for h in hosts if h in carry] or hosts
+
+
 def judge(expected, got, carry, unbuilt):
     out = []
     for h in expected:
@@ -262,6 +272,8 @@ def main(argv):
     m.add_argument("--ansible-dir", required=True)
     m.add_argument("--groups", required=True)
     m.add_argument("--node", default="")
+    m.add_argument("--write-role", default="")
+    m.add_argument("--group-vars", default="")
     c = sub.add_parser("confirm")
     c.add_argument("--group", required=True)
     c.add_argument("--node", default="")

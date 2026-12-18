@@ -35,13 +35,14 @@ CONFIRMED_FILE="${RUN_DIR}/${ENV}.confirmed"
 REOPEN_WAIT=120
 
 # The host behind the port is the door's target. door-open.sh records the listener
-# it confirmed; another listener is asked for its name once, then recorded.
+# it confirmed and the target it confirmed it for. Another listener, or another target
+# in the registry since, is asked for its name once, then recorded.
 door_is_target() {
   local pid target name
   pid="$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1)"
-  [ -n "$pid" ] && [ "${pid}" = "$(cut -d' ' -f1 "$CONFIRMED_FILE" 2>/dev/null)" ] && return 0
   target="$("$HERE/env-door.sh" "$ENV" --print 2>/dev/null | sed -n 's/^# door: [^ ]* -> \([^ ]*\) .*/\1/p' | head -1)"
   [ -n "$target" ] || return 1
+  [ -n "$pid" ] && [ "$pid $target" = "$(cat "$CONFIRMED_FILE" 2>/dev/null)" ] && return 0
   name="$(ssh -p "$PORT" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "${USER_}@127.0.0.1" 'head -n 1 /etc/hostname' </dev/null 2>/dev/null)"
   [ "$name" = "$target" ] || return 1
