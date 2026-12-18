@@ -468,7 +468,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/onboard/actions/{id}/claim", m(s.runnerFollowUpFence7788(onboardstore.ActionClaim7788, "onboard_action_claim", s.apiClaimAction)))
 	mux.HandleFunc("POST /api/onboard/actions/{id}/result", m(s.runnerFollowUpFence7788(onboardstore.ActionResult7788, "onboard_action_result", s.apiActionResult)))
 	mux.HandleFunc("POST /api/onboard/proposals/{id}/offboard", m(s.runnerActionFence7788(onboardstore.ActionOffboard7788, "onboard_offboard", s.apiOffboardProposal)))
-	mux.HandleFunc("POST /api/onboard/proposals/{id}/offboard-claim", m(s.apiOffboardClaim))
+	mux.HandleFunc("POST /api/onboard/proposals/{id}/offboard-claim", m(s.runnerActionFence7788(onboardstore.ActionOffboardClaim7788, "onboard_offboard_claim", s.apiOffboardClaim)))
 	// ADR 1272 section 6: the departures register for machines, and the finish
 	// step's report (the run on an admin's own computer that completes it).
 	mux.HandleFunc("GET /api/onboard/departures", m(s.apiListDepartures))

@@ -71,6 +71,10 @@ const (
 	ActionResult7788   = "result"
 	ActionArchive7788  = "archive"
 	ActionOffboard7788 = "offboard"
+	// ActionOffboardClaim7788 is the claim of a queued access cut: the lease
+	// the onboard-runner takes before it runs the revoke. It is reserved
+	// for a service key whatever the proposal's tier.
+	ActionOffboardClaim7788 = "offboard-claim"
 )
 
 // admitAction7788 loads row id and runs s's lifecycle-action check on it.

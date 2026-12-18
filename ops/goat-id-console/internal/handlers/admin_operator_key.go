@@ -344,6 +344,10 @@ func (s *Server) proposalApprovalFence7788(next http.HandlerFunc) http.HandlerFu
 	}
 }
 
+// offboardClaimRefusal7788 answers a claim of a queued access cut made with
+// anything but a service key.
+const offboardClaimRefusal7788 = "refused: a queued access cut is claimed only by the onboard-runner's service key; a per-person operator key may not claim one. The cut stays queued for the runner"
+
 const runnerQueueRefusal7788 = "refused: this proposal would mint an identity holding an admin group above what this credential may create; a per-person operator key may not queue one, and a console admin only up to their own admin tier; use the console at that tier, or a service key"
 
 // installRunnerQueueCheck7788 makes the store run runnerQueueCheck7788 on
@@ -365,10 +369,20 @@ func (s *Server) installRunnerQueueCheck7788() {
 // over the manifest, a result records the mint, and archive is the step
 // before a restore. Service keys (the runner, ADR 1071) and console sessions
 // are unchanged here; console sessions are capped on their own routes.
+//
+// The claim of a queued access cut (ActionOffboardClaim7788) is refused to
+// every machine principal that is not a service key, whatever the proposal's
+// tier: the claim is the runner's lease on the revoke, the runner skips a
+// cut whose claim it lost, and a claimed cut waits for the stale sweep. A
+// person's key that could take it could hold any queued cut, their own
+// included, by claiming it again after each requeue.
 func (s *Server) runnerActionCheck7788(ctx context.Context, p *onboardstore.Proposal, action string) error {
 	pr, machine := ctx.Value(ctxKeyOnboardPrincipal).(onboardPrincipal)
 	if !machine || (pr.IsOperator && isServiceOperatorKeyHandle7788(pr.Handle)) {
 		return nil
+	}
+	if action == onboardstore.ActionOffboardClaim7788 {
+		return &onboardstore.RunnerQueueRefusal{Msg: offboardClaimRefusal7788}
 	}
 	rank := 2
 	if groups, ok := s.proposalGrantedGroups7788(p); ok {

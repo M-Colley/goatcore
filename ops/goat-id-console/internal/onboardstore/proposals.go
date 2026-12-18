@@ -753,8 +753,13 @@ func (s *Store) SetOffboardResult(ctx context.Context, id, status, note, operato
 // offboard queue: two concurrent runners can't both claim, exactly one wins.
 // Returns ErrNotFound when the id is unknown, or ErrProposalNotOffboardRequested
 // when it exists but no cut is queued — the runner never cuts anyone on its
-// own initiative.
+// own initiative. The claim is a lease on the revoke, so it passes the
+// lifecycle-action check first (ActionOffboardClaim7788): a claim nobody
+// follows with the revoke holds the cut until the stale sweep requeues it.
 func (s *Store) ClaimOffboard(ctx context.Context, id string) error {
+	if err := s.admitAction7788(ctx, id, ActionOffboardClaim7788); err != nil {
+		return err
+	}
 	// An offboard may be claimed at any site (inventory C11). With a site
 	// configured the claim is this site's own row (local.go, offboard_claims)
 	// and the replicated row is not written.

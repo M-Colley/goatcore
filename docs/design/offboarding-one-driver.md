@@ -169,6 +169,20 @@ and a link to `/offboard-verify`. It shows no login email.
 | The cut | the goatnet's runner, at the click | NetBird devices, setup keys and user, the fabric slot, the Ory login and sessions, operator keys (`goat admin onboard --revoke --native`) | that goatnet's own, already on its runner |
 | The finish | an admin, once, on their own computer: `ops/scripts/offboard.sh <handle> --finish` | every plane of this document on every goatnet that holds the person's manifest (re-reading what the cut removed), host SSH keys, both directories, the password manager, the secrets store, GitHub, and every declared account | the admin's own logins; no server holds them |
 
+**Only the runner claims a cut (built).** The runner takes a queued cut with
+`POST /api/onboard/proposals/{id}/offboard-claim` before it revokes anything,
+and skips a cut whose claim it did not win. The console gives that claim only to
+a service operator key: the runner's own handle (`onboard-runner`,
+`onboard-runner-<site>`), one of the other built-in service handles (`operator`,
+`onboard-api`, `id-console`), or a handle listed in
+`ONBOARD_SERVICE_OPERATOR_HANDLES`. A per-person operator key is refused with
+HTTP 403 for every proposal, its holder's own included, whatever tier the person
+holds; the refusal is written to the audit log with the key's handle, and the
+cut stays queued for the runner. The route answers the refusal and the store
+runs the same check at the write. A claim the runner does not finish is
+re-queued by the stale-claim sweep, and the same rule applies to the re-queued
+cut.
+
 `--finish` implies `--apply`. It reads the departure (reason, text, day, who
 asked) from each goatnet's console through the machine API
 (`GET /api/onboard/departures?handle=`), using the operator profile of context

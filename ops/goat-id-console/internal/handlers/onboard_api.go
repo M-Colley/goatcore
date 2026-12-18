@@ -576,6 +576,10 @@ func (s *Server) apiClaimProposal(w http.ResponseWriter, r *http.Request) {
 // runner racing (exactly one claim wins) — the offboard counterpart of
 // apiClaimProposal. 409 when no cut is queued: the runner never cuts anyone
 // on its own initiative.
+//
+// Only a service key claims (runnerActionCheck7788, ActionOffboardClaim7788):
+// the route's fence answers 403 first and ClaimOffboard runs the same check
+// at the write. A refused claim is audited and leaves the row queued.
 func (s *Server) apiOffboardClaim(w http.ResponseWriter, r *http.Request) {
 	if !requireOperatorPrincipal(w, r) {
 		return
@@ -591,6 +595,11 @@ func (s *Server) apiOffboardClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Onboard.ClaimOffboard(r.Context(), id); err != nil {
+		if rq, refused := asRunnerQueueRefusal7788(err); refused {
+			s.emitAudit(r, Actor{Email: onboardAPIActor(r)}, "onboard_offboard_claim", nil, "", nil, nil, false, "refused", rq.Error())
+			onboardError(w, http.StatusForbidden, "forbidden", rq.Error())
+			return
+		}
 		switch {
 		case errors.Is(err, onboardstore.ErrReissueRunning):
 			onboardError(w, http.StatusConflict, "reissue_running", err.Error())

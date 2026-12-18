@@ -36,7 +36,7 @@ var machineRecordRoutesVr6w = map[string]string{
 	"POST /api/onboard/operator-keys/reconcile":        "operator-key request record; two-person rule in the store",
 	"POST /api/onboard/proposals/{id}/approve":         "approval; capped in approvalCeiling",
 	"POST /api/onboard/proposals/{id}/fields":          "proposal record, not a login identity",
-	"POST /api/onboard/proposals/{id}/offboard-claim":  "runner claim of a queued access cut",
+	"POST /api/onboard/proposals/{id}/offboard-claim":  "runner claim of a queued access cut; service keys only (runnerActionCheck7788)",
 	"POST /api/onboard/proposals/{id}/onboarded":       "runner bookkeeping: marks a minted proposal onboarded",
 	"POST /api/onboard/proposals/{id}/reject":          "proposal record, not a login identity",
 	"POST /api/onboard/proposals/{id}/sponsor-approve": "approval; capped in approvalCeiling",
