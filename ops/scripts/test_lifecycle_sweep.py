@@ -93,7 +93,7 @@ def full_rec(d):
 class LifecycleSweepTest(unittest.TestCase):
     def setUp(self):
         self.nb = MockNetBird()
-        self.patch_api = patch("lifecycle_sweep.api", side_effect=self.nb.api)
+        self.patch_api = patch.object(sweep, "api", side_effect=self.nb.api)
         self.patch_api.start()
 
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -851,7 +851,7 @@ class LifecycleSweepTest(unittest.TestCase):
         # Release: same junk line, the release still completes.
         self.nb = MockNetBird()
         self.patch_api.stop()
-        self.patch_api = patch("lifecycle_sweep.api", side_effect=self.nb.api)
+        self.patch_api = patch.object(sweep, "api", side_effect=self.nb.api)
         self.patch_api.start()
         self.nb.groups = [
             {"id": "g1", "name": "ZAGROS-DEVELOPER", "peers": []},
@@ -1417,7 +1417,7 @@ class LifecycleSweepTest(unittest.TestCase):
                 self.nb.groups[2]["peers"] = [{"id": "p1"}]
             return real_api(path, method, body, token)
         self.patch_api.stop()
-        with patch("lifecycle_sweep.api", side_effect=racing_api):
+        with patch.object(sweep, "api", side_effect=racing_api):
             out = io.StringIO()
             with redirect_stdout(out):
                 rc = self.run_sweep("--apply", "--lane", "quarantine", "--actor", "ops")
@@ -1525,7 +1525,7 @@ class LifecycleSweepTest(unittest.TestCase):
             return real_api(path, method, body, token)
         self.patch_api.stop()
         try:
-            with patch("lifecycle_sweep.api", side_effect=racing_api):
+            with patch.object(sweep, "api", side_effect=racing_api):
                 rc = self.run_sweep("--apply", "--lane", "quarantine", "--actor", "ops", "--limit", "1")
         finally:
             self.patch_api.start()
@@ -1598,7 +1598,7 @@ class LifecycleSweepTest(unittest.TestCase):
             return real_api(path, method, body, token)
         self.patch_api.stop()
         try:
-            with patch("lifecycle_sweep.api", side_effect=failing_api):
+            with patch.object(sweep, "api", side_effect=failing_api):
                 with redirect_stdout(io.StringIO()):
                     rc = self.run_sweep("--apply", "--lane", "release", "--peer", "p1", "--actor", "ops")
         finally:
@@ -1806,7 +1806,7 @@ class LifecycleSweepTest(unittest.TestCase):
             return real_api(path, method, body, token)
         self.patch_api.stop()
         try:
-            with patch("lifecycle_sweep.api", side_effect=failing_api):
+            with patch.object(sweep, "api", side_effect=failing_api):
                 rc = self.run_sweep("--apply", "--lane", "quarantine", "--actor", "ops", "--limit", "1")
         finally:
             self.patch_api.start()
@@ -1839,7 +1839,7 @@ class LifecycleSweepTest(unittest.TestCase):
             return real_api(path, method, body, token)
         self.patch_api.stop()
         try:
-            with patch("lifecycle_sweep.api", side_effect=racing_api):
+            with patch.object(sweep, "api", side_effect=racing_api):
                 out = io.StringIO()
                 with redirect_stdout(out):
                     rc = self.run_sweep("--apply", "--lane", "release", "--peer", "p1", "--actor", "ops")
@@ -1872,7 +1872,7 @@ class LifecycleSweepTest(unittest.TestCase):
             return r
         self.patch_api.stop()
         try:
-            with patch("lifecycle_sweep.api", side_effect=lossy_api):
+            with patch.object(sweep, "api", side_effect=lossy_api):
                 with redirect_stdout(io.StringIO()):
                     rc = self.run_sweep("--apply", "--lane", "quarantine", "--actor", "ops")
         finally:
@@ -1985,7 +1985,7 @@ class LifecycleSweepTest(unittest.TestCase):
         from contextlib import redirect_stdout
         self.patch_api.stop()
         try:
-            with patch("lifecycle_sweep.api", side_effect=gone_api):
+            with patch.object(sweep, "api", side_effect=gone_api):
                 out = io.StringIO()
                 with redirect_stdout(out):
                     rc = self.run_sweep("--apply", "--lane", "release", "--peer", "p1", "--actor", "ops")
@@ -2086,7 +2086,7 @@ class GovernedScopeTest(unittest.TestCase):
 
     def setUp(self):
         self.nb = MockNetBird()
-        self.patch_api = patch("lifecycle_sweep.api", side_effect=self.nb.api)
+        self.patch_api = patch.object(sweep, "api", side_effect=self.nb.api)
         self.patch_api.start()
         self.temp_dir = tempfile.TemporaryDirectory()
         self.d = Path(self.temp_dir.name)
