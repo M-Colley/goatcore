@@ -110,11 +110,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         )
         .into());
     }
-    let scratch = std::env::temp_dir().join(format!(
-        "goatbuilder-endstate-{}-{}",
-        o.site,
-        std::process::id()
-    ));
+    let (_scratch_dir, scratch) = scratch_base(o.site)?;
     let mut assay_rows: Option<PathBuf> = o.assay_rows.map(Path::to_path_buf);
     if assay_rows.is_none() && o.run_assay {
         let rows = scratch.with_extension("assay.jsonl");
@@ -634,5 +630,41 @@ mod tests {
             e.contains("GB-066") || e.contains("no goatnet site named"),
             "{e}"
         );
+    }
+}
+
+/// The stem of this run's scratch files (the assay's rows, the grades): a name
+/// in a private directory of its own (crate::scratch), removed with the handle.
+fn scratch_base(site: &str) -> anyhow::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let d = crate::scratch::private_dir("goatbuilder-endstate-").map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!("no private temporary directory for the end-state grades: {e}"),
+        )
+    })?;
+    let p = d.path().join(site);
+    Ok((d, p))
+}
+
+#[cfg(test)]
+mod scratch_base_tests {
+    #[test]
+    fn a_preexisting_entry_in_the_temp_dir_is_not_used() {
+        let site = "scratch-test-endstate";
+        let stem = std::env::temp_dir().join(format!(
+            "goatbuilder-endstate-{site}-{}",
+            std::process::id()
+        ));
+        let checks = [
+            crate::scratch::tests::plant(&stem.with_extension("json")),
+            crate::scratch::tests::plant(&stem.with_extension("assay.jsonl")),
+        ];
+        let (d, p) = super::scratch_base(site).unwrap();
+        assert_eq!(p.with_extension("json").parent(), Some(d.path()));
+        #[cfg(unix)]
+        assert_eq!(crate::scratch::tests::mode(d.path()), 0o700);
+        for c in checks {
+            c();
+        }
     }
 }

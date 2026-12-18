@@ -1415,6 +1415,71 @@ fn f5_a_failed_deploy_play_carries_its_known_error_s_code_and_fix() {
     assert!(log.contains("goat-deploy-portal-dev_hosts-"), "{log}");
 }
 
+/// A deploy with no GOAT_DEPLOY_LOG_DIR writes each play's log in a new
+/// directory of its own, this user only, and never through a link already at
+/// the name the log has in the temp directory.
+#[test]
+fn a_deploy_log_is_written_in_a_new_private_directory() {
+    let h = hollow();
+    let tmp = h.root.path().join("tmp");
+    let canary = h.root.path().join("canary");
+    std::fs::write(&canary, "planted").unwrap();
+    let now = chrono::Utc::now();
+    for s in -2..120 {
+        let at = (now + chrono::Duration::seconds(s)).format("%Y%m%dT%H%M%SZ");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            &canary,
+            tmp.join(format!("goat-deploy-portal-dev_hosts-{at}.log")),
+        )
+        .unwrap();
+    }
+    let out = h
+        .command(&[
+            "-o",
+            "json",
+            "deploy",
+            "-C",
+            h.repo(),
+            "--env",
+            "dev",
+            "--component",
+            "portal",
+            "--ack",
+            "A Person",
+            "--yes",
+        ])
+        .env("GB_REC_SAY_WHEN", "target=dev_hosts")
+        .env("GB_REC_SAY", SSH_REFUSED)
+        .env("GB_REC_SAY_EXIT", "4")
+        .output()
+        .unwrap();
+    let log = the_ssh_refusal_is_interpreted("deploy", &out, "deploy");
+    assert_eq!(
+        std::fs::read_to_string(&canary).unwrap(),
+        "planted",
+        "the log went through a planted link"
+    );
+    let dir = std::path::Path::new(&log).parent().unwrap();
+    assert_eq!(dir.parent(), Some(tmp.as_path()), "{log}");
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("goat-deploy-"),
+        "{log}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "{log}"
+        );
+    }
+}
+
 #[test]
 fn c11_standup() {
     let h = hollow();
@@ -2558,11 +2623,10 @@ fn as_git_checkout(h: &Hollow) {
 
 /// A line with what names a run by when and as which process it started
 /// taken out: the worktree's `-wt-rc-<hhmmss>`, the branch's
-/// `rc-<image>-<date>-<hhmmss>` and the body file's `goatbuilder-pr-body-<pid>`.
+/// `rc-<image>-<date>-<hhmmss>` and the body file's `tmp.<random>`.
 fn unstamped(s: &str) -> String {
     let re =
-        regex::Regex::new(r"wt-rc-[0-9]{6}|rc-portal-[0-9]{8}-[0-9]{6}|goatbuilder-pr-body-[0-9]+")
-            .unwrap();
+        regex::Regex::new(r"wt-rc-[0-9]{6}|rc-portal-[0-9]{8}-[0-9]{6}|tmp\.[A-Za-z0-9]+").unwrap();
     re.replace_all(s, "STAMP").into_owned()
 }
 

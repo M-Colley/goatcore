@@ -111,6 +111,19 @@ pub fn phase13(repo: &Path, site: &str, state_dir: &str) -> Acceptance {
     )
 }
 
+/// Where the runner writes its rows when the caller names no file: a file in
+/// a private directory of its own (crate::scratch), removed with the handle.
+fn rows_scratch(site: &str) -> Result<(tempfile::TempDir, PathBuf)> {
+    let d = crate::scratch::private_dir("goatbuilder-assay-").map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!("no private temporary directory for the acceptance rows: {e}"),
+        )
+    })?;
+    let p = d.path().join(format!("{site}.jsonl"));
+    Ok((d, p))
+}
+
 /// A command run under the goatnet's declared secrets store: through
 /// ops/scripts/with-secrets, the same resolution `goatbuilder secrets exec` and every
 /// standup phase use. A value store whose file cannot be read refuses here, by name,
@@ -275,15 +288,15 @@ fn finish(repo: &Path, o: &Options, mut run: Vec<String>, store: bool) -> Result
         run.push("--var".into());
         run.push(kv.clone());
     }
-    let scratch = std::env::temp_dir().join(format!(
-        "goatbuilder-assay-{}-{}.jsonl",
-        o.site,
-        std::process::id()
-    ));
-    let jsonl: PathBuf = o
-        .json_out
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| scratch.clone());
+    let scratch = match o.json_out {
+        Some(_) => None,
+        None => Some(rows_scratch(o.site)?),
+    };
+    let jsonl: PathBuf = match (o.json_out, &scratch) {
+        (Some(j), _) => j.to_path_buf(),
+        (None, Some((_, p))) => p.clone(),
+        (None, None) => unreachable!("a scratch file is made whenever no rows file is given"),
+    };
     if !o.plan {
         run.push("--json".into());
         run.push(jsonl.display().to_string());
@@ -356,7 +369,7 @@ fn finish(repo: &Path, o: &Options, mut run: Vec<String>, store: bool) -> Result
         }
     }
     let text = std::fs::read_to_string(&jsonl).unwrap_or_default();
-    let _ = std::fs::remove_file(&scratch);
+    drop(scratch);
     let rows = parse(&text);
     // The runner's own lines are the person's report only where they reached the
     // terminal: at verbose and debug (goatbuilder-output-levels.md). Below that,
@@ -930,5 +943,22 @@ mod plan_page_tests {
         );
         assert!(page.contains("Not for this goatnet: other-row"), "{page}");
         assert!(super::plan_page("something else", "s").is_none());
+    }
+}
+
+#[cfg(test)]
+mod rows_scratch_tests {
+    #[test]
+    fn a_preexisting_entry_in_the_temp_dir_is_not_used() {
+        let site = "scratch-test-assay";
+        let check = crate::scratch::tests::plant(&std::env::temp_dir().join(format!(
+            "goatbuilder-assay-{site}-{}.jsonl",
+            std::process::id()
+        )));
+        let (d, p) = super::rows_scratch(site).unwrap();
+        assert_eq!(p.parent(), Some(d.path()));
+        #[cfg(unix)]
+        assert_eq!(crate::scratch::tests::mode(d.path()), 0o700);
+        check();
     }
 }

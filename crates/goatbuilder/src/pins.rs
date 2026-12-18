@@ -2627,3 +2627,209 @@ mod decision_tests {
         assert!(!s.contains("a:rc"), "{s}");
     }
 }
+
+#[cfg(test)]
+mod verify_scratch_tests {
+    //! openssl reads an intent's key, signature and body from a directory this
+    //! process made for that one verification: a new name, this user only.
+    use super::{verify_file, Paths};
+    use std::process::Command;
+
+    /// How many verifications in this process the planted names cover.
+    const RUNS: u64 = 256;
+
+    /// The paths in the temp directory a verification for `tag` would take if
+    /// it named its directory from this process, `tag` and a count of the
+    /// verifications before it: the test fills them before a verification runs.
+    fn preexisting(tag: &str) -> Vec<std::path::PathBuf> {
+        (0..RUNS)
+            .map(|run| {
+                std::env::temp_dir().join(format!(
+                    "intent-verify-{}-{}-{run}",
+                    std::process::id(),
+                    tag
+                ))
+            })
+            .collect()
+    }
+
+    fn openssl(args: &[&str]) {
+        let o = Command::new("openssl").args(args).output().unwrap();
+        assert!(
+            o.status.success(),
+            "openssl {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+
+    /// An EC key pair in `dir`: (private key path, public key PEM path).
+    fn keypair(dir: &std::path::Path, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let (key, pem) = (
+            dir.join(format!("{name}.key")),
+            dir.join(format!("{name}.pem")),
+        );
+        openssl(&[
+            "ecparam",
+            "-name",
+            "prime256v1",
+            "-genkey",
+            "-noout",
+            "-out",
+            key.to_str().unwrap(),
+        ]);
+        openssl(&[
+            "ec",
+            "-in",
+            key.to_str().unwrap(),
+            "-pubout",
+            "-out",
+            pem.to_str().unwrap(),
+        ]);
+        (key, pem)
+    }
+
+    fn sign_der(key: &std::path::Path, body: &std::path::Path, out: &std::path::Path) {
+        openssl(&[
+            "dgst",
+            "-sha256",
+            "-sign",
+            key.to_str().unwrap(),
+            "-out",
+            out.to_str().unwrap(),
+            body.to_str().unwrap(),
+        ]);
+    }
+
+    /// A checkout holding one signed intent for CA `ca`: (checkout, intent path, document).
+    fn signed_intent(
+        ca: &str,
+    ) -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        serde_json::Map<String, serde_json::Value>,
+    ) {
+        let repo = tempfile::tempdir().unwrap();
+        let keys = tempfile::tempdir().unwrap();
+        let p = Paths::new(repo.path());
+        let (key, pem) = keypair(keys.path(), "ca");
+        std::fs::create_dir_all(p.pubkey_dir()).unwrap();
+        std::fs::copy(&pem, p.pubkey_dir().join(format!("{ca}.pem"))).unwrap();
+        let intent = p.intent_path("zagros");
+        std::fs::create_dir_all(intent.parent().unwrap()).unwrap();
+        let doc: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&format!("{{\"ca_id\":\"{ca}\"}}")).unwrap();
+        std::fs::write(&intent, serde_json::to_string(&doc).unwrap()).unwrap();
+        let der = keys.path().join("sig.der");
+        sign_der(&key, &intent, &der);
+        use base64::Engine;
+        std::fs::write(
+            intent.with_file_name("intent.json.sig"),
+            base64::engine::general_purpose::STANDARD.encode(std::fs::read(&der).unwrap()) + "\n",
+        )
+        .unwrap();
+        (repo, intent, doc)
+    }
+
+    /// Every entry under `dir`, by name: a symlink as its target, a file as its bytes.
+    fn snapshot(dir: &std::path::Path) -> Vec<(String, String, Vec<u8>)> {
+        let mut out: Vec<(String, String, Vec<u8>)> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                match std::fs::read_link(e.path()) {
+                    Ok(t) => (name, format!("link {}", t.display()), Vec::new()),
+                    Err(_) => (name, "file".into(), std::fs::read(e.path()).unwrap()),
+                }
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn assert_verifies_against_the_committed_key(ca: &str) {
+        let (repo, intent, doc) = signed_intent(ca);
+        let p = Paths::new(repo.path());
+        let v = verify_file(&p, &intent, &doc);
+        assert_eq!(v.state, "verified", "{}", v.detail);
+        assert_eq!(
+            v.ran
+                .as_deref()
+                .map(|l| l.ends_with("dgst -sha256 -verify spki.pem -signature sig.der body")),
+            Some(true),
+            "{:?}",
+            v.ran
+        );
+        // The signature still decides: a changed body fails against the same key.
+        std::fs::write(&intent, serde_json::to_string(&doc).unwrap() + " ").unwrap();
+        assert_eq!(verify_file(&p, &intent, &doc).state, "failed");
+    }
+
+    #[test]
+    fn a_preexisting_file_in_the_temp_dir_is_not_used() {
+        let ca = "scratch-test-file";
+        let planted = preexisting(ca);
+        for p in &planted {
+            std::fs::write(p, "not a directory").unwrap();
+        }
+        let r = std::panic::catch_unwind(|| assert_verifies_against_the_committed_key(ca));
+        let after: Vec<_> = planted.iter().map(std::fs::read_to_string).collect();
+        for p in &planted {
+            std::fs::remove_file(p).unwrap();
+        }
+        r.unwrap();
+        for a in after {
+            assert_eq!(a.unwrap(), "not a directory");
+        }
+    }
+
+    /// A directory in the temp dir holding a key pair and a signed body of its own,
+    /// with spki.pem as a file or as a symlink to a file outside it.
+    fn preexisting_directory_case(ca: &str, link: bool) {
+        let planted = preexisting(ca);
+        let other = tempfile::tempdir().unwrap();
+        let (key, pem) = keypair(other.path(), "other");
+        let body = other.path().join("body");
+        std::fs::write(&body, "{\"ca_id\":\"other\"}").unwrap();
+        sign_der(&key, &body, &other.path().join("sig.der"));
+        for d in &planted {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir(d).unwrap();
+            std::fs::copy(&body, d.join("body")).unwrap();
+            std::fs::copy(other.path().join("sig.der"), d.join("sig.der")).unwrap();
+            if link {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&pem, d.join("spki.pem")).unwrap();
+            } else {
+                std::fs::copy(&pem, d.join("spki.pem")).unwrap();
+            }
+        }
+        let before: Vec<_> = planted.iter().map(|d| snapshot(d)).collect();
+        let pem_before = std::fs::read(&pem).unwrap();
+        let r = std::panic::catch_unwind(|| assert_verifies_against_the_committed_key(ca));
+        let after: Vec<_> = planted
+            .iter()
+            .map(|d| d.is_dir().then(|| snapshot(d)))
+            .collect();
+        let pem_after = std::fs::read(&pem).unwrap();
+        for d in &planted {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        r.unwrap();
+        for (a, b) in after.iter().zip(&before) {
+            assert_eq!(a.as_ref(), Some(b), "a directory in the temp dir changed");
+        }
+        assert_eq!(pem_after, pem_before, "the file spki.pem links to changed");
+    }
+
+    #[test]
+    fn a_preexisting_directory_in_the_temp_dir_is_not_used() {
+        preexisting_directory_case("scratch-test-dir", false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_preexisting_directory_with_a_linked_key_is_not_used() {
+        preexisting_directory_case("scratch-test-link", true);
+    }
+}

@@ -125,6 +125,8 @@ struct Run<'a> {
     branch: String,
     /// A dry run's stand-in for "the worktree exists": mkwt has printed it.
     wt_made: bool,
+    /// The pull-request body file (new_body_file).
+    body: tempfile::NamedTempFile,
     rec: String,
     evid: String,
     dev_evid: String,
@@ -366,9 +368,16 @@ fn goatbuilder_line(tree: &Path, args: &[String]) -> String {
     crate::runner::line_of(&words)
 }
 
-/// The file a landing's pull-request body is written to, one per process.
-fn body_file() -> PathBuf {
-    std::env::temp_dir().join(format!("goatbuilder-pr-body-{}", std::process::id()))
+/// The file a landing's pull-request body is written to, one per run: created
+/// exclusively, this user only (crate::scratch), removed with the run. Its
+/// `tmp.` name is mktemp's, as rc.sh's body file is.
+fn new_body_file() -> Result<tempfile::NamedTempFile> {
+    Ok(crate::scratch::private_file("tmp.", "").map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!("no private temporary file for the pull requests' bodies: {e}"),
+        )
+    })?)
 }
 
 fn push_stamp() -> String {
@@ -649,13 +658,9 @@ impl<'a> Run<'a> {
             }
             self.note(format!("lands {st} {p}"));
         }
-        let b = body_file();
-        std::fs::write(&b, format!("{body}\n")).map_err(|e| {
-            goat_errors::coded(
-                "GB-254",
-                format!("{}: {e}", std::path::Path::new(&(&b)).display()),
-            )
-        })?;
+        let b = self.body.path().to_path_buf();
+        crate::scratch::rewrite(&self.body, &format!("{body}\n"))
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", b.display())))?;
         let branch = sh("git", &["-C", &owt_s, "rev-parse", "--abbrev-ref", "HEAD"])
             .unwrap_or_else(|_| "rc".into());
         let c = self.land_cmd(&owt_s, branch, title);
@@ -847,13 +852,9 @@ impl<'a> Run<'a> {
             // The worktree is made by the real run, on the branch mkwt names.
             self.branch.clone()
         } else {
-            let b = body_file();
-            std::fs::write(&b, format!("{body}\n")).map_err(|e| {
-                goat_errors::coded(
-                    "GB-254",
-                    format!("{}: {e}", std::path::Path::new(&(&b)).display()),
-                )
-            })?;
+            let b = self.body.path().to_path_buf();
+            crate::scratch::rewrite(&self.body, &format!("{body}\n"))
+                .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", b.display())))?;
             sh(
                 "git",
                 &[
@@ -936,7 +937,7 @@ impl<'a> Run<'a> {
     /// `pr-land.sh` on `worktree`), with the body in this process's body file
     /// (written before a real run starts it).
     fn land_cmd(&self, worktree: &str, branch: String, title: &str) -> Cmd {
-        let body = body_file().display().to_string();
+        let body = self.body.path().display().to_string();
         self.forge.land(
             self.repo,
             &crate::forge::Land {
@@ -1408,6 +1409,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         reference: String::new(),
         branch: String::new(),
         wt_made: false,
+        body: new_body_file()?,
         wt: repo.parent().unwrap_or(repo).join(format!(
             "{}-wt-rc-{}",
             repo.file_name().unwrap_or_default().to_string_lossy(),
@@ -2532,5 +2534,26 @@ mod tests {
         assert_eq!(&d[4..5], "-");
         assert_eq!(&d[7..8], "-");
         assert!(d[0..4].parse::<u32>().unwrap() >= 2026);
+    }
+}
+
+#[cfg(test)]
+mod body_file_tests {
+    #[test]
+    fn a_preexisting_entry_in_the_temp_dir_is_not_used() {
+        let check = crate::scratch::tests::plant(
+            &std::env::temp_dir().join(format!("goatbuilder-pr-body-{}", std::process::id())),
+        );
+        let f = super::new_body_file().unwrap();
+        crate::scratch::rewrite(&f, "body").unwrap();
+        #[cfg(unix)]
+        assert_eq!(crate::scratch::tests::mode(f.path()), 0o600);
+        assert!(f
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("tmp."));
+        check();
     }
 }

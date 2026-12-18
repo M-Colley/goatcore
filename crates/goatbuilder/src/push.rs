@@ -1543,9 +1543,27 @@ pub(crate) fn deploy_graded(repo: &Path, o: &Options) -> Result<(Report, Vec<cra
         checks.extend(listing_probes.iter().map(|l| ok("probe-ran", l.clone())));
         checks.extend(crate::inputs::rows(&listed));
     }
-    let logdir = std::env::var("GOAT_DEPLOY_LOG_DIR")
-        .or_else(|_| std::env::var("TMPDIR"))
-        .unwrap_or_else(|_| "/tmp".into());
+    // Each play's output goes to $GOAT_DEPLOY_LOG_DIR when it is set, else to a
+    // new directory of this run under the temp directory, this user only
+    // (crate::scratch). That directory is kept after the run: a failed play's
+    // row names its log. A dry run makes none and shows where it would be.
+    let logdir = match std::env::var("GOAT_DEPLOY_LOG_DIR") {
+        Ok(d) => d,
+        Err(_) if o.dry_run => format!(
+            "{}/goat-deploy-<new>",
+            std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into())
+        ),
+        Err(_) => crate::scratch::private_dir("goat-deploy-")
+            .map_err(|e| {
+                goat_errors::coded(
+                    "GB-254",
+                    format!("no private temporary directory for the plays' logs: {e}"),
+                )
+            })?
+            .keep()
+            .display()
+            .to_string(),
+    };
     let ts = stamp();
     let inv = inventory_args(&p.transport);
     let mut rc_not_converged = false;

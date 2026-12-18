@@ -25,21 +25,19 @@ pub fn site_inputs(repo: &Path, site: &str) -> Vec<Check> {
             Ok(t) => t,
             Err(e) => return vec![refused("inputs", format!("{site} joins a goatnet, so the input scan reads join-node's plan for its first core, and join-node refuses it: {e:#}"), "fix what join-node names, then run this again")],
         };
-        let file = PlanFile(std::env::temp_dir().join(format!(
-            "goatbuilder-join-node-plan-{site}-{}.txt",
-            std::process::id()
-        )));
-        if let Err(e) = std::fs::write(&file.0, text) {
-            return vec![refused(
-                "inputs",
-                format!(
-                    "cannot write join-node's plan for {site} where the scan reads it ({}): {e}",
-                    file.0.display()
-                ),
-                "free space in the temporary directory, then run this again",
-            )];
-        }
-        cmd.arg("--plan-file").arg(&file.0);
+        let file = match plan_file(site, &text) {
+            Ok(f) => f,
+            Err(e) => {
+                return vec![refused(
+                    "inputs",
+                    format!(
+                        "cannot write join-node's plan for {site} to a private temporary file: {e}"
+                    ),
+                    "free space in the temporary directory, then run this again",
+                )]
+            }
+        };
+        cmd.arg("--plan-file").arg(file.path());
         _plan_file = Some(file);
     }
     let out = cmd.output();
@@ -68,12 +66,12 @@ pub fn site_inputs(repo: &Path, site: &str) -> Vec<Check> {
 }
 
 /// A plan written for the input scan to read, removed when dropped.
-struct PlanFile(PathBuf);
-
-impl Drop for PlanFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
+/// join-node's plan, where the input scan reads it: a file created exclusively,
+/// this user only (crate::scratch), removed with the handle.
+fn plan_file(site: &str, text: &str) -> std::io::Result<tempfile::NamedTempFile> {
+    let f = crate::scratch::private_file(&format!("goatbuilder-join-node-plan-{site}-"), ".txt")?;
+    crate::scratch::rewrite(&f, text)?;
+    Ok(f)
 }
 
 fn site_input_rows(site: &str, v: &serde_json::Value) -> Vec<Check> {
@@ -395,5 +393,22 @@ mod tests {
         assert!(site_input_rows("g", &gap)
             .iter()
             .any(|r| !r.ok && r.detail.contains("G_OTHER")));
+    }
+}
+
+#[cfg(test)]
+mod plan_file_tests {
+    #[test]
+    fn a_preexisting_entry_in_the_temp_dir_is_not_used() {
+        let site = "scratch-test-doctor";
+        let check = crate::scratch::tests::plant(&std::env::temp_dir().join(format!(
+            "goatbuilder-join-node-plan-{site}-{}.txt",
+            std::process::id()
+        )));
+        let f = super::plan_file(site, "plan").unwrap();
+        assert_eq!(std::fs::read_to_string(f.path()).unwrap(), "plan");
+        #[cfg(unix)]
+        assert_eq!(crate::scratch::tests::mode(f.path()), 0o600);
+        check();
     }
 }

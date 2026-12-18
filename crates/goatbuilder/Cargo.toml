@@ -63,15 +63,16 @@ ed25519-dalek = "2"
 # (ring through rustls, x509-parser through goat-federation), so nothing new is built.
 ring = "0.17"
 x509-parser = { version = "0.16", features = ["verify"] }
+# Every temporary file and directory a run makes (src/scratch.rs): a new name,
+# this user only, removed with its handle. Also the throwaway fixture copies of
+# the whole-flow tests (tests/flows.rs).
+tempfile = "3"
 
 [dev-dependencies]
 # Golden command tests, the same framework and conventions as goat-cli
 # (crates/goat-cli/tests/cli_golden.rs): `.toml` cases in tests/cmd/,
 # regenerated with `TRYCMD=overwrite cargo test -p goatbuilder --test cli_golden`.
 trycmd = "0.15"
-# Whole-flow integration tests run the built binary on throwaway copies of
-# the fixtures (tests/flows.rs).
-tempfile = "3"
 # update/signature.rs: a certificate no trusted CA issued.
 rcgen = "0.14"
 # tests/support/sigstore.rs: certificate validity windows for the stand-in Sigstore.

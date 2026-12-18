@@ -154,9 +154,10 @@ pub fn find_openssl() -> Option<PathBuf> {
 /// Verifies a detached SHA-256 signature (DER) over `body` against an SPKI PEM
 /// public key with `openssl dgst -verify`. Returns the command line it started
 /// (C11) and `Ok(true)` verified, `Ok(false)` a signature that does not verify,
-/// or `Err` when openssl could not be run (fail closed: never verified). `tag`
-/// names the scratch directory, which also carries the process id and a
-/// counter, so verifications on several threads never share one.
+/// or `Err` when openssl could not be run (fail closed: never verified), a new
+/// directory for its inputs included. openssl reads its inputs from a directory
+/// made for this one verification (crate::scratch): a new name, this user only,
+/// never one that already exists; `tag` starts its name.
 pub fn openssl_verify(
     openssl: &Path,
     tag: &str,
@@ -164,21 +165,23 @@ pub fn openssl_verify(
     sig_der: &[u8],
     spki_pem: &str,
 ) -> (Option<String>, std::result::Result<bool, String>) {
-    static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = std::env::temp_dir().join(format!(
-        "intent-verify-{}-{}-{run}",
-        std::process::id(),
-        tag
-    ));
-    let _ = std::fs::create_dir_all(&tmp);
+    let scratch = match verify_scratch(&std::env::temp_dir(), tag) {
+        Ok(d) => d,
+        Err(e) => {
+            return (
+                None,
+                Err(format!("no scratch directory for openssl's inputs ({e})")),
+            )
+        }
+    };
+    let tmp = scratch.path();
     let (tp, ts, tb) = (tmp.join("spki.pem"), tmp.join("sig.der"), tmp.join("body"));
     let written = std::fs::write(&tp, spki_pem)
         .and(std::fs::write(&ts, sig_der))
         .and(std::fs::write(&tb, body));
     // Run in the scratch directory, by file name: the line is the same each run.
     let mut cmd = Cmd::new(openssl);
-    cmd.current_dir(&tmp).args([
+    cmd.current_dir(tmp).args([
         "dgst",
         "-sha256",
         "-verify",
@@ -195,8 +198,13 @@ pub fn openssl_verify(
             Ok(o) => Ok(o.status.success()),
         },
     };
-    let _ = std::fs::remove_dir_all(&tmp);
+    drop(scratch);
     (ran, outcome)
+}
+
+/// The directory openssl reads its inputs from (see crate::scratch).
+fn verify_scratch(parent: &Path, tag: &str) -> std::io::Result<tempfile::TempDir> {
+    crate::scratch::private_dir_in(&format!("intent-verify-{tag}-"), parent)
 }
 
 // --- the verb ------------------------------------------------------------------------

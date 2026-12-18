@@ -490,9 +490,9 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     }
     let br = format!("chore/fastlane-{}-{}", o.component, tag.replace('/', "-"));
     let _ = sh("git", &["-C", &repo_s, "checkout", "-q", "-B", &br]);
-    let body =
-        std::env::temp_dir().join(format!("goatbuilder-fastlane-body-{}", std::process::id()));
-    std::fs::write(&body, format!("chore(pins): fastlane {} to {tag} (ADR 1127)\n\nFASTLANE, ack {}. {}\nRollback: pin revert to {current_fleet}. Backfill owed until this ref graduates normally.\n", o.component, o.ack, o.reason)).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&body)).display())))?;
+    let body_file = fastlane_body()?;
+    let body = body_file.path().to_path_buf();
+    crate::scratch::rewrite(&body_file, &format!("chore(pins): fastlane {} to {tag} (ADR 1127)\n\nFASTLANE, ack {}. {}\nRollback: pin revert to {current_fleet}. Backfill owed until this ref graduates normally.\n", o.component, o.ack, o.reason)).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&body)).display())))?;
     let title = format!("chore(pins): fastlane {} to {tag} (ADR 1127)", o.component);
     let landed = forge
         .land(
@@ -961,5 +961,33 @@ mod more_tests {
         note(&mut c, "detail".into());
         assert_eq!(c[0].detail, "==> resolve");
         assert!(c.iter().all(|x| x.ok && x.fix.is_none()));
+    }
+}
+
+/// The pull request's body file: created exclusively, this user only
+/// (crate::scratch), removed with the handle.
+fn fastlane_body() -> anyhow::Result<tempfile::NamedTempFile> {
+    Ok(
+        crate::scratch::private_file("goatbuilder-fastlane-body-", "").map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!("no private temporary file for the pull request's body: {e}"),
+            )
+        })?,
+    )
+}
+
+#[cfg(test)]
+mod fastlane_body_tests {
+    #[test]
+    fn a_preexisting_entry_in_the_temp_dir_is_not_used() {
+        let check = crate::scratch::tests::plant(
+            &std::env::temp_dir().join(format!("goatbuilder-fastlane-body-{}", std::process::id())),
+        );
+        let f = super::fastlane_body().unwrap();
+        crate::scratch::rewrite(&f, "body").unwrap();
+        #[cfg(unix)]
+        assert_eq!(crate::scratch::tests::mode(f.path()), 0o600);
+        check();
     }
 }

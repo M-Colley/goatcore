@@ -83,6 +83,7 @@ mod rungraph;
 mod runner;
 mod runs;
 mod scapegoat_machine;
+mod scratch;
 mod secrets;
 mod sensors;
 mod services;
