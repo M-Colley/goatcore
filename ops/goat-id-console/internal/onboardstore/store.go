@@ -91,6 +91,9 @@ type Store struct {
 	// localProposalKeys is whether the database holds onboard_proposal_keys
 	// (proposal_keys.go).
 	localProposalKeys bool
+	// serviceOperatorHandles are the configured service handles no person's
+	// operator key is filed under (operatorkeys.go).
+	serviceOperatorHandles []string
 }
 
 // Option configures Open.

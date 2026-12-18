@@ -1170,6 +1170,10 @@ func (s *Server) apiOnboardIntake(w http.ResponseWriter, r *http.Request) {
 		onboardError(w, http.StatusBadRequest, "no_handle", "manifest is missing identity.handle")
 		return
 	}
+	if s.reservedPersonHandle(handle) {
+		onboardError(w, http.StatusBadRequest, "reserved_handle", reservedPersonHandleMessage(handle))
+		return
+	}
 	if held, herr := s.handleHeldByOther(r.Context(), handle, email); herr != nil {
 		onboardError(w, http.StatusInternalServerError, "store_error", "could not check the handle")
 		return

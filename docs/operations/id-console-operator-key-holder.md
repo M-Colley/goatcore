@@ -25,6 +25,9 @@ This change to goat-id-console ties every per-person operator key to the person 
   - After the upgrade, the console logs one warning per such key at startup.
   - The list is also served unauthenticated at `GET /healthz/operator-keys`, as `{"unrostered_operator_keys": [...], "count": n}`.
   - Either rename the key to the holder's roster handle, or, if it belongs to a service, list its handle in `ONBOARD_SERVICE_OPERATOR_HANDLES`.
+- **Check for a person filed under a service label.** A person's handle is never `onboard-runner`, `onboard-runner-<anything>`, a built-in service label or a handle in `ONBOARD_SERVICE_OPERATOR_HANDLES`, in any letter case: a key under one is a service key to the machine realm.
+  - The intake doors refuse such a handle for a new onboarding record (400 `reserved_handle`, a batch finding, or a field error on the public form), and the operator-key doors refuse a key for one (400 `reserved_handle`).
+  - A key the console issued under such a handle before this rule is listed at startup and at `GET /healthz/operator-keys` as `person_keys_under_service_handles`. While it is active the console refuses every `/api/*` request under that handle (403), which includes a runner or service that shares the handle. Revoke the key on the operator-keys page; the person needs an onboarding record under another handle to hold a key again.
 - **Check for duplicate handles.** Look for two live onboarding records that share a handle for different people. Until an admin settles which record holds the handle (archive or reject the other), a key under that handle collected before the upgrade is refused. A key collected after it is not affected, because it is bound by identity id.
 
 ## Schema

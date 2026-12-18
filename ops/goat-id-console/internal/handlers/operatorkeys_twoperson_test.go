@@ -149,14 +149,17 @@ func TestOperatorKeyDecision_apiTwoPersonRule(t *testing.T) {
 	s := newOnboardTestServer(t)
 	h := s.Routes()
 
-	own := seedOperatorKeyRequest(t, s, "onboard-runner", "")
+	// The principal with a row of its own is a person: the runner's handle
+	// is a service label and no key is filed under it.
+	s.Cfg.OnboardOperatorAPIKeys["alpha-key"] = "alpha-op"
+	own := seedOperatorKeyRequest(t, s, "alpha-op", "")
 	other := seedOperatorKeyRequest(t, s, "somebody-else", "")
 
-	if w := machineReq(t, h, "runner-key", "POST", "/api/onboard/operator-keys/"+own.ID+"/approve", ""); w.Code != http.StatusForbidden ||
+	if w := machineReq(t, h, "alpha-key", "POST", "/api/onboard/operator-keys/"+own.ID+"/approve", ""); w.Code != http.StatusForbidden ||
 		!strings.Contains(w.Body.String(), "self_decision") {
 		t.Fatalf("api self-approve = %d %s, want 403 self_decision", w.Code, w.Body.String())
 	}
-	if w := machineReq(t, h, "runner-key", "POST", "/api/onboard/operator-keys/"+own.ID+"/reject", ""); w.Code != http.StatusForbidden {
+	if w := machineReq(t, h, "alpha-key", "POST", "/api/onboard/operator-keys/"+own.ID+"/reject", ""); w.Code != http.StatusForbidden {
 		t.Fatalf("api self-reject = %d, want 403", w.Code)
 	}
 	if cur, _ := s.Onboard.OperatorKey(context.Background(), own.ID); cur.Status != onboardstore.OperatorKeyRequested {

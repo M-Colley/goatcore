@@ -18,6 +18,16 @@ import "strings"
 //     config.Config.ServiceOperatorHandles).
 //
 // Exact match, no case folding: this is a trust decision and must not widen.
+//
+// The rule reads the handle alone, so it holds only while no person's key
+// carries a matching handle. That is kept by refusal, each wider than this
+// rule (any letter case, onboardstore.IsReservedOperatorKeyHandle): no
+// onboarding record is filed under such a handle (reservedPersonHandle at the
+// intake doors), no operator key is requested or approved under one
+// (onboardstore.RequestOperatorKey, ApproveOperatorKey, and
+// operatorKeyRosterPerson on the handle an address resolves to), and a
+// machine request under a runner or configured handle is refused while this
+// console has an issued key active under it (operatorOwnerGate).
 func isServiceKeyHandle(handle string, configured []string) bool {
 	h := strings.TrimSpace(handle)
 	if h == "" {

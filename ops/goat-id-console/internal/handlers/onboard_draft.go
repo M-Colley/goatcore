@@ -200,6 +200,9 @@ func (s *Server) assembleDraft(p *onboardstore.Proposal, loadHints intakeHintsSo
 	if errors.Is(err, errHandleRequired) {
 		return blocked("missing handle: the candidate's email address cannot form an account name, and a handle cannot be set at review; re-invite and have them submit under a different address"), nil
 	}
+	if errors.Is(err, errReservedPersonHandle) {
+		return blocked("reserved handle: the candidate's email address forms a service label, and a handle cannot be set at review; re-invite and have them submit under a different address"), nil
+	}
 	if err != nil {
 		return blocked(err.Error()), nil //nolint:nilerr // intake refusal is the draft's blocker text, not a failure of assembleDraft
 	}

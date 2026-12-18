@@ -50,14 +50,16 @@ func TestApiCollectOperatorKey_boundToCallingPrincipal(t *testing.T) {
 		t.Fatalf("B collecting own key = %d, want 200; %s", w.Code, w.Body.String())
 	}
 
-	// A collecting A's own key, both with and without an explicit matching
-	// handle, succeeds.
-	rowA := seedOperatorKeyRequest(t, s, "onboard-runner", "person-110@example.org")
+	// A person collecting their own key with an explicit matching handle
+	// succeeds. The runner's handle is a service label and holds no issued
+	// key, so this is a third principal.
+	s.Cfg.OnboardOperatorAPIKeys["alpha-key"] = "alpha-op"
+	rowA := seedOperatorKeyRequest(t, s, "alpha-op", "person-110@example.org")
 	if _, err := s.Onboard.ApproveOperatorKey(context.Background(), rowA.ID, "admin", []string{"admin"}); err != nil {
 		t.Fatalf("approve A: %v", err)
 	}
-	if w := machineReq(t, h, "runner-key", "GET",
-		"/api/onboard/operator-keys/"+rowA.ID+"/collect?handle=onboard-runner", ""); w.Code != http.StatusOK {
+	if w := machineReq(t, h, "alpha-key", "GET",
+		"/api/onboard/operator-keys/"+rowA.ID+"/collect?handle=alpha-op", ""); w.Code != http.StatusOK {
 		t.Fatalf("A collecting own key (explicit handle) = %d, want 200; %s", w.Code, w.Body.String())
 	}
 }

@@ -91,6 +91,9 @@ func (s *Server) intakeEffective(hints *intakeHints, inv *onboardstore.Invite, s
 	if handle == "" {
 		return effectiveInputs{}, nil, errHandleRequired
 	}
+	if s.reservedPersonHandle(handle) {
+		return effectiveInputs{}, nil, errReservedPersonHandle
+	}
 
 	in := effectiveInputs{
 		Tier: effTier, Affiliation: effAff, Site: effSite,

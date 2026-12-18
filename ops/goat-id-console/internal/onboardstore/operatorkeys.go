@@ -63,7 +63,8 @@ var ErrOperatorKeySelfDecision = errors.New("operator key requests need a differ
 // so a blocked admin is redirected rather than dead-ended.
 var ErrOperatorKeyUnverifiedDecider = errors.New("operator key decision refused: the decider could not be shown to be a different person")
 
-// ErrOperatorKeyReservedHandle refuses a key for a service label. The portal
+// ErrOperatorKeyReservedHandle refuses a key for a service label
+// (IsReservedOperatorKeyHandle). The portal
 // lets a key under "operator", "id-console" or "onboard-api" name another
 // person in X-Goat-Operator-Actor, because those labels belong to services
 // that authenticate the human themselves (GHSA-q7qx). A person's key filed
@@ -77,17 +78,92 @@ var ErrOperatorKeyReservedHandle = errors.New("that handle is a reserved service
 // this console (isServiceSponsorLabel) trust to delegate attribution.
 var reservedOperatorKeyHandles = []string{"operator", "id-console", "onboard-api"}
 
-// IsReservedOperatorKeyHandle reports whether handle is a service label.
-// Case-insensitive: key collection matches handles with EqualFold, and the
-// key file name is the handle.
-func IsReservedOperatorKeyHandle(handle string) bool {
+// runnerOperatorKeyHandle is the onboarding runner's key label, and with a
+// "-" the prefix of its per-site form (onboard-runner-<site>). The console
+// classifies a key under either as a service key (handlers.isServiceKeyHandle):
+// no live owner check and no per-person tier ceiling. The runner's key is
+// provisioned by its role, never issued here, so no row of operator_keys may
+// carry that shape.
+const runnerOperatorKeyHandle = "onboard-runner"
+
+// IsReservedOperatorKeyHandle reports whether handle is a label this console
+// treats as a service's: a built-in service label, the onboarding runner
+// (onboard-runner, onboard-runner-<anything>), or one of the configured
+// service handles (ONBOARD_SERVICE_OPERATOR_HANDLES). A person's operator key
+// and a person's onboarding record are never filed under one.
+//
+// Case-insensitive, which is wider than the classifier's exact match on
+// purpose: key collection matches handles with EqualFold, the key file name
+// is the handle, and a refusal may be wider than the trust decision it
+// protects but never narrower.
+func IsReservedOperatorKeyHandle(handle string, configured ...string) bool {
 	h := strings.TrimSpace(handle)
+	if h == "" {
+		return false
+	}
 	for _, r := range reservedOperatorKeyHandles {
 		if strings.EqualFold(h, r) {
 			return true
 		}
 	}
+	if strings.EqualFold(h, runnerOperatorKeyHandle) ||
+		(len(h) > len(runnerOperatorKeyHandle) && strings.EqualFold(h[:len(runnerOperatorKeyHandle)+1], runnerOperatorKeyHandle+"-")) {
+		return true
+	}
+	for _, c := range configured {
+		if c = strings.TrimSpace(c); c != "" && strings.EqualFold(h, c) {
+			return true
+		}
+	}
 	return false
+}
+
+// WithServiceOperatorHandles gives the store the console's configured service
+// handles (config.Config.ServiceOperatorHandles), so the refusal in
+// RequestOperatorKey and ApproveOperatorKey covers them at every door.
+func WithServiceOperatorHandles(handles []string) Option {
+	return func(s *Store) { s.serviceOperatorHandles = append([]string(nil), handles...) }
+}
+
+// reservedOperatorKeyHandle is IsReservedOperatorKeyHandle with this store's
+// configured service handles.
+func (s *Store) reservedOperatorKeyHandle(handle string) bool {
+	return IsReservedOperatorKeyHandle(handle, s.serviceOperatorHandles...)
+}
+
+// ActivePersonOperatorKeyUnder reports whether this console has issued a key
+// that is still active under handle, in any env. Every row is a person's key,
+// so a true answer for a service-shaped handle means a bearer of that handle
+// may be a person.
+func (s *Store) ActivePersonOperatorKeyUnder(ctx context.Context, handle string) (bool, error) {
+	var id string
+	err := s.db.GetContext(ctx, &id, `SELECT id FROM `+s.operatorKeysFrom()+` WHERE handle = $1 AND status = $2
+		ORDER BY id LIMIT 1`, strings.TrimSpace(handle), OperatorKeyActive)
+	if errors.Is(err, sqlErrNoRows()) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read operator keys: %w", err)
+	}
+	return true, nil
+}
+
+// ServiceShapedOperatorKeys returns the requested and active rows whose
+// handle is a reserved service label, oldest first: keys or requests filed
+// before the refusal covered that shape. Each must be revoked or rejected.
+func (s *Store) ServiceShapedOperatorKeys(ctx context.Context) ([]*OperatorKey, error) {
+	rows, err := s.queryOperatorKeys(ctx, `WHERE status IN ($1, $2) ORDER BY created_at, id`,
+		OperatorKeyRequested, OperatorKeyActive)
+	if err != nil {
+		return nil, err
+	}
+	var out []*OperatorKey
+	for _, r := range rows {
+		if s.reservedOperatorKeyHandle(r.Handle) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // OperatorKey is one person's request for an attributable portal key.
@@ -342,7 +418,7 @@ func (s *Store) RequestOperatorKey(ctx context.Context, k *OperatorKey) (*Operat
 	if handle == "" {
 		return nil, fmt.Errorf("operator key request needs a handle")
 	}
-	if IsReservedOperatorKeyHandle(handle) {
+	if s.reservedOperatorKeyHandle(handle) {
 		return nil, fmt.Errorf("%w: %q", ErrOperatorKeyReservedHandle, handle)
 	}
 	if existing, err := s.LiveOperatorKeyFor(ctx, handle, k.Env); err != nil {
@@ -450,7 +526,7 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	}
 	// A row filed before RequestOperatorKey refused service labels must not
 	// be approvable either.
-	if IsReservedOperatorKeyHandle(row.Handle) {
+	if s.reservedOperatorKeyHandle(row.Handle) {
 		return nil, fmt.Errorf("%w: %q", ErrOperatorKeyReservedHandle, row.Handle)
 	}
 	if err := s.OperatorKeyDecisionCheck(ctx, row, append([]string{decidedBy}, deciderIDs...)); err != nil {

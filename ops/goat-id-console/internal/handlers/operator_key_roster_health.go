@@ -58,8 +58,46 @@ func (s *Server) WarnUnrosteredOperatorKeys(ctx context.Context) {
 	}
 }
 
+// ServiceShapedPersonKeys returns the handles of the requested and active
+// operator key rows filed under a service label, sorted: rows from before
+// the console refused that shape. The machine realm refuses every request
+// under such a handle while its key is active (operatorOwnerGate), and no
+// such request can be approved; each is revoked or rejected by an admin.
+func (s *Server) ServiceShapedPersonKeys(ctx context.Context) ([]string, error) {
+	if s.Onboard == nil {
+		return nil, nil
+	}
+	rows, err := s.Onboard.ServiceShapedOperatorKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range rows {
+		if h := strings.TrimSpace(r.Handle); h != "" && !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// WarnServiceShapedPersonKeys logs, once at startup, each such handle.
+func (s *Server) WarnServiceShapedPersonKeys(ctx context.Context) {
+	hs, err := s.ServiceShapedPersonKeys(ctx)
+	if err != nil {
+		slog.Warn("could not check the issued operator keys for service-label handles", "err", err)
+	}
+	for _, h := range hs {
+		slog.Warn("a person's operator key or key request is filed under a service label; the machine realm refuses that handle while the key is active",
+			"handle", h,
+			"fix", "revoke the key or reject the request on the operator-keys page; the person needs a handle of their own to hold a key")
+	}
+}
+
 // handleHealthzOperatorKeys (GET /healthz/operator-keys) reports the same
-// list. Unauthenticated like /healthz: it names operator handles, which are
+// lists. Unauthenticated like /healthz: it names operator handles, which are
 // roster names, never key material.
 func (s *Server) handleHealthzOperatorKeys(w http.ResponseWriter, r *http.Request) {
 	hs, err := s.UnrosteredOperatorKeys(r.Context())
@@ -73,6 +111,14 @@ func (s *Server) handleHealthzOperatorKeys(w http.ResponseWriter, r *http.Reques
 	}
 	if err != nil {
 		body["error"] = "the roster could not be read; the list may be incomplete"
+	}
+	shaped, serr := s.ServiceShapedPersonKeys(r.Context())
+	if shaped == nil {
+		shaped = []string{}
+	}
+	body["person_keys_under_service_handles"] = shaped
+	if serr != nil {
+		body["error"] = "the operator keys could not be read; the lists may be incomplete"
 	}
 	onboardJSON(w, http.StatusOK, body)
 }

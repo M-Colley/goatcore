@@ -134,6 +134,19 @@ goatnet, and the command reports rather than edits it.
 
 - **Operator key on grant needs two people.** The console refuses an approval by the key's owner,
   so an admin cannot grant themselves.
+- **No person's operator key under a service label.** The console's machine realm treats a key
+  under `operator`, `onboard-api`, `id-console`, `onboard-runner`, `onboard-runner-<anything>` or a
+  handle in `ONBOARD_SERVICE_OPERATOR_HANDLES` as a service key: no live check of its holder and
+  no per-person level cap. The rule reads the handle, so it holds only while no person's key
+  carries such a handle. Built: the console files no onboarding record under one (in any letter
+  case) at the intake, batch intake and public submit doors; it requests and approves no operator
+  key under one at the operator, participant and browser doors, checking the roster handle a
+  request resolves to; and it refuses every machine request under a runner or configured handle
+  while a key it issued is active under that handle (403, audited as `operator_key_owner_refused`),
+  listing those handles at startup and at `GET /healthz/operator-keys`. A person whose address
+  forms such a handle onboards under another address. Designed, not built: the key record states
+  whether a key is a person's or a service's, so the machine realm stops reading that from the
+  handle.
 - **Keys installed by hand under a comment only.** Revoke finds console rows, `--pubkey-file` keys
   and the person's GitHub keys. A hand-installed key that is none of these is not found; pass it
   with `--pubkey-file`.

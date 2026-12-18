@@ -87,6 +87,13 @@ func (s *Server) apiOnboardBatch(w http.ResponseWriter, r *http.Request) {
 			resp.Results = append(resp.Results, rr)
 			continue
 		}
+		if s.reservedPersonHandle(handle) {
+			rr.OK = false
+			rr.Findings = append(rr.Findings, onboardlint.Finding{Severity: "error", Field: "identity.handle", Message: reservedPersonHandleMessage(handle)})
+			resp.Summary.Rejected++
+			resp.Results = append(resp.Results, rr)
+			continue
+		}
 		if held, herr := s.handleHeldByOther(r.Context(), handle, email); herr != nil || held != nil {
 			msg := "could not check the handle"
 			if held != nil {

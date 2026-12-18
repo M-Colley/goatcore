@@ -503,6 +503,13 @@ func (s *Server) handleOnboardSubmit(w http.ResponseWriter, r *http.Request) {
 	// files under is derived from the email, so an address whose local part
 	// slugs to somebody else's live handle is refused here, before the
 	// one-time invite is spent, as the API intake doors refuse it.
+	// A person is never filed under a service label: an operator key under
+	// one is a service key to the machine realm. Refused before the one-time
+	// invite is spent.
+	if s.reservedPersonHandle(deriveHandle(sub.Email)) {
+		onboardValidationError(w, map[string]string{"handle": errReservedPersonHandle.Error()})
+		return
+	}
 	if held, herr := s.handleHeldByOther(r.Context(), deriveHandle(sub.Email), sub.Email); herr != nil {
 		onboardError(w, http.StatusInternalServerError, "submit_error", "could not submit your details")
 		return
@@ -619,6 +626,9 @@ func (s *Server) handleOnboardSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, errHandleRequired):
 		onboardValidationError(w, map[string]string{"handle": errHandleRequired.Error()})
+		return
+	case errors.Is(err, errReservedPersonHandle):
+		onboardValidationError(w, map[string]string{"handle": errReservedPersonHandle.Error()})
 		return
 	case errors.Is(err, onboardstore.ErrNotFound):
 		onboardError(w, http.StatusNotFound, "invalid_link", "this link is invalid")

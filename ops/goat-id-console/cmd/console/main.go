@@ -105,7 +105,8 @@ func run() error {
 	// With a site configured the store stamps new rows with it and limits
 	// runner claims and reapers to rows this site owns (design
 	// island-mode-multi-writer.md §3.1, class 2).
-	onboard, err := onboardstore.Open(cfg.OnboardDBDSN, onboardstore.WithSite(cfg.Site))
+	onboard, err := onboardstore.Open(cfg.OnboardDBDSN, onboardstore.WithSite(cfg.Site),
+		onboardstore.WithServiceOperatorHandles(cfg.ServiceOperatorHandles))
 	if err != nil {
 		return fmt.Errorf("onboard store: %w", err)
 	}
@@ -134,6 +135,7 @@ func run() error {
 	// Name, once, every per-person key in ONBOARD_OPERATOR_API_KEYS the
 	// machine-realm gate will refuse (GHSA-mxf4-8rv7-774w).
 	srv.WarnUnrosteredOperatorKeys(context.Background())
+	srv.WarnServiceShapedPersonKeys(context.Background())
 	// Complete every review-stage draft the current rules can assemble, so the
 	// queue's draft flags reflect the rules in force rather than the ones at
 	// submit time. Needs the org registry above (a pinned org's nation feeds

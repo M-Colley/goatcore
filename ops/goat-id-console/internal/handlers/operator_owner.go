@@ -34,6 +34,33 @@ func (s *Server) isServiceOperatorPrincipal(handle string) bool {
 	return isServiceKeyHandle(handle, configured)
 }
 
+// reservedPersonHandle reports whether handle is one a person may not hold:
+// a handle the service-key rule matches, in any letter case
+// (onboardstore.IsReservedOperatorKeyHandle with this console's configured
+// list). A person filed under one would be issued an operator key the machine
+// realm treats as a service's. The intake doors refuse such a handle for a
+// new onboarding record, and the operator-key doors refuse it for a key.
+func (s *Server) reservedPersonHandle(handle string) bool {
+	var configured []string
+	if s.Cfg != nil {
+		configured = s.Cfg.ServiceOperatorHandles
+	}
+	return s.isServiceOperatorPrincipal(handle) || onboardstore.IsReservedOperatorKeyHandle(handle, configured...)
+}
+
+// reservedPersonHandleMessage is the intake doors' refusal.
+func reservedPersonHandleMessage(handle string) string {
+	return "identity.handle " + handle + " is a reserved service label (a built-in service, the onboarding runner onboard-runner-<site>, or a configured service handle); a person is filed under a handle of their own"
+}
+
+// errReservedPersonHandle: the handle an address forms is a service label.
+var errReservedPersonHandle = errors.New("the account name your email address forms is reserved for a service; use a different address")
+
+// personKeyUnderServiceHandleRefusal is what a machine request reads when its
+// operator handle is a service's by shape and this console has issued a
+// person's key under it.
+const personKeyUnderServiceHandleRefusal = "forbidden: operator handle %q is a service label and this console has issued a person's operator key under it, so this request cannot be shown to come from the service; an admin must revoke that key (the person is then filed under a handle of their own)"
+
 // operatorOwners caches handle → identity id, so the identity list is not read
 // on every machine request. The identity itself (state, groups) is read through
 // liveActor and its own cache.
@@ -222,13 +249,10 @@ func (s *Server) operatorOwnerID(ctx context.Context, cli *kratos.Client, handle
 // written the refusal. Service keys, participant (portal) principals, a
 // console with LiveIdentityCheck off and DevBypassAuth are not checked.
 func (s *Server) operatorOwnerGate(w http.ResponseWriter, r *http.Request, pr onboardPrincipal) bool {
-	if !pr.IsOperator || s.Cfg == nil || s.Cfg.DevBypassAuth || !s.Cfg.LiveIdentityCheck {
+	if !pr.IsOperator || s.Cfg == nil {
 		return false
 	}
 	handle := strings.TrimSpace(pr.Handle)
-	if s.isServiceOperatorPrincipal(handle) {
-		return false
-	}
 	refuse := func(status int, reason string) bool {
 		s.emitAudit(r, Actor{Email: handle}, "operator_key_owner_refused", nil, "", nil,
 			map[string]interface{}{"handle": handle, "via": "api"}, false, "refused", reason)
@@ -238,6 +262,30 @@ func (s *Server) operatorOwnerGate(w http.ResponseWriter, r *http.Request, pr on
 		}
 		onboardError(w, status, code, reason)
 		return true
+	}
+	if s.isServiceOperatorPrincipal(handle) {
+		// A service key is a service's because of its handle alone. A key
+		// this console issued is a person's whatever its handle, and the
+		// runner's and a configured service's keys are never issued here.
+		// So an active issued key under this handle means the bearer may be
+		// that person, who would otherwise pass as the service: no live
+		// owner check, no tier ceiling. Refused for every bearer of the
+		// handle until the key is revoked, with the live identity check on
+		// or off. The three built-in labels are left out: the portal loads
+		// no issued key under them, and the console's own key is one.
+		if s.Onboard != nil && !isServiceSponsorLabel(handle) {
+			held, err := s.Onboard.ActivePersonOperatorKeyUnder(r.Context(), handle)
+			if err != nil {
+				return refuse(http.StatusServiceUnavailable, "this service key could not be checked against the issued operator keys: "+err.Error())
+			}
+			if held {
+				return refuse(http.StatusForbidden, fmt.Sprintf(personKeyUnderServiceHandleRefusal, handle))
+			}
+		}
+		return false
+	}
+	if s.Cfg.DevBypassAuth || !s.Cfg.LiveIdentityCheck {
+		return false
 	}
 	cli := s.Kratos[s.Cfg.StepUpSSOIdP]
 	if cli == nil {
@@ -327,7 +375,7 @@ func (s *Server) afterGroupChange(r *http.Request, actor Actor, idpKey, id strin
 // recorded.
 func (s *Server) operatorKeyRosterPerson(ctx context.Context, handle, email string) (string, string, error) {
 	handle, email = strings.TrimSpace(handle), strings.TrimSpace(email)
-	if s.isServiceOperatorPrincipal(handle) || isServiceSponsorLabel(strings.ToLower(handle)) {
+	if s.reservedPersonHandle(handle) {
 		return "", "", fmt.Errorf("%w: %q is a service handle; an operator key is filed for a person", errReservedOperatorHandle, handle)
 	}
 	var recHandle, recEmail string
@@ -370,6 +418,12 @@ func (s *Server) operatorKeyRosterPerson(ctx context.Context, handle, email stri
 	}
 	if email != "" && !selfcheck.Same(email, recEmail) && !strings.EqualFold(email, recEmail) {
 		return "", "", fmt.Errorf("email %q is not the onboarding record's address for %q", email, recHandle)
+	}
+	// The check at the top read what the request named. An address resolves
+	// to the record's handle after it, so the handle the key is filed under
+	// is checked here, where every path ends.
+	if s.reservedPersonHandle(recHandle) {
+		return "", "", fmt.Errorf("%w: the onboarding record's handle %q is a service handle; an operator key is filed for a person", errReservedOperatorHandle, recHandle)
 	}
 	return recHandle, recEmail, nil
 }

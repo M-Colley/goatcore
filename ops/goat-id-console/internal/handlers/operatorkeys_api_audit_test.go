@@ -48,14 +48,18 @@ func TestOperatorKeyAPI_auditCarriesActingPrincipal(t *testing.T) {
 		s := newOnboardTestServer(t)
 		h := s.Routes()
 		// H2: collection is bound to the CALLING principal, so the key must
-		// belong to the caller (runner-key resolves to "onboard-runner").
+		// belong to the caller: a person's key (alpha-key resolves to
+		// "alpha-op"); the runner's handle is a service label and holds no
+		// issued key.
+		const principal = "alpha-op"
+		s.Cfg.OnboardOperatorAPIKeys["alpha-key"] = principal
 		row := seedOperatorKeyRequest(t, s, principal, "")
 		// A different decider approves it, so it is Active with a live secret to
 		// collect.
 		if _, err := s.Onboard.ApproveOperatorKey(context.Background(), row.ID, "admin", []string{"admin"}); err != nil {
 			t.Fatalf("approve: %v", err)
 		}
-		if w := machineReq(t, h, "runner-key", "GET",
+		if w := machineReq(t, h, "alpha-key", "GET",
 			"/api/onboard/operator-keys/"+row.ID+"/collect", ""); w.Code != http.StatusOK {
 			t.Fatalf("collect = %d; %s", w.Code, w.Body.String())
 		}
