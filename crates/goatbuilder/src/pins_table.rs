@@ -5,7 +5,10 @@
 
 use std::collections::BTreeSet;
 
+use std::sync::LazyLock;
+
 use anyhow::Result;
+use regex::Regex;
 use serde_json::{Map, Value};
 
 /// The code of an authoring surface that is not usable as one (the package's
@@ -19,10 +22,144 @@ pub fn die<T>(msg: String) -> Result<T> {
     Err(anyhow::Error::from(goat_errors::coded(SCHEMA_REFUSED, msg)))
 }
 
+static YAML11_BOOL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$")
+        .unwrap()
+});
+static YAML11_FLOAT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?",
+        r"|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?",
+        r"|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*",
+        r"|[-+]?\.(?:inf|Inf|INF)",
+        r"|\.(?:nan|NaN|NAN))$"
+    ))
+    .unwrap()
+});
+static YAML11_INT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?:[-+]?0b[0-1_]+",
+        r"|[-+]?0[0-7_]+",
+        r"|[-+]?(?:0|[1-9][0-9_]*)",
+        r"|[-+]?0x[0-9a-fA-F_]+",
+        r"|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+)$"
+    ))
+    .unwrap()
+});
+static YAML11_NULL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:~|null|Null|NULL|)$").unwrap());
+
+/// A scalar's text read as PyYAML reads a plain scalar, and so as Ansible reads
+/// a tagged one (`!unsafe '5'` is the number 5): YAML 1.1's null, bool, int
+/// (binary, octal by a leading 0, hex, base 60) and float, by PyYAML's
+/// resolver patterns; any other text is itself. As with Python's `re`, a pattern
+/// may end before one final newline.
+pub fn yaml11_scalar(text: &str) -> serde_yaml::Value {
+    let t = text.strip_suffix('\n').unwrap_or(text);
+    let first = t.chars().next();
+    let starts = |set: &str| first.is_some_and(|c| set.contains(c));
+    if (t.is_empty() || starts("~nN")) && YAML11_NULL.is_match(t) {
+        return serde_yaml::Value::Null;
+    }
+    if starts("yYnNtTfFoO") && YAML11_BOOL.is_match(t) {
+        let low = t.to_ascii_lowercase();
+        return serde_yaml::Value::Bool(matches!(low.as_str(), "yes" | "true" | "on"));
+    }
+    if starts("-+0123456789.") && YAML11_FLOAT.is_match(t) {
+        if let Some(f) = yaml11_float(t) {
+            return serde_yaml::Value::Number(f.into());
+        }
+    }
+    if starts("-+0123456789") && YAML11_INT.is_match(t) {
+        if let Some(i) = yaml11_int(t) {
+            return match (i64::try_from(i), u64::try_from(i)) {
+                (Ok(v), _) => serde_yaml::Value::Number(v.into()),
+                (_, Ok(v)) => serde_yaml::Value::Number(v.into()),
+                _ => serde_yaml::Value::String(i.to_string()),
+            };
+        }
+    }
+    serde_yaml::Value::String(text.to_string())
+}
+
+/// The sign of a YAML 1.1 number and its text without sign or underscores.
+fn yaml11_sign(t: &str) -> (i8, String) {
+    let v: String = t.chars().filter(|c| *c != '_').collect();
+    match v.strip_prefix('-') {
+        Some(rest) => (-1, rest.to_string()),
+        None => (1, v.strip_prefix('+').unwrap_or(&v).to_string()),
+    }
+}
+
+/// PyYAML's construct_yaml_int for text its int pattern matched.
+fn yaml11_int(t: &str) -> Option<i128> {
+    let (sign, v) = yaml11_sign(t);
+    let n = if v == "0" {
+        0
+    } else if let Some(b) = v.strip_prefix("0b") {
+        i128::from_str_radix(b, 2).ok()?
+    } else if let Some(h) = v.strip_prefix("0x") {
+        i128::from_str_radix(h, 16).ok()?
+    } else if v.starts_with('0') {
+        i128::from_str_radix(&v, 8).ok()?
+    } else if v.contains(':') {
+        v.split(':')
+            .try_fold(0i128, |acc, d| Some(acc * 60 + d.parse::<i128>().ok()?))?
+    } else {
+        v.parse().ok()?
+    };
+    Some(i128::from(sign) * n)
+}
+
+/// PyYAML's construct_yaml_float for text its float pattern matched.
+fn yaml11_float(t: &str) -> Option<f64> {
+    let (sign, v) = yaml11_sign(&t.to_ascii_lowercase());
+    let n = if v == ".inf" {
+        f64::INFINITY
+    } else if v == ".nan" {
+        return Some(f64::NAN);
+    } else if v.contains(':') {
+        v.split(':')
+            .try_fold(0f64, |acc, d| Some(acc * 60.0 + d.parse::<f64>().ok()?))?
+    } else {
+        v.parse().ok()?
+    };
+    Some(f64::from(sign) * n)
+}
+
+/// A tagged value's inner value as Ansible reads it: a scalar serde_yaml kept as
+/// text (it was quoted, or plain and not a YAML 1.2 number) is read by
+/// [`yaml11_scalar`]; a sequence, a mapping, or a scalar serde_yaml already
+/// read as a number, bool or null is itself. serde_yaml reads a plain scalar by
+/// YAML 1.2 before this sees it, so a plain tagged `0o12` or `1e3`, which YAML
+/// 1.1 reads as text, is a number here.
+pub fn ansible_tagged(inner: &serde_yaml::Value) -> serde_yaml::Value {
+    match inner {
+        serde_yaml::Value::String(s) => yaml11_scalar(s),
+        other => other.clone(),
+    }
+}
+
+/// A mapping key as text, as [`yaml_to_json`] writes it.
+fn key_text(k: &serde_yaml::Value) -> String {
+    match k {
+        serde_yaml::Value::String(s) => s.clone(),
+        serde_yaml::Value::Bool(b) => b.to_string(),
+        serde_yaml::Value::Number(n) => n.to_string(),
+        serde_yaml::Value::Null => "null".into(),
+        serde_yaml::Value::Tagged(t) => key_text(&ansible_tagged(&t.value)),
+        other => serde_yaml::to_string(other)
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+    }
+}
+
 /// A YAML document as a JSON value, with PyYAML's shapes where they differ from
-/// serde_yaml's: a tagged node is its inner value, a non-string key is its
-/// text. Bool-words (`yes`, `on`) stay strings — every consumer below
-/// normalises them exactly as the package normalises the bool they would be.
+/// serde_yaml's: a tagged node is its inner value read by [`ansible_tagged`], a
+/// non-string key is its text. Untagged bool-words (`yes`, `on`) stay strings —
+/// every consumer below normalises them exactly as the package normalises the
+/// bool they would be.
 pub fn yaml_to_json(v: &serde_yaml::Value) -> Value {
     match v {
         serde_yaml::Value::Null => Value::Null,
@@ -41,21 +178,11 @@ pub fn yaml_to_json(v: &serde_yaml::Value) -> Value {
         serde_yaml::Value::Mapping(m) => {
             let mut out = Map::new();
             for (k, val) in m {
-                let key = match k {
-                    serde_yaml::Value::String(s) => s.clone(),
-                    serde_yaml::Value::Bool(b) => b.to_string(),
-                    serde_yaml::Value::Number(n) => n.to_string(),
-                    serde_yaml::Value::Null => "null".into(),
-                    other => serde_yaml::to_string(other)
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string(),
-                };
-                out.insert(key, yaml_to_json(val));
+                out.insert(key_text(k), yaml_to_json(val));
             }
             Value::Object(out)
         }
-        serde_yaml::Value::Tagged(t) => yaml_to_json(&t.value),
+        serde_yaml::Value::Tagged(t) => yaml_to_json(&ansible_tagged(&t.value)),
     }
 }
 
@@ -651,5 +778,53 @@ mod tests {
         assert!(!template_matches("pre_{site}_post", "pre_a_xost"));
         assert!(template_matches("lit", "lit"));
         assert!(!template_matches("lit", "other"));
+    }
+
+    /// A tagged scalar reads as ansible-core 2.20.11's DataLoader reads it,
+    /// whatever its quoting.
+    #[test]
+    fn a_tagged_scalar_reads_as_ansible_reads_it() {
+        let doc = super::parse_yaml(concat!(
+            "a: !unsafe 5\n",
+            "b: !unsafe '5'\n",
+            "c: !unsafe \"true\"\n",
+            "d: !unsafe true\n",
+            "e: !unsafe\n",
+            "f: !unsafe 012\n",
+            "h: !unsafe 0x1f\n",
+            "i: !unsafe 1_000\n",
+            "k: !unsafe ~\n",
+            "l: !unsafe yes\n",
+            "m: !unsafe 'off'\n",
+            "n: !unsafe '1.5'\n",
+            "s: !unsafe [5, '5']\n",
+            "u: !unsafe |\n  5\n",
+            "v: !unsafe -012\n",
+            "x: !unsafe '1:30'\n",
+            "y: !unsafe '0b101'\n",
+            "z: !unsafe 'text'\n",
+            "q: '5'\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            doc,
+            serde_json::json!({
+                "a": 5, "b": 5, "c": true, "d": true, "e": null, "f": 10, "h": 31,
+                "i": 1000, "k": null, "l": true, "m": false, "n": 1.5, "s": [5, "5"],
+                "u": 5, "v": -10, "x": 90, "y": 5, "z": "text", "q": "5"
+            })
+        );
+    }
+
+    /// A tagged mapping key is its value's text, so a vaulted key keeps the
+    /// vault header the unreadable check looks for.
+    #[test]
+    fn a_tagged_key_is_its_value_text() {
+        let doc = super::parse_yaml(
+            "m:\n  ? !vault |\n    $ANSIBLE_VAULT;1.1;AES256\n    6162\n  : v\n  !unsafe '5': w\n",
+        )
+        .unwrap();
+        let keys: Vec<&String> = doc["m"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["$ANSIBLE_VAULT;1.1;AES256\n6162\n", "5"]);
     }
 }

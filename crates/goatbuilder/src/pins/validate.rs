@@ -407,8 +407,15 @@ pub fn check_image_registry(p: &Paths, t: &Table) -> Result<()> {
                     RegistrySetting::Value(v) => v,
                 };
                 let Value::String(set) = value else {
-                    let shown = py_str(&value);
-                    return die(format!("{place} sets docker_engine_image_registry: {shown}, which is not text: the docker-engine role reads the registry as <host>:<port>, or empty for none. Remove the line from {place}"));
+                    // The setting's type, never its content: a collection may hold a vaulted value.
+                    let kind = match value {
+                        Value::Null => "null",
+                        Value::Bool(_) => "a boolean",
+                        Value::Number(_) => "a number",
+                        Value::Array(_) => "a list",
+                        _ => "a mapping",
+                    };
+                    return die(format!("{place} sets docker_engine_image_registry to {kind}, which is not text: the docker-engine role reads the registry as <host>:<port>, or empty for none. Remove the line from {place}"));
                 };
                 if set != rendered {
                     return die(format!("{place} sets docker_engine_image_registry: '{set}', but goatnet '{gn}' names `image_registry: {registry}`, which renders {shown} in {GENERATED_BASENAME}: the hosts would trust one registry and pull from another. Remove the line from {place}"));
@@ -917,9 +924,10 @@ fn resolve_merges(v: serde_yaml::Value) -> std::result::Result<serde_yaml::Value
 
 /// docker_engine_image_registry in one vars file, read as Ansible reads it:
 /// merge keys (`<<: *anchor`) are applied as [`resolve_merges`] applies them, a
-/// repeated key keeps its last value, `!unsafe` is its string, `!vault` is
-/// Vaulted and any other tag is its scalar's text. A file that is not a
-/// mapping (a whole-file vault) sets nothing.
+/// repeated key keeps its last value, `!vault` is Vaulted and any other tag
+/// (`!unsafe` included) is the value under it, a scalar read as a plain one
+/// whatever its quoting ([`goatbuilder::pins_table::ansible_tagged`]). A file
+/// that is not a mapping (a whole-file vault) sets nothing.
 fn registry_value(p: &Paths, path: &Path) -> Result<Option<(String, RegistrySetting)>> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         anyhow::Error::from(goat_errors::coded(
@@ -950,13 +958,9 @@ fn registry_value(p: &Paths, path: &Path) -> Result<Option<(String, RegistrySett
         serde_yaml::Value::Tagged(t) if t.tag == serde_yaml::value::Tag::new("vault") => {
             RegistrySetting::Vaulted
         }
-        serde_yaml::Value::Tagged(t) => RegistrySetting::Value(match &t.value {
-            serde_yaml::Value::String(s) => Value::String(s.clone()),
-            serde_yaml::Value::Number(n) => Value::String(n.to_string()),
-            serde_yaml::Value::Bool(b) => Value::String(b.to_string()),
-            serde_yaml::Value::Null => Value::String(String::new()),
-            _ => Value::Null,
-        }),
+        serde_yaml::Value::Tagged(t) => {
+            RegistrySetting::Value(goatbuilder::pins_table::yaml_to_json(&t.value))
+        }
         other => RegistrySetting::Value(goatbuilder::pins_table::yaml_to_json(other)),
     };
     Ok(Some((p.rel(path), setting)))
@@ -1685,5 +1689,38 @@ mod registry_settings_tests {
         );
         let bad = resolve_merges(crate::ansible_yaml::parse("<<: 5\n").unwrap());
         assert!(bad.unwrap_err().contains("merge key"));
+    }
+
+    #[test]
+    fn a_tagged_registry_value_reads_as_ansible_reads_it() {
+        let (_d, p) = tree(&[
+            ("inventory/site.ini", "[m]\nh1\nh2\nh3\nh4\n"),
+            (
+                "host_vars/h1.yml",
+                "docker_engine_image_registry: !unsafe 5\n",
+            ),
+            (
+                "host_vars/h2.yml",
+                "docker_engine_image_registry: !unsafe\n",
+            ),
+            (
+                "host_vars/h3.yml",
+                "docker_engine_image_registry: !unsafe '5'\n",
+            ),
+            (
+                "host_vars/h4.yml",
+                "docker_engine_image_registry: !unsafe 'reg.example:5443'\n",
+            ),
+        ]);
+        let got: Vec<Value> = settings(&p, "m").into_iter().map(|(_, v)| v).collect();
+        assert_eq!(
+            got,
+            vec![
+                Value::from(5),
+                Value::Null,
+                Value::from(5),
+                Value::String("reg.example:5443".into())
+            ]
+        );
     }
 }

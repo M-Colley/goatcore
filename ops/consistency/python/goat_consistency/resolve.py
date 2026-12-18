@@ -738,9 +738,10 @@ def check_image_registry(goatnets, components):
                         "value cannot be compared with it. Remove the line from %s, or write the "
                         "value in plain text" % (where, gn, registry, shown, GENERATED_BASENAME, where))
                 if not isinstance(value, str):
-                    die("%s sets docker_engine_image_registry: %s, which is not text: the "
+                    # The setting's type, never its content: a collection may hold a vaulted value.
+                    die("%s sets docker_engine_image_registry to %s, which is not text: the "
                         "docker-engine role reads the registry as <host>:<port>, or empty for "
-                        "none. Remove the line from %s" % (where, value, where))
+                        "none. Remove the line from %s" % (where, value_kind(value), where))
                 if value != rendered:
                     die("%s sets docker_engine_image_registry: '%s', but goatnet '%s' names "
                         "`image_registry: %s`, which renders %s in %s: the hosts would trust "
@@ -803,14 +804,46 @@ class Vaulted:
         return "!vault"
 
 
+def value_kind(value):
+    """A non-text value's type in a refusal, as goatbuilder names it."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, list):
+        return "a list"
+    if isinstance(value, dict):
+        return "a mapping"
+    return "a %s" % type(value).__name__
+
+
+def plain_scalar(loader, node):
+    """A tagged scalar read as Ansible reads it: its text resolved as a plain
+    scalar's, whatever its quoting (`!unsafe '5'` is the number 5, an empty one
+    is null)."""
+    tag = loader.resolve(yaml.ScalarNode, node.value, (True, False))
+    return loader.construct_object(
+        yaml.ScalarNode(tag, node.value, node.start_mark, node.end_mark, node.style), deep=True)
+
+
+def _untagged(loader, node):
+    if isinstance(node, yaml.ScalarNode):
+        return plain_scalar(loader, node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_mapping(node, deep=True)
+
+
 class AnsibleVarsLoader(yaml.SafeLoader):
-    """Safe YAML that reads Ansible's tags as Ansible does: `!unsafe` is its
-    string, `!vault` is a Vaulted value, and any other tag is its scalar."""
+    """Safe YAML that reads Ansible's tags as Ansible does: `!vault` is a
+    Vaulted value, and any other tag (`!unsafe` included) is the value under it,
+    a scalar read as a plain one whatever its quoting (plain_scalar)."""
 
 
 AnsibleVarsLoader.add_multi_constructor("!", lambda loader, suffix, node: (
-    Vaulted() if suffix == "vault" else
-    loader.construct_scalar(node) if isinstance(node, yaml.ScalarNode) else None))
+    Vaulted() if suffix == "vault" else _untagged(loader, node)))
 
 
 def read_vars_file(path):
@@ -1232,19 +1265,15 @@ class Resolution(object):
 
 
 class AnsibleTextLoader(yaml.SafeLoader):
-    """Safe YAML that reads a value Ansible tags (`!vault`, `!unsafe`, any other)
-    as the value under the tag, as goatbuilder's pins_table.rs reads it."""
+    """Safe YAML that reads a value Ansible tags as the value under the tag, as
+    goatbuilder's pins_table.rs reads it: a `!vault` value is its ciphertext
+    text, and any other tagged scalar is read as a plain one whatever its
+    quoting (plain_scalar)."""
 
 
-def _tagged_value(loader, suffix, node):
-    if isinstance(node, yaml.ScalarNode):
-        return loader.construct_scalar(node)
-    if isinstance(node, yaml.SequenceNode):
-        return loader.construct_sequence(node, deep=True)
-    return loader.construct_mapping(node, deep=True)
-
-
-AnsibleTextLoader.add_multi_constructor("!", _tagged_value)
+AnsibleTextLoader.add_multi_constructor("!", lambda loader, suffix, node: (
+    loader.construct_scalar(node) if suffix == "vault" and isinstance(node, yaml.ScalarNode)
+    else _untagged(loader, node)))
 
 
 def read_yaml(path):
@@ -1314,17 +1343,58 @@ def resolve_var(var, member_scope, all_scope, defaults):
     return r.display, r.key, r.state
 
 
+# How an Ansible vault ciphertext begins, inline (`!vault |`) or a whole file.
+VAULT_HEADER = "$ANSIBLE_VAULT;"
+
+# Text that marks a value Ansible templates: a Jinja expression, statement or
+# comment, or a lookup.
+TEMPLATE_MARKS = ("{{", "{%", "{#", "lookup(")
+
+
+def unreadable_detail(value):
+    """Why a value cannot be written into the intent, or None if it can.
+
+    A vault-encrypted value, or a templated or env-sourced one (holding any of
+    TEMPLATE_MARKS), is read-but-not-evaluable, and its text never travels into
+    the committed, served intent: `lookup('env', …)` is how a secret would
+    reach it. A list or
+    mapping holding such a value at any depth, as an item, a key or a value, is
+    unreadable for the same reason; a vaulted value anywhere in it wins.
+    """
+    found = set()
+    seen = set()
+
+    def walk(v):
+        if isinstance(v, Vaulted) or (isinstance(v, str) and v.lstrip().startswith(VAULT_HEADER)):
+            found.add("vault-encrypted")
+        elif isinstance(v, str):
+            if any(mark in v for mark in TEMPLATE_MARKS):
+                found.add("templated")
+        elif isinstance(v, (dict, list, tuple)):
+            # An anchor may make a collection hold itself; each is read once.
+            if id(v) in seen:
+                return
+            seen.add(id(v))
+            for item in (v.items() if isinstance(v, dict) else v):
+                for part in (item if isinstance(v, dict) else (item,)):
+                    walk(part)
+
+    walk(value)
+    for detail in ("vault-encrypted", "templated"):
+        if detail in found:
+            return detail
+    return None
+
+
 def render_value(value, source):
     if isinstance(value, bool):
         return Resolution("%s (%s)" % (str(value).lower(), source), str(value).lower(),
                           "resolved", source=source)
+    detail = unreadable_detail(value)
+    if detail:
+        return Resolution("unreadable (%s; %s)" % (detail, source), None, "unreadable",
+                          source=source, detail=detail)
     if isinstance(value, str):
-        # A templated or env-sourced value is read-but-not-evaluable, and its
-        # VALUE never travels: `lookup('env', …)` is how a secret would reach
-        # the intent artifact, and that artifact is committed and served.
-        if "{{" in value or "lookup(" in value:
-            return Resolution("unreadable (templated; %s)" % source, None, "unreadable",
-                              source=source, detail="templated")
         low = value.strip().lower()
         if low in TRUTHY or low in FALSY:
             norm = "true" if low in TRUTHY else "false"

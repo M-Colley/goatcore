@@ -65,15 +65,17 @@ impl<'de> Visitor<'de> for LastWinsVisitor {
         Ok(LastWins(Value::Sequence(out)))
     }
     /// A tagged value (`!unsafe x`, `!vault |`): serde_yaml gives it as an
-    /// enum whose variant is the tag. `!unsafe` marks a string Ansible does not
-    /// template: it is that string. Any other tag is kept with its value.
+    /// enum whose variant is the tag. `!unsafe` marks a value Ansible does not
+    /// template: it is that value, read as Ansible reads it
+    /// ([`goatbuilder::pins_table::ansible_tagged`]). Any other tag is kept
+    /// with its value.
     fn visit_enum<A: de::EnumAccess<'de>>(self, data: A) -> Result<LastWins, A::Error> {
         use de::VariantAccess;
         let (tag, value): (String, A::Variant) = data.variant()?;
         let LastWins(inner) = value.newtype_variant()?;
         let name = tag.trim_start_matches('!');
         if name == "unsafe" {
-            return Ok(LastWins(inner));
+            return Ok(LastWins(goatbuilder::pins_table::ansible_tagged(&inner)));
         }
         Ok(LastWins(Value::Tagged(Box::new(
             serde_yaml::value::TaggedValue {

@@ -211,6 +211,49 @@ pub fn resolve_var_full(
     }
 }
 
+/// How an Ansible vault ciphertext begins, inline (`!vault |`) or a whole file.
+pub const VAULT_HEADER: &str = "$ANSIBLE_VAULT;";
+
+/// Text that marks a value Ansible templates: a Jinja expression, statement or
+/// comment, or a lookup (resolve.py TEMPLATE_MARKS).
+pub const TEMPLATE_MARKS: [&str; 4] = ["{{", "{%", "{#", "lookup("];
+
+/// Why a value cannot be written into the intent, or None if it can
+/// (resolve.py unreadable_detail): a vault-encrypted, templated or env-sourced
+/// value, or a list or mapping holding one at any depth, as an item, a key or a
+/// value. A vaulted value anywhere wins.
+pub fn unreadable_detail(value: &Value) -> Option<&'static str> {
+    fn walk(v: &Value, vault: &mut bool, templated: &mut bool) {
+        match v {
+            Value::String(s) => text(s, vault, templated),
+            Value::Array(items) => items.iter().for_each(|i| walk(i, vault, templated)),
+            Value::Object(map) => map.iter().for_each(|(k, i)| {
+                text(k, vault, templated);
+                walk(i, vault, templated)
+            }),
+            _ => {}
+        }
+    }
+    fn text(s: &str, vault: &mut bool, templated: &mut bool) {
+        if s.trim_start().starts_with(VAULT_HEADER) {
+            *vault = true;
+        } else if TEMPLATE_MARKS.iter().any(|m| s.contains(m)) {
+            *templated = true;
+        }
+    }
+    let (mut vault, mut templated) = (false, false);
+    walk(value, &mut vault, &mut templated);
+    if vault {
+        Some("vault-encrypted")
+    } else if templated {
+        Some("templated")
+    } else {
+        None
+    }
+}
+
+/// A value's resolution for the intent; a value `unreadable_detail` names is
+/// unreadable and its text never enters the intent.
 pub fn render_value(value: &Value, source: &str) -> Resolution {
     let resolved = |key: String| Resolution {
         key: Some(key),
@@ -220,15 +263,13 @@ pub fn render_value(value: &Value, source: &str) -> Resolution {
     };
     match value {
         Value::Bool(b) => resolved(b.to_string()),
+        _ if unreadable_detail(value).is_some() => Resolution {
+            key: None,
+            state: "unreadable",
+            source: Some(source.to_string()),
+            detail: unreadable_detail(value).map(String::from),
+        },
         Value::String(s) => {
-            if s.contains("{{") || s.contains("lookup(") {
-                return Resolution {
-                    key: None,
-                    state: "unreadable",
-                    source: Some(source.to_string()),
-                    detail: Some("templated".into()),
-                };
-            }
             let low = s.trim().to_lowercase();
             if TRUTHY.contains(&low.as_str()) || FALSY.contains(&low.as_str()) {
                 let norm = if TRUTHY.contains(&low.as_str()) {
@@ -391,5 +432,39 @@ mod tests {
         );
         assert!(refused(json!({"g": {"members": ["m"], "opt_in": "map"}}))
             .contains("`opt_in:` must be a list of component names"));
+    }
+
+    #[test]
+    fn a_vaulted_value_resolves_as_unreadable_and_its_text_never_travels() {
+        let r = render_value(
+            &Value::String("$ANSIBLE_VAULT;1.1;AES256\n61626364\n".into()),
+            "group_vars/m/x.yml",
+        );
+        assert_eq!(
+            (r.state, r.key, r.detail.as_deref()),
+            ("unreadable", None, Some("vault-encrypted"))
+        );
+    }
+
+    #[test]
+    fn a_list_or_mapping_holding_a_vaulted_or_templated_value_is_unreadable() {
+        let vault = "$ANSIBLE_VAULT;1.1;AES256\n61626364\n";
+        for (value, detail) in [
+            (json!(["plain", vault]), "vault-encrypted"),
+            (json!({"k": {"inner": vault}}), "vault-encrypted"),
+            (json!({"k": ["{{ x }}"]}), "templated"),
+            (json!({"{{ x }}": "v"}), "templated"),
+            (json!(["{{ x }}", {"k": vault}]), "vault-encrypted"),
+            (json!(["{% if x %}a{% endif %}"]), "templated"),
+            (json!({"k": {"n": "{# note #}"}}), "templated"),
+        ] {
+            let r = render_value(&value, "group_vars/m/x.yml");
+            assert_eq!(
+                (r.state, r.key, r.detail.as_deref()),
+                ("unreadable", None, Some(detail)),
+                "{value}"
+            );
+        }
+        assert_eq!(render_value(&json!(["a", {"k": 1}]), "s").state, "resolved");
     }
 }

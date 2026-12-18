@@ -8,13 +8,17 @@
 # Cases: ops/goatbuilder/fixtures/pins-image-registry/*.yaml, each a whole pin
 # table for the synthetic goatnet `zagros`, on a scratch copy of the tree
 # (nothing committed moves). Each carries an `# expect: <exit> [needle]` line, an
-# optional `# has: <text>` line (text zagros_a_hosts' pins.yml must hold) and an
+# optional `# has: <text>` line (text zagros_a_hosts' pins.yml must hold),
+# optional `# intent-has: <text>` and `# intent-lacks: <text>` lines, each
+# repeatable (text each avenue's intent must hold, or must not), optional
+# `# out-lacks: <text>` lines, repeatable (text neither avenue's output may
+# hold), an
 # optional `# trust: yes` line (every member's group_vars set the docker-engine
 # client certificate settings) and optional `# ansible-file: <path> <text>` lines
 # (each written to ops/ansible/<path>, a \n in the text a line break: a member
 # file, an INI inventory, a host's vars). Both avenues exit as expected, print the needle,
 # and on exit 0 write the same pins.yml for every member and the same intent
-# components.
+# components and capabilities.
 #
 # usage: parity-pins-image-registry.sh <goatbuilder binary>
 set -euo pipefail
@@ -43,11 +47,12 @@ tree() { # $1 destination, $2 table, $3 trust (yes or empty), $4 ansible-file li
 }
 resolved() { # $1 tree
   for m in $MEMBERS; do echo "== $m"; cat "$1/ops/ansible/group_vars/$m/pins.yml" 2>/dev/null || echo "(none)"; done
-  echo "== intent components"
+  echo "== intent components and capabilities"
   python3 - "$1/ops/consistency/intent/zagros/intent.json" <<'PY'
 import json, sys
 try:
-    print(json.dumps(json.load(open(sys.argv[1]))["components"], sort_keys=True, indent=1))
+    intent = json.load(open(sys.argv[1]))
+    print(json.dumps({k: intent.get(k) for k in ("components", "capabilities")}, sort_keys=True, indent=1))
 except (OSError, ValueError, KeyError) as e:
     print("(no intent: %s)" % type(e).__name__)
 PY
@@ -62,6 +67,9 @@ for case in "$CASES"/*.yaml; do
   name="$(basename "$case" .yaml)"; n=$((n + 1))
   read -r want needle < <(sed -n 's/^# expect: //p' "$case")
   has="$(sed -n 's/^# has: //p' "$case")"
+  intent_has="$(sed -n 's/^# intent-has: //p' "$case")"
+  intent_lacks="$(sed -n 's/^# intent-lacks: //p' "$case")"
+  out_lacks="$(sed -n 's/^# out-lacks: //p' "$case")"
   trust="$(sed -n 's/^# trust: //p' "$case")"
   extra="$(sed -n 's/^# ansible-file: //p' "$case")"
   bad=""
@@ -73,6 +81,9 @@ for case in "$CASES"/*.yaml; do
     if [ -n "${needle:-}" ]; then
       grep -q -- "$needle" "$SCRATCH/$name/$av.out" || bad="$bad $av says no '$needle';"
     fi
+    while IFS= read -r t; do
+      [ -z "$t" ] || ! grep -qF -- "$t" "$SCRATCH/$name/$av.out" || bad="$bad $av says '$t';"
+    done <<< "$out_lacks"
   done
   [ "$(refusal < "$SCRATCH/$name/py.out")" = "$(refusal < "$SCRATCH/$name/rs.out")" ] || bad="$bad the two avenues refuse in different words;"
   if [ "$want" = 0 ]; then
@@ -80,6 +91,15 @@ for case in "$CASES"/*.yaml; do
     if [ -n "$has" ]; then
       grep -qF -- "$has" "$SCRATCH/$name/py/ops/ansible/group_vars/zagros_a_hosts/pins.yml" || bad="$bad zagros_a_hosts/pins.yml holds no '$has';"
     fi
+    for av in py rs; do
+      intent="$SCRATCH/$name/$av/ops/consistency/intent/zagros/intent.json"
+      while IFS= read -r t; do
+        [ -z "$t" ] || grep -qF -- "$t" "$intent" || bad="$bad $av intent holds no '$t';"
+      done <<< "$intent_has"
+      while IFS= read -r t; do
+        [ -z "$t" ] || ! grep -qF -- "$t" "$intent" || bad="$bad $av intent holds '$t';"
+      done <<< "$intent_lacks"
+    done
   fi
   if [ -n "$bad" ]; then
     fail=1; echo "FAIL $name:$bad"

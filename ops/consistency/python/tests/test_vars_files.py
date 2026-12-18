@@ -40,6 +40,49 @@ def test_a_whole_file_vault_sets_nothing():
         assert resolve.scope_vars(d) == {}
 
 
+
+def test_a_tagged_scalar_reads_as_ansible_reads_it():
+    # ansible-core 2.20.11 reads a tagged scalar as a plain one, whatever its quoting.
+    with tempfile.TemporaryDirectory() as d:
+        write(d, "tags.yml", "n: !unsafe 5\nempty: !unsafe\nquoted: !unsafe '5'\n"
+                             "flag: !unsafe \"true\"\noct: !unsafe 012\ntext: !unsafe 'text'\n")
+        scope = resolve.scope_vars(d)
+        assert scope["n"][0] == 5 and scope["empty"][0] is None
+        assert scope["quoted"][0] == 5 and scope["flag"][0] is True
+        assert scope["oct"][0] == 10 and scope["text"][0] == "text"
+
+
+def test_a_vaulted_value_resolves_as_unreadable_and_its_text_never_travels():
+    r = resolve.render_value("$ANSIBLE_VAULT;1.1;AES256\n61626364\n", "group_vars/m/x.yml")
+    assert (r.state, r.key, r.detail) == ("unreadable", None, "vault-encrypted")
+    assert "ANSIBLE_VAULT" not in r.display
+
+
+def test_a_list_or_mapping_holding_a_vaulted_or_templated_value_is_unreadable():
+    vault = "$ANSIBLE_VAULT;1.1;AES256\n61626364\n"
+    for value, detail in (
+            (["plain", vault], "vault-encrypted"),
+            ({"k": {"inner": vault}}, "vault-encrypted"),
+            ({"k": ["{{ x }}"]}, "templated"),
+            ({"{{ x }}": "v"}, "templated"),
+            (["{{ x }}", {"k": vault}], "vault-encrypted"),
+            ({"k": [resolve.Vaulted()]}, "vault-encrypted"),
+            (["{% if x %}a{% endif %}"], "templated"),
+            ({"k": {"n": "{# note #}"}}, "templated")):
+        r = resolve.render_value(value, "group_vars/m/x.yml")
+        assert (r.state, r.key, r.detail) == ("unreadable", None, detail), value
+        assert "ANSIBLE_VAULT" not in r.display and "{{" not in r.display
+    assert resolve.render_value(["a", {"k": 1}], "s").state == "resolved"
+
+
+def test_a_collection_that_holds_itself_is_read_once():
+    loop = []
+    loop.append(loop)
+    assert resolve.unreadable_detail(loop) is None
+    loop.append("{{ x }}")
+    assert resolve.unreadable_detail({"k": loop}) == "templated"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

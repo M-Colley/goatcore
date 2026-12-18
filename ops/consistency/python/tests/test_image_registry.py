@@ -254,6 +254,17 @@ def test_merges_resolve_inside_out_and_the_earlier_listed_mapping_wins():
         assert t.settings() == [("h1.yml", "chained"), ("h2.yml", "first"), ("h3.yml", "written")]
 
 
+
+def test_a_tagged_registry_value_reads_as_ansible_reads_it():
+    files = {"inventory/site.ini": "[m]\nh1\nh2\nh3\nh4\n",
+             "host_vars/h1.yml": "docker_engine_image_registry: !unsafe 5\n",
+             "host_vars/h2.yml": "docker_engine_image_registry: !unsafe\n",
+             "host_vars/h3.yml": "docker_engine_image_registry: !unsafe '5'\n",
+             "host_vars/h4.yml": "docker_engine_image_registry: !unsafe 'reg.example:5443'\n"}
+    with Tree(files) as t:
+        assert [v for _, v in t.settings()] == [5, None, 5, "reg.example:5443"]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
