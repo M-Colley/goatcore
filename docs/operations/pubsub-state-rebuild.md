@@ -70,6 +70,12 @@ It restores **schema definitions, topic registrations, vendor metadata,
 and code examples**. After it returns 0, the portal's `/vendor.html`
 and `/schema.html` look the same as they did before the rebuild.
 
+It restores **each vendor's approval as recorded**. A vendor whose
+`vendor.yaml` carries `approved_at` comes back approved, with its ACL
+stanza; a vendor that was registered and still waited for approval comes
+back pending, with no write grant. The dry-run plan names the decision
+on every `create-vendor` line. There is no `--auto-approve` flag.
+
 It does **not** restore:
 
 - **Vendor API keys + bundles.** Every vendor gets a freshly-minted
@@ -156,5 +162,18 @@ The role is idempotent and will simply confirm the timer is enabled.
   fetch and apply. Re-fetch and try again. The reconciler still works
   on a hash-mismatched tree (it diffs entry-by-entry, not by hash);
   the warning is informational.
+- **`approval differs between portal and state repo for: …`** — a
+  vendor already on the portal is approved there and pending in the
+  repo, or the reverse. Nothing was changed. Decide which is right:
+  correct `approved_at`/`approver` in that vendor's `vendor.yaml`, or
+  delete the vendor on the portal and re-run so it is recreated as
+  recorded.
+- **`vendor <v> is approved on the portal and pending in the state
+  repo; run stopped before its topics`** — the portal approves every
+  vendor it creates (`portal_operator_approval_required: false`, or the
+  per-identity slot model). Delete `<v>` on the portal, or record its
+  approval in `vendor.yaml`, then re-run.
+- **`flag provided but not defined: -auto-approve`** — the flag is
+  gone; drop it. Approval comes from each vendor's `vendor.yaml`.
 - **`pubsub-apply` exits 2 on a clean apply** — `--dry-run` is set;
   drop the flag and re-run.

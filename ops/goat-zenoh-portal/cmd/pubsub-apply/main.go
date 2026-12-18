@@ -2,6 +2,12 @@
 // described in a pub/sub state-of-record repo (Block 86). Idempotent;
 // current-state-only (extras get retired / deleted).
 //
+// A missing vendor is recreated with the approval its own vendor.yaml
+// records: approved when approved_at is set, pending otherwise. There is
+// no flag that approves vendors; the plan line of each create-vendor
+// names the decision, and a portal whose approval for a vendor differs
+// from the record stops the run.
+//
 // Authoritative design: docs/design/pubsub-state-as-code.md.
 //
 // Typical use:
@@ -37,7 +43,7 @@ func main() {
 	apiKey := flag.String("api-key", os.Getenv("PORTAL_OPERATOR_API_KEY"), "operator API key (default: $PORTAL_OPERATOR_API_KEY)")
 	scope := flag.String("scope", "", "narrow the reconcile to this vendor prefix (default: all vendors)")
 	dryRun := flag.Bool("dry-run", false, "print the plan; do not mutate")
-	autoApprove := flag.Bool("auto-approve", true, "mark newly-created vendors as approved (default true)")
+
 	exitOnDriftSeconds := flag.Int("timeout", 120, "overall context timeout in seconds")
 	flag.Parse()
 
@@ -68,7 +74,6 @@ func main() {
 		Client:      client,
 		Desired:     desired,
 		VendorScope: *scope,
-		AutoApprove: *autoApprove,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*exitOnDriftSeconds)*time.Second)
 	defer cancel()

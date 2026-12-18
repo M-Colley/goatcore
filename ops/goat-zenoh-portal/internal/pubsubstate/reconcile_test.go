@@ -24,6 +24,10 @@ type fakePortal struct {
 	examples map[int64]map[string]string
 	nextID   int64
 	mutLog   []string
+	// approveAll models a portal that does not require operator approval
+	// (or runs the per-identity slot model): every created vendor comes
+	// back approved whatever the request asked.
+	approveAll bool
 }
 
 func newFakePortal() *fakePortal {
@@ -62,13 +66,8 @@ func (f *fakePortal) Handler() http.Handler {
 			http.Error(w, "exists", http.StatusConflict)
 			return
 		}
-		row := VendorRow{Prefix: req.Prefix, DisplayName: req.DisplayName, Synthetic: req.Synthetic}
-		if req.AutoApprove {
-			now := int64(1)
-			approver := "operator"
-			row.ApprovedAt = &now
-			row.Approver = &approver
-		}
+		row := VendorRow{Prefix: req.Prefix, DisplayName: req.DisplayName, Synthetic: req.Synthetic,
+			Approved: req.AutoApprove || f.approveAll}
 		f.vendors[req.Prefix] = row
 		f.topics[req.Prefix] = map[int64]TopicRow{}
 		writeJSON(w, 201, row)
@@ -262,7 +261,7 @@ func TestReconcileFromEmpty(t *testing.T) {
 			},
 		},
 	}
-	rec := &Reconciler{Client: client, Desired: desired, AutoApprove: true}
+	rec := &Reconciler{Client: client, Desired: desired}
 	plan, err := rec.Apply(context.Background())
 	if err != nil {
 		t.Fatalf("apply: %v", err)
@@ -333,13 +332,208 @@ func TestReconcileDryRun(t *testing.T) {
 			Topics: map[string]*TopicState{},
 		},
 	}
-	rec := &Reconciler{Client: client, Desired: desired, AutoApprove: true}
+	rec := &Reconciler{Client: client, Desired: desired}
 	_, err := rec.Apply(context.Background())
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if len(fp.mutLog) != 0 {
 		t.Errorf("dry-run should not mutate; log = %v", fp.mutLog)
+	}
+}
+
+// mixedApprovalTree is one vendor the operator approved and one that was
+// registered and still waits for approval, written to disk and read back
+// so the test covers what a restore really reads.
+func mixedApprovalTree(t *testing.T) map[string]*VendorState {
+	t.Helper()
+	at, by := int64(1700000000), "op-a"
+	state := map[string]*VendorState{
+		"caracal": {
+			Vendor: VendorDoc{Prefix: "caracal", DisplayName: "Caracal", ApprovedAt: &at, Approver: &by},
+			Topics: map[string]*TopicState{
+				"caracal/track/v1": {Topic: TopicDoc{KeyPattern: "caracal/track/v1", Format: "json"}},
+			},
+		},
+		"serval": {
+			Vendor: VendorDoc{Prefix: "serval", DisplayName: "Serval"},
+			Topics: map[string]*TopicState{
+				"serval/track/v1": {Topic: TopicDoc{KeyPattern: "serval/track/v1", Format: "json"}},
+			},
+		},
+	}
+	dir := t.TempDir()
+	if _, err := WriteRepo(dir, state, "test", 1); err != nil {
+		t.Fatalf("write repo: %v", err)
+	}
+	read, err := ReadRepo(dir)
+	if err != nil {
+		t.Fatalf("read repo: %v", err)
+	}
+	return read
+}
+
+// TestRestoreKeepsEachVendorsRecordedApproval: a rebuild into an empty
+// portal recreates the approved vendor approved and the pending vendor
+// pending, and a second run changes neither.
+func TestRestoreKeepsEachVendorsRecordedApproval(t *testing.T) {
+	fp := newFakePortal()
+	srv := httptest.NewServer(fp.Handler())
+	defer srv.Close()
+	client, _ := NewClient(srv.URL, "test-key")
+
+	rec := &Reconciler{Client: client, Desired: mixedApprovalTree(t)}
+	if _, err := rec.Apply(context.Background()); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !fp.vendors["caracal"].Approved {
+		t.Error("caracal is recorded approved; the restore left it pending")
+	}
+	if fp.vendors["serval"].Approved {
+		t.Error("serval is recorded pending; the restore approved it")
+	}
+	if len(fp.topics["serval"]) != 1 {
+		t.Errorf("a pending vendor keeps its topic registrations; got %d topics", len(fp.topics["serval"]))
+	}
+
+	plan2, err := rec.Apply(context.Background())
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if !plan2.IsEmpty() {
+		t.Errorf("second apply should be a no-op; got %+v", plan2.Actions)
+	}
+	if fp.vendors["serval"].Approved {
+		t.Error("serval became approved on the second apply")
+	}
+}
+
+// TestDryRunPlanNamesEachApprovalDecision: the dry-run plan says, per
+// vendor, which approval the create will ask for, and changes nothing.
+func TestDryRunPlanNamesEachApprovalDecision(t *testing.T) {
+	fp := newFakePortal()
+	srv := httptest.NewServer(fp.Handler())
+	defer srv.Close()
+	client, _ := NewClient(srv.URL, "test-key")
+	client.SetDryRun(func(method, path string) {})
+
+	rec := &Reconciler{Client: client, Desired: mixedApprovalTree(t)}
+	plan, err := rec.Apply(context.Background())
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	want := map[string]struct {
+		approve bool
+		text    string
+	}{
+		"caracal": {true, "restore as approved (approved_at=1700000000, approver=op-a)"},
+		"serval":  {false, "restore as pending (no approved_at recorded)"},
+	}
+	seen := 0
+	for _, a := range plan.Actions {
+		if a.Verb != "create-vendor" {
+			continue
+		}
+		seen++
+		w := want[a.VendorPrefix]
+		if a.Approve != w.approve || !strings.Contains(a.Reason, w.text) {
+			t.Errorf("%s: plan says approve=%v %q; want approve=%v and %q", a.VendorPrefix, a.Approve, a.Reason, w.approve, w.text)
+		}
+	}
+	if seen != 2 {
+		t.Errorf("want 2 create-vendor actions, got %d", seen)
+	}
+	if len(fp.mutLog) != 0 {
+		t.Errorf("dry-run should not mutate; log = %v", fp.mutLog)
+	}
+}
+
+// TestApplyRefusesApprovalDrift: a vendor that exists on the portal with
+// an approval its record does not hold (either way round) stops the run
+// before any change, in a real run and in a dry-run.
+func TestApplyRefusesApprovalDrift(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		caracal, serval bool // approval on the portal
+		names           string
+	}{
+		{"portal approved a pending vendor", true, true, "serval (portal: approved; state repo: pending"},
+		{"portal holds an approved vendor pending", false, false, "caracal (portal: pending; state repo: approved"},
+	} {
+		for _, dry := range []bool{false, true} {
+			fp := newFakePortal()
+			fp.vendors["caracal"] = VendorRow{Prefix: "caracal", DisplayName: "Caracal", Approved: tc.caracal}
+			fp.vendors["serval"] = VendorRow{Prefix: "serval", DisplayName: "Serval", Approved: tc.serval}
+			fp.topics["caracal"] = map[int64]TopicRow{}
+			fp.topics["serval"] = map[int64]TopicRow{}
+			srv := httptest.NewServer(fp.Handler())
+			client, _ := NewClient(srv.URL, "test-key")
+			if dry {
+				client.SetDryRun(func(method, path string) {})
+			}
+			rec := &Reconciler{Client: client, Desired: mixedApprovalTree(t)}
+			_, err := rec.Apply(context.Background())
+			srv.Close()
+			if err == nil || !strings.Contains(err.Error(), tc.names) {
+				t.Errorf("%s (dry-run=%v): want a refusal naming %q, got %v", tc.name, dry, tc.names, err)
+			}
+			if len(fp.mutLog) != 0 {
+				t.Errorf("%s (dry-run=%v): refused run still mutated: %v", tc.name, dry, fp.mutLog)
+			}
+		}
+	}
+}
+
+// TestApplyStopsWhenPortalApprovesAPendingVendor: the request asks for
+// pending, the portal answers approved (operator approval off). The run
+// stops at that vendor, before its topics, and says so.
+func TestApplyStopsWhenPortalApprovesAPendingVendor(t *testing.T) {
+	fp := newFakePortal()
+	fp.approveAll = true
+	srv := httptest.NewServer(fp.Handler())
+	defer srv.Close()
+	client, _ := NewClient(srv.URL, "test-key")
+
+	rec := &Reconciler{Client: client, Desired: mixedApprovalTree(t)}
+	_, err := rec.Apply(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "vendor serval is approved on the portal and pending in the state repo") {
+		t.Fatalf("want the run to stop on serval, got %v", err)
+	}
+	if len(fp.topics["serval"]) != 0 {
+		t.Errorf("run carried on past the refused vendor: %d serval topics", len(fp.topics["serval"]))
+	}
+}
+
+// TestCreateSendsTheVendorsOwnApproval pins the wire: auto_approve is the
+// row's record, per request.
+func TestCreateSendsTheVendorsOwnApproval(t *testing.T) {
+	sent := map[string]bool{}
+	var mu sync.Mutex
+	fp := newFakePortal()
+	inner := fp.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/api/vendors" {
+			raw, _ := io.ReadAll(r.Body)
+			var req struct {
+				Prefix      string `json:"prefix"`
+				AutoApprove bool   `json:"auto_approve"`
+			}
+			_ = json.Unmarshal(raw, &req)
+			mu.Lock()
+			sent[req.Prefix] = req.AutoApprove
+			mu.Unlock()
+			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	client, _ := NewClient(srv.URL, "test-key")
+	rec := &Reconciler{Client: client, Desired: mixedApprovalTree(t)}
+	if _, err := rec.Apply(context.Background()); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !sent["caracal"] || sent["serval"] {
+		t.Errorf("auto_approve sent: caracal=%v serval=%v; want true, false", sent["caracal"], sent["serval"])
 	}
 }
 

@@ -19,7 +19,9 @@ restore the fabric structure from the local checkout:
 PIP=$(sudo docker inspect goat-zenoh-portal \
   -f '{{ '{{' }} (index .NetworkSettings.Networks "mgmt").IPAddress {{ '}}' }}')
 
-# 2. Dry-run first — prints the plan, exits non-zero if anything would change:
+# 2. Dry-run first — prints the plan, exits non-zero if anything would change.
+#    READ every create-vendor line: it ends "restore as approved (…)" or
+#    "restore as pending (…)", taken from that vendor's own vendor.yaml.
 {{ pubsub_state_apply_binary_dest }} \
   -from {{ pubsub_state_checkout_dir }}/repo \
   -portal-url "http://$PIP:8090" \
@@ -33,6 +35,13 @@ PIP=$(sudo docker inspect goat-zenoh-portal \
   -portal-url "http://$PIP:8090" \
   -api-key "${{ site_id | upper | replace('-', '_') }}_PUBSUB_MIRROR_PORTAL_KEY"
 ```
+
+**Approval is restored per vendor.** A vendor recorded as approved comes back
+approved; a vendor that was registered and still waited for approval comes back
+pending, with no write grant on the router. `pubsub-apply` has no flag that
+approves vendors. It stops, naming the vendor, when this portal's approval of a
+vendor differs from the record: correct that vendor's `vendor.yaml`, or delete
+the vendor on this portal, then run again.
 
 `${{ site_id | upper | replace('-', '_') }}_PUBSUB_MIRROR_PORTAL_KEY` is the `pubsub-state-mirror` service
 operator key. If it is not in the failover shell's env, use any operator key

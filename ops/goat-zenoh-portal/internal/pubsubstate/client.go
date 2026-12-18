@@ -50,15 +50,15 @@ type vendorListResp struct {
 	Vendors []VendorRow `json:"vendors"`
 }
 
-// VendorRow is the public-projection vendor shape returned by GET
-// /api/vendors. Mirrors the JSON tags on registry.Vendor minus
-// secrets.
+// VendorRow is the vendor shape returned by GET /api/vendors, as far as
+// the reconciler reads it. Approved is the portal's own answer to "does
+// this vendor hold an approval": the listing carries the boolean, never
+// the approved_at timestamp.
 type VendorRow struct {
-	Prefix      string  `json:"prefix"`
-	DisplayName string  `json:"display_name"`
-	Synthetic   bool    `json:"synthetic"`
-	ApprovedAt  *int64  `json:"approved_at,omitempty"`
-	Approver    *string `json:"approver,omitempty"`
+	Prefix      string `json:"prefix"`
+	DisplayName string `json:"display_name"`
+	Synthetic   bool   `json:"synthetic"`
+	Approved    bool   `json:"approved"`
 }
 
 func (c *Client) ListVendors(ctx context.Context) ([]VendorRow, error) {
@@ -76,17 +76,38 @@ type createVendorReq struct {
 	AutoApprove bool   `json:"auto_approve,omitempty"`
 }
 
-func (c *Client) CreateVendor(ctx context.Context, prefix, displayName string, synthetic, autoApprove bool) error {
-	body := createVendorReq{Prefix: prefix, DisplayName: displayName, Synthetic: synthetic, AutoApprove: autoApprove}
-	err := c.do(ctx, "POST", "/api/vendors", body, nil)
-	if err != nil {
-		// 409 conflict = vendor already exists; treat as idempotent OK.
-		if isStatusCode(err, http.StatusConflict) {
-			return nil
-		}
-		return err
+// VendorCreated is what the portal answered to one create. Created is
+// false in dry-run and when the vendor already existed (409); Approved is
+// the approval the portal gave the new row, which the portal decides, not
+// the request: a portal that runs without operator approval, or in the
+// per-identity slot model, approves every vendor it creates.
+type VendorCreated struct {
+	Created  bool
+	Approved bool
+}
+
+type createVendorResp struct {
+	Approved bool `json:"approved"`
+}
+
+// CreateVendor creates one vendor. approve is that vendor's own recorded
+// approval; there is no run-wide value.
+func (c *Client) CreateVendor(ctx context.Context, prefix, displayName string, synthetic, approve bool) (VendorCreated, error) {
+	if c.dryRunFn != nil {
+		c.dryRunFn("POST", "/api/vendors")
+		return VendorCreated{}, nil
 	}
-	return nil
+	body := createVendorReq{Prefix: prefix, DisplayName: displayName, Synthetic: synthetic, AutoApprove: approve}
+	var resp createVendorResp
+	err := c.do(ctx, "POST", "/api/vendors", body, &resp)
+	if err != nil {
+		// 409 conflict = vendor already exists; nothing was created.
+		if isStatusCode(err, http.StatusConflict) {
+			return VendorCreated{}, nil
+		}
+		return VendorCreated{}, err
+	}
+	return VendorCreated{Created: true, Approved: resp.Approved}, nil
 }
 
 type patchVendorReq struct {

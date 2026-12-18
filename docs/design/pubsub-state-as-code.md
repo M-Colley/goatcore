@@ -91,7 +91,7 @@ Rationale:
 
 Order of operations matters because of foreign-key + side-effect dependencies:
 
-1. **Create missing vendors first** (POST `/api/vendors`) — side-effect: mints fresh cert + bundle, renders ACL, SIGHUPs zenohd. Re-runs against an existing vendor return 409, which `pubsub-apply` treats as "already present, OK." On a true rebuild every vendor is missing, so every cert gets re-minted. On a routine reconcile no vendor mints fire.
+1. **Create missing vendors first** (POST `/api/vendors`) — side-effect: mints fresh cert + bundle and, for an approved vendor, renders the ACL and SIGHUPs zenohd. Re-runs against an existing vendor return 409, which `pubsub-apply` treats as "already present, OK." On a true rebuild every vendor is missing, so every cert gets re-minted. On a routine reconcile no vendor mints fire.
 2. **Update vendor metadata** (PATCH `/api/vendors/<v>`) — display_name drift correction. Idempotent at the handler.
 3. **Create missing topics** (POST `/api/vendors/<v>/topics`). 409-on-exists handled like vendors.
 4. **Update existing topics** (PATCH `/api/vendors/<v>/topics/<id>`) — format / schema_ref / description / publish_to_storage. Topic ID is portal-internal; the reconciler looks up the existing ID by (vendor, key_pattern) before PATCHing.
@@ -100,7 +100,25 @@ Order of operations matters because of foreign-key + side-effect dependencies:
 7. **Retire topics no longer in repo** (DELETE `/api/vendors/<v>/topics/<id>` → flips `retired_at`). Non-destructive at the DB level; the schema FK CASCADE only fires when the vendor row itself is deleted.
 8. **Delete vendors no longer in repo** (DELETE `/api/vendors/<v>`). Refused by the handler if the vendor still owns non-retired topics — which is the correct behavior, since step 7 would have retired them first within the same apply run.
 
-`--dry-run` prints the computed plan and exits non-zero if anything would change.
+### Approval is restored per vendor (built)
+
+Each `vendor.yaml` records the operator's approval of that vendor: `approved_at` set means approved, absent means the vendor was registered and still waits. `pubsub-apply` recreates a missing vendor with exactly that decision: the create request carries `auto_approve` from the vendor's own `approved_at`, so an approved vendor gets its ACL stanza back and a pending vendor comes back pending, with a fresh certificate and no write grant. There is no `--auto-approve` flag and no run-wide approval value; an invocation that passes one is refused by flag parsing (exit 2).
+
+Three cases stop the run instead of being repaired, because the portal has no route that approves or un-approves an existing vendor:
+
+| Case | When it is caught | What has changed |
+|---|---|---|
+| A vendor exists on the portal and its approval differs from the record, either way round | while the plan is computed, in a dry-run too | nothing |
+| The portal approves a vendor the record holds pending as it creates it (a portal with `portal_operator_approval_required: false`, or the per-identity slot model, approves every vendor it creates) | at that vendor's create | that vendor and the vendors before it in the plan; its topics are not created |
+| A vendor appeared on the portal between the listing and its create, with a different approval | at that vendor's create | the vendors before it in the plan |
+
+The error names each vendor, its approval on the portal and its approval in the record. The operator decides which is right: correct `approved_at`/`approver` in `vendor.yaml`, or delete the vendor on the portal and run again.
+
+The dry-run plan line of each `create-vendor` names the decision: `restore as approved (approved_at=…, approver=…)` or `restore as pending (no approved_at recorded)`.
+
+Not built: carrying the recorded `approved_at` and `approver` onto the recreated row. The portal stamps the time of the restore and the approver `operator`; the original values stay in the state repo's git history until the next export overwrites `vendor.yaml`.
+
+`--dry-run` prints the computed plan and exits non-zero if anything would change. It stops at the plan and sends no mutating request (built), so it also works against an empty portal.
 
 `--from <ref>` selects the source: `--from <dir>` (default; reads filesystem), `--from minio://<bucket>/<key>` (downloads tarball + applies), `--from forgejo://<host>/<org>/<repo>` (clones + applies).
 

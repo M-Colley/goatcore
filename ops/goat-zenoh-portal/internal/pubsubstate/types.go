@@ -22,6 +22,8 @@
 // reaches outside the supplied root.
 package pubsubstate
 
+import "fmt"
+
 // Manifest is the per-repo metadata file at MANIFEST.yaml. ContentSHA256
 // is the canonical hash of the whole tree (excluding MANIFEST.yaml +
 // README.md themselves), used by the reconciler to short-circuit a
@@ -55,6 +57,22 @@ type VendorDoc struct {
 	// Both nil = vendor was created but not yet approved.
 	ApprovedAt *int64  `yaml:"approved_at,omitempty"`
 	Approver   *string `yaml:"approver,omitempty"`
+}
+
+// Approved reports the approval this record holds. approved_at is the
+// one field that decides it, the same column the portal's ACL render
+// selects on; an approver with no approved_at is not an approval.
+func (v VendorDoc) Approved() bool { return v.ApprovedAt != nil }
+
+// approvalRecord words the record for a plan line or a refusal.
+func (v VendorDoc) approvalRecord() string {
+	if !v.Approved() {
+		return "pending (no approved_at recorded)"
+	}
+	if v.Approver != nil && *v.Approver != "" {
+		return fmt.Sprintf("approved (approved_at=%d, approver=%s)", *v.ApprovedAt, *v.Approver)
+	}
+	return fmt.Sprintf("approved (approved_at=%d)", *v.ApprovedAt)
 }
 
 // TopicDoc is the YAML body of vendors/<v>/topics/<...>/topic.yaml.
