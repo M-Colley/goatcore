@@ -3917,12 +3917,12 @@ entries:
   - code: GB-281
     tool: goatbuilder
     title: the founder's management API token for mesh DNS is unset or unresolved
-    what: "join-node's mesh DNS step registers the joining site's nameserver group through the founder's management API, with the token in <FOUNDER>_NB_API_TOKEN. After the secrets injector ran, the variable was empty or still held a secret store's reference, so the step was refused before it registered anything. The message names the variable, never its value."
+    what: "join-node's mesh DNS step registers the joining site's nameserver group through a NetBird management API: the hub's, where the goatnet names a hub (goatnet_hub_site), or the founder's, with the token in <FOUNDER>_NB_API_TOKEN, when no hub is named. After the secrets injector ran, that token's variable was empty or still held a secret store's reference, so the step was refused before it registered anything. The message names the variable, never its value."
     causes:
       - "the variable is not stored under the declared secrets posture"
       - "the store's tool is not signed in, so with-secrets could not resolve the reference"
     fixes:
-      - "python3 ops/secrets/posture.py hint <FOUNDER>_NB_API_TOKEN says where to store it"
+      - "python3 ops/secrets/posture.py hint <the variable the message names> says where to store it"
       - "sign in to the declared store's tool, then re-run: goatbuilder join-node <environment> --site <site> --node <node> --class core --address <address> --from 13"
     read: docs/adr/1235-per-site-mesh-dns-nameserver-groups.md
     exit: 1

@@ -291,7 +291,8 @@ impl Converge<'_> {
                 )
             }
         };
-        ev.push(p13("A", &format!("[core, joiner] the hub-directive applier on {founder_group} (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on"), format!("cd '{r}/ops/ansible' && {pre} {inv} {fbs} --tags hub-directives")));
+        let token = self.require_founder_token(ev);
+        ev.push(p13("A", &format!("[core, joiner] the hub-directive applier on {founder_group} (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on"), format!("cd '{r}/ops/ansible' && {pre} {inv} {fbs}{token} --tags hub-directives")));
         ev.push(p13("A", &format!("[core, joiner] the joiner's Spock wiring again, now that the founder's half exists: Ory subscription + history reconcile{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}{skip}")));
         // And once the joiner's subscriptions from the founder have caught
         // up: a write made before they existed never arrives (GB-367).
@@ -1169,6 +1170,37 @@ impl Converge<'_> {
         ev.insert(at, Phase { n: 3, kind: "GATE", label: format!("[site-bootstrap] every name its required env vars gate asserts (group_vars/{site_group} required_env_vars, else the profile's list) resolves under the secrets posture, before the node changes; phase 13 runs the play"), cmd: format!("'{r}/ops/scripts/with-secrets' python3 '{r}/ops/scripts/standup-required-inputs.py' {} --env-gate", sh_word(self.o.site)), writes: Vec::new() });
     }
 
+    /// The hub-directive applier's run at the founder writes the founder's
+    /// NetBird API token for the hub's netbird_push directives, and a run with
+    /// no token leaves the founder without one (GB-575). So where the founder
+    /// names a hub (the role runs only there), the token is required in phase
+    /// 3, before the node changes (GB-695). The returned argument passes it to
+    /// the play through lookup("env"), where GB-478 reads the name before any
+    /// phase, a run resumed at phase 13 included. Empty when no hub is named.
+    fn require_founder_token(&self, ev: &mut Vec<Phase>) -> String {
+        let Converge {
+            repo,
+            r,
+            founder_site,
+            founder_group,
+            ..
+        } = *self;
+        let names_a_hub = |g: &str| {
+            group_value(repo, g, "goatnet_hub_site")
+                .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|t| !t.trim().is_empty()))
+        };
+        if !names_a_hub(founder_group) && !names_a_hub("all") {
+            return String::new();
+        }
+        let token = format!(
+            "{}_NB_API_TOKEN",
+            founder_site.replace('-', "_").to_uppercase()
+        );
+        let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
+        ev.insert(at, Phase { n: 3, kind: "GATE", label: format!("[hub directives] the founder's management API token ({token}) resolves, before the node changes: phase 13 runs the hub-directive applier on {founder_group}, which writes it there"), cmd: api_token_gate(r, "GB-695", &token, "the hub-directive applier on the founder pushes network maps through the founder's management API with it"), writes: Vec::new() });
+        format!(" -e 'spock_hub_directives_netbird_token={{{{ lookup(\"env\", \"{token}\") }}}}'")
+    }
+
     /// The founder site's core node. Standup builds the founder's first core,
     /// so a core joined here is a second one at the same site, and the only
     /// second core a site runs is its streaming standby (`intra_site_pair`).
@@ -1426,6 +1458,92 @@ mod tests {
             "{}",
             core[0].cmd
         );
+    }
+
+    /// The hub-directive applier's run at the founder writes the founder's API
+    /// token there, so a join without it must stop before anything changes:
+    /// the gate is in phase 3, ahead of every phase that changes a host, with
+    /// the hub at the founder and with the hub at another site; and the play
+    /// takes the token through lookup("env"), so GB-478 names it before any
+    /// phase, at `--from 13` too. A goatnet that names no hub runs no applier
+    /// and needs no token for it.
+    #[test]
+    fn the_founders_token_is_required_before_the_hub_directive_applier_runs() {
+        use std::collections::HashSet;
+        let t = joiner_checkout();
+        let gvd = t.path().join("ops/ansible/group_vars");
+        std::fs::write(gvd.join("zagros_hosts/vars.yml"), "site_id: zagros\n").unwrap();
+        std::fs::create_dir_all(gvd.join("alpha_hosts")).unwrap();
+        std::fs::write(
+            gvd.join("alpha_hosts/vars.yml"),
+            "site_id: alpha\npublic_mgmt_fqdn: netbird.alpha.example.org\n",
+        )
+        .unwrap();
+        let planned = || plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let applier = |ph: &[Phase]| {
+            ph.iter()
+                .position(|p| p.cmd.ends_with(" --tags hub-directives"))
+                .expect("the applier step")
+        };
+        let founder_gate = |p: &Phase| {
+            p.n == 3
+                && p.kind == "GATE"
+                && p.cmd.contains("with-secrets' ")
+                && p.cmd
+                    .contains("require-secret.sh' GB-695 ZAGROS_NB_API_TOKEN ")
+        };
+        let lookup =
+            r#"-e 'spock_hub_directives_netbird_token={{ lookup("env", "ZAGROS_NB_API_TOKEN") }}'"#;
+
+        let ph = planned();
+        assert!(!ph.iter().any(founder_gate), "no hub: no gate");
+        assert!(!ph[applier(&ph)].cmd.contains("NB_API_TOKEN"), "no hub");
+
+        for (hub, hub_token) in [
+            ("zagros", "ZAGROS_NB_API_TOKEN"),
+            ("alpha", "ALPHA_NB_API_TOKEN"),
+        ] {
+            std::fs::write(gvd.join("all.yml"), format!("goatnet_hub_site: {hub}\n")).unwrap();
+            let ph = planned();
+            let gates: Vec<usize> = (0..ph.len()).filter(|i| founder_gate(&ph[*i])).collect();
+            let run = applier(&ph);
+            assert_eq!(gates.len(), 1, "hub {hub}: {gates:?}");
+            let first_change = ph.iter().position(|p| p.n > 3).unwrap();
+            assert!(
+                gates[0] < first_change && first_change < run && ph[run].n == 13,
+                "hub {hub}: gate {}, phase 4 {first_change}, applier {run}",
+                gates[0]
+            );
+            assert!(ph[run].cmd.contains(lookup), "hub {hub}: {}", ph[run].cmd);
+            // The mesh DNS step's own gate, on the hub's token, stays in phase 13.
+            assert!(
+                ph[run..].iter().any(|p| p.n == 13
+                    && p.kind == "GATE"
+                    && p.cmd.contains(&format!("GB-281 {hub_token} "))),
+                "hub {hub}"
+            );
+
+            // Every other name held: GB-478 refuses for the founder's token alone.
+            let store = || Some("1password".to_string());
+            let posture = PostureProbe {
+                store: &store,
+                resolved: false,
+                available: &|_: &[String]| HashSet::new(),
+                hint: &|_: &[String]| String::new(),
+            };
+            let but_token = |n: &str| (n != "ZAGROS_NB_API_TOKEN").then(|| "held".to_string());
+            for from in [0, 13] {
+                let e = secret_lookup_refusal(&ph, from, 99, &but_token, &posture, "goatbuilder")
+                    .unwrap_or_else(|| panic!("hub {hub}, --from {from}: not refused"));
+                assert!(
+                    e.to_string()
+                        .contains("passes ZAGROS_NB_API_TOKEN to its play"),
+                    "hub {hub}, --from {from}: {e}"
+                );
+            }
+            let all = |_: &str| Some("held".to_string());
+            assert!(secret_lookup_refusal(&ph, 0, 99, &all, &posture, "goatbuilder").is_none());
+        }
     }
 
     /// Phase 15 is standup's acceptance line: the end-state model into the

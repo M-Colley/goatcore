@@ -1,0 +1,14 @@
+code: GB-695
+tool: goatbuilder
+title: the founder's management API token for the hub directives is unset or unresolved
+what: "When join-node joins a site's core node on a goatnet that names a hub (goatnet_hub_site), phase 13 runs the hub-directive applier at the founder, which writes the founder's NetBird API token, <FOUNDER>_NB_API_TOKEN, there for the hub's netbird_push directives. Phase 3 checks that token. After the secrets injector ran, the variable was empty or still held a secret store's reference, so the run stopped before the node changed. The message names the variable, never its value."
+causes:
+  - "the variable is not stored under the declared secrets posture"
+  - "the store's tool is not signed in, so with-secrets could not resolve the reference"
+fixes:
+  - "python3 ops/secrets/posture.py hint <FOUNDER>_NB_API_TOKEN says where to store it"
+  - "sign in to the declared store's tool, then re-run: goatbuilder join-node <environment> --site <site> --node <node> --class core --address <address> --from 3"
+read: docs/design/island-mode-multi-writer.md
+exit: 1
+matches:
+  - "^GB-695: "
