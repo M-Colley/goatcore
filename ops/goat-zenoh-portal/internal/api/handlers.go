@@ -1025,7 +1025,7 @@ func (s *Server) createTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.ID = id
-	_ = s.reg.LogAuditEvent(r.Context(), vendor, "topic-create", req.KeyPattern, "")
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "topic-create", req.KeyPattern, registry.TopicAuditDetails(vendor))
 	writeJSON(w, http.StatusCreated, toEntry(t))
 }
 
@@ -1148,7 +1148,7 @@ func (s *Server) updateTopic(w http.ResponseWriter, r *http.Request) {
 		writeRegistryError(w, err)
 		return
 	}
-	_ = s.reg.LogAuditEvent(r.Context(), vendor, "topic-update", t.KeyPattern, "")
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "topic-update", t.KeyPattern, registry.TopicAuditDetails(vendor))
 	writeJSON(w, http.StatusOK, toEntry(t))
 }
 
@@ -1469,13 +1469,13 @@ func (s *Server) deleteOrRetireTopic(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "db", err.Error())
 			return
 		}
-		_ = s.reg.LogAuditEvent(r.Context(), vendor, "topic-retire", t.KeyPattern, "")
+		_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "topic-retire", t.KeyPattern, registry.TopicAuditDetails(vendor))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	// Hard delete. Audit-log first so the row is reconstructible even
 	// after the DB row is gone.
-	_ = s.reg.LogAuditEvent(r.Context(), vendor, "topic-delete", t.KeyPattern, "")
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "topic-delete", t.KeyPattern, registry.TopicAuditDetails(vendor))
 	if err := s.reg.DeleteTopic(r.Context(), id); err != nil {
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
 		return

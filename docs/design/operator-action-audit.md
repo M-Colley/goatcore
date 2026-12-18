@@ -162,6 +162,21 @@ exceptions, **and encryption — not permissions — for anything that must be t
    maps to handle `operator`); `Principal.Actor` resolved constant-time; `actorOf(r)` replaces the literal
    `"operator"` at every mutation `LogAuditEvent`. `goat` actor handle resolves env `GOAT_OPERATOR_HANDLE` >
    profile `operator_handle` > context name > `"operator"`.
+   **Rule for a portal audit row (built):** `audit_events.actor` is the authenticated caller and nothing else,
+   and `actorOf(r)` is its one source: the person handle of an operator key, the delegated person named by a
+   service key, the vendor of a vendor bearer, and `unauthenticated` for a request with no principal (no route
+   that audits admits one). The actor is never the organization acted on and never a literal: the topic rows
+   (`topic-create`, `topic-update`, `topic-retire`, `topic-delete`, `topic-bulk-import`), `schema-upload`,
+   `code-example-upsert`, `code-example-delete` and the `trashgoat-spec-*` rows all take it, so an operator
+   who changes a vendor's topic is recorded by handle. The four single-topic rows name the vendor in `details`
+   (`{"vendor":"<prefix>"}`, `registry.TopicAuditDetails`), and the vendor-activity page matches on it, so an
+   operator's change still appears under the vendor it was made for. Two rows keep another actor because
+   their caller has no principal: `bundle-download` (the bearer of a vendor's bundle link, filed under that
+   vendor) and `carriage.ledger.ingest` (`pod:<slot>`). Topic rows written before this rule name the vendor
+   as actor for an operator's change too; they cannot be re-attributed and are read as "vendor or an operator".
+   Not built: `topic_schemas.uploaded_by`, `topic_code_examples.updated_by` and `trashgoat_specs.created_by`
+   still hold the shared `operator` for any operator; they are shown to vendors and published on the fabric,
+   so the person is in the audit row only.
 2. ✅ **`goat admin` emit hook** — `admin.onboard`/`admin.revoke`, `vendor.create`/`vendor.delete`,
    `cert.mint` (client onboard) emit `OperatorActionV1` to `ops/audit/operator/<actor>`; best-effort with a
    local fallback log so a down bus never loses the record and never blocks the action.

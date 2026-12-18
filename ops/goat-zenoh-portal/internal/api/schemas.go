@@ -325,7 +325,7 @@ func (s *Server) uploadSchema(w http.ResponseWriter, r *http.Request) {
 		"size_bytes":    n,
 		"sha256":        sha,
 	})
-	_ = s.reg.LogAuditEvent(r.Context(), uploadedBy, "schema-upload", t.KeyPattern, string(detailsJSON))
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "schema-upload", t.KeyPattern, string(detailsJSON))
 
 	writeJSON(w, http.StatusCreated, schemaToEntry(row, schemaFetchURL(t.KeyPattern, version)))
 }

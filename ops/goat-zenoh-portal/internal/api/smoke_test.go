@@ -69,10 +69,22 @@ func newTestServer(t *testing.T) *httptest.Server {
 // SchemaDir, for a test that removes the files there.
 func newTestServerSchemaDir(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
-	return newTestServerConfigured(t, nil)
+	ts, _, schemaDir := newTestServerWith(t, nil)
+	return ts, schemaDir
 }
 
+// newTestServerConfigured is newTestServer with a change to the config before
+// the server is built; it also returns the server's SchemaDir.
 func newTestServerConfigured(t *testing.T, configure func(*config.Config)) (*httptest.Server, string) {
+	t.Helper()
+	ts, _, schemaDir := newTestServerWith(t, configure)
+	return ts, schemaDir
+}
+
+// newTestServerWith is newTestServer with a change to the config before the
+// server is built (nil for none); it also returns the registry, for a test
+// that reads the rows a request left.
+func newTestServerWith(t *testing.T, change func(*config.Config)) (*httptest.Server, *registry.Registry, string) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
@@ -87,15 +99,15 @@ func newTestServerConfigured(t *testing.T, configure func(*config.Config)) (*htt
 		CertSignURIPrefix:        "urn:goat:galaxy:org=",
 		OperatorApprovalRequired: false,
 	}
-	if configure != nil {
-		configure(cfg)
-	}
 	// Seed a fixture config.json5 with the four markers so renderACL
 	// has something to edit. Without this, vendor creation works but
 	// the ACL apply leg returns "missing marker" and the response
 	// carries the warning.
 	if err := os.WriteFile(cfg.ACLConfigPath, []byte(aclFixture), 0o644); err != nil {
 		t.Fatalf("write acl fixture: %v", err)
+	}
+	if change != nil {
+		change(cfg)
 	}
 	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
@@ -125,7 +137,7 @@ func newTestServerConfigured(t *testing.T, configure func(*config.Config)) (*htt
 	srv := api.New(cfg, reg, zp, minter, aclR, schemas, nil, staticFS)
 	ts := httptest.NewServer(srv.Routes())
 	t.Cleanup(ts.Close)
-	return ts, cfg.SchemaDir
+	return ts, reg, cfg.SchemaDir
 }
 
 func TestSmoke_VendorRegisterTopicLifecycle(t *testing.T) {

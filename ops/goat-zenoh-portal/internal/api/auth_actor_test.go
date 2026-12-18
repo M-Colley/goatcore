@@ -85,12 +85,23 @@ func TestResolvePrincipal_NamedKeyWinsOnCollision(t *testing.T) {
 	}
 }
 
-// actorOf returns the operator's Actor, and falls back to "operator" when no
-// principal is attached.
+// actorOf returns the identity that made the request: an operator's Actor, a
+// vendor bearer's vendor. A request with no principal is recorded as
+// unauthenticated, never under the operators' shared label.
 func TestActorOf(t *testing.T) {
 	r := httptest.NewRequest("GET", "/api/progress", nil)
-	if got := actorOf(r); got != defaultOperatorHandle {
-		t.Errorf("actorOf with no principal = %q, want %q", got, defaultOperatorHandle)
+	if got := actorOf(r); got != unattributedActor || got == defaultOperatorHandle {
+		t.Errorf("actorOf with no principal = %q, want %q", got, unattributedActor)
+	}
+	rv := httptest.NewRequest("GET", "/api/progress", nil)
+	rv.Header.Set("X-Goat-Operator-Actor", "jane-operator")
+	rv = rv.WithContext(context.WithValue(rv.Context(), principalKey, &Principal{Vendor: "zagros-sensors"}))
+	if got := actorOf(rv); got != "zagros-sensors" {
+		t.Errorf("actorOf with a vendor principal = %q, want the vendor zagros-sensors", got)
+	}
+	rl := r.WithContext(context.WithValue(r.Context(), principalKey, &Principal{Operator: true}))
+	if got := actorOf(rl); got != defaultOperatorHandle {
+		t.Errorf("actorOf with an operator principal that has no handle = %q, want %q", got, defaultOperatorHandle)
 	}
 
 	ctx := context.WithValue(r.Context(), principalKey, &Principal{Operator: true, Actor: "jane-operator"})

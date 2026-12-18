@@ -158,3 +158,45 @@ func TestVendorAuditEvents_Limits(t *testing.T) {
 		t.Errorf("rows not newest-first: %v %v %v", rows[0].OccurredAt, rows[1].OccurredAt, rows[2].OccurredAt)
 	}
 }
+
+// A topic row written for an operator's change carries the operator as actor
+// and the vendor in its details; both vendor queries still count it for that
+// vendor, and for no other.
+func TestVendorActivity_CountsOperatorChangesToAVendorsTopics(t *testing.T) {
+	r := open(t)
+	ctx := t.Context()
+	for _, p := range []string{"acme-corp", "acme"} {
+		if err := r.CreateVendor(ctx, &registry.Vendor{Prefix: p, APIKeyHash: "hash-" + p, DisplayName: p}); err != nil {
+			t.Fatalf("create vendor %s: %v", p, err)
+		}
+	}
+	if got := registry.TopicAuditDetails("acme-corp"); got != `{"vendor":"acme-corp"}` {
+		t.Fatalf("TopicAuditDetails = %s", got)
+	}
+	if err := r.LogAuditEvent(ctx, "alice-op", "topic-update", "shared/sys/track/v1", registry.TopicAuditDetails("acme-corp")); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := r.ListVendorActivity(ctx)
+	if err != nil {
+		t.Fatalf("ListVendorActivity: %v", err)
+	}
+	for _, v := range rows {
+		want := int64(0)
+		if v.Prefix == "acme-corp" {
+			want = 1
+		}
+		if v.AuditEventsTotal != want || v.AuditEventsLast24h != want {
+			t.Errorf("%s: audit_events_total=%d last24h=%d, want %d", v.Prefix, v.AuditEventsTotal, v.AuditEventsLast24h, want)
+		}
+	}
+	events, err := r.ListVendorAuditEvents(ctx, "acme-corp", 10)
+	if err != nil {
+		t.Fatalf("ListVendorAuditEvents: %v", err)
+	}
+	if len(events) != 1 || events[0].Actor != "alice-op" {
+		t.Errorf("acme-corp events = %+v, want the one row by alice-op", events)
+	}
+	if events, err = r.ListVendorAuditEvents(ctx, "acme", 10); err != nil || len(events) != 0 {
+		t.Errorf("acme events = %+v err=%v, want none", events, err)
+	}
+}

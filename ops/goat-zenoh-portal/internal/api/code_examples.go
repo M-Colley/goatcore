@@ -109,7 +109,7 @@ func (s *Server) putCodeExample(w http.ResponseWriter, r *http.Request) {
 		"language": lang,
 		"size":     len(req.Code),
 	})
-	_ = s.reg.LogAuditEvent(r.Context(), updatedBy, "code-example-upsert", t.KeyPattern, string(details))
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "code-example-upsert", t.KeyPattern, string(details))
 
 	writeJSON(w, http.StatusOK, toCodeExampleResponse(e))
 }
@@ -190,11 +190,7 @@ func (s *Server) deleteCodeExample(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
-	actor := vendor
-	if p := PrincipalFromContext(r.Context()); p != nil && p.Operator {
-		actor = "operator"
-	}
 	details, _ := json.Marshal(map[string]any{"topic_id": id, "language": lang})
-	_ = s.reg.LogAuditEvent(r.Context(), actor, "code-example-delete", t.KeyPattern, string(details))
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "code-example-delete", t.KeyPattern, string(details))
 	w.WriteHeader(http.StatusNoContent)
 }

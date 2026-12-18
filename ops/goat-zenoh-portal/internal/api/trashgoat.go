@@ -86,8 +86,11 @@ func (s *Server) publishTrashgoatControl(ctx context.Context, spec *registry.Tra
 	}
 }
 
-// trashgoatPrincipalLabel returns a human-readable label for the audit
-// trail. For operator we use "operator"; for vendor scope (which
+// trashgoatPrincipalLabel returns the label stored in a spec's created_by
+// and published in a control message. It is not the audit actor: every
+// trashgoat audit row names the operator with actorOf(r), while this label
+// stays the shared "operator" so no person handle is published on the fabric.
+// For operator we use "operator"; for vendor scope (which
 // should never reach these handlers per requireOperator) we'd return
 // the vendor prefix, but that path is structurally unreachable.
 func trashgoatPrincipalLabel(p *Principal) string {
@@ -189,7 +192,7 @@ func (s *Server) createTrashgoatSpec(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validate", err.Error())
 		return
 	}
-	_ = s.reg.LogAuditEvent(r.Context(), spec.CreatedBy, "trashgoat-spec-create", spec.Slug, "")
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "trashgoat-spec-create", spec.Slug, "")
 	spec.ID = id
 	writeJSON(w, http.StatusCreated, spec)
 }
@@ -256,7 +259,7 @@ func (s *Server) patchTrashgoatSpec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	got, _ := s.reg.GetTrashgoatSpec(r.Context(), id)
-	_ = s.reg.LogAuditEvent(r.Context(), trashgoatPrincipalLabel(PrincipalFromContext(r.Context())),
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r),
 		"trashgoat-spec-update", cur.Slug, "")
 	// Update on draft never publishes a control event (runner doesn't
 	// know about the spec yet). Once the operator hits Activate, the
@@ -289,7 +292,7 @@ func (s *Server) deleteTrashgoatSpec(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
-	_ = s.reg.LogAuditEvent(r.Context(), trashgoatPrincipalLabel(PrincipalFromContext(r.Context())),
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r),
 		"trashgoat-spec-delete", cur.Slug, "")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -344,7 +347,7 @@ func (s *Server) lifecycleTrashgoatSpec(w http.ResponseWriter, r *http.Request, 
 	}
 	spec, _ := s.reg.GetTrashgoatSpec(r.Context(), id)
 	issuedBy := trashgoatPrincipalLabel(PrincipalFromContext(r.Context()))
-	_ = s.reg.LogAuditEvent(r.Context(), issuedBy, "trashgoat-spec-"+command, spec.Slug, "")
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "trashgoat-spec-"+command, spec.Slug, "")
 	s.publishTrashgoatControl(r.Context(), spec, command, issuedBy)
 	writeJSON(w, http.StatusOK, spec)
 }

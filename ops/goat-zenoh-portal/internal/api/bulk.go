@@ -296,7 +296,7 @@ func (s *Server) importTopics(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	_ = s.reg.LogAuditEvent(r.Context(), vendor, "topic-bulk-import", vendor,
+	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "topic-bulk-import", vendor,
 		fmt.Sprintf(`{"mode":%q,"applied":%d}`, mode, applied))
 
 	writeJSON(w, http.StatusOK, diff)

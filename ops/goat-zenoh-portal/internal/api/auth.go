@@ -75,10 +75,18 @@ func PrincipalFromContext(ctx context.Context) *Principal {
 	return nil
 }
 
-// actorOf returns the person handle to attribute an audited action to.
-// For an operator principal that's the resolved Actor; it falls
-// back to the shared "operator" label only if the principal is somehow
-// unset, so an audit row never carries an empty actor.
+// unattributedActor is what actorOf returns when the request carries no
+// principal. Every route that audits sits behind AuthMiddleware(true), so a
+// row carrying it means a handler was reached without authentication; it is
+// never the operator label, which would file that action under the operators.
+const unattributedActor = "unauthenticated"
+
+// actorOf returns the identity that made the request, which is the actor of
+// every audit row the request writes: the resolved person handle for an
+// operator key, the vendor for a vendor bearer. It is never the organization
+// the request acts on (the {vendor} path value): an operator may act on any
+// vendor, so the target belongs in the row's target or details. An operator
+// principal with no handle is the legacy shared "operator".
 func actorOf(r *http.Request) string {
 	p := PrincipalFromContext(r.Context())
 	// Delegated attribution: a trusted operator-key holder that authenticates the
@@ -97,10 +105,18 @@ func actorOf(r *http.Request) string {
 			return a
 		}
 	}
-	if p != nil && p.Actor != "" {
-		return p.Actor
+	switch {
+	case p == nil:
+		return unattributedActor
+	case p.Operator:
+		if p.Actor != "" {
+			return p.Actor
+		}
+		return defaultOperatorHandle
+	case p.Vendor != "":
+		return p.Vendor
 	}
-	return defaultOperatorHandle
+	return unattributedActor
 }
 
 // isServiceOperatorHandle reports whether an operator key's handle is a

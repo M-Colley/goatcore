@@ -25,8 +25,8 @@ One row per registered vendor in the portal registry. Per row:
 | Topics | `COUNT(topics WHERE vendor_prefix=X)` split active vs retired | |
 | Schemas | `COUNT(topic_schemas JOIN topics ON vendor_prefix=X)` | All-time |
 | Code examples | `COUNT(topic_code_examples JOIN topics ON vendor_prefix=X)` | Vendor-supplied per-language code overrides |
-| Audit (24h / total) | `audit_events WHERE actor=X OR target=X` | 24h cutoff + total + per-row "recent" link to drill into the latest 50 events |
-| Last activity | `MAX(audit_events.occurred_at WHERE actor=X OR target=X)` | "Nm/h/d ago" |
+| Audit (24h / total) | `audit_events` rows where `actor=X`, `target=X` or `details` is `{"vendor":"X"}` (a topic row for X, whoever made the change) | 24h cutoff + total + per-row "recent" link to drill into the latest 50 events |
+| Last activity | `MAX(occurred_at)` over the same rows | "Nm/h/d ago" |
 
 The drill-down per-vendor view (`GET /api/admin/vendor-activity/{vendor}/events`) shows the most recent 50 audit-event rows for the named vendor, with actor / action / target / details columns. The same 50-row cap applies fleet-wide for v1.
 
@@ -71,7 +71,7 @@ The Kratos lookup is **best-effort**: when the portal's `KratosAdminURL` is unse
 ## Endpoints (v1)
 
 - `GET /api/admin/vendor-activity` — main aggregate. Operator-only. Returns one row per vendor with counts + identities + two gap-notes (identity-roster gap when Kratos unreachable; publish gap always-present).
-- `GET /api/admin/vendor-activity/{vendor}/events` — most recent 50 audit events for a vendor (as actor OR target). Operator-only.
+- `GET /api/admin/vendor-activity/{vendor}/events` — most recent 50 audit events for a vendor (as actor, as target, or as the owner of the topic the row is about). Operator-only.
 
 Both routes use the same `requireOperator` gate as the existing `/api/admin/snapshot` endpoint — Bearer token equality against `--operator-api-key` (no OIDC; that's the bigger lift queued for the per-individual attribution follow-on).
 

@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -24,6 +25,22 @@ type VendorActivity struct {
 	LastAuditAt        *int64  `db:"last_audit_at"        json:"last_audit_at,omitempty"`
 }
 
+// TopicAuditDetails is the details text of an audit row whose target is a
+// topic key (topic-create, topic-update, topic-retire, topic-delete). It names
+// the vendor the topic belongs to. The actor of such a row is whoever made the
+// change, an operator's handle when an operator acted for the vendor, so this
+// is what ties the row to the vendor; the two vendor queries below match on
+// exactly this text. A vendor prefix is [a-z0-9-] (vendorPrefixRe), so the
+// text needs no escaping and SQL can build the same string.
+func TopicAuditDetails(vendor string) string {
+	return `{"vendor":"` + vendor + `"}`
+}
+
+// vendorAuditMatch is the audit_events predicate "this row concerns the
+// vendor whose prefix is %s": the vendor acted, was the target, or owns the
+// topic the row is about.
+const vendorAuditMatch = `(a.actor = %[1]s OR a.target = %[1]s OR a.details = '{"vendor":"' || %[1]s || '"}')`
+
 // ListVendorActivity returns one row per vendor with per-surface aggregate
 // counters joined in. Synthetic vendors are included with the Synthetic flag
 // set so the UI can badge or hide them; the caller decides.
@@ -35,7 +52,8 @@ type VendorActivity struct {
 // NDJSON in MinIO and would require a separate index. The admin page notes
 // the gap inline.
 func (r *Registry) ListVendorActivity(ctx context.Context) ([]VendorActivity, error) {
-	const q = `
+	vm := fmt.Sprintf(vendorAuditMatch, "v.prefix")
+	q := `
 SELECT
     v.prefix                                                         AS prefix,
     v.display_name                                                   AS display_name,
@@ -53,12 +71,12 @@ SELECT
        JOIN topics t ON e.topic_id = t.id
        WHERE t.vendor_prefix = v.prefix)                              AS code_examples,
     (SELECT COUNT(*) FROM audit_events a
-       WHERE a.actor = v.prefix OR a.target = v.prefix)               AS audit_events_total,
+       WHERE ` + vm + `)               AS audit_events_total,
     (SELECT COUNT(*) FROM audit_events a
-       WHERE (a.actor = v.prefix OR a.target = v.prefix)
+       WHERE ` + vm + `
          AND a.occurred_at >= $1)                                      AS audit_events_last24h,
     (SELECT MAX(a.occurred_at) FROM audit_events a
-       WHERE a.actor = v.prefix OR a.target = v.prefix)               AS last_audit_at
+       WHERE ` + vm + `)               AS last_audit_at
 FROM vendors v
 ORDER BY v.prefix ASC
 `
@@ -89,15 +107,15 @@ func (r *Registry) ListVendorAuditEvents(ctx context.Context, vendor string, lim
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	const q = `
-SELECT id, occurred_at, actor, action, target, details
-FROM audit_events
-WHERE actor = $1 OR target = $2
-ORDER BY occurred_at DESC
-LIMIT $3
+	q := `
+SELECT a.id, a.occurred_at, a.actor, a.action, a.target, a.details
+FROM audit_events a
+WHERE ` + fmt.Sprintf(vendorAuditMatch, "$1::text") + `
+ORDER BY a.occurred_at DESC
+LIMIT $2
 `
 	var rows []VendorAuditEvent
-	if err := r.reader().SelectContext(ctx, &rows, q, vendor, vendor, limit); err != nil {
+	if err := r.reader().SelectContext(ctx, &rows, q, vendor, limit); err != nil {
 		return nil, err
 	}
 	return rows, nil
