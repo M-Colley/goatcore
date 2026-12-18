@@ -35,6 +35,9 @@ presence_health_interval_ms: 30000
 
 # Liveliness keyexpr to watch — the presence-token convention
 # `<write_root>/presence/<label>` (crates/panoscope-core/src/presence.rs).
+# Today a `**` liveliness declaration also reaches other sites' routers; ADR 1365
+# (designed, not built) keeps it at its own site.
+# catch-all: presence tokens under every write root
 presence_health_watch_key: "**/presence/**"
 
 # Host-side cert directory. Infra-class leaf cert + key minted via offline-CA

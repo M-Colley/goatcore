@@ -396,6 +396,7 @@ tests/check-compose-security-profile.bats
 tests/check-ghcr-namespace-parity.bats
 tests/check-grafana-dashboard-promql.bats
 tests/check-killed-subshells-clear-exit-trap.bats
+tests/check-no-catchall-subscription.bats
 tests/check-no-docker-bridge-ip-pins.bats
 tests/check-no-identity-spillage.bats
 tests/check-offboardable-status-parity.bats

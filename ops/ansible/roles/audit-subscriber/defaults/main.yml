@@ -41,9 +41,12 @@ audit_subscriber_zenoh_network: "{{ zenoh_stack | default('goat-zenoh') }}_defau
 # handle. A slot-pool goatnet sets `per-uuid-slot-pool` in group_vars.
 audit_subscriber_identity_model: "per-vendor"
 
-# Key-expression to subscribe to. `**` captures every sample the router
-# routes to this client; narrow per-prefix when the trial fabric ACL
-# tightens around the subscriber identity.
+# Key-expression to subscribe to. `**` captures every sample this site's
+# router delivers to this client. Today that includes samples from other sites:
+# the router keeps what other sites send under `ops/**` and `attest/schema/**`
+# (router-peer-w-federated), and a `**` declaration reaches every other router.
+# ADR 1365 (designed, not built) keeps catch-all declarations at their own site.
+# catch-all: the audit record of everything this site's router delivers
 audit_subscriber_subscribe_key: "**"
 
 # Comma-separated key-expressions EXCLUDED from the audit / persistence

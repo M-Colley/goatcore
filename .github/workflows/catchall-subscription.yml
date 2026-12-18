@@ -1,0 +1,62 @@
+# catchall-subscription: a subscribe key with an item that begins with `**` or
+# `*/`, in a role default, a role template or a service config, carries
+# `catch-all: <reason>` on its line or the comment line above
+# (ops/ci/check-no-catchall-subscription.sh). A catch-all pulls every sample its
+# router can be sent, today from every site (ADR 1365, designed, not built, keeps
+# it at its own site); the check makes each one say why.
+name: catchall-subscription
+
+on:
+  pull_request:
+    paths:
+      - "ops/ansible/roles/*/defaults/**"
+      - "ops/ansible/roles/*/vars/**"
+      - "ops/ansible/roles/*/templates/**"
+      - "ops/ansible/group_vars/**"
+      - "**/*.env"
+      - "**/*env.j2"
+      - "**/*.env.example"
+      - "ops/**/*.json5"
+      - "ops/**/*.toml"
+      - "ops/compose/**/*.yml"
+      - "ops/ci/check-no-catchall-subscription.sh"
+      - "tests/check-no-catchall-subscription.bats"
+      - ".github/workflows/catchall-subscription.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ops/ansible/roles/*/defaults/**"
+      - "ops/ansible/roles/*/vars/**"
+      - "ops/ansible/roles/*/templates/**"
+      - "ops/ansible/group_vars/**"
+      - "**/*.env"
+      - "**/*env.j2"
+      - "**/*.env.example"
+      - "ops/**/*.json5"
+      - "ops/**/*.toml"
+      - "ops/compose/**/*.yml"
+      - "ops/ci/check-no-catchall-subscription.sh"
+      - "tests/check-no-catchall-subscription.bats"
+      - ".github/workflows/catchall-subscription.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catchall-subscription-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catchall-subscription:
+    name: catchall-subscription
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: check-no-catchall-subscription --self-test
+        run: bash ops/ci/check-no-catchall-subscription.sh --self-test
+      - name: no catch-all subscribe key without a reason
+        run: bash ops/ci/check-no-catchall-subscription.sh

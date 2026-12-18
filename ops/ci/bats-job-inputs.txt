@@ -2,6 +2,8 @@
 # ops/ci/bats-inputs.py --write; ci.yml's ops-ci-guards job runs --check on
 # every pull request. ci.yml's changes job starts bats-bash32 on a pull
 # request only when a changed file matches one (ops/ci/changed-paths.py).
+**.env.example
+**env.j2
 .github/actions/apt-failover/**
 .github/dependabot.yml
 .github/workflows/**
