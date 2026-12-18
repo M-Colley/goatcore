@@ -15,6 +15,19 @@ overlay's assemble step:
     goatrodeo_ref=<the goatrodeo commit in goatrodeo.ref, 40 hex>   (optional)
     goatrodeo_path=<the goatrodeo checkout it was copied from> (optional)
     embargo=<id>/core.patch:<sha256>,<id>/stuff.patch:<sha256>,…  (optional)
+    goatcore_main=<the commit in goatcore.ref, 40 hex>           (optional)
+    goatcore_fixes=<name>:<commit>,<name>:<commit>,…              (optional)
+    goatcore_compose_dir=<the git directory the merge was made in> (with goatcore_fixes)
+
+With goatcore_fixes the goatcore checkout is a merge the assemble step made:
+goatcore_ref is that merge commit, goatcore_main is the commit goatcore.ref
+declares and its first parent, and its other parents are the goatcore_fixes
+commits in that order. goatcore.ref then names goatcore_main, not goatcore_ref.
+The merge is made again from those parents in goatcore_compose_dir and must give
+the same tree, so it holds nothing that is in none of them.
+A goatcore_fixes value that does not parse to commits is refused. goatcore_main
+also says the assemble step applied no core.patch, so the overlay's core.patch
+declarations are not required of such a tree; its stuff.patch declarations are.
 
 Its source of record is the pair (goatcore commit, overlay commit). The tree is
 current when its git HEAD is the goatcore commit goatcore.ref declares, every
@@ -201,6 +214,72 @@ def layer_dir(m, name, env):
 def layers(m):
     """[(name, env, commit)] for each public layer the marker records, in assembly order."""
     return [(n, e, m[n + "_ref"]) for n, e in PUBLIC_LAYERS if n + "_ref" in m]
+
+
+def marker_fixes(m):
+    """The fix commits goatcore_fixes= records, in order, or None when a present value is not
+    <name>:<40-hex commit>[,...]: a value that names no commit is never read as "no fixes"."""
+    if "goatcore_fixes" not in m:
+        return []
+    items = [x.rpartition(":") for x in m["goatcore_fixes"].split(",")]
+    return [c for _, _, c in items] if all(n and SHA.match(c) for n, _, c in items) else None
+
+
+def merged_tree(gd, commits):
+    """(tree, "") of merging COMMITS in order in the git directory GD, where the assemble step made the merge,
+    or (None, why). What it makes goes to a temporary object store; GD is only read."""
+    if not os.path.isdir(gd):
+        return None, "goatcore_compose_dir= names no directory on this machine"
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, objects, err = git(gd, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        if rc != 0:
+            return None, err
+        env = dict(os.environ, GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects,
+                   **{f"GIT_{w}_{k}": v for w in ("AUTHOR", "COMMITTER")
+                      for k, v in (("NAME", "x"), ("EMAIL", "x@localhost"), ("DATE", "@0 +0000"))})
+
+        def run(*args):
+            return subprocess.run(["git", "-C", gd, *args], capture_output=True, text=True, env=env)
+        cur, tree = commits[0], None
+        for c in commits[1:]:
+            r = run("merge-tree", "--write-tree", "--name-only", "--no-messages", cur, c)
+            lines = r.stdout.split()
+            if r.returncode != 0 or not lines:
+                return None, (f"{c[:12]} does not merge cleanly" if r.returncode == 1 else r.stderr.strip()[:200])
+            tree = lines[0]
+            r = run("commit-tree", tree, "-p", cur, "-p", c, "-m", "step")
+            if r.returncode != 0:
+                return None, r.stderr.strip()[:200]
+            cur = r.stdout.strip()
+        return tree, ""
+
+
+def merge_errors(repo, m, decl, ref):
+    """Why a tree whose marker carries goatcore_fixes= is not the merge it records, or "" when it is (or
+    when the marker carries none): goatcore_ref's parents must be goatcore_main, which goatcore.ref
+    declares, then each goatcore_fixes commit in order. The parents are read from the commit object, so
+    a depth-1 checkout is judged the same as a full one."""
+    fixes = marker_fixes(m)
+    main = m.get("goatcore_main", "")
+    if fixes == []:
+        if "goatcore_main" in m and main != ref:
+            return f"{MARKER} records goatcore_main= {main[:12]} and no goatcore_fixes=, but the tree is goatcore {ref[:12]}"
+        return ""
+    if fixes is None or not SHA.match(main):
+        return f"{MARKER} carries goatcore_fixes= but goatcore_main= and each fix commit must be 40-hex commits"
+    if decl is not None and decl != main:
+        return f"goatcore.ref in this tree names {decl[:12]} but the tree was merged on goatcore {main[:12]}"
+    rc, out, _ = git(repo, "cat-file", "commit", ref)
+    parents = [ln.split()[1] for ln in out.split("\n\n", 1)[0].splitlines() if ln.startswith("parent ")] if rc == 0 else []
+    if parents != [main] + fixes:
+        return (f"goatcore {ref[:12]} has parents {' '.join(p[:12] for p in parents) or '(none readable)'}, "
+                f"but the marker records {' '.join(p[:12] for p in [main] + fixes)}")
+    tree, err = merged_tree(m.get("goatcore_compose_dir", ""), [main] + fixes)
+    if tree is None:
+        return f"goatcore {ref[:12]} cannot be merged again from its parents ({err})"
+    if not re.search(rf"^tree {tree}$", out.split("\n\n", 1)[0], re.M):
+        return f"goatcore {ref[:12]} holds content that is in none of the commits it records as its parents"
+    return ""
 
 
 def read_ref(repo, name):
@@ -403,6 +482,10 @@ def check_embargo(repo, m, supplied, od, ocsha, ref, sref, sd):
     declared, err = declared_patches(od, ocsha, supplied)
     if declared is None:
         refuse("GB-064", f"the overlay commit's pre-disclosure patch declaration cannot be read ({err})", [reassemble])
+    if "goatcore_main" in m:
+        # This assemble step carries goatcore fixes as branches merged onto goatcore.ref and applies no
+        # core.patch; the overlay keeps the declaration as the record of what an earlier tree applied.
+        declared = {p: d for p, d in declared.items() if not p.endswith("/core.patch")}
     if not entries and not declared:
         return set()
     if dict(entries) != declared:
@@ -507,7 +590,10 @@ def check(repo, offline, quiet):
         refuse("GB-064", f"{MARKER} must carry goatcore_ref=<40-hex commit> and overlay_commit=<commit>", [reassemble])
     # goatcore.ref in the tree is the overlay's declaration; the marker says what was cloned.
     decl = read_ref(repo, "goatcore.ref")
-    if decl is not None and decl != ref:
+    merged = merge_errors(repo, m, decl, ref)
+    if merged:
+        refuse("GB-064", merged, [reassemble])
+    if decl is not None and decl != ref and not marker_fixes(m):
         refuse("GB-064", f"goatcore.ref in this tree names {decl[:12]} but the tree was assembled on goatcore {ref[:12]}", [reassemble])
     public = layers(m)
     for name, _, lref in public:

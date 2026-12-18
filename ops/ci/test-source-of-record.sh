@@ -11,6 +11,9 @@
 #   overlay main moved in a deploy path -> GB-064; in docs/ only -> 0
 #   an overlay file edited in the tree -> GB-607; a goatcore file edited -> GB-064
 #   HEAD not at goatcore.ref -> GB-064; -dirty overlay -> GB-064
+#   a merge recorded by goatcore_main= and goatcore_fixes= (first parent
+#   goatcore.ref, then each recorded commit) -> 0; other parents, a merge the
+#   marker does not record, or goatcore_main= not goatcore.ref -> GB-064
 #   no overlay checkout -> GB-065 (offline: 0); overlay origin gone -> GB-065
 #   pinned GOAT_FRESH_SOURCE_TRUNK -> 0 with no fetch
 #   goatstuff layered (goatstuff_ref=): current -> 0 and describe names it;
@@ -133,6 +136,47 @@ expect "a hand edit after the recorded write is refused" 1 "edited after assembl
 assemble
 git "${G[@]}" -C "$S/t" commit -q --allow-empty -m moved
 expect "HEAD not at goatcore.ref" 1 "not the goatcore.ref commit" fs
+
+# a merge the assemble step made: goatcore.ref plus one more branch, named in the marker
+git -C "$S/core" checkout -q -b side "$CORE"
+echo "- debug: msg=side" >> "$S/core/ops/ansible/roles/x/tasks/main.yml"
+git -C "$S/core" add -A; git "${G[@]}" -C "$S/core" commit -q -m side
+SIDE="$(git -C "$S/core" rev-parse HEAD)"
+git -C "$S/core" checkout -q main
+MERGED="$(git "${G[@]}" -C "$S/core" commit-tree "$SIDE^{tree}" -p "$CORE" -p "$SIDE" -m merged)"
+git -C "$S/core" update-ref refs/merged/one "$MERGED"
+EVIL="$(git "${G[@]}" -C "$S/core" commit-tree "$CORE^{tree}" -p "$CORE" -p "$SIDE" -m evil)"
+git -C "$S/core" update-ref refs/merged/evil "$EVIL"
+assemble_merged() {  # <goatcore_fixes value> [<the merge>]
+  local merged="${2:-$MERGED}"
+  assemble
+  git -C "$S/t" fetch -q "$S/core" "$merged"
+  git -C "$S/t" -c advice.detachedHead=false checkout -q "$merged"
+  printf 'goatcore_ref=%s\ngoatcore_main=%s\ngoatcore_fixes=%s\ngoatcore_compose_dir=%s\noverlay_commit=%s\noverlay_path=%s\n' \
+    "$merged" "$CORE" "$1" "$S/core" "$(git -C "$S/ov" rev-parse HEAD)" "$S/ov" > "$S/t/.goat-assembled"
+}
+assemble_merged "side:$SIDE"
+expect "a recorded merge of goatcore.ref and one branch runs" 0 "$MERGED" fs
+assemble_merged "side:$SIDE" "$EVIL"
+expect "a merge whose tree is not what its parents merge to" 1 "GB-064 REFUSE.*in none of the commits" fs
+assemble_merged "side:$SIDE"
+sed -i.bak '/^goatcore_compose_dir=/d' "$S/t/.goat-assembled"; rm -f "$S/t/.goat-assembled.bak"
+expect "a merge that cannot be made again here" 1 "GB-064 REFUSE.*cannot be merged again" fs
+assemble_merged "side:$CORE"
+expect "a merge whose parents are not the recorded ones" 1 "GB-064 REFUSE.*parents" fs
+assemble_merged "side:$SIDE"
+sed -i.bak '/^goatcore_fixes=/d' "$S/t/.goat-assembled"; rm -f "$S/t/.goat-assembled.bak"
+expect "a merge the marker does not record" 1 "records goatcore_main=.*no goatcore_fixes=" fs
+sed -i.bak '/^goatcore_main=/d' "$S/t/.goat-assembled"; rm -f "$S/t/.goat-assembled.bak"
+expect "a merge the marker says nothing of" 1 "goatcore.ref in this tree names" fs
+# a value that names no commit is not "no fixes": the tree is never passed without its goatcore.ref check
+for v in "" "," " , " "side:$SIDE," "$SIDE" "side:abc"; do
+  assemble_merged "$v"
+  expect "goatcore_fixes='$v' names no list of commits" 1 "GB-064 REFUSE.*must be 40-hex commits" fs
+done
+assemble_merged "side:$SIDE"
+sed -i.bak "s/^goatcore_main=.*/goatcore_main=$SIDE/" "$S/t/.goat-assembled"; rm -f "$S/t/.goat-assembled.bak"
+expect "a merge on another commit than goatcore.ref" 1 "merged on goatcore" fs
 
 assemble
 sed -i.bak -E 's/^(overlay_commit=.*)$/\1-dirty/' "$S/t/.goat-assembled"; rm -f "$S/t/.goat-assembled.bak"
@@ -318,6 +362,21 @@ if [ -z "$PP" ]; then ok "patched-paths names nothing when a patch differs from 
 assemble_declared
 rm -f "$S/t/embargo/B/core.patch"
 expect "a declared patch missing from the tree" 1 "not in this tree" fs
+
+# an assemble step that applies no core.patch (goatcore fixes are branches) says so with goatcore_main=
+assemble_stuff_patch_only() {
+  assemble_stuff "$STUFF"
+  cp "$S/held/embargo/A/stuff.patch" "$S/t/embargo/A/stuff.patch"
+  (cd "$S/t" && git apply "$S/held/embargo/A/stuff.patch")
+  printf 'embargo=A/stuff.patch:%s\n' "$(sha256 "$S/held/embargo/A/stuff.patch")" >> "$S/t/.goat-assembled"
+}
+assemble_stuff_patch_only
+expect "a declared core.patch not applied, the marker without goatcore_main=" 1 "not the ones the overlay commit declares" fs
+echo "goatcore_main=$CORE" >> "$S/t/.goat-assembled"
+expect "a declared core.patch not applied, the marker with goatcore_main=" 0 "$CORE" fs
+assemble_stuff "$STUFF"
+echo "goatcore_main=$CORE" >> "$S/t/.goat-assembled"
+expect "goatcore_main= does not excuse a declared stuff.patch" 1 "not the ones the overlay commit declares" fs
 
 git -C "$S/ov" rm -q -r embargo
 git "${G[@]}" -C "$S/ov" commit -q -m "embargo A and B disclosed"
