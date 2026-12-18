@@ -66,6 +66,22 @@
     _pe_remote_pattern: >-
       ^fed\.{{ peering_edge_their_sovereign_id | regex_escape }}\.{{ peering_edge_our_sovereign_id | regex_escape }}\.[0-9]{2}$
 
+# Starting strongSwan loads the persisted swanctl connections, and with
+# start_action = start they initiate. Installing the package can start it, and
+# so can the plugin handler and the start before the provider read, so note
+# first whether it was running: a refusal stops a daemon this run started.
+# is-active exits 0 for a running daemon, reloading included.
+- name: peering-edge | note whether strongSwan ran before the provider check
+  ansible.builtin.command:
+    cmd: "systemctl is-active {{ peering_edge_service | quote }}"
+  register: _pe_was_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - peering_edge_fips_required | bool
+    - not (peering_edge_fips_waived_reason | default('') | trim | length > 0)
+
 - name: peering-edge | install strongSwan (swanctl era)
   ansible.builtin.apt:
     name: "{{ peering_edge_packages }}"
@@ -368,21 +384,6 @@
     enabled: true
     daemon_reload: true
 
-# Starting strongSwan loads the persisted swanctl connections, and with
-# start_action = start they initiate. The plugin handler and the start before
-# the provider read can both start it, so note first whether it was running:
-# a refusal stops a daemon this run started.
-- name: peering-edge | note whether strongSwan ran before the provider check
-  ansible.builtin.command:
-    cmd: "systemctl is-active {{ peering_edge_service | quote }}"
-  register: _pe_was_active
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when:
-    - peering_edge_fips_required | bool
-    - not (peering_edge_fips_waived_reason | default('') | trim | length > 0)
-
 - name: peering-edge | make the validated module provide the crypto
   # Disable the two AES plugins so openssl provides AES_GCM. Do NOT instead raise
   # openssl's priority: `load = 100` evicts the whole software crypto set and
@@ -431,7 +432,7 @@
     - not (peering_edge_fips_waived_reason | default('') | trim | length > 0)
     - not (_pe_algs.skipped | default(false))
     - (_pe_algs.rc | default(1) != 0) or not (_pe_algs.stdout | default('') is search('AES_GCM_16\[openssl\]'))
-    - (_pe_was_active.stdout | default('') | trim) != 'active'
+    - (_pe_was_active.rc | default(1)) != 0
 
 - name: peering-edge | refuse a FIPS claim the crypto does not support
   # The check that F-466 existed for: a host can be Pro-attached and FIPS-enabled

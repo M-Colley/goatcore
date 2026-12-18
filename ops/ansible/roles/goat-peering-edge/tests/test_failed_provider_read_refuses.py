@@ -14,7 +14,8 @@ The test takes four tasks from the role's tasks/main.yml (the note of whether
 strongSwan was active, the read, the stop and the refusal) and runs them on
 localhost (connection local, no privilege) once per case, with a stand-in
 swanctl and systemctl first on PATH: swanctl prints the case's output and exits
-with its code, systemctl prints the case's state before the run. The stop keeps
+with its code, systemctl prints the case's state before the run and exits
+as is-active does (0 for active or reloading, 3 otherwise). The stop keeps
 its conditions and records that it ran in place of calling systemd.
 
 Skipped, saying so, when ansible-playbook is not on PATH, unless
@@ -36,6 +37,7 @@ START = "peering-edge | start strongSwan so the provider read has a daemon to as
 WAS = "peering-edge | note whether strongSwan ran before the provider check"
 STOP = "peering-edge | stop a strongSwan this run started before refusing"
 PLUGINS = "peering-edge | make the validated module provide the crypto"
+INSTALL = "peering-edge | install strongSwan (swanctl era)"
 REFUSE = "peering-edge | refuse a FIPS claim the crypto does not support"
 
 OPENSSL = "encryption:\n  AES_GCM_16[openssl]\n  AES_CBC[openssl]\n"
@@ -49,6 +51,7 @@ CASES = {
     "openssl": (OPENSSL, 0, True, "", "inactive", "pass", False),
     "aesni": (AESNI, 0, True, "", "inactive", "fail", True),
     "aesni, was running": (AESNI, 0, True, "", "active", "fail", False),
+    "read fails, was reloading": ("", 1, True, "", "reloading", "fail", False),
     "empty read": ("", 0, True, "", "failed", "fail", True),
     "read fails, waived": ("", 1, True, "lab link, recorded", "inactive", "pass", False),
     "read fails, not required": ("", 1, False, "", "inactive", "pass", False),
@@ -79,7 +82,7 @@ def run_cases():
             sw.chmod(0o755)
             sc = b / "systemctl"
             sc.write_text(f'#!/bin/sh\n[ "$1" = is-active ] || exit 64\necho {before}\n'
-                          f'[ {before} = active ] || exit 3\n')
+                          f'case {before} in active|reloading) exit 0 ;; *) exit 3 ;; esac\n')
             sc.chmod(0o755)
             tasks.append({
                 "name": f"case {i}: {name}",
@@ -130,7 +133,9 @@ class ARefusalStopsADaemonThisRunStarted(unittest.TestCase):
         self.assertEqual(was["when"], task(REFUSE)["when"][:2])
         self.assertIs(was["check_mode"], False)
         names = [t.get("name") for t in yaml.safe_load(TASKS.read_text())]
-        # Before the plugin edit, whose handler restarts strongSwan, and before the start.
+        # Before the package install, which can start strongSwan, the plugin edit,
+        # whose handler restarts it, and the start.
+        self.assertLess(names.index(WAS), names.index(INSTALL))
         self.assertLess(names.index(WAS), names.index(PLUGINS))
         self.assertLess(names.index(WAS), names.index(START))
 
