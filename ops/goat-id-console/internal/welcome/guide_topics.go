@@ -587,12 +587,12 @@ var Topics = map[string]Topic{
 					"A browser download carries a Mark of the Web, and the goat binary is not Authenticode-signed, so SmartScreen has no reputation to check and blocks it. A file fetched with the curl or iwr line on the get page carries no mark."},
 				Instead: "Fetch it with the command line from the get page, or unblock the file you have: right-click goat.exe, Properties, tick Unblock, OK. \"More info, Run anyway\" on the dialog does the same for that one file.",
 				Links:   []Link{{Label: "Open the get page", Key: "get"}},
-				Pre:     "rem Command Prompt\ncurl -fsSL https://<your get host>/goat-windows-amd64.exe -o %USERPROFILE%\\goat.exe\n%USERPROFILE%\\goat.exe --version\n\n# PowerShell\niwr https://<your get host>/goat-windows-amd64.exe -OutFile $env:USERPROFILE\\goat.exe\n& $env:USERPROFILE\\goat.exe --version"},
+				Pre:     "rem Command Prompt\ncurl -fsSL https://<your get host>/goat-windows-amd64.exe -o \"%USERPROFILE%\\goat.exe\"\n\"%USERPROFILE%\\goat.exe\" --version\n\n# PowerShell\niwr https://<your get host>/goat-windows-amd64.exe -OutFile $env:USERPROFILE\\goat.exe\n& $env:USERPROFILE\\goat.exe --version"},
 
 			{Heading: "'goat' is not recognized",
 				Paras: []string{
 					"goat.exe is wherever you saved it, usually your user folder, and that folder is not on PATH. Add it to your user PATH once (Settings, search \"environment variables\", edit Path), then close every terminal window and open a new one. Until then, run it by path."},
-				Pre: "rem Command Prompt\n%USERPROFILE%\\goat.exe doctor\n\n# PowerShell\n& $env:USERPROFILE\\goat.exe doctor"},
+				Pre: "rem Command Prompt\n\"%USERPROFILE%\\goat.exe\" doctor\n\n# PowerShell\n& $env:USERPROFILE\\goat.exe doctor"},
 
 			{Heading: "goat profile init: bundle signature or expiry verification failed — wrong CA",
 				Scenario: "`goat ca add` is refused as an unrecognized command, or `goat profile init` rejects a bundle you just downloaded.",

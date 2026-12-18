@@ -137,11 +137,11 @@ class Installers(unittest.TestCase):
     def test_windows_and_profile_contracts(self):
         self.assertEqual(self.panels["windows-amd64"],
                          "curl -fsSL https://download.example.invalid/goat-windows-amd64.exe "
-                         "-o %USERPROFILE%\\goat.exe\n"
+                         "-o \"%USERPROFILE%\\goat.exe\"\n"
                          "curl -fsSL https://download.example.invalid/SHA256SUMS | findstr goat-windows-amd64.exe\n"
-                         "certutil -hashfile %USERPROFILE%\\goat.exe SHA256")
+                         "certutil -hashfile \"%USERPROFILE%\\goat.exe\" SHA256")
         page = self.rendered
-        self.assertLess(page.index("certutil -hashfile"), page.index("goat.exe --version"),
+        self.assertLess(page.index("certutil -hashfile"), page.index("\"%USERPROFILE%\\goat.exe\" --version"),
                         "the Windows hash check comes before the first run")
         self.assertLess(self.rendered.index("goat ca add"),
                         self.rendered.index("goat profile init"))

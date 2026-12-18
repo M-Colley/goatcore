@@ -65,12 +65,12 @@
   <section class="panel" role="tabpanel" data-plat="{{ core }}">
 {% if os == 'windows' %}
     <h2>{{ os_name }} · {{ arch_name }} — install (Command Prompt)</h2>
-    <pre>curl -fsSL https://{{ goat_get_hostname }}/{{ bin }} -o %USERPROFILE%\goat.exe
+    <pre>curl -fsSL https://{{ goat_get_hostname }}/{{ bin }} -o "%USERPROFILE%\goat.exe"
 curl -fsSL https://{{ goat_get_hostname }}/SHA256SUMS | findstr {{ bin }}
-certutil -hashfile %USERPROFILE%\goat.exe SHA256</pre>
+certutil -hashfile "%USERPROFILE%\goat.exe" SHA256</pre>
     <p>The last two lines print the digest the release lists and the digest of
        your file. If they are the same, run
-       <code>%USERPROFILE%\goat.exe --version</code>. On a first install,
+       <code>"%USERPROFILE%\goat.exe" --version</code>. On a first install,
        <a href="#signature">check the release signature</a> before you run it.</p>
     <p><small>PowerShell:
        <code>iwr https://{{ goat_get_hostname }}/{{ bin }} -OutFile $env:USERPROFILE\goat.exe</code>,
@@ -155,7 +155,7 @@ sudo install -m 0755 "$BIN" /usr/local/bin/goat
      signature once, into one directory, and check them there. The last two
      lines compare <code>goat.exe</code> with the same <code>SHA256SUMS</code>
      file the signature check passed, not with a new download:</p>
-  <pre>cd /d %USERPROFILE%
+  <pre>cd /d "%USERPROFILE%"
 curl -fsSL https://{{ goat_get_hostname }}/goat-windows-amd64.exe -o goat.exe
 curl -fsSLO https://{{ goat_get_hostname }}/SHA256SUMS
 curl -fsSLO https://{{ goat_get_hostname }}/SHA256SUMS.cosign-bundle
@@ -163,7 +163,7 @@ cosign verify-blob --bundle SHA256SUMS.cosign-bundle --certificate-identity "htt
 findstr goat-windows-amd64.exe SHA256SUMS
 certutil -hashfile goat.exe SHA256</pre>
   <p>When <code>cosign</code> prints <code>Verified OK</code> and the last two
-     lines show the same digest, run <code>%USERPROFILE%\goat.exe --version</code>.</p>
+     lines show the same digest, run <code>"%USERPROFILE%\goat.exe" --version</code>.</p>
 {% endif %}
 {% endif %}
 
