@@ -314,6 +314,7 @@ ops/rpi-base-image/**
 ops/scripts/**
 ops/secrets/**
 ops/serve/tests/test_blast.py
+ops/signal-federation-probe/fips.go
 ops/signal-federation-probe/tests/probe.sh
 ops/simple-bn/bn_monitor.py
 ops/simple-bn/fips-probe/host.sh
