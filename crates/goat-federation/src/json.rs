@@ -155,14 +155,13 @@ pub fn utf16_cmp(a: &str, b: &str) -> Ordering {
 }
 
 /// De-duplicate and sort a set-array by §4's ordering.
+///
+/// Sorted first, then de-duplicated: equal strings are adjacent under any total
+/// order, so the work is one sort and never a scan of the output per element.
 pub fn normalise_set(items: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::with_capacity(items.len());
-    for s in items {
-        if !out.iter().any(|e| e == s) {
-            out.push(s.clone());
-        }
-    }
+    let mut out: Vec<String> = items.to_vec();
     out.sort_by(|a, b| utf16_cmp(a, b));
+    out.dedup();
     out
 }
 
@@ -170,9 +169,26 @@ pub fn normalise_set(items: &[String]) -> Vec<String> {
 // Reader
 // ---------------------------------------------------------------------------
 
+/// The bounds of §4, "Bounds". A document is read before its signature can be
+/// checked, so everything the reader does is done for whoever sent the bytes.
+/// Each bound is far above any package or agreement this format can describe,
+/// and each is a refusal named for its rule, never a truncation.
+///
+/// The largest document, in bytes.
+pub const MAX_DOCUMENT_BYTES: usize = 1 << 20;
+/// The deepest nesting of arrays and objects. The top-level object is depth 1.
+pub const MAX_DEPTH: usize = 32;
+/// The most values (members, array items, and the containers themselves) in
+/// one document.
+pub const MAX_VALUES: usize = 65_536;
+
 struct Reader<'a> {
     s: &'a [u8],
     i: usize,
+    /// How many arrays and objects enclose the value being read.
+    depth: usize,
+    /// How many values have been read so far.
+    values: usize,
 }
 
 /// Parse a complete document. The top level must be an object.
@@ -189,6 +205,19 @@ pub fn parse_document(bytes: &[u8]) -> Result<JVal, Finding> {
             "input begins with a UTF-8 byte-order mark; the canonical form is bytes with no BOM",
         ));
     }
+    // Size first: it is the one bound that costs nothing to test, and every
+    // check below it reads the whole input.
+    if bytes.len() > MAX_DOCUMENT_BYTES {
+        return Err(Finding::new(
+            "M_TOO_LARGE",
+            "§4",
+            "",
+            format!(
+                "the input is {} bytes; a package or an agreement is at most {MAX_DOCUMENT_BYTES}",
+                bytes.len()
+            ),
+        ));
+    }
     if std::str::from_utf8(bytes).is_err() {
         return Err(Finding::new(
             "M_NOT_UTF8",
@@ -198,7 +227,12 @@ pub fn parse_document(bytes: &[u8]) -> Result<JVal, Finding> {
              silent, changes the bytes and therefore changes the digest",
         ));
     }
-    let mut r = Reader { s: bytes, i: 0 };
+    let mut r = Reader {
+        s: bytes,
+        i: 0,
+        depth: 0,
+        values: 0,
+    };
     r.ws();
     let v = r.value("")?;
     r.ws();
@@ -244,6 +278,15 @@ impl<'a> Reader<'a> {
     }
 
     fn value(&mut self, path: &str) -> Result<JVal, Finding> {
+        self.values += 1;
+        if self.values > MAX_VALUES {
+            return Err(Finding::new(
+                "M_TOO_MANY_VALUES",
+                "§4",
+                "",
+                format!("the input carries more than {MAX_VALUES} values"),
+            ));
+        }
         match self.peek() {
             None => Err(self.syntax(path, "input ended where a value was expected")),
             Some(b'{') => self.object(path),
@@ -434,13 +477,24 @@ impl<'a> Reader<'a> {
                     ))
                 }
                 _ => {
-                    // Multi-byte UTF-8 is already validated for the whole
-                    // document, so a char boundary walk is safe here.
-                    let rest = std::str::from_utf8(&self.s[self.i..])
-                        .map_err(|_| self.syntax(path, "invalid UTF-8 inside a string"))?;
-                    let ch = rest.chars().next().expect("non-empty by the match above");
+                    // The whole document is already valid UTF-8, so the
+                    // lead byte gives this character's length, and only
+                    // those bytes are decoded: never the rest of the input,
+                    // which would make a string cost its length squared.
+                    let width = match c {
+                        0x00..=0x7f => 1,
+                        0xc0..=0xdf => 2,
+                        0xe0..=0xef => 3,
+                        _ => 4,
+                    };
+                    let ch = self
+                        .s
+                        .get(self.i..self.i + width)
+                        .and_then(|b| std::str::from_utf8(b).ok())
+                        .and_then(|t| t.chars().next())
+                        .ok_or_else(|| self.syntax(path, "invalid UTF-8 inside a string"))?;
                     out.push(ch);
-                    self.i += ch.len_utf8();
+                    self.i += width;
                 }
             }
         }
@@ -491,7 +545,39 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
 
+    /// Entering an array or an object. The reader recurses once per level, so
+    /// the bound on nesting is also the bound on its own stack.
+    fn enter(&mut self) -> Result<(), Finding> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Finding::new(
+                "M_TOO_DEEP",
+                "§4",
+                "",
+                format!(
+                    "arrays and objects are nested more than {MAX_DEPTH} deep at byte {}",
+                    self.i
+                ),
+            ));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     fn array(&mut self, path: &str) -> Result<JVal, Finding> {
+        self.enter()?;
+        let v = self.array_items(path);
+        self.depth -= 1;
+        v
+    }
+
+    fn object(&mut self, path: &str) -> Result<JVal, Finding> {
+        self.enter()?;
+        let v = self.object_members(path);
+        self.depth -= 1;
+        v
+    }
+
+    fn array_items(&mut self, path: &str) -> Result<JVal, Finding> {
         self.i += 1; // '['
         let mut items = Vec::new();
         self.ws();
@@ -516,9 +602,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn object(&mut self, path: &str) -> Result<JVal, Finding> {
+    fn object_members(&mut self, path: &str) -> Result<JVal, Finding> {
         self.i += 1; // '{'
         let mut members: Vec<(String, JVal)> = Vec::new();
+        // The names seen so far, so the duplicate test is one lookup per member
+        // and never a scan of the members before it.
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         self.ws();
         if self.peek() == Some(b'}') {
             self.i += 1;
@@ -530,16 +619,19 @@ impl<'a> Reader<'a> {
                 return Err(self.syntax(path, "expected a member name"));
             }
             let name = self.string(path)?;
+            // A path names where a finding is; it is rebuilt for every member
+            // and item below this one, so a long name is shortened in it.
+            let shown = path_name(&name);
             let child = if path.is_empty() {
-                name.clone()
+                shown.to_string()
             } else {
-                format!("{path}.{name}")
+                format!("{path}.{shown}")
             };
             // A member name occurs at most once. A parser handed the same name
             // twice MUST refuse, never resolve: Go's decoder keeps the last and
             // several others keep the first, so one file composes into two
             // different agreements and each party believes its own (§4).
-            if members.iter().any(|(k, _)| k == &name) {
+            if !seen.insert(name.clone()) {
                 return Err(Finding::new(
                     "M_DUPLICATE_MEMBER",
                     "§4",
@@ -589,6 +681,22 @@ impl<'a> Reader<'a> {
         }
         Ok(())
     }
+}
+
+/// The most bytes of a member name a path carries.
+const PATH_NAME_BYTES: usize = 128;
+
+/// A member name as a path shows it: whole, or its first `PATH_NAME_BYTES`
+/// bytes cut at a character boundary.
+fn path_name(name: &str) -> &str {
+    if name.len() <= PATH_NAME_BYTES {
+        return name;
+    }
+    let mut end = PATH_NAME_BYTES;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 fn unpaired(path: &str, unit: u32) -> Finding {
@@ -667,4 +775,120 @@ fn write_string(s: &str, out: &mut String) {
         }
     }
     out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A document is read before its signature is checked, so each of these is
+    /// work done for whoever sent the bytes. Each is about 1 MiB and is read or
+    /// refused in time linear in its length. The limit is wall-clock time in an
+    /// unoptimised build on a machine that may be busy, so it is loose: it
+    /// separates linear work (tens of milliseconds) from the quadratic work
+    /// these inputs used to cost (minutes), and from the nesting that aborted
+    /// the process.
+    const AT_ONCE: Duration = Duration::from_secs(10);
+
+    fn timed(doc: &[u8]) -> Result<JVal, Finding> {
+        let t = Instant::now();
+        let r = parse_document(doc);
+        let took = t.elapsed();
+        assert!(took < AT_ONCE, "{} bytes took {took:?}", doc.len());
+        r
+    }
+
+    fn rule(doc: &[u8]) -> &'static str {
+        timed(doc).expect_err("a refusal").rule
+    }
+
+    #[test]
+    fn nesting_past_the_bound_is_refused_and_never_overflows_the_stack() {
+        for open in ["[", "{\"a\":"] {
+            let mut doc = String::from("{\"a\":");
+            while doc.len() < MAX_DOCUMENT_BYTES - 16 {
+                doc.push_str(open);
+            }
+            assert_eq!(rule(doc.as_bytes()), "M_TOO_DEEP", "{open}");
+        }
+        // The bound itself: MAX_DEPTH levels are read, one more is not.
+        let nested = |levels: usize| format!("{}1{}", "{\"a\":".repeat(levels), "}".repeat(levels));
+        assert!(parse_document(nested(MAX_DEPTH).as_bytes()).is_ok());
+        assert_eq!(rule(nested(MAX_DEPTH + 1).as_bytes()), "M_TOO_DEEP");
+    }
+
+    #[test]
+    fn a_document_over_the_size_bound_is_refused_unread() {
+        let doc = format!("{{\"a\":\"{}\"}}", "x".repeat(MAX_DOCUMENT_BYTES));
+        assert_eq!(rule(doc.as_bytes()), "M_TOO_LARGE");
+    }
+
+    #[test]
+    fn a_megabyte_of_members_is_refused_at_once() {
+        let mut doc = String::from("{");
+        let mut n = 0;
+        while doc.len() < MAX_DOCUMENT_BYTES - 32 {
+            doc.push_str(&format!("\"m{n}\":1,"));
+            n += 1;
+        }
+        doc.push_str("\"z\":1}");
+        assert!(n > MAX_VALUES);
+        assert_eq!(rule(doc.as_bytes()), "M_TOO_MANY_VALUES");
+        // Just inside the bound, the same shape is read, and a repeated name at
+        // the end of it is still found.
+        let members = |extra: &str| {
+            let mut d = String::from("{");
+            for k in 0..MAX_VALUES - 3 {
+                d.push_str(&format!("\"m{k}\":1,"));
+            }
+            d.push_str(extra);
+            d.push('}');
+            d
+        };
+        assert!(timed(members("\"z\":1").as_bytes()).is_ok());
+        assert_eq!(rule(members("\"m0\":1").as_bytes()), "M_DUPLICATE_MEMBER");
+    }
+
+    #[test]
+    fn a_megabyte_string_is_read_in_time_linear_in_its_length() {
+        for fill in ["x", "é", "\u{10348}"] {
+            let body = fill.repeat((MAX_DOCUMENT_BYTES - 16) / fill.len());
+            let doc = format!("{{\"a\":\"{body}\"}}");
+            let v = timed(doc.as_bytes()).expect("a readable document");
+            assert_eq!(v.get("a").and_then(JVal::as_str), Some(body.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_long_member_name_over_many_items_is_read_at_once() {
+        let name = "n".repeat(MAX_DOCUMENT_BYTES / 2);
+        let items = "1,".repeat(MAX_VALUES - 8);
+        let doc = format!("{{\"{name}\":[{items}1]}}");
+        assert!(doc.len() <= MAX_DOCUMENT_BYTES);
+        assert!(timed(doc.as_bytes()).is_ok());
+        let bad = format!("{{\"{name}\":[{items}null]}}");
+        let f = timed(bad.as_bytes()).expect_err("a null");
+        assert_eq!(f.rule, "M_NULL");
+        assert!(f.path.len() < 200, "the path carries the whole name");
+    }
+
+    #[test]
+    fn a_large_set_is_normalised_at_once() {
+        let items: Vec<String> = (0..60_000)
+            .rev()
+            .map(|n| format!("k/{}", n % 30_000))
+            .collect();
+        let t = Instant::now();
+        let out = normalise_set(&items);
+        assert!(t.elapsed() < AT_ONCE);
+        assert_eq!(out.len(), 30_000);
+        assert!(out
+            .windows(2)
+            .all(|w| utf16_cmp(&w[0], &w[1]) == Ordering::Less));
+        assert_eq!(
+            normalise_set(&["b".into(), "a".into(), "b".into()]),
+            vec!["a".to_string(), "b".to_string()]
+        );
+    }
 }

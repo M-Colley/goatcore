@@ -289,6 +289,33 @@ fn every_malformed_package_is_refused_before_composition() {
     }
 }
 
+/// A receive limit below 1 is refused when the package is read: the other
+/// party's sender is configured from it.
+#[test]
+fn a_receive_limit_below_one_is_refused() {
+    let good = String::from_utf8(bytes(
+        &vectors()
+            .join("compose-full")
+            .join("package-xab.canonical.json"),
+    ))
+    .unwrap();
+    for name in [
+        "accept_hz",
+        "accept_bytes_per_message",
+        "accept_distinct_keys",
+    ] {
+        let at = good.find(&format!("\"{name}\":")).expect(name) + name.len() + 3;
+        let end = at + good[at..].find([',', '}']).unwrap();
+        for bad in ["0", "-1", "-9007199254740991"] {
+            let doc = format!("{}{bad}{}", &good[..at], &good[end..]);
+            let f = parse_package(doc.as_bytes()).expect_err(bad);
+            assert_eq!(f.rule, "M_LIMIT_RANGE", "{name} {bad}: {}", f.detail);
+        }
+        let doc = format!("{}1{}", &good[..at], &good[end..]);
+        assert!(parse_package(doc.as_bytes()).is_ok(), "{name} 1: refused");
+    }
+}
+
 /// §9's third case, end to end: the same agreement, two digests, and the
 /// answer is one measurement rather than a re-run of everything.
 #[test]

@@ -113,6 +113,10 @@ party; all three `accept_*` and no `release` is a **receive-only** one; both is 
 limit that is not stated is a limit that does not exist. That is §7's rule that a flow is never
 emitted with a limit it does not have, seen from the other end.
 
+Each `accept_*` value is an integer of at least 1. Zero or a negative is refused when the
+package is read: the other party's sender is configured from the value, and neither is a limit
+a sender has a meaning for.
+
 **`accept_hz` is the lane's aggregate ceiling.** Across every key the sender publishes under
 `from/<sender>/**`, at most one message per 1/`accept_hz` seconds: a minimum spacing, not a count
 per second, and not per key or per release set ([ADR 1244](../adr/1244-a-lanes-accept-hz-is-its-aggregate-ceiling-and-the-sender-paces-to-it.md),
@@ -560,6 +564,24 @@ the two parties would then each be normalising on their own judgement — which 
 one pair of files yields two digests. The rule holds in an agreement too: nothing in §8.1 may be
 null, and an implementation that emits one has produced output no other implementation will
 reproduce.
+
+### Bounds
+
+A package is read before its signature can be checked: the reader works for whoever sent the
+bytes. Every reader therefore holds a document to three bounds, each far above any package or
+agreement this format can describe, and each a refusal, never a truncation:
+
+| Bound | Value | Refused as |
+|---|---|---|
+| Size of the document | 1,048,576 bytes | `M_TOO_LARGE` |
+| Nesting of arrays and objects, the top-level object being 1 | 32 | `M_TOO_DEEP` |
+| Values in the document: members, array items and the containers themselves | 65,536 | `M_TOO_MANY_VALUES` |
+
+Inside the bounds, reading costs time and memory linear in the length of the input. That is
+part of the rule and it constrains how a reader is written: the duplicate-member test is a
+lookup, never a scan of the members already read; a string is decoded one character at a time
+from its own bytes; a set-array is sorted and then de-duplicated; and a reader that recurses
+recurses at most once per level of nesting.
 
 ## 5. Signature
 

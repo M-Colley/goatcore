@@ -383,8 +383,19 @@ pub(crate) const CONFIRM_NEEDS_OUT: &str = "X-FED-006";
 /// No `--as`, and no declaration to read the party from.
 pub(crate) const NO_PARTY: &str = "X-FED-007";
 
+/// A package or an agreement, read whole. At most one byte past the format's
+/// size bound is ever read, so a file of any size costs the same and the
+/// parser's own refusal (`M_TOO_LARGE`) names it.
 pub(crate) fn read_file(p: &Path) -> anyhow::Result<Vec<u8>> {
-    std::fs::read(p).map_err(|e| refusal(FILE_UNREADABLE, format!("{}: {e}", p.display())))
+    use std::io::Read as _;
+    let unreadable = |e: std::io::Error| refusal(FILE_UNREADABLE, format!("{}: {e}", p.display()));
+    let mut out = Vec::new();
+    std::fs::File::open(p)
+        .map_err(unreadable)?
+        .take(crate::json::MAX_DOCUMENT_BYTES as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(unreadable)?;
+    Ok(out)
 }
 
 pub(crate) fn label(p: &Path) -> String {

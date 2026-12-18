@@ -370,6 +370,10 @@ func (p *Package) structure() []Finding {
 				}
 				if err := checkInteger("data_offer."+k, n); err != nil {
 					add("data_offer."+k, "%v", err)
+				} else if v, err := n.Int64(); err != nil || v < 1 {
+					// The other party's sender is configured from it: zero or
+					// a negative is not a strict limit, it is no limit at all.
+					add("data_offer."+k, "data_offer.%s is %s: an accept_* value is an integer of at least 1 (§3)", k, n)
 				}
 			}
 		case declared > 0:

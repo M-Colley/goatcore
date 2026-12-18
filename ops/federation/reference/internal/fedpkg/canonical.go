@@ -251,6 +251,10 @@ func DecodeJSON(data []byte) (map[string]any, error) {
 	// behaviour — silent, and it changes the bytes and therefore the digest,
 	// with nothing reported on either side and no field that differs. A decoder
 	// that replaces invalid input has composed a document that was never signed.
+	// §4, Bounds. Size first: every check below it reads the whole input.
+	if len(data) > MaxDocumentBytes {
+		return nil, fmt.Errorf("the input is %d bytes; a package or an agreement is at most %d (§4)", len(data), MaxDocumentBytes)
+	}
 	if !utf8.Valid(data) {
 		return nil, fmt.Errorf("the input is not valid UTF-8, and text in this format is Unicode (§4)")
 	}
@@ -259,7 +263,7 @@ func DecodeJSON(data []byte) (map[string]any, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	v, err := decodeValue(dec)
+	v, err := decodeValue(dec, &decodeBudget{})
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +347,26 @@ func hex4(data []byte, at int) (int, bool) {
 	return v, true
 }
 
-func decodeValue(dec *json.Decoder) (any, error) {
+// The bounds of §4, "Bounds". A document is read before its signature can be
+// checked, so each is a refusal, never a truncation, and each is far above any
+// package or agreement this format can describe.
+const (
+	MaxDocumentBytes = 1 << 20
+	MaxDepth         = 32
+	MaxValues        = 65536
+)
+
+// decodeBudget counts what one document has used of MaxDepth and MaxValues.
+type decodeBudget struct {
+	depth  int
+	values int
+}
+
+func decodeValue(dec *json.Decoder, b *decodeBudget) (any, error) {
+	b.values++
+	if b.values > MaxValues {
+		return nil, fmt.Errorf("the input carries more than %d values (§4)", MaxValues)
+	}
 	t, err := dec.Token()
 	if err != nil {
 		return nil, err
@@ -353,6 +376,11 @@ func decodeValue(dec *json.Decoder) (any, error) {
 		// nil, bool, string or json.Number.
 		return t, nil
 	}
+	if b.depth >= MaxDepth {
+		return nil, fmt.Errorf("arrays and objects are nested more than %d deep (§4)", MaxDepth)
+	}
+	b.depth++
+	defer func() { b.depth-- }()
 	switch d {
 	case '{':
 		m := map[string]any{}
@@ -368,7 +396,7 @@ func decodeValue(dec *json.Decoder) (any, error) {
 			if _, dup := m[k]; dup {
 				return nil, fmt.Errorf("duplicate member %q: two implementations may resolve it differently, so it is refused rather than resolved", k)
 			}
-			v, err := decodeValue(dec)
+			v, err := decodeValue(dec, b)
 			if err != nil {
 				return nil, err
 			}
@@ -381,7 +409,7 @@ func decodeValue(dec *json.Decoder) (any, error) {
 	case '[':
 		a := []any{}
 		for dec.More() {
-			v, err := decodeValue(dec)
+			v, err := decodeValue(dec, b)
 			if err != nil {
 				return nil, err
 			}

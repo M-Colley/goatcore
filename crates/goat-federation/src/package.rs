@@ -303,13 +303,13 @@ fn parse_data_offer(o: &[(String, JVal)]) -> Result<DataOffer, Finding> {
     let accept = match present.len() {
         0 => None,
         3 => Some(Accept {
-            hz: req_int_at(o, "data_offer.accept_hz", "accept_hz")?,
-            bytes_per_message: req_int_at(
+            hz: req_limit_at(o, "data_offer.accept_hz", "accept_hz")?,
+            bytes_per_message: req_limit_at(
                 o,
                 "data_offer.accept_bytes_per_message",
                 "accept_bytes_per_message",
             )?,
-            distinct_keys: req_int_at(
+            distinct_keys: req_limit_at(
                 o,
                 "data_offer.accept_distinct_keys",
                 "accept_distinct_keys",
@@ -631,6 +631,22 @@ fn req_bool_at(o: &[(String, JVal)], path: &str, name: &str) -> Result<bool, Fin
 fn req_int_at(o: &[(String, JVal)], path: &str, name: &str) -> Result<i64, Finding> {
     let v = find(o, name).ok_or_else(|| missing(path))?;
     v.as_int().ok_or_else(|| wrong_type(path, "integer", v))
+}
+
+/// A receive limit: an integer of at least 1. The other party's sender is
+/// configured from it, so zero or a negative is not a strict limit, it is a
+/// value the sender has no meaning for (§3).
+fn req_limit_at(o: &[(String, JVal)], path: &str, name: &str) -> Result<i64, Finding> {
+    let v = req_int_at(o, path, name)?;
+    if v < 1 {
+        return Err(Finding::new(
+            "M_LIMIT_RANGE",
+            "§3",
+            path,
+            format!("`{v}` is not a limit: an `accept_*` value is an integer of at least 1"),
+        ));
+    }
+    Ok(v)
 }
 
 fn req_set_array(o: &[(String, JVal)], path: &str, name: &str) -> Result<Vec<String>, Finding> {
