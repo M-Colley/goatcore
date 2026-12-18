@@ -409,6 +409,7 @@ tests/create-setup-key.bats
 tests/delete-vendor-storage-safety.bats
 tests/deploy-component-ghcr-preflight.bats
 tests/deploy-component-group-scope.bats
+tests/deploy-component-host-identity.bats
 tests/deploy-component-ladder.bats
 tests/deploy-component-transport.bats
 tests/deploy-component-typed-inventory.bats

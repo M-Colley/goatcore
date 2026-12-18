@@ -121,7 +121,7 @@ trap 'exit 143' TERM
 . "$REPO/ops/ci/docker-build-mirror-fallback.sh"
 build_with_mirror_fallback -q -f "$HERE/host/$HOST_DOCKERFILE" -t "$TAG-image" "$HERE/host" >/dev/null
 docker network create "$TAG-net" >/dev/null
-docker run -d --name "$TAG-host" --hostname "$TAG-host" --network "$TAG-net" -v "$SSH_KEY.pub:/pubkey:ro" "$TAG-image" >/dev/null
+docker run -d --name "$TAG-host" --hostname e2e-dev-01 --network "$TAG-net" -v "$SSH_KEY.pub:/pubkey:ro" "$TAG-image" >/dev/null
 IP="$(docker inspect -f "{{ (index .NetworkSettings.Networks \"$TAG-net\").IPAddress }}" "$TAG-host")"
 for _i in $(seq 1 30); do ssh -o ConnectTimeout=2 "goat@$IP" true 2>/dev/null && break; sleep 1; done
 ssh -o ConnectTimeout=2 "goat@$IP" true || die "the host did not come up"
@@ -251,7 +251,7 @@ for a in sh gb; do
   else case_ no-mirror-verify-gb 3 "unknown — ledger on $D72, but its file was not compared: GB-381" -- "${OFFNET[@]}" "$GB" verify "$C" --env e2e_dev; fi
 done
 docker stop -t 1 "$TAG-host" >/dev/null
-case_ host-down-sh 1 "UNREACHABLE!" "NOT converged everywhere" -- deploy_sh --verify-only
+case_ host-down-sh 1 "e2e-dev-01: NOT confirmed: no answer when its name was read" "!e2e-dev-01: converged" "NOT converged everywhere" -- deploy_sh --verify-only
 case_ host-down-gb 3 "unknown — host unreachable" -- gb verify "$C" --env e2e_dev
 case_ rollback-host-down-gb 3 "NOT rolled back everywhere" -- gb rollback "$C" 1 --site e2e-dev --yes
 case_ rollback-host-down-sh 1 "NOT rolled back everywhere" -- "$SCR/rollback.sh" "$C" 1 --site e2e-dev

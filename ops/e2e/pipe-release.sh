@@ -87,7 +87,7 @@ ZENOH_IMAGE="${E2E_ZENOH_IMAGE:-eclipse/zenoh@sha256:157965d71e0bfd0a044d76a985f
 HOME_REAL="$HOME"; export HOME="$WORK/home"; mkdir -p "$HOME/.ssh" "$WORK/bin"; chmod 700 "$HOME/.ssh"
 export GOMODCACHE="${GOMODCACHE:-$HOME_REAL/go/pkg/mod}" GOCACHE="${GOCACHE:-$HOME_REAL/.cache/go-build}" GOPATH="${GOPATH:-$HOME_REAL/go}"
 export ANSIBLE_COLLECTIONS_PATH="${ANSIBLE_COLLECTIONS_PATH:-$HOME_REAL/.ansible/collections:/usr/share/ansible/collections}"
-export VM_WORK="$WORK/vm" VM_ARCH="$ARCH" VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME_REAL/.cache/goat-vm-images}" VM_MEM="${VM_MEM:-2048}" VM_CPUS="${VM_CPUS:-2}" VM_TAPS=0 VM_NAME=e2e-pipe VM_BOOT_WAIT="${VM_BOOT_WAIT:-300}"
+export VM_WORK="$WORK/vm" VM_ARCH="$ARCH" VM_UBUNTU=24.04 VM_IMAGES="${VM_IMAGES:-$HOME_REAL/.cache/goat-vm-images}" VM_MEM="${VM_MEM:-2048}" VM_CPUS="${VM_CPUS:-2}" VM_TAPS=0 VM_NAME=e2e-dev-01 VM_BOOT_WAIT="${VM_BOOT_WAIT:-300}"
 VM_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 ZENOH_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 export VM_PORT

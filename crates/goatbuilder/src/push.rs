@@ -49,7 +49,7 @@ pub struct Resolved {
     pub skipped: Vec<String>,
 }
 
-/// The transport the run will use, decided as the script decides it.
+/// The transport the run will use.
 #[derive(Debug, Clone, Serialize)]
 pub struct Transport {
     pub kind: String,
@@ -611,7 +611,9 @@ fn has_door(repo: &Path, name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Step 4: the transport, in the script's order and words. Its inventories
+/// Step 4: the transport: the mesh, the door, or the base inventory. The mesh is
+/// decided by the profile or the first host; deploy-component.sh asks every host
+/// and reads each one's name before it writes. Its inventories
 /// also carry each member group's typed inventory ([`typed_inventories`]).
 pub fn transport(repo: &Path, name: &str, members: &[String], dry_run: bool) -> Result<Transport> {
     let mut t = base_transport(repo, name, members, dry_run)?;

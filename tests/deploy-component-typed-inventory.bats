@@ -19,6 +19,7 @@ setup() {
   mkdir -p "$FIXTURE/ops/release" && cp "$REPO_ROOT/ops/release/ladder_gate.py" "$FIXTURE/ops/release/"
   cp "$REPO_ROOT/ops/scripts/deploy-component.sh" "$REPO_ROOT/ops/scripts/served-payloads.py" \
     "$REPO_ROOT/ops/scripts/fresh-source.sh" "$FIXTURE/ops/scripts/"
+  mkdir -p "$FIXTURE/ops/scripts/lib" && cp "$REPO_ROOT/ops/scripts/lib/host_identity.py" "$FIXTURE/ops/scripts/lib/"
   printf 'print("ok: signature valid")\n' > "$FIXTURE/ops/pins/generate-pins.py"
   cat > "$FIXTURE/ops/pins/fleet-pins.yaml" <<'YAML'
 goatnets:

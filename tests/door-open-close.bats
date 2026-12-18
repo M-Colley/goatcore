@@ -48,7 +48,9 @@ echo $! > "$FIXTURE/listener.pid"
 wait
 SH
   chmod +x "$FIXTURE/ops/scripts/env-door.sh"
-  printf '#!/bin/sh\nexit 0\n' > "$FIXTURE/bin/ssh"
+  # The host behind the door gives its name; $FIXTURE/lands-on names another one, and
+  # with $FIXTURE/no-land ssh does not land at all.
+  printf '#!/bin/sh\n[ ! -e "$FIXTURE/no-land" ] || exit 255\ncat "$FIXTURE/lands-on" 2>/dev/null || echo door-target\n' > "$FIXTURE/bin/ssh"
   chmod +x "$FIXTURE/bin/ssh"
   export PATH="$FIXTURE/bin:$PATH" TMPDIR="$FIXTURE/tmp" DOOR_BANNER_TIMEOUT=2
   unset AWS_VAULT GOAT_AWS_PROFILE
@@ -155,4 +157,44 @@ while True: s.accept()[0].close()
   run "$FIXTURE/ops/scripts/door-open.sh" zagros --status 3>&-
   [ "$status" -eq 0 ]
   [[ "$output" == *"OPEN and landing on door-target"*"SSH-2.0-OpenSSH_stub"* ]]
+}
+
+@test "a door that lands on another host is replaced when this script opened it, then refused and closed" {
+  run "$FIXTURE/ops/scripts/door-open.sh" zagros 3>&-
+  [ "$status" -eq 0 ]
+  for _ in 1 2 3 4 5 6 7 8 9 10; do listening && break; sleep 1; done
+  echo other-host > "$FIXTURE/lands-on"
+  run "$FIXTURE/ops/scripts/door-open.sh" zagros 3>&-
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"stale session on $PORT, replacing it"* ]]
+  [[ "$output" == *"a fresh door zagros lands on other-host, not on door-target; closing it"* ]]
+  ! listening
+  [ ! -f "$FIXTURE/tmp/goat-doors/zagros.confirmed" ]
+}
+
+@test "a port held by another door is left alone and refused, naming the host that answered" {
+  nohup "$FIXTURE/ops/scripts/env-door.sh" other >/dev/null 2>&1 3>&- &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do listening && break; sleep 1; done
+  echo other-host > "$FIXTURE/lands-on"
+  run "$FIXTURE/ops/scripts/door-open.sh" zagros 3>&-
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"port $PORT lands on other-host, not on door-target, and is held by a session this script did not open"* ]]
+  listening
+  run "$FIXTURE/ops/scripts/door-open.sh" zagros --status 3>&-
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"lands on other-host, not on door-target"* ]]
+}
+
+@test "a port held by another door whose ssh does not land is left alone and refused" {
+  nohup "$FIXTURE/ops/scripts/env-door.sh" other >/dev/null 2>&1 3>&- &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do listening && break; sleep 1; done
+  other=$(cat "$FIXTURE/listener.pid")
+  touch "$FIXTURE/no-land"
+  # A stale pidfile of this script's own, for a door that is gone.
+  mkdir -p "$FIXTURE/tmp/goat-doors"; sh -c 'exit 0' & gone=$!; wait "$gone"; echo "$gone" > "$FIXTURE/tmp/goat-doors/zagros.pid"
+  run "$FIXTURE/ops/scripts/door-open.sh" zagros 3>&-
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"port $PORT is held by a session this script did not open"* ]]
+  listening
+  alive "$other"
 }

@@ -18,6 +18,7 @@ setup() {
     "$FIXTURE/ops/ansible/group_vars/outside_hosts" "$BIN"
   mkdir -p "$FIXTURE/ops/release" && cp "$REPO_ROOT/ops/release/ladder_gate.py" "$FIXTURE/ops/release/"  # the release-ladder gate (GB-373); no ladder declared here, so it passes
   cp "$SUBJECT" "$FIXTURE/ops/scripts/deploy-component.sh"
+  mkdir -p "$FIXTURE/ops/scripts/lib" && cp "$REPO_ROOT/ops/scripts/lib/host_identity.py" "$FIXTURE/ops/scripts/lib/"
   chmod +x "$FIXTURE/ops/scripts/deploy-component.sh"
 
   cat > "$FIXTURE/ops/pins/fleet-pins.yaml" <<'YAML'
@@ -175,6 +176,28 @@ assert_no_operational_calls() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"rolling play_rolled on test-site back to each host's previous image, through widget-deploy.yml"* ]]
   [[ "$output" == *"DRY: nothing was read or changed"* ]]
+}
+
+@test "rollback.sh passes --group and --node on to the play rollback" {
+  cp "$REPO_ROOT/ops/scripts/rollback.sh" "$FIXTURE/ops/scripts/rollback.sh"
+  cd "$FIXTURE" || return
+  mkdir -p "$FIXTURE/ops/ansible/inventory"
+  printf '[valid_hosts]\nvalid-1 ansible_host=192.0.2.1\n' >> "$FIXTURE/ops/ansible/inventory/mgmt-hosts.ini"
+  run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" "${BASH_UNDER_TEST:-/bin/bash}" ./ops/scripts/rollback.sh play_rolled --dry-run --site test-site --group valid_hosts --node valid-1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"-l valid-1)"* ]]
+}
+
+@test "rollback.sh refuses an empty --group or --node before anything runs" {
+  cp "$REPO_ROOT/ops/scripts/rollback.sh" "$FIXTURE/ops/scripts/rollback.sh"
+  cd "$FIXTURE" || return
+  for scope in "--group valid_hosts --node" "--group"; do
+    # shellcheck disable=SC2086 # the scope's words, then an empty value
+    run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" "${BASH_UNDER_TEST:-/bin/bash}" ./ops/scripts/rollback.sh play_rolled --site test-site $scope ""
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"usage:"* ]]
+  done
+  assert_no_operational_calls
 }
 
 @test "rollback.sh refuses more than one step of a play-rolled component (GB-554)" {
@@ -471,6 +494,7 @@ SH
 
   cat > "$BIN/ansible" <<'SH'
 #!/usr/bin/env bash
+case "$*" in *GBNAME*) echo 'edge-1 | CHANGED | rc=0 >> GBNAME edge-1'; exit 0 ;; esac
 printf '%s\n' 'edge-1 | CHANGED | rc=0 >> {"ref": "example/probe@sha256:abc1230000000000000000000000000000000000000000000000000000000000", "action": "deploy", "ts": "2026-01-01T00:00:00Z"}'
 SH
   chmod +x "$BIN/ansible"

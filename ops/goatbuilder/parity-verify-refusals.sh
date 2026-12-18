@@ -13,8 +13,9 @@ BIN="$(cd "$(dirname "${1:?usage: parity-verify-refusals.sh <goatbuilder binary>
 
 fixture() {   # <dir> — the same fixture as tests/deploy-component-verify.bats
   local fix="$1/repo" stubs="$1/stubs" bin="$1/bin"
-  mkdir -p "$fix/ops/scripts" "$fix/ops/pins" "$fix/ops/ansible/group_vars/test_hosts" "$stubs" "$bin"
+  mkdir -p "$fix/ops/scripts/lib" "$fix/ops/pins" "$fix/ops/ansible/group_vars/test_hosts" "$stubs" "$bin"
   cp "$REPO/ops/scripts/deploy-component.sh" "$REPO/ops/scripts/served-payloads.py" "$fix/ops/scripts/"
+  cp "$REPO/ops/scripts/lib/host_identity.py" "$fix/ops/scripts/lib/"
   cat > "$fix/ops/pins/fleet-pins.yaml" <<'YAML'
 goatnets:
   test_site:
@@ -34,7 +35,9 @@ YAML
 shift 2
 case "$1" in
   ansible-inventory) cat "$STUBS/inventory"; exit "$(cat "$STUBS/inventory.rc" 2>/dev/null || echo 0)" ;;
-  ansible) cat "$STUBS/rows"; exit "$(cat "$STUBS/rows.rc" 2>/dev/null || echo 0)" ;;
+  ansible)
+    case "$*" in *GBNAME*) for h in host-a host-b; do echo "$h | CHANGED | rc=0 >> GBNAME $h"; done; exit 0 ;; esac
+    cat "$STUBS/rows"; exit "$(cat "$STUBS/rows.rc" 2>/dev/null || echo 0)" ;;
   *) exit 91 ;;
 esac
 SH

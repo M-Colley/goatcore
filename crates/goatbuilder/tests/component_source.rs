@@ -141,7 +141,7 @@ shift; [ "$1" = "--" ] && shift
 case "$1" in
   ansible-inventory) printf '%s\n' '{{"_meta":{{"hostvars":{{}}}},"zagros_hosts":{{"hosts":["host-a"]}}}}' ;;
   ../scripts/ansible-preflight.sh) printf 'PLAY RECAP ***\nhost-a : ok=3 changed=1 unreachable=0 failed=0\n' ;;
-  ansible) printf 'host-a | CHANGED | rc=0 | (stdout) {{"ts": "t", "action": "deploy", "ref": "{IMAGE}"}}\n' ;;
+  ansible) case "$*" in *GBNAME*) printf 'host-a | CHANGED | rc=0 | (stdout) GBNAME host-a\n'; exit 0 ;; esac; printf 'host-a | CHANGED | rc=0 | (stdout) {{"ts": "t", "action": "deploy", "ref": "{IMAGE}"}}\n' ;;
 esac
 "#
             ),

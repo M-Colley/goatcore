@@ -49,6 +49,7 @@ SH
   cat > "$FIXTURE/bin/ssh" <<'SH'
 #!/usr/bin/env bash
 case " $* " in
+  *"/etc/hostname"*) echo asked >> "$FIXTURE/asked"; cat "$FIXTURE/lands-on" 2>/dev/null || echo door-target; exit 0 ;;
   *" -W "*) exec python3 -c '
 import socket, sys
 c = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5)
@@ -113,7 +114,7 @@ open_door() {
 
   run proxy
   [ "$status" -eq 0 ]
-  [[ "$output" == *"door-proxy: door zagros (127.0.0.1:$PORT) is not answering; reopening it with door-open.sh"* ]]
+  [[ "$output" == *"door-proxy: door zagros (127.0.0.1:$PORT) is not answering as its target; reopening it with door-open.sh"* ]]
   [[ "$output" == *"SSH-2.0-OpenSSH_stub"* ]]
   [ "$(cat "$FIXTURE/listener.pid")" != "$first" ]
   [ "$(opens)" = 2 ]
@@ -204,4 +205,23 @@ open_door() {
   run proxy
   [ "$status" -eq 255 ]
   [[ "$output" == *"door-proxy: door zagros did not reopen"* ]]
+}
+
+@test "a live door to another host is not used: the connection fails and the port is left alone" {
+  nohup "$FIXTURE/ops/scripts/env-door.sh" other >/dev/null 2>&1 3>&- &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 "$PORT" 2>/dev/null && break; sleep 0.5; done
+  echo other-host > "$FIXTURE/lands-on"
+  run proxy
+  [ "$status" -eq 255 ]
+  [[ "$output" != *"SSH-2.0-OpenSSH_stub"* ]]
+  nc -z 127.0.0.1 "$PORT"
+}
+
+@test "a door opened elsewhere is asked for its host's name once, not on every connection" {
+  command -v lsof >/dev/null || skip "lsof not installed"
+  nohup "$FIXTURE/ops/scripts/env-door.sh" zagros >/dev/null 2>&1 3>&- &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 "$PORT" 2>/dev/null && break; sleep 0.5; done
+  run proxy; [ "$status" -eq 0 ]
+  run proxy; [ "$status" -eq 0 ]
+  [ "$(wc -l < "$FIXTURE/asked" | tr -d ' ')" = 1 ]
 }

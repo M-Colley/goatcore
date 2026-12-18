@@ -60,6 +60,7 @@ usage:
   $SCRIPT <component> --list         show deploy history (host ledger if present, else in-repo)
   $SCRIPT <component> --status       show running ref + artifact type per deployed host
   ... --site <site>                  only the hosts: entries with this site: (zagros-dev, zagros, ...)
+  ... --group <group> --node <host>  one machine of a member group (a release component, or rollback_via: play)
   <component> --dry-run              a release component: print the play, touch nothing
   ... --offline                      an islanded site: judge the checkout against the cached trunk
 EOF
@@ -68,10 +69,11 @@ EOF
 
 [ $# -ge 1 ] || usage
 SERVICE="$1"; shift
-MODE="1"; SITE=""
+MODE="1"; SITE=""; ONE=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --site) [ $# -ge 2 ] || usage; SITE="$2"; shift 2 ;;
+    --group|--node) [ $# -ge 2 ] && [ -n "$2" ] || usage; ONE+=("$1" "$2"); shift 2 ;;
     --offline) export GOAT_DEPLOY_OFFLINE=1; shift ;;
     *) MODE="$1"; shift ;;
   esac
@@ -125,8 +127,10 @@ if [ "$KIND" = release ] || [ "$KIND" = play ]; then
     SITE="$NETS"
   fi
   if [ "${GOAT_DEPLOY_OFFLINE:-0}" = 1 ]; then RARGS+=(--offline); fi
-  exec "$(dirname "$0")/deploy-component.sh" "$SERVICE" --goatnet "${SITE//-/_}" "--$KIND-$RMODE" ${RARGS[@]+"${RARGS[@]}"}
+  exec "$(dirname "$0")/deploy-component.sh" "$SERVICE" --goatnet "${SITE//-/_}" "--$KIND-$RMODE" ${ONE[@]+"${ONE[@]}"} ${RARGS[@]+"${RARGS[@]}"}
 fi
+
+[ "${#ONE[@]}" -eq 0 ] || die "--group and --node are for a release component or one with rollback_via: play; $SERVICE is neither (--site names its hosts)"
 
 ROLE_DIR="${REPO_ROOT}/ops/ansible/roles/${SERVICE}"
 LEDGER="${ROLE_DIR}/deploy-history.yml"

@@ -18,6 +18,7 @@ setup() {
   cp "$REPO_ROOT/ops/scripts/deploy-component.sh" "$REPO_ROOT/ops/scripts/served-payloads.py" \
     "$REPO_ROOT/ops/scripts/fresh-source.sh" "$FIXTURE/ops/scripts/"
   mkdir -p "$FIXTURE/ops/scripts/lib"
+  cp "$REPO_ROOT/ops/scripts/lib/host_identity.py" "$FIXTURE/ops/scripts/lib/"
   [ ! -f "$REPO_ROOT/ops/scripts/lib/standby_judge.py" ] || cp "$REPO_ROOT/ops/scripts/lib/standby_judge.py" "$FIXTURE/ops/scripts/lib/"
   cat > "$FIXTURE/ops/pins/fleet-pins.yaml" <<'YAML'
 goatnets:
@@ -44,6 +45,8 @@ case "$1" in
   ansible)
     # The standby read (GB-373) answers apart from the ledger read.
     case "$*" in *GBSTANDBY*) echo "$*" >> "$STUBS/standby-calls"; cat "$STUBS/standby"; exit 0 ;; esac
+    # The hosts' names (lib/host_identity.py), read before any write and any ledger.
+    case "$*" in *GBNAME*) for h in $(python3 -c 'import json,sys; print(*dict.fromkeys(h for g in json.load(sys.stdin).values() for h in g.get("hosts", [])))' < "$STUBS/inventory"); do echo "$h | CHANGED | rc=0 >> GBNAME $h"; done; exit 0 ;; esac
     cat "$STUBS/rows"; exit "${LEDGER_RC:-0}" ;;
   ../scripts/ansible-preflight.sh)
     printf 'PLAY RECAP\nhost-a : ok=1 changed=1 unreachable=0 failed=0\nhost-b : ok=1 changed=1 unreachable=0 failed=0\n'

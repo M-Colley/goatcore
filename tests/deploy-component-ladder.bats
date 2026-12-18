@@ -16,6 +16,7 @@ setup() {
   FIXTURE="$BATS_TEST_TMPDIR/repo"; BIN="$BATS_TEST_TMPDIR/bin"; CALLS="$BATS_TEST_TMPDIR/operational-calls"
   mkdir -p "$FIXTURE/ops/scripts" "$FIXTURE/ops/pins" "$FIXTURE/ops/release/records/app" "$BIN"
   for g in zagros_dev_hosts zagros_hosts zagros_prod_hosts; do mkdir -p "$FIXTURE/ops/ansible/group_vars/$g"; done
+  mkdir -p "$FIXTURE/ops/scripts/lib" && cp "$REPO_ROOT/ops/scripts/lib/host_identity.py" "$FIXTURE/ops/scripts/lib/"
   cp "$SUBJECT" "$FIXTURE/ops/scripts/deploy-component.sh"; chmod +x "$FIXTURE/ops/scripts/deploy-component.sh"
   cp "$REPO_ROOT/ops/release/ladder_gate.py" "$FIXTURE/ops/release/"
   cat > "$FIXTURE/ops/pins/fleet-pins.yaml" <<YAML

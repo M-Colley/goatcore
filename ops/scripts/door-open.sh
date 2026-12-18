@@ -20,6 +20,11 @@
 # a fresh door gives no banner, this script closes that session and opens one
 # more, once; a second silent door is refused with GB-006.
 #
+# It also counts as open only when the host behind it is the door's target: its
+# /etc/hostname, read through the door, names it. On another name, a door this
+# script started is replaced; a listener it did not start is left alone, and the
+# open is refused naming the host that answered.
+#
 # envs: whatever env-door.sh accepts .
 set -uo pipefail
 
@@ -54,6 +59,9 @@ USER_=$(echo "$FACTS" | sed -n "s/^#   ssh -p ${PORT} \([^@]*\)@127.0.0.1.*/\1/p
 }
 PIDFILE="${RUN_DIR}/${ENV}.pid"
 LOGFILE="${RUN_DIR}/${ENV}.log"
+# The listener this script confirmed, "<listener pid> <target>": door-proxy.sh
+# reads it so a live, confirmed door costs no further read.
+CONFIRMED_FILE="${RUN_DIR}/${ENV}.confirmed"
 
 port_open() { nc -z 127.0.0.1 "$PORT" >/dev/null 2>&1; }
 
@@ -86,7 +94,7 @@ banner_ok() {
 close_door() {
   local pid left p
   pid=$(cat "$PIDFILE" 2>/dev/null)
-  rm -f "$PIDFILE"
+  rm -f "$PIDFILE" "$CONFIRMED_FILE"
   if [ -n "$pid" ]; then
     kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
   fi
@@ -107,16 +115,37 @@ close_door() {
 # listener up while the far end is gone, and an SSM session idle-times out at
 # ~20 min, so "port open" and "door usable" are different facts. Only an ssh
 # that reaches the host settles it.
+# landed is the name the host that answered gives itself; on_target says whether it
+# is the door's target.
+landed=""
 ssh_lands() {
-  ssh -p "$PORT" -o BatchMode=yes -o ConnectTimeout=10 \
-      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-      "${USER_}@127.0.0.1" true >/dev/null 2>&1
+  landed="$(ssh -p "$PORT" -o BatchMode=yes -o ConnectTimeout=10 \
+      -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+      "${USER_}@127.0.0.1" 'head -n 1 /etc/hostname' </dev/null 2>/dev/null)"
+}
+on_target() { [ "$landed" = "$TARGET" ]; }
+confirm_door() {
+  local pid
+  pid="$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1)"
+  if [ -n "$pid" ]; then echo "$pid $TARGET" >"$CONFIRMED_FILE"; else rm -f "$CONFIRMED_FILE"; fi
+}
+# The listener belongs to the door this script started: it is in that door's process
+# group, which outlives the door's first process. With no listener pid to read, the
+# door's first process must still run.
+ours() {
+  local pid left
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  [ -n "$pid" ] || return 1
+  left="$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1)"
+  if [ -n "$left" ]; then [ "$(ps -o pgid= -p "$left" 2>/dev/null | tr -d ' ')" = "$pid" ]
+  else kill -0 "$pid" 2>/dev/null; fi
 }
 
 case "$MODE" in
   --status)
     if port_open && ! banner_ok; then echo "door ${ENV}: port ${PORT} listening but no SSH banner within ${BANNER_TIMEOUT}s — stale session, re-open with: $0 ${ENV}"; exit 1
-    elif port_open && ssh_lands; then echo "door ${ENV}: OPEN and landing on ${TARGET} (127.0.0.1:${PORT}; ${BANNER})"; exit 0
+    elif port_open && ssh_lands && ! on_target; then echo "door ${ENV}: port ${PORT} lands on ${landed:-a host that gives no name}, not on ${TARGET}"; exit 1
+    elif port_open && on_target; then echo "door ${ENV}: OPEN and landing on ${TARGET} (127.0.0.1:${PORT}; ${BANNER})"; exit 0
     elif port_open; then echo "door ${ENV}: port ${PORT} listening but ssh does not land — stale session, re-open"; exit 1
     else echo "door ${ENV}: closed"; exit 1; fi
     ;;
@@ -150,9 +179,14 @@ open_door() {
   fi
 }
 
-if port_open && banner_ok && ssh_lands; then
+if port_open && banner_ok && ssh_lands && on_target; then
+  confirm_door
   echo "door ${ENV}: already open, ssh lands on ${TARGET}"
 else
+  if port_open && ! ours; then
+    echo "door-open: port ${PORT} ${landed:+lands on ${landed}, not on ${TARGET}, and }is held by a session this script did not open. Close that session, then open door ${ENV} again." >&2
+    exit 1
+  fi
   # A listening port whose ssh does not land is a timed-out session holding the
   # port. Kill ours before re-opening, or the new session cannot bind.
   if port_open && [ -f "$PIDFILE" ]; then
@@ -181,6 +215,12 @@ else
     tail -5 "$LOGFILE" >&2
     exit 1
   fi
+  if ! on_target; then
+    echo "door-open: a fresh door ${ENV} lands on ${landed:-a host that gives no name}, not on ${TARGET}; closing it. Check the address doors.yaml gives ${TARGET}." >&2
+    close_door
+    exit 1
+  fi
+  confirm_door
   echo "door ${ENV}: OPEN, ssh lands on ${TARGET}"
 fi
 

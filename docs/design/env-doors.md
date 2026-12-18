@@ -61,15 +61,43 @@ address that changes on re-enrolment reaches `doors.yaml` but not a host line
 the door inventories already carry.
 
 **How the driver decides, per goatnet** (`deploy-component.sh`, in this order):
-the mesh when the laptop's NetBird profile *is* that goatnet with `Management:
-Connected`; otherwise the mesh when the goatnet's first mesh-inventory host
-answers on tcp/22 within three seconds — a laptop on the goatnet whose profile
-has another name deploys over the mesh like any other; otherwise the door when
-the registry has one; otherwise the base inventory row. Since 2026-10-27 every
+the mesh when every host the run reads (the pinned groups' hosts, or the
+`--node` machine) answers there on its SSH port within three seconds, whatever
+the laptop's NetBird profile is called; the mesh too when the profile *is* that
+goatnet with `Management: Connected` and the mesh inventory has no address for
+those groups; otherwise the door when the registry has one; otherwise, or when
+that door does not open, the mesh when some of the hosts answered there;
+otherwise the base inventory row. `GOAT_MESH_PROBE=0` asks no host and goes by
+the profile. `goatbuilder` decides by the profile or the goatnet's first mesh
+host; the rule above is **designed, not built** there. Since 2026-10-27 every
 management host's base row carries its mesh IP, and a CI gate
 (`ops/ci/check-goatnet-addresses.py`) refuses any inventory row that addresses
 a management host elsewhere, and any use of a bad-day address (the
 `breakglass-path` entries in `group_vars`) outside its declaration.
+
+**The deploy confirms the host's name before it writes.** Over the transport it
+chose, `deploy-component.sh` reads `/etc/hostname` on every host of the run, all
+its groups or the `--node` machine, and compares it with the inventory name,
+which `mgmt-host-baseline.yml` set it from (`ops/scripts/lib/host_identity.py`).
+It does this before the first write of a deploy or a rollback, and again before
+each later group, after a dropped connection, and before the ledgers are read.
+
+| A host | Deploy | Rollback (both modes) | Verify |
+|---|---|---|---|
+| gives another name, answers with no readable name (a refused login, a full or read-only disk) | the run stops, nothing is written | the run stops, nothing is written | not converged; its ledger row does not count |
+| does not answer | its group gets no play; other groups go on; `--group <group> --node <host>` deploys to one that answers | the others are rolled back; it is named as left behind, exit non-zero | not converged |
+| does not answer and does not carry the component | left out, no effect on the result | left out, no effect on the result | left out, no effect on the result |
+| is declared and not built: its address is the placeholder `TBD_...` | named and left out, the others are deployed, exit non-zero | named and left out, the others are rolled back, exit non-zero | not converged |
+
+A host carries the component unless `single_homed_role` or `one_host_var` places
+it on another. An empty, missing or unresolvable address is a host that does not
+answer, and `--node` on a host that is not built is refused with that reason.
+When a name stops the run, the message names that host and gives `--group
+<group> --node <host>` with the confirmed hosts, to go on with those. A name
+that changes after the first write stops the run there: the groups before it are
+done, and no later one is touched. **Built** in `deploy-component.sh`, tested by
+`tests/deploy-component-host-identity.bats`; **designed, not built** in
+`goatbuilder`.
 
 Two transport types:
 
@@ -216,12 +244,21 @@ door whose inventories disagree — a mismatch otherwise surfaces as
   door is refused with GB-006 and closed. `--status` reports a listening door
   with no banner as stale and opens nothing. **Built**, tested by
   `tests/door-open-close.bats` with a stub door that accepts and never speaks.
+- **A door is open when it lands on its target.** `door-open.sh` reads
+  `/etc/hostname` through the door and compares it with the target `doors.yaml`
+  names. On another name it replaces a door it started itself; a listener it did
+  not start is left alone, and the open is refused, naming the host that
+  answered. A fresh door that lands elsewhere is closed and refused. `--status`
+  reports the host that answered. **Built**, tested by
+  `tests/door-open-close.bats`.
 - **A door that dies mid-run is reopened by the next connection.** A host that
   jumps through an ssm door has `ops/scripts/door-proxy.sh <env> <port> <user>
   %h %p` as its ProxyCommand (`generate-door-inventory.py` writes it; the path
   is relative to `ops/ansible`, where every run that reads the door inventories
   starts). Before the `ssh -W` hop it reads the SSH identification line through
-  the door with a 5 s bound; when none comes back it runs `door-open.sh <env>`
+  the door with a 5 s bound, and once for each new listener it reads the host's
+  name; when no line comes back or the name is not the target's, it runs
+  `door-open.sh <env>`
   (reuse or replace), detached and under one lock per door, so parallel
   connections share one reopen and the reopen completes even when the ssh that
   started it times out. A door that does not reopen within 120 s fails the

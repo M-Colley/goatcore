@@ -20,6 +20,7 @@ setup() {
   mkdir -p "$FIXTURE/ops/release" && cp "$REPO_ROOT/ops/release/ladder_gate.py" "$FIXTURE/ops/release/"  # the release-ladder gate (GB-373); no ladder declared here, so it passes
   cp "$REPO_ROOT/ops/scripts/deploy-component.sh" "$REPO_ROOT/ops/scripts/served-payloads.py" \
     "$REPO_ROOT/ops/scripts/fresh-source.sh" "$FIXTURE/ops/scripts/"
+  mkdir -p "$FIXTURE/ops/scripts/lib" && cp "$REPO_ROOT/ops/scripts/lib/host_identity.py" "$FIXTURE/ops/scripts/lib/"
   # The intent check (GB-383) is tested by crates/goatbuilder/tests/deploy_dry_run_refusals.rs.
   printf 'print("ok: signature valid")\n' > "$FIXTURE/ops/pins/generate-pins.py"
   cat > "$FIXTURE/ops/pins/fleet-pins.yaml" <<'YAML'
@@ -52,7 +53,10 @@ SH
 shift 2
 case "$1" in
   ansible-inventory) cat "$STUBS/inventory"; exit 0 ;;
-  ansible) cat "$STUBS/rows"; exit 0 ;;
+  ansible)
+    # The hosts' names (lib/host_identity.py), read before any write and any ledger.
+    case "$*" in *GBNAME*) for h in host-a; do echo "$h | CHANGED | rc=0 >> GBNAME $h"; done; exit 0 ;; esac
+    cat "$STUBS/rows"; exit 0 ;;
   ../scripts/ansible-preflight.sh)
     echo x >> "$STUBS/play-calls"
     n="$(wc -l < "$STUBS/play-calls" | tr -d ' ')"

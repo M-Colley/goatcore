@@ -158,6 +158,7 @@ case "$1" in
   ../scripts/ansible-preflight.sh) printf 'PLAY RECAP ***\nhost-a : ok=3 changed=1 unreachable=0 failed=0\n' ;;
   ansible)
     case "$*" in
+      *GBNAME*) line="GBNAME host-a" ;;
       *GBFILE*) line="GBFILE x86_64 SHA  /f" ;;
       */svc/*|*/sib/*|*/extra/*) line='{"ts": "t", "action": "deploy", "ref": "IMAGE"}' ;;
       *) line='{"ts": "t", "action": "deploy", "ref": "PIN"}' ;;

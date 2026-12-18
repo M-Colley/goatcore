@@ -125,6 +125,7 @@ case "$1" in
   ../scripts/ansible-preflight.sh) : > "$d/played"; printf 'PLAY RECAP ***\nhost-a : ok=3 changed=1 unreachable=0 failed=0\n' ;;
   ansible)
     case "$*" in
+      *GBNAME*) printf 'host-a | CHANGED | rc=0 | (stdout) GBNAME host-a\n' ;;
       *GBFILE*) printf 'host-a | CHANGED | rc=0 | (stdout) GBFILE %s\n' "$(cat "$d/file")" ;;
       *) if [ -f "$d/played" ]; then printf 'host-a | CHANGED | rc=0 | (stdout) %s\n' "$(cat "$d/row")"; else printf 'host-a | CHANGED | rc=0 | (stdout) NO_LEDGER\n'; fi ;;
     esac ;;

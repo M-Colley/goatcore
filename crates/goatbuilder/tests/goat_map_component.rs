@@ -110,7 +110,7 @@ shift; [ "$1" = "--" ] && shift
 case "$1" in
   ansible-inventory) printf '%s\n' '{{"_meta":{{"hostvars":{{}}}},"zagros_hosts":{{"hosts":["host-a","host-b"]}},"other_hosts":{{"hosts":["host-c"]}}}}' ;;
   ../scripts/ansible-preflight.sh) printf 'PLAY RECAP ***\nhost-a : ok=1 changed=0 unreachable=0 failed=0\nhost-b : ok=3 changed=1 unreachable=0 failed=0\n' ;;
-  ansible) printf 'host-a | CHANGED | rc=0 | (stdout) NO_LEDGER\nhost-b | CHANGED | rc=0 | (stdout) {{"ts": "t", "action": "deploy", "ref": "ghcr.io/example-org/goat-map@{DIGEST}"}}\n' ;;
+  ansible) case "$*" in *GBNAME*) printf 'host-a | CHANGED | rc=0 | (stdout) GBNAME host-a\nhost-b | CHANGED | rc=0 | (stdout) GBNAME host-b\n'; exit 0 ;; esac; printf 'host-a | CHANGED | rc=0 | (stdout) NO_LEDGER\nhost-b | CHANGED | rc=0 | (stdout) {{"ts": "t", "action": "deploy", "ref": "ghcr.io/example-org/goat-map@{DIGEST}"}}\n' ;;
 esac
 "#
             ),

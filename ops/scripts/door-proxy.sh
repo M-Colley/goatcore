@@ -7,8 +7,9 @@
 # inventories starts). It stands in for the plain
 # `ssh -W %h:%p -p <door-port> <door-user>@127.0.0.1` the door inventories
 # carried, and adds one thing: before connecting it checks that the door's local
-# port-forward is alive (an SSH identification line comes back through it), and
-# when it is not, it reopens the door with door-open.sh, whose reuse-or-replace
+# port-forward is alive (an SSH identification line comes back through it) and
+# lands on the door's target (the host's own name, read once for each listener),
+# and when it does not, it reopens the door with door-open.sh, whose reuse-or-replace
 # logic decides how. A forward that dies mid-run then costs the next connection
 # a reopen, and the ssh retries in ansible.cfg cover the gap, instead of the
 # whole run failing with "Connection to UNKNOWN port 65535 timed out".
@@ -30,7 +31,22 @@ RUN_DIR="${TMPDIR:-/tmp}/goat-doors"
 mkdir -p "$RUN_DIR"
 LOCK="${RUN_DIR}/${ENV}.reopen.lock"
 LOG="${RUN_DIR}/${ENV}.reopen.log"
+CONFIRMED_FILE="${RUN_DIR}/${ENV}.confirmed"
 REOPEN_WAIT=120
+
+# The host behind the port is the door's target. door-open.sh records the listener
+# it confirmed; another listener is asked for its name once, then recorded.
+door_is_target() {
+  local pid target name
+  pid="$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1)"
+  [ -n "$pid" ] && [ "${pid}" = "$(cut -d' ' -f1 "$CONFIRMED_FILE" 2>/dev/null)" ] && return 0
+  target="$("$HERE/env-door.sh" "$ENV" --print 2>/dev/null | sed -n 's/^# door: [^ ]* -> \([^ ]*\) .*/\1/p' | head -1)"
+  [ -n "$target" ] || return 1
+  name="$(ssh -p "$PORT" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "${USER_}@127.0.0.1" 'head -n 1 /etc/hostname' </dev/null 2>/dev/null)"
+  [ "$name" = "$target" ] || return 1
+  [ -z "$pid" ] || echo "$pid $target" >"$CONFIRMED_FILE"
+}
 
 # Alive = an SSH identification line comes back through the forward within 5 s.
 # A listening port alone is not enough: a forward whose far end is gone keeps
@@ -40,7 +56,7 @@ door_alive() {
   { exec 9<>"/dev/tcp/127.0.0.1/${PORT}"; } 2>/dev/null || return 1
   IFS= read -r -t 5 line <&9
   exec 9<&- 9>&-
-  case "$line" in SSH-*) return 0 ;; esac
+  case "$line" in SSH-*) door_is_target; return ;; esac
   return 1
 }
 
@@ -60,7 +76,7 @@ reopen() {
     sleep 1; waited=$((waited + 1))
   done
   echo $$ >"$LOCK/pid"
-  echo "door-proxy: door ${ENV} (127.0.0.1:${PORT}) is not answering; reopening it with door-open.sh unless it answers on a second look (log: ${LOG})" >&2
+  echo "door-proxy: door ${ENV} (127.0.0.1:${PORT}) is not answering as its target; reopening it with door-open.sh unless it does on a second look (log: ${LOG})" >&2
   # Detached, in its own process group and off this ssh's pipes, so the reopen
   # completes even when the ssh that started it times out and stops this script.
   # The second look (the holder before this one may have reopened the door

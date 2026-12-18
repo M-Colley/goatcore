@@ -17,6 +17,7 @@ setup() {
   mkdir -p "$FIXTURE/ops/scripts" "$FIXTURE/ops/pins" "$FIXTURE/ops/release" \
     "$FIXTURE/ops/ansible/group_vars/test_hosts" "$FIXTURE/ops/ansible/inventory" "$STUBS" "$BIN"
   cp "$REPO_ROOT/ops/release/ladder_gate.py" "$FIXTURE/ops/release/"
+  mkdir -p "$FIXTURE/ops/scripts/lib" && cp "$REPO_ROOT/ops/scripts/lib/host_identity.py" "$FIXTURE/ops/scripts/lib/"
   cp "$REPO_ROOT/ops/scripts/deploy-component.sh" "$REPO_ROOT/ops/scripts/served-payloads.py" \
     "$REPO_ROOT/ops/scripts/fresh-source.sh" "$FIXTURE/ops/scripts/"
   printf 'print("ok: signature valid")\n' > "$FIXTURE/ops/pins/generate-pins.py"
@@ -46,7 +47,10 @@ YAML
 shift 2
 case "$1" in
   ansible-inventory) cat "$STUBS/inventory"; exit 0 ;;
-  ansible) cat "$STUBS/rows"; exit 0 ;;
+  ansible)
+    # The hosts' names (lib/host_identity.py), read before any write and any ledger.
+    case "$*" in *GBNAME*) for h in host-a; do echo "$h | CHANGED | rc=0 >> GBNAME $h"; done; exit 0 ;; esac
+    cat "$STUBS/rows"; exit 0 ;;
   ../scripts/ansible-preflight.sh)
     if printf '%s\n' "$@" | grep -qx ghcr-pull-preflight.yml; then
       echo "ghcr $*" >> "$STUBS/calls"
