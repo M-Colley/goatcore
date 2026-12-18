@@ -1,6 +1,6 @@
 # wg-cp0-server role tests
 
-Two harnesses, both run by `./syntax-check.sh`:
+Three harnesses, all run by `./syntax-check.sh`:
 
 1. **Parse-only smoke** (`playbook.yml`) — ansible-playbook `--syntax-check`
    that validates YAML + Jinja2 of the role surface. Same coverage as the
@@ -16,6 +16,20 @@ Two harnesses, both run by `./syntax-check.sh`:
    (`wg syncconf` — preserves handshakes) and the legacy `restart wg-cp0`
    handler (drops all sessions) based on whether the [Interface] stanza
    changed. Pure bash, runs anywhere — no kernel module or Ansible needed.
+
+3. **Relay key off the command line** (`test-key-not-in-argv.sh`, fixture
+   `key-playbook.yml`). A command line is in the process list for any local
+   account to read, so the relay's private key must never be part of one, on
+   the relay or on the controller. The static part (bash + awk) reads
+   `tasks/relay-key.yml` and pass 1A of `wg-cp0-bootstrap.yml` and refuses a
+   key variable anywhere but a `set_fact` value or a command's `stdin:`. The
+   second part runs `tasks/relay-key.yml` with stub `wg` and `aws` commands
+   that record their own command line and every ancestor's, in `local_file`
+   mode and in `aws_secrets_manager` mode (secret present, secret missing,
+   call refused), and checks that the key is in no command line, no task
+   output and no leftover file, and that the backup receives exactly the key
+   on standard input. The second part needs ansible-playbook and is skipped
+   without it.
 
 ## What this does NOT cover
 

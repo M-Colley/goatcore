@@ -58,5 +58,3 @@ ops/ansible/roles/traefik-compression-metrics/tasks/main.yml :: traefik-compress
 ops/ansible/roles/wg-cp0-client/tasks/main.yml :: Apply bundle (renders wg-cp0.conf + writes wg-cp0-priv.key)
 ops/ansible/roles/wg-cp0-client/tasks/main.yml :: Generate fresh wg-cp0 keypair (only if no on-disk key)
 ops/ansible/roles/wg-cp0-client/tasks/main.yml :: Read on-disk privkey
-ops/ansible/roles/wg-cp0-server/tasks/main.yml :: Generate fresh wg-cp0 keypair (when no on-disk key exists)
-ops/ansible/roles/wg-cp0-server/tasks/main.yml :: Read on-disk privkey + derive pubkey

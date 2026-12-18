@@ -92,28 +92,28 @@
         group: root
         mode: "0600"
 
-    - name: Read privkey
-      ansible.builtin.command:
-        cmd: cat /etc/wireguard/wg-cp0-priv.key
-      register: wg_cp0_priv_read
-      changed_when: false
-      no_log: true
-
-    - name: Derive pubkey
-      ansible.builtin.shell: |
-        set -euo pipefail
-        echo -n "{{ wg_cp0_priv_read.stdout }}" | wg pubkey
-      args:
-        executable: /bin/bash  # dash rejects 'set -o pipefail'; bash needed.
+    # The private key stays in its file on the relay. It is never read to the
+    # controller in this pass and never templated into a command: a command
+    # line is in the process list (ps, /proc/<pid>/cmdline) for any local
+    # account to read, and no_log hides task output only. The wg-cp0-server
+    # role in pass 2A reads the key for the listener conf.
+    - name: Derive pubkey on the relay from the key file
+      ansible.builtin.shell: wg pubkey < /etc/wireguard/wg-cp0-priv.key
       register: wg_cp0_pub_derive
       changed_when: false
-      no_log: true
 
-    - name: Stash keys as host facts (for pass 2 cross-referencing)
+    - name: Refuse a derived value that is not a WireGuard public key
+      ansible.builtin.assert:
+        that:
+          - wg_cp0_pub_derive.stdout is match('^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$')
+        fail_msg: >-
+          wg pubkey did not return a WireGuard public key for
+          /etc/wireguard/wg-cp0-priv.key on {{ inventory_hostname }}.
+          Check that file holds one WireGuard private key, then run again.
+
+    - name: Stash the public key as a host fact (for pass 2 cross-referencing)
       ansible.builtin.set_fact:
-        wg_cp0_privkey_b64: "{{ wg_cp0_priv_read.stdout }}"
         wg_cp0_pubkey_b64: "{{ wg_cp0_pub_derive.stdout }}"
-      no_log: true
 
     - name: Show this relay's wg-cp0 PUBLIC key (for the ceremony's relays-roster JSON)
       ansible.builtin.debug:

@@ -1,0 +1,18 @@
+---
+# Fixture for test-key-not-in-argv.sh: runs the role's relay-key tasks against
+# the local machine with stub `wg` and `aws` on PATH.
+
+- name: wg-cp0-server | relay key tasks fixture
+  hosts: all
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  tasks:
+    - name: Relay key tasks
+      ansible.builtin.import_tasks: ../tasks/relay-key.yml
+
+    - name: Record the public key the role derived
+      ansible.builtin.copy:
+        content: "{{ wg_cp0_pubkey_b64 }}"
+        dest: "{{ wg_cp0_test_pubkey_out }}"
+        mode: "0600"

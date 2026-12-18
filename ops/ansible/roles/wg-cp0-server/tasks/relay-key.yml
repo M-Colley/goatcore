@@ -1,0 +1,122 @@
+---
+# wg-cp0-server — the relay's private key: generate it once, derive the public
+# key, back it up. Imported by main.yml.
+#
+# The private key is never part of a command line, on the relay or on the
+# controller: a command line is in the process list (ps, /proc/<pid>/cmdline)
+# for any local account to read, and no_log hides task output only. The public
+# key is derived on the relay from the key file; the Secrets Manager backup
+# reads the key from standard input. tests/test-key-not-in-argv.sh runs this
+# file.
+
+- name: Probe existing on-disk privkey
+  ansible.builtin.stat:
+    path: "{{ wg_cp0_local_secret_path }}"
+  register: wg_cp0_privkey_stat
+
+- name: Generate fresh wg-cp0 keypair (when no on-disk key exists)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    wg genkey | tee {{ wg_cp0_local_secret_path | quote }} | wg pubkey
+  args:
+    creates: "{{ wg_cp0_local_secret_path }}"
+    # /bin/sh on Ubuntu is dash; 'set -o pipefail' is bash-only.
+    executable: /bin/bash
+  register: wg_cp0_keygen
+  no_log: true
+
+- name: Read on-disk privkey + derive pubkey
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cat {{ wg_cp0_local_secret_path | quote }}
+  args:
+    executable: /bin/bash
+  register: wg_cp0_privkey_read
+  changed_when: false
+  no_log: true
+
+- name: Derive the public key on the relay from the key file
+  ansible.builtin.shell: wg pubkey < {{ wg_cp0_local_secret_path | quote }}
+  register: wg_cp0_pubkey_derive
+  changed_when: false
+
+- name: Refuse a derived value that is not a WireGuard public key
+  ansible.builtin.assert:
+    that:
+      - wg_cp0_pubkey_derive.stdout is match('^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$')
+    fail_msg: >-
+      wg pubkey did not return a WireGuard public key for
+      {{ wg_cp0_local_secret_path }} on {{ inventory_hostname }}.
+      Check that file holds one WireGuard private key, then run again.
+
+- name: Set wg-cp0 key facts (privkey + pubkey)
+  ansible.builtin.set_fact:
+    wg_cp0_privkey_b64: "{{ wg_cp0_privkey_read.stdout }}"
+    wg_cp0_pubkey_b64: "{{ wg_cp0_pubkey_derive.stdout }}"
+  no_log: true
+
+- name: Show this relay's wg-cp0 PUBLIC key (record it for bundle generation)
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} wg-cp0 PUBLIC key: {{ wg_cp0_pubkey_b64 }}"
+
+# --- AWS Secrets Manager backup (cloud relays only) -----------------------
+#
+# Both calls run with delegate_to: localhost so the controller's already-
+# resolved AWS creds (aws-vault exec usareur-af env vars) make the API call.
+# Earlier shape ran 'aws secretsmanager ...' on the relay itself, but base
+# Ubuntu images don't ship awscli and the relay's IAM role lacks
+# secretsmanager:Put/CreateSecret permissions. Controller-side keeps the
+# relay-image footprint minimal and re-uses creds we already have.
+#
+# The key reaches the aws CLI on standard input (--secret-string
+# file:///dev/stdin), with no trailing newline, so the stored value is the key
+# itself. No temporary file holds it.
+
+- name: Back up wg-cp0 privkey to AWS Secrets Manager (cloud relays)
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - aws
+      - secretsmanager
+      - put-secret-value
+      - --secret-id
+      - "{{ wg_cp0_secret_name_prefix }}-{{ inventory_hostname | replace('relay-', '') }}-wg-cp0-priv"
+      - --secret-string
+      - file:///dev/stdin
+      - --region
+      - "{{ aws_region | default(ansible_aws_ssm_region) }}"
+    stdin: "{{ wg_cp0_privkey_b64 }}"
+    stdin_add_newline: false
+  when: wg_cp0_secret_storage == "aws_secrets_manager"
+  no_log: true
+  register: wg_cp0_secret_put
+  failed_when:
+    - wg_cp0_secret_put.rc != 0
+    - "'ResourceNotFoundException' not in wg_cp0_secret_put.stderr"
+
+- name: Create AWS Secrets Manager entry on first run (cloud relays)
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - aws
+      - secretsmanager
+      - create-secret
+      - --name
+      - "{{ wg_cp0_secret_name_prefix }}-{{ inventory_hostname | replace('relay-', '') }}-wg-cp0-priv"
+      - --secret-string
+      - file:///dev/stdin
+      - --description
+      - "wg-cp0 server privkey for {{ inventory_hostname }}"
+      - --region
+      - "{{ aws_region | default(ansible_aws_ssm_region) }}"
+    stdin: "{{ wg_cp0_privkey_b64 }}"
+    stdin_add_newline: false
+  when:
+    - wg_cp0_secret_storage == "aws_secrets_manager"
+    - wg_cp0_secret_put is defined
+    - wg_cp0_secret_put.rc != 0
+    - "'ResourceNotFoundException' in (wg_cp0_secret_put.stderr | default(''))"
+  no_log: true

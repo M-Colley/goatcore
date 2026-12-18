@@ -132,6 +132,25 @@ When a bundle is minted with `--mesh-route-subnet 198.18.0.0/24` (or the depreca
 
 `TestRun_MeshRouteSubnet` + `TestRun_FirstRelayRouteSubnet_BackCompat` in `ops/enrollment/cmd/bundle-create/main_test.go` cover both flag paths and assert every endpoint carries the override. `TestRun_RejectsInvalidMeshRouteSubnet` exercises typo-validation. `TestParseMeshRouteSubnets` covers the parser directly.
 
+## Relay private key: never on a command line
+
+Status: built.
+
+A command line is in the host's process list (`ps`, `/proc/<pid>/cmdline`) for as long as the command runs, and any local account can read it. Ansible's `no_log` hides task output only. The relay's wg-cp0 private key is therefore never part of a command line, on the relay or on the operator's controller:
+
+| Step | Where it runs | How the key is passed |
+| --- | --- | --- |
+| Generate, once | relay | `wg genkey` writes the key file under `umask 077` |
+| Derive the public key, [`wg-cp0-bootstrap.yml`](../../ops/ansible/wg-cp0-bootstrap.yml) pass 1A | relay | `wg pubkey` reads the key file; the key is not read to the controller in this pass |
+| Derive the public key, [`wg-cp0-server` role](../../ops/ansible/roles/wg-cp0-server/tasks/relay-key.yml) | relay | `wg pubkey` reads the key file, on a first run and on every rerun |
+| Back up to AWS Secrets Manager (`wg_cp0_secret_storage: aws_secrets_manager`) | controller | the `aws` CLI reads the key from standard input (`--secret-string file:///dev/stdin`); no temporary file holds it |
+
+Both derive steps refuse a value that is not a WireGuard public key, and the play stops. The role still reads the key to the controller to render the listener conf and to back it up; it travels in Ansible's module arguments, not in a command line.
+
+[`ops/ansible/roles/wg-cp0-server/tests/test-key-not-in-argv.sh`](../../ops/ansible/roles/wg-cp0-server/tests/test-key-not-in-argv.sh) runs the role's key tasks with stub `wg` and `aws` commands that record their own command line and every ancestor's, and fails when the key is in any of them, in the task output or in a leftover file.
+
+The legacy client pass (pass 1B) and the `wg-cp0-client` role handle the client's key, not the relay's, and are not covered by this section.
+
 ## Cross-refs
 
 - F-114 wg-cp0 rotation serialization gap — the finding driving this design
