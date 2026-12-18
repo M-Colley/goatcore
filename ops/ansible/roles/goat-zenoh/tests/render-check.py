@@ -502,6 +502,60 @@ for identity in ("per-vendor", "per-uuid-slot-pool"):
               f"{identity}/standby={standby}: infra-keyd may read the storage status = {writes}")
         check(brace_balanced(cfg), f"{identity}/standby={standby}: balanced config")
 
+# consistency-foundation.md §5.1a: a node publisher writes its report, the one
+# rollup writes the grade, and they are two certificate identities. Decided with
+# the router's own rule order (ops/goatbuilder/endstate/edges.py), over every
+# certificate CN the rendered config names, so a rule that hands the grade to
+# any other identity fails here whatever it is called.
+print("== ops/consistency: the grade is the rollup's alone to write ==")
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "goatbuilder" / "endstate"))
+import edges as E  # noqa: E402
+
+NODE_CN, ROLLUP_CN = "goat-consistency-health-trial-peer", "goat-consistency-rollup-trial-peer"
+CONSOLE_CN, OPERATOR_CN = "goat-consistency-console-trial-peer", "operator-trial-peer"
+GRADE, REPORT = "ops/consistency/health/zagros", "ops/consistency/report/zagros-a"
+role_defaults = dict(re.findall(
+    r"^(consistency_health_(?:publisher|rollup)_cn): (\S+)$",
+    (TPL_DIR.parent.parent / "consistency-health" / "defaults" / "main.yml").read_text(), re.M))
+check(role_defaults.get("consistency_health_publisher_cn") == NODE_CN
+      and role_defaults.get("consistency_health_rollup_cn") == ROLLUP_CN,
+      "the consistency-health role checks its leaves against the CNs the router's subjects name")
+# F-424: the ACL matches a CN and cannot see the issuer, so a partner that
+# presented the rollup's CN would inherit its grade write.
+check(f'"{ROLLUP_CN}"' in (Path(__file__).resolve().parents[4] / "federation" / "validate-partners.py").read_text(),
+      "a partner is refused the rollup's CN (validate-partners.py)")
+for label, kw in (
+        ("per-vendor", dict(zenoh_identity_model="per-vendor")),
+        ("per-uuid-slot-pool", dict(zenoh_identity_model="per-uuid-slot-pool", zenoh_slot_pool_salt="s", zenoh_slot_pool_size=4)),
+        ("per-uuid-slot-pool/read-scoped", dict(zenoh_identity_model="per-uuid-slot-pool", zenoh_slot_pool_salt="s",
+                                                zenoh_slot_pool_size=4, zenoh_peer_read_scoped=True)),
+        ("per-vendor/partner-partition", dict(zenoh_identity_model="per-vendor", zenoh_partner_read_partition=True))):
+    acl = E.json5_lite(render(**kw))["access_control"]
+
+    def may(cn, message, key):
+        return E.zenoh_decide(acl, cn, message, "ingress", key)[0] == "allow"
+
+    check(acl.get("default_permission") == "deny", f"{label}: no rule means deny")
+    for message in ("put", "delete"):
+        check(may(NODE_CN, message, REPORT), f"{label}: a node publisher may {message} its report")
+        check(not may(NODE_CN, message, GRADE), f"{label}: a node publisher may NOT {message} the grade")
+        check(may(ROLLUP_CN, message, GRADE), f"{label}: the rollup may {message} the grade")
+        check(not may(ROLLUP_CN, message, REPORT), f"{label}: the rollup may NOT {message} a node's report")
+        check(not may(CONSOLE_CN, message, GRADE) and not may(CONSOLE_CN, message, REPORT),
+              f"{label}: the console may {message} neither")
+        check(not may("no-subject-names-this-cn", message, GRADE),
+              f"{label}: a certificate no subject names may NOT {message} the grade")
+    check(may(ROLLUP_CN, "declare_subscriber", "ops/consistency/report/**"),
+          f"{label}: the rollup may subscribe to the reports it grades")
+    cns = sorted({cn for subj in acl["subjects"] for cn in subj.get("cert_common_names") or []})
+    graders = [cn for cn in cns if may(cn, "put", GRADE) or may(cn, "delete", GRADE)]
+    # The operator's own certificate writes ops/** (operator-w-ops), as it always has.
+    check(graders == [ROLLUP_CN, OPERATOR_CN],
+          f"{label}: of {len(cns)} certificate CNs, only the rollup's and the operator's write the grade: {graders}")
+    holders = [subj["id"] for subj in acl["subjects"]
+               if {NODE_CN, ROLLUP_CN} <= set(subj.get("cert_common_names") or [])]
+    check(not holders, f"{label}: no subject names both consistency writers: {holders}")
+
 print()
 print("ALL RENDER CHECKS PASSED" if fails == 0 else f"{fails} CHECK(S) FAILED")
 sys.exit(fails)

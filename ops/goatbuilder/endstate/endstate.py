@@ -582,7 +582,8 @@ def model(site, root=REPO):
         }
         z = spec.get("zenoh") or {}
         if z:
-            row["zenoh"] = {"put": [render(k, v) for k in z.get("put") or []], "sub": [render(k, v) for k in z.get("sub") or []]}
+            row["zenoh"] = {"put": [render(k, v) for k in z.get("put") or []], "sub": [render(k, v) for k in z.get("sub") or []],
+                            "deny_put": [render(k, v) for k in z.get("deny_put") or []]}
         row["play"] = deploy_play(root, name, spec, pins)
         row["served_want"] = served_declared(root, spec.get("ledger"), group) if present is True else {}
         if spec.get("present", {}).get("pin"):
@@ -1397,6 +1398,18 @@ def _edge_unit_tests():
     t(E.zenoh_decide(acl, "w", "put", "ingress", "ops/audit/operator/k")[0] == "allow", "zenoh: across subjects the first allow wins")
     t(E.zenoh_decide(acl, "x", "put", "egress", "elsewhere/k")[0] == "deny", "zenoh: no rule means default_permission")
     t(not E._subject_matches(acl["subjects"][2], "w"), "zenoh: an empty cert_common_names list matches nobody")
+    # A key another identity writes (deny_put): a grant that covers it fails the client.
+    split = {"default_permission": "deny",
+             "subjects": [{"id": "node", "cert_common_names": ["node"]}, {"id": "rollup", "cert_common_names": ["rollup"]}],
+             "policies": [{"rules": ["w-report"], "subjects": ["node"]}, {"rules": ["w-grade"], "subjects": ["rollup"]}],
+             "rules": [{"id": "w-report", "messages": ["put"], "flows": ["ingress"], "permission": "allow", "key_exprs": ["ops/consistency/report/**"]},
+                       {"id": "w-grade", "messages": ["put"], "flows": ["ingress"], "permission": "allow", "key_exprs": ["ops/consistency/health/**"]}]}
+    spec = {"put": ["ops/consistency/report/zagros"], "deny_put": ["ops/consistency/health/zagros"]}
+    fact = lambda a: {"acl": a, "client": {"cn": "node", "verify": "OK", "expired": False, "not_after": "later"}}
+    grade = lambda a: {x["edge"]: x["status"] for x in E.zenoh_edges(spec, fact(a))}.get("zenoh-denied put ops/consistency/health/zagros")
+    t(grade(split) == E.PASS, "zenoh: a node leaf refused the grade passes its deny_put")
+    shared = dict(split, rules=[dict(split["rules"][0], key_exprs=["ops/consistency/report/**", "ops/consistency/health/**"]), split["rules"][1]])
+    t(grade(shared) == E.FAIL, "zenoh: a node leaf that may write the grade fails its deny_put")
     rules = [{"name": "a", "sources": ["INFRA"], "destinations": ["X"], "protocol": "all", "action": "accept", "bidirectional": True},
              {"name": "b", "sources": ["OBSERVER"], "destinations": ["INFRA"], "protocol": "tcp", "ports": ["8000-8100"], "action": "accept"}]
     t(E.netbird_admitting(rules, "X", "INFRA", "udp", 53) == ["a"], "netbird: a bidirectional rule admits the reverse path")

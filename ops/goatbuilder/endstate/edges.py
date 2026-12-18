@@ -178,6 +178,8 @@ def zenoh_edges(spec, fact):
         edges.append({"edge": "zenoh-cert", **_g(UNKNOWN, why)})
         for k in spec.get("put", []) + spec.get("sub", []):
             edges.append({"edge": f"zenoh-grant {k}", **_g(UNKNOWN, why)})
+        for k in spec.get("deny_put", []):
+            edges.append({"edge": f"zenoh-denied put {k}", **_g(UNKNOWN, why)})
         return edges
     cn = cl.get("cn") or ""
     if cl.get("verify") != "OK":
@@ -193,6 +195,8 @@ def zenoh_edges(spec, fact):
     if acl is None:
         for k in spec.get("put", []) + spec.get("sub", []):
             edges.append({"edge": f"zenoh-grant {k}", **_g(UNKNOWN, (fact or {}).get("acl_err") or "the router's access_control could not be read")})
+        for k in spec.get("deny_put", []):
+            edges.append({"edge": f"zenoh-denied put {k}", **_g(UNKNOWN, (fact or {}).get("acl_err") or "the router's access_control could not be read")})
         return edges
     if acl.get("enabled") is False:
         edges.append({"edge": "zenoh-acl", **_g(FAIL, "the router runs with access_control disabled: every peer may do anything")})
@@ -210,6 +214,11 @@ def zenoh_edges(spec, fact):
             d, sid = zenoh_decide(acl, cn, "put", "ingress", k)
             edges.append({"edge": f"zenoh-denied put {k}", **(_g(PASS, "refused, as it must be") if d != "allow"
                           else _g(FAIL, f"over-granted: CN={cn} may put on {k} (subject {sid})"))})
+    # Keys that are another identity's to write (the catalog's deny_put).
+    for k in spec.get("deny_put", []):
+        d, sid = zenoh_decide(acl, cn, "put", "ingress", k)
+        edges.append({"edge": f"zenoh-denied put {k}", **(_g(PASS, "refused, as it must be") if d != "allow"
+                      else _g(FAIL, f"over-granted: CN={cn} may put on {k} (subject {sid}); that key is another identity's to write"))})
     return edges
 
 

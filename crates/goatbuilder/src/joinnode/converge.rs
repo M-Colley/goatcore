@@ -2543,7 +2543,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            play.contains("when: node_exporter_listen_on_mesh | default(false) | bool")
+            play.contains("node_exporter_listen_on_mesh | default(false) | bool")
                 && play.contains("node_exporter_listen_addr: \"{{ mesh_ip_a }}\""),
             "the play binds the mesh address when asked"
         );

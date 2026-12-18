@@ -13,6 +13,9 @@
 # hand-run scp, undocumented, and it is the single reason a joiner node cannot be
 # stood up from the plays alone. This play is that missing hop.
 #
+# One leaf is not for every host: the consistency rollup's (consistency-rollup),
+# staged only where consistency_health_rollup_enabled is true.
+#
 # It is deliberately dumb: it copies files the CA ceremony already produced. It
 # never mints, never touches the CA, and refuses rather than deploying a service
 # with no identity. Each leaf goes where the service's role reads it on this
@@ -55,6 +58,12 @@
     # file names); `shares_with` says so. When the crawler resolves to exactly
     # fabric-health's files it is not staged over them, and the run says so.
     # Any other two services that resolve to one file are refused.
+    #
+    # `only_if_var` names a host variable: the leaf is staged on a host only
+    # where that variable is true, and is not asked for anywhere else. The
+    # consistency rollup's leaf is the one identity that may write the goatnet's
+    # consistency grade (consistency-foundation.md §5.1a), so it goes to the
+    # rollup host alone and never to a node that only publishes its own report.
     service_leaf_map:
       fabric-health: {dir_var: fabric_health_cert_dir, dir: /opt/fabric-health/certs}
       mesh-health: {dir_var: mesh_health_cert_dir, dir: /opt/mesh-health/certs}
@@ -62,6 +71,10 @@
       time-health: {dir_var: time_health_cert_dir, dir: /opt/time-health/certs}
       peer-health: {dir_var: peer_health_cert_dir, dir: /opt/peer-health/certs}
       consistency-health: {dir_var: consistency_health_cert_dir, dir: /opt/consistency-health/certs}
+      consistency-rollup:
+        dir_var: consistency_health_rollup_cert_dir
+        dir: /opt/consistency-health/rollup-certs
+        only_if_var: consistency_health_rollup_enabled
       fabric-crawler:
         dir_var: fabric_crawler_cert_dir
         dir: /opt/fabric-health/certs
@@ -99,6 +112,33 @@
         leaf_map: >-
           {{ service_leaf_map if (leaf_only | length == 0)
              else (service_leaf_map | dict2items | selectattr('key', 'in', leaf_only) | items2dict) }}
+
+    # A leaf held to one kind of host (only_if_var) is left out everywhere else,
+    # whether or not the run names it in leaf_only.
+    - name: start with no leaf held back from this host
+      ansible.builtin.set_fact:
+        leaf_not_here: []
+
+    - name: list the leaves this host does not hold
+      ansible.builtin.set_fact:
+        leaf_not_here: "{{ leaf_not_here + [item.key] }}"
+      loop: "{{ service_leaf_map | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - item.value.only_if_var is defined
+        - not (lookup('vars', item.value.only_if_var, default=false) | bool)
+
+    - name: say which leaves are not staged on this host
+      ansible.builtin.debug:
+        msg: >-
+          {{ item }} is not staged on this host:
+          {{ service_leaf_map[item].only_if_var }} is not true here.
+      loop: "{{ leaf_not_here }}"
+
+    - name: leave those leaves out of this host's set
+      ansible.builtin.set_fact:
+        leaf_map: "{{ leaf_map | dict2items | rejectattr('key', 'in', leaf_not_here) | items2dict }}"
 
     # Where each role reads its leaf on this host: its group_vars value, else
     # the role's default.

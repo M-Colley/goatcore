@@ -5,6 +5,7 @@
 # ADR 1110 / ADR 1036). mTLS Zenoh client peer of the router; reads the
 # host-side snapshot (mounted read-only) and publishes
 # ops/consistency/report/{{ consistency_health_node }}. Facts, never verdicts.
+# Its leaf may write report/** only; the rollup below runs with its own leaf.
 # No secrets, no .env.
 
 services:
@@ -65,14 +66,16 @@ services:
       GCH_RECORD_STALE_AFTER_MS: "{{ consistency_health_record_stale_after_ms }}"
       RUST_LOG: "{{ consistency_health_rust_log }}"
 {% if consistency_health_zenoh_endpoint.startswith('tls/') %}
-      GCH_CERT: "/certs/consistency-health-cert.pem"
-      GCH_KEY_FILE: "/certs/consistency-health-key.pem"
+      # The rollup's own leaf (CN=goat-consistency-rollup-trial-peer), the one
+      # identity the router lets write the grade. Never the publisher's leaf.
+      GCH_CERT: "/certs/consistency-rollup-cert.pem"
+      GCH_KEY_FILE: "/certs/consistency-rollup-key.pem"
       GCH_ROOT_CA: "/ca/ca-root.pem"
 {% endif %}
     volumes:
       - "{{ consistency_health_intent_dir }}:/intent:ro"
 {% if consistency_health_zenoh_endpoint.startswith('tls/') %}
-      - "{{ consistency_health_cert_dir }}:/certs:ro"
+      - "{{ consistency_health_rollup_cert_dir }}:/certs:ro"
       - "{{ consistency_health_ca_root_src }}:/ca/ca-root.pem:ro"
 {% endif %}
 {% endif %}

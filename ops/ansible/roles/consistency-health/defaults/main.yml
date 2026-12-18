@@ -60,10 +60,17 @@ consistency_health_interval_ms: 30000
 consistency_health_stale_after_ms: 1800000     # ~3 collector intervals -> empty record
 consistency_health_rust_log: "goat_consistency_health=info,zenoh=warn"
 
-# Leaf cert minted via the offline-CA ceremony with Subject
+# The node publisher's leaf, minted via the offline-CA ceremony with Subject
 # CN=goat-consistency-health-trial-peer (zenoh ACL subject
-# infra-consistency-health).
+# infra-consistency-health). The router lets it write
+# ops/consistency/report/** and nothing else: it cannot write the grade.
 consistency_health_cert_dir: /opt/consistency-health/certs
+# The two certificate CNs the router's subjects name (roles/goat-zenoh/
+# templates/config.json5.j2). They are the product's, the same on every
+# goatnet; roles/goat-zenoh/tests/render-check.py holds these values to the
+# router template.
+consistency_health_publisher_cn: goat-consistency-health-trial-peer
+consistency_health_rollup_cn: goat-consistency-rollup-trial-peer
 consistency_health_ca_root_src: "/etc/{{ zenoh_stack | default('goat-zenoh') }}/tls/ca-root-cert.pem"
 
 # --- rollup reader (ONE host per goatnet) ---
@@ -72,6 +79,15 @@ consistency_health_ca_root_src: "/etc/{{ zenoh_stack | default('goat-zenoh') }}/
 # ops/consistency/health/<site>. Reveal-only; no central poller — nodes
 # self-publish and this only listens.
 consistency_health_rollup_enabled: false
+# The rollup's own leaf (consistency-rollup-cert.pem and -key.pem), minted with
+# Subject CN=goat-consistency-rollup-trial-peer (zenoh ACL subject
+# infra-consistency-rollup), the only identity the router lets write
+# ops/consistency/health/**. It is staged on the rollup host only
+# (stage-service-leaves.yml stages it where consistency_health_rollup_enabled is
+# true) and kept in a directory the node publisher's container does not mount.
+# The role refuses a rollup whose leaf is missing, carries another CN, or shares
+# the publisher's directory, and a publisher that holds the rollup's CN.
+consistency_health_rollup_cert_dir: /opt/consistency-health/rollup-certs
 consistency_health_site: "{{ site_id | mandatory }}"
 # The goatnet's committed IntentV1 artifact, copied to the host by this role and
 # mounted read-only. Re-read and integrity-checked on EVERY beat, so a

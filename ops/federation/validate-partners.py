@@ -36,6 +36,7 @@ OURS = {
     "goat-peer-health-trial-peer",
     "goat-mesh-health-trial-peer", "goat-presence-health-trial-peer",
     "goat-node-net-health-trial-peer", "goat-consistency-health-trial-peer",
+    "goat-consistency-rollup-trial-peer",
     "goat-fabric-crawler-trial-peer", "goat-consistency-console-trial-peer",
 }
 

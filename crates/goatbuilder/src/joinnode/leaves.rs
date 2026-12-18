@@ -4,13 +4,14 @@ use super::*;
 
 /// The services stage-service-leaves.yml stages a leaf for (its
 /// `service_leaf_map`). A test holds this list in step with the play.
-pub(super) const STAGED_SERVICES: [&str; 11] = [
+pub(super) const STAGED_SERVICES: [&str; 12] = [
     "fabric-health",
     "mesh-health",
     "presence-health",
     "time-health",
     "peer-health",
     "consistency-health",
+    "consistency-rollup",
     "fabric-crawler",
     "goat-topology",
     "audit-subscriber",

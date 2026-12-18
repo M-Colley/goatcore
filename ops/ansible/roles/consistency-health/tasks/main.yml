@@ -6,13 +6,17 @@
 # ADR 1110 / ADR 1036.
 #
 # Pre-flight (operator-side, NOT this role):
-#   1. The zenoh router must carry the `infra-consistency-health` subject and
-#      the ops/consistency/** write rules LIVE in its config. A router restart
-#      is required after the template change (F-156: zenohd 1.9.0 SIGHUP is a
-#      no-op), and until then the writes are SILENTLY denied — the
-#      publisher logs a happy "published" either way.
+#   1. The zenoh router must carry the `infra-consistency-health` and
+#      `infra-consistency-rollup` subjects and their two write rules LIVE in
+#      its config. A router restart is required after the template change
+#      (F-156: zenohd 1.9.0 SIGHUP is a no-op), and until then the writes are
+#      SILENTLY denied — the publisher logs a happy "published" either way.
 #   2. Infra leaf cert + key minted via the offline-CA cert-sign ceremony with
-#      Subject CN=goat-consistency-health-trial-peer.
+#      Subject CN=goat-consistency-health-trial-peer (every node), and on the
+#      rollup host a second leaf with Subject
+#      CN=goat-consistency-rollup-trial-peer. The router lets the first write
+#      ops/consistency/report/** only and the second ops/consistency/health/**
+#      only (consistency-foundation.md §5.1a).
 #   3. The node has been deployed at least once by a checkout carrying the
 #      applied-intent stamp. Before that it publishes honestly with empty intent
 #      fields and grades `indeterminate` — nothing to read, which is correct and
@@ -63,6 +67,12 @@
     - gch_cert_stat is not skipped
     - not (gch_cert_stat.stat.exists | default(false))
 
+# Which leaf may write what: the publisher's writes a node's facts, the
+# rollup's writes the goatnet's grade (consistency-foundation.md §5.1a).
+- name: consistency-health | each writer runs with its own identity
+  ansible.builtin.include_tasks: leaf-identities.yml
+  when: consistency_health_zenoh_endpoint is match('^tls/')
+
 # The publisher's zenoh trust root is placed by the goat-zenoh ROLE, which a
 # non-router host does not run. When it is absent, docker does not fail the
 # bind-mount — it CREATES THE PATH AS A DIRECTORY, and the container then
@@ -100,6 +110,16 @@
     group: "65532"
     recurse: true
   when: consistency_health_zenoh_endpoint is match('^tls/')
+
+- name: consistency-health | normalize the rollup cert dir ownership the same way
+  ansible.builtin.file:
+    path: "{{ consistency_health_rollup_cert_dir }}"
+    owner: "65532"
+    group: "65532"
+    recurse: true
+  when:
+    - consistency_health_rollup_enabled | bool
+    - consistency_health_zenoh_endpoint is match('^tls/')
 
 - name: consistency-health | dirs
   ansible.builtin.file:

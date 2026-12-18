@@ -1577,40 +1577,58 @@
         key_exprs: ["ops/net/health/**"],
       },
 
-      // ops/consistency/report/** + ops/consistency/health/** — the CF-3
+      // ops/consistency/report/** and ops/consistency/health/** — the CF-3
       // convergence surface (consistency-foundation.md §5, ADR 1110). Two
       // topics following the time domain exactly: each node self-publishes its
       // own record on report/<host_id>, and ONE passive rollup per goatnet
       // publishes the graded EnvHealthV1{domain:"consistency"} on
-      // health/<site>. Both writers carry the same CN, so this is one rule
-      // pair rather than one subject per node — the least-privilege line that
-      // matters here is "consistency and nothing else", not "this host and no
-      // other", because a node forging another node's record still cannot
-      // forge the GRADE (the rollup computes that against the artifact, and
-      // reads identity off the KEY the router authorised).
-      // INGRESS-only. Present in BOTH ACL modes; inert until a cert with that
-      // CN connects.
+      // health/<site>. The two writers are two identities with one rule each
+      // (consistency-foundation.md §5.1a): a node publisher's leaf may write
+      // report/** and nothing else, the rollup's leaf may write health/** and
+      // nothing else. A node's leaf therefore cannot write the GRADE; the
+      // rollup computes it against the signed intent. No rule may name both
+      // topics, and infra-w-consistency-grade is bound to the rollup subject
+      // alone (roles/goat-zenoh/tests/render-check.py holds both).
+      // The node leaf is one per goatnet, so the router does not hold a node
+      // to its own report/<host_id> key.
+      // INGRESS-only. Present in BOTH ACL modes; inert until a cert with the
+      // subject's CN connects.
       //
       // F-177: a denied write is SILENT — the publisher logs a happy
       // "published" either way. Verify with a live subscriber, never a storage
       // read-back, which also returns empty on a default deny.
-      // F-156: zenohd 1.9.0 SIGHUP is a NO-OP. Adding these rules requires a
+      // F-156: zenohd 1.9.0 SIGHUP is a NO-OP. Changing these rules requires a
       // full router restart before they are live.
       {
-        id: "infra-w-consistency",
+        id: "infra-w-consistency-report",
         messages: ["put", "delete"],
         flows: ["ingress"],
         permission: "allow",
-        key_exprs: ["ops/consistency/report/**", "ops/consistency/health/**"],
+        key_exprs: ["ops/consistency/report/**"],
       },
-      // infra-w-consistency-interest: subscriber declarations reach this writer on
-      // exactly the keys it may write, so a declared publisher keeps routing (#3413).
       {
-        id: "infra-w-consistency-interest",
+        id: "infra-w-consistency-grade",
+        messages: ["put", "delete"],
+        flows: ["ingress"],
+        permission: "allow",
+        key_exprs: ["ops/consistency/health/**"],
+      },
+      // infra-w-consistency-report-interest and infra-w-consistency-grade-interest:
+      // subscriber declarations reach each writer on exactly the keys it may
+      // write, so a declared publisher keeps routing (#3413).
+      {
+        id: "infra-w-consistency-report-interest",
         messages: ["declare_subscriber"],
         flows: ["egress"],
         permission: "allow",
-        key_exprs: ["ops/consistency/report/**", "ops/consistency/health/**"],
+        key_exprs: ["ops/consistency/report/**"],
+      },
+      {
+        id: "infra-w-consistency-grade-interest",
+        messages: ["declare_subscriber"],
+        flows: ["egress"],
+        permission: "allow",
+        key_exprs: ["ops/consistency/health/**"],
       },
 
       // goat-presence-health roll-up (ADR 1040 gap 3 / ADR 1036) writes ONLY
@@ -2063,13 +2081,23 @@
         cert_common_names: ["goat-node-net-health-trial-peer"],
       },
 
-      // goat-consistency-health — operator-minted leaf carries
-      // CN=goat-consistency-health-trial-peer (consistency-foundation.md §5
-      // infra peer; the per-node publisher and the goatnet rollup share it).
-      // Least-privilege ops/consistency/** writer; both modes.
+      // goat-consistency-health per-node publisher — operator-minted leaf
+      // carries CN=goat-consistency-health-trial-peer (consistency-
+      // foundation.md §5 infra peer). Least-privilege
+      // ops/consistency/report/** writer; both modes.
       {
         id: "infra-consistency-health",
         cert_common_names: ["goat-consistency-health-trial-peer"],
+      },
+
+      // goat-consistency-health rollup — operator-minted leaf carries
+      // CN=goat-consistency-rollup-trial-peer and is staged on the goatnet's
+      // one rollup host only (consistency-foundation.md §5.1a). The only
+      // ops/consistency/health/** writer; it has no report/** write. Both
+      // modes; inert until a cert with that CN connects.
+      {
+        id: "infra-consistency-rollup",
+        cert_common_names: ["goat-consistency-rollup-trial-peer"],
       },
 
       // goat-fabric-crawler — operator-minted leaf carries
@@ -2086,8 +2114,8 @@
       // CN=goat-consistency-console-trial-peer (CF-6, consistency-
       // foundation.md §7). SUBSCRIBE-ONLY: the console renders
       // ops/consistency/health/** + report/** and publishes nothing, so its
-      // policy below carries NO write rule (contrast infra-consistency-health,
-      // which is the publisher/rollup WRITER subject). A dedicated subject is
+      // policy below carries NO write rule (contrast infra-consistency-health
+      // and infra-consistency-rollup, the WRITER subjects). A dedicated subject is
       // REQUIRED, not a nicety: under the B2.1 partner read partition the
       // universal trial-peer-read subject is narrowed to enumerated CNs, and
       // a console cert matching no subject would be denied SILENTLY (F-177 —
@@ -2311,9 +2339,11 @@
       { rules: ["infra-w-surface-visit", "infra-w-surface-visit-interest"], subjects: ["infra-surface-visit"] },
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-presence-health", "infra-w-presence-health-interest"], subjects: ["infra-presence-health"] },
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-net-health", "infra-w-net-health-interest"], subjects: ["infra-node-net-health"] },
-      // The rollup must READ ops/consistency/report/** as well as write, which
-      // trial-peer-r-all already grants; the write half is the added rule.
-      { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-consistency", "infra-w-consistency-interest"], subjects: ["infra-consistency-health"] },
+      // A node publisher writes its report and nothing else in
+      // ops/consistency/**. The rollup READS ops/consistency/report/**, which
+      // trial-peer-r-all grants, and is the one subject that writes the grade.
+      { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-consistency-report", "infra-w-consistency-report-interest"], subjects: ["infra-consistency-health"] },
+      { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-consistency-grade", "infra-w-consistency-grade-interest"], subjects: ["infra-consistency-rollup"] },
       // Consistency console (CF-6): read + receive deliveries ONLY — the
       // audit-subscriber shape. It subscribes ops/consistency/health/** +
       // report/**; trial-peer-r-all covers the declare, trial-peer-deliver-all

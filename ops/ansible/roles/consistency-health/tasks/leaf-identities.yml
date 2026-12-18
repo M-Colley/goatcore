@@ -1,0 +1,119 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# The two consistency writers are two certificate identities
+# (docs/design/consistency-foundation.md §5.1a). Included by main.yml when the
+# endpoint is tls/, after the publisher's leaf was found.
+#
+# The publisher's leaf writes a node's facts; the rollup's leaf writes the
+# goatnet's grade. The router tells them apart by CN alone, so a publisher that
+# ran with the rollup's CN could publish a grade of its own, and a leaf with
+# any other CN is refused its write SILENTLY (F-177). Both are refused here.
+- name: consistency-health | read the publisher leaf's subject
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -noout
+      - -subject
+      - -nameopt
+      - RFC2253
+      - -in
+      - "{{ consistency_health_cert_dir }}/consistency-health-cert.pem"
+  register: gch_cert_subject
+  changed_when: false
+  when: consistency_health_zenoh_endpoint is match('^tls/')
+
+- name: consistency-health | refuse a publisher leaf that is not the publisher's identity
+  ansible.builtin.assert:
+    that:
+      - gch_cert_subject.stdout is search('(=|,)CN=' ~ (consistency_health_publisher_cn | regex_escape) ~ '(,|$)')
+    fail_msg: >-
+      consistency-health: the publisher's leaf at
+      {{ consistency_health_cert_dir }}/consistency-health-cert.pem does not
+      carry CN={{ consistency_health_publisher_cn }} (its subject is
+      {{ gch_cert_subject.stdout | default('unreadable') }}). A node publisher
+      runs with that identity and no other: the router lets it write
+      ops/consistency/report/** only, and the rollup's identity, which writes
+      the goatnet's grade, never runs a publisher. Mint the consistency-health
+      leaf from the site's manifest, stage it here (stage-service-leaves.yml)
+      and re-run.
+  when:
+    - consistency_health_zenoh_endpoint is match('^tls/')
+    - gch_cert_subject is not skipped
+
+- name: consistency-health | the rollup's leaf has its own directory
+  ansible.builtin.assert:
+    that:
+      - not ((consistency_health_rollup_cert_dir | regex_replace('/+$', '')) ~ '/').startswith(
+          (consistency_health_cert_dir | regex_replace('/+$', '')) ~ '/')
+    fail_msg: >-
+      consistency-health: consistency_health_rollup_cert_dir
+      ({{ consistency_health_rollup_cert_dir }}) is, or is inside,
+      consistency_health_cert_dir ({{ consistency_health_cert_dir }}), which
+      the publisher's container mounts. The rollup's key may write the
+      goatnet's grade and the publisher must not hold it. Give the rollup's
+      leaf its own directory.
+  when:
+    - consistency_health_rollup_enabled | bool
+    - consistency_health_zenoh_endpoint is match('^tls/')
+
+- name: consistency-health | pre-flight the rollup leaf exists (when tls/ endpoint)
+  ansible.builtin.stat:
+    path: "{{ consistency_health_rollup_cert_dir }}/consistency-rollup-{{ item }}.pem"
+  register: gch_rollup_stat
+  loop: [cert, key]
+  when:
+    - consistency_health_rollup_enabled | bool
+    - consistency_health_zenoh_endpoint is match('^tls/')
+
+- name: consistency-health | fail on a missing rollup leaf
+  ansible.builtin.fail:
+    msg: >-
+      consistency-health: the rollup's leaf is missing at
+      {{ consistency_health_rollup_cert_dir }}/consistency-rollup-cert.pem (and
+      consistency-rollup-key.pem). The rollup publishes the goatnet's grade
+      with its own identity; the publisher's leaf is refused that write by the
+      router. Add a leaf named consistency-rollup with Subject
+      CN={{ consistency_health_rollup_cn }} to the site's
+      ops/enrollment/manifests/<site>-certs.yaml (TEMPLATE-certs.yaml shows the
+      row), mint it with mint-site-certs.sh, stage it with
+      stage-service-leaves.yml, and re-run.
+  when:
+    - consistency_health_rollup_enabled | bool
+    - consistency_health_zenoh_endpoint is match('^tls/')
+    - gch_rollup_stat.results | map(attribute='stat.exists') | select | list | length < 2
+
+- name: consistency-health | read the rollup leaf's subject
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -noout
+      - -subject
+      - -nameopt
+      - RFC2253
+      - -in
+      - "{{ consistency_health_rollup_cert_dir }}/consistency-rollup-cert.pem"
+  register: gch_rollup_subject
+  changed_when: false
+  when:
+    - consistency_health_rollup_enabled | bool
+    - consistency_health_zenoh_endpoint is match('^tls/')
+
+- name: consistency-health | refuse a rollup leaf that is not the rollup's identity
+  ansible.builtin.assert:
+    that:
+      - gch_rollup_subject.stdout is search('(=|,)CN=' ~ (consistency_health_rollup_cn | regex_escape) ~ '(,|$)')
+    fail_msg: >-
+      consistency-health: the leaf at
+      {{ consistency_health_rollup_cert_dir }}/consistency-rollup-cert.pem does
+      not carry CN={{ consistency_health_rollup_cn }} (its subject is
+      {{ gch_rollup_subject.stdout | default('unreadable') }}). The router lets
+      only that CN write ops/consistency/health/** and refuses any other
+      without an error the rollup can see. Mint the consistency-rollup leaf
+      from the site's manifest and stage it here.
+  when:
+    - consistency_health_rollup_enabled | bool
+    - consistency_health_zenoh_endpoint is match('^tls/')
+    - gch_rollup_subject is not skipped

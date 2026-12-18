@@ -129,6 +129,12 @@ leaves:
     cn: goat-consistency-health-trial-peer
     sans: [goat-consistency-health-trial-peer]
     uri_sans: ["urn:goat:<SITE>:infra:consistency-health"]
+  # The consistency rollup's own identity: the only one the router lets write
+  # the goatnet's consistency grade. Staged on the rollup host alone.
+  - name: consistency-rollup
+    cn: goat-consistency-rollup-trial-peer
+    sans: [goat-consistency-rollup-trial-peer]
+    uri_sans: ["urn:goat:<SITE>:infra:consistency-rollup"]
   - name: consistency-console
     cn: goat-consistency-console-trial-peer
     sans: [goat-consistency-console-trial-peer]

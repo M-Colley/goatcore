@@ -18,7 +18,11 @@ Checked:
   - two services that resolve to the same file are refused, naming both;
   - under defaults the crawler reads fabric-health's leaf: it is not staged
     over it, and the run says so;
-  - no CA root is staged into a service's cert directory.
+  - no CA root is staged into a service's cert directory;
+  - the consistency rollup's leaf, the identity that writes the goatnet's
+    consistency grade, is staged only on a host that runs the rollup
+    (consistency_health_rollup_enabled), is not asked for anywhere else, and
+    is refused on the rollup host when it was not minted.
 
 Run: python3 -m pytest tests/test_stage_service_leaves.py
 """
@@ -44,12 +48,18 @@ EXPECTED = {
     "time-health": ("time_health_cert_dir", "time-health"),
     "peer-health": ("peer_health_cert_dir", "peer-health"),
     "consistency-health": ("consistency_health_cert_dir", "consistency-health"),
+    "consistency-rollup": ("consistency_health_rollup_cert_dir", "consistency-rollup"),
     "fabric-crawler": ("fabric_crawler_cert_dir", "fabric-crawler"),
     "goat-topology": ("goat_topology_cert_dir", "goat-topology"),
     "audit-subscriber": ("audit_subscriber_cert_dir", "audit-subscriber"),
     "node-net-health": ("node_net_health_cert_dir", "node-net-health"),
     "ntp-health-pub": ("ntp_health_pub_cert_dir", "ntp-health-pub"),
 }
+
+# A leaf staged only where a host variable is true, and the role whose
+# defaults name its directory when the role is not named for the leaf.
+ONLY_IF = {"consistency-rollup": "consistency_health_rollup_enabled"}
+ROLE_OF = {"consistency-rollup": "consistency-health"}
 
 
 def require_ansible_playbook(case):
@@ -97,6 +107,8 @@ class StageServiceLeaves(unittest.TestCase):
     def every_dir_in_the_test(self):
         """group_vars that put every service's directory under the test's own."""
         gv = {var: "{d}/certs/" + svc for svc, (var, _) in EXPECTED.items()}
+        # This host runs everything, the consistency rollup included.
+        gv.update({var: True for var in ONLY_IF.values()})
         return gv
 
     def test_the_map_is_the_expected_services(self):
@@ -104,7 +116,7 @@ class StageServiceLeaves(unittest.TestCase):
 
     def test_each_default_is_the_roles_own(self):
         for svc, entry in play_map().items():
-            defaults = ROOT / "ops/ansible/roles" / svc / "defaults/main.yml"
+            defaults = ROOT / "ops/ansible/roles" / ROLE_OF.get(svc, svc) / "defaults/main.yml"
             if not defaults.is_file():
                 continue  # the role is not in this tree (goat-topology)
             with self.subTest(svc):
@@ -167,6 +179,42 @@ class StageServiceLeaves(unittest.TestCase):
         self.assertEqual((fh / "fabric-health-cert.pem").read_text(), "CERT fabric-health\n")
         self.assertFalse((fh / "fabric-crawler-cert.pem").exists())
         self.assertIn("fabric-crawler reads fabric-health's leaf", r.stdout)
+
+    def test_the_only_if_leaves_are_the_expected_ones(self):
+        held = {svc: e["only_if_var"] for svc, e in play_map().items() if "only_if_var" in e}
+        self.assertEqual(held, ONLY_IF)
+
+    def test_the_rollup_leaf_is_not_staged_on_a_host_that_runs_no_rollup(self):
+        # A node that only publishes its own report must not hold the key that
+        # writes the goatnet's grade: not by default, not when the host says
+        # false, and not when the run names the leaf.
+        for flag, extra in ((None, ()), (False, ()),
+                            (None, ("-e", '{"leaf_only": ["consistency-health", "consistency-rollup"]}'))):
+            with self.subTest(flag=flag, extra=extra):
+                gv = self.every_dir_in_the_test()
+                del gv["consistency_health_rollup_enabled"]
+                if flag is not None:
+                    gv["consistency_health_rollup_enabled"] = flag
+                r, d = self.run_play(gv, extra=extra)
+                self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-2000:])
+                self.assertFalse((d / "certs" / "consistency-rollup").exists(),
+                                 "the rollup's leaf reached a host that runs no rollup")
+                self.assertIn("consistency-rollup is not staged on this host", r.stdout)
+                self.assertEqual((d / "certs/consistency-health/consistency-health-cert.pem").read_text(),
+                                 "CERT consistency-health\n")
+
+    def test_a_host_that_runs_no_rollup_needs_no_rollup_leaf(self):
+        gv = self.every_dir_in_the_test()
+        del gv["consistency_health_rollup_enabled"]
+        r, d = self.run_play(gv, leaves=[s for s in EXPECTED if s != "consistency-rollup"])
+        self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-2000:])
+
+    def test_the_rollup_host_is_refused_without_the_rollup_leaf(self):
+        r, d = self.run_play(self.every_dir_in_the_test(),
+                             leaves=[s for s in EXPECTED if s != "consistency-rollup"])
+        self.assertNotEqual(r.returncode, 0)
+        refusal = [l for l in r.stdout.splitlines() if "no leaf in" in l]
+        self.assertTrue(refusal and "consistency-rollup" in " ".join(refusal), r.stdout[-3000:])
 
     def test_audit_subscriber_reads_its_ca_root_from_the_router(self):
         # Row 7 places no trust anchor: the audit subscriber reads the goatnet's

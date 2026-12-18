@@ -73,6 +73,8 @@
 #                                        #   goatnet CA and its CN name a subject. Paired
 #                                        #   negatives: an operator-audit key and a key no
 #                                        #   service declares must be refused
+#         deny_put: [<key>]              #   keys the router must refuse this client: another
+#                                        #   identity's to write
 #       mesh:                            # NetBird L4 paths to the host the service runs on
 #         reach: [<proto>/<port>]        #   ports peers reach it on (a front-door surface
 #                                        #   adds tcp/443); `from` the groups that must reach
@@ -380,13 +382,16 @@ services:
     present: {pin: consistency-health, var: consistency_health_enabled}
     containers: [consistency-health]
     ledger: consistency-health
-    zenoh: {put: ["ops/consistency/health/{site}", "ops/consistency/report/{site}"]}
+    # A node publishes its own report. The grade is the rollup's to write, and
+    # the router must refuse it to a node's leaf (consistency-foundation.md §5.1a).
+    zenoh: {put: ["ops/consistency/report/{site}"], deny_put: ["ops/consistency/health/{site}"]}
     assay: [consistency-health]
   consistency-health-rollup:
     class: mgmt
     present: {var: consistency_health_rollup_enabled}
     containers: [consistency-health-rollup]
     ledger: consistency-health
+    zenoh: {put: ["ops/consistency/health/{site}"], sub: ["ops/consistency/report/**"], deny_put: ["ops/consistency/report/{site}"]}
 
   # --- inspection and admin surfaces ---------------------------------------
   consistency-console:
