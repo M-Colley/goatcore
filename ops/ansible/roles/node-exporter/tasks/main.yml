@@ -57,8 +57,15 @@
 # Verification, not hope. F-289's whole shape was a component that was declared,
 # assumed present, and never checked — so this role proves the endpoint answers
 # before it reports success.
+# `timeout` on the three probes below bounds each attempt, the connection to the
+# host included. An attempt that hangs, such as on a connection that stopped
+# passing data, fails the task after 300 s, which leaves room for a door to be
+# reopened and ssh to retry. Each request also gives up after 10 s, so the
+# retries of a probe whose server never answers end on their own.
 - name: node-exporter | wait for /metrics to answer
+  timeout: 300
   ansible.builtin.uri:
+    timeout: 10
     # Probe the address it was actually TOLD to bind. Hard-coding localhost
     # would pass on a bind-all exporter and then hang forever on a narrowly
     # bound one — a readiness check that only works in the easy case.
@@ -75,7 +82,9 @@
   # F-289's shape was a declared thing nobody checked. The capacity metric is
   # the denominator of every utilisation panel, so a silently-absent textfile
   # would make those panels quietly wrong rather than visibly empty.
+  timeout: 300
   ansible.builtin.uri:
+    timeout: 10
     url: "http://{{ node_exporter_listen_addr | default('localhost', true) or 'localhost' }}:{{ node_exporter_port }}/metrics"
     return_content: true
   register: _ne_caps
@@ -89,6 +98,7 @@
 - name: node-exporter | confirm it emits node metrics (catches a hung collector)
   # The same address as the readiness probe above: an exporter bound to
   # node_exporter_listen_addr does not answer on localhost.
+  timeout: 300
   args:
     executable: /bin/bash
   ansible.builtin.shell:
