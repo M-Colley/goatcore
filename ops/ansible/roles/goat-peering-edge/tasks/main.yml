@@ -368,6 +368,21 @@
     enabled: true
     daemon_reload: true
 
+# Starting strongSwan loads the persisted swanctl connections, and with
+# start_action = start they initiate. The plugin handler and the start before
+# the provider read can both start it, so note first whether it was running:
+# a refusal stops a daemon this run started.
+- name: peering-edge | note whether strongSwan ran before the provider check
+  ansible.builtin.command:
+    cmd: "systemctl is-active {{ peering_edge_service | quote }}"
+  register: _pe_was_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - peering_edge_fips_required | bool
+    - not (peering_edge_fips_waived_reason | default('') | trim | length > 0)
+
 - name: peering-edge | make the validated module provide the crypto
   # Disable the two AES plugins so openssl provides AES_GCM. Do NOT instead raise
   # openssl's priority: `load = 100` evicts the whole software crypto set and
@@ -403,6 +418,21 @@
   changed_when: false
   failed_when: false
 
+# The refusal below must not leave running a daemon this run started: its
+# connections would carry traffic on a provider nobody confirmed. Same
+# conditions as the refusal, and only where strongSwan was not active before.
+- name: peering-edge | stop a strongSwan this run started before refusing
+  ansible.builtin.systemd:
+    name: "{{ peering_edge_service }}"
+    state: stopped
+  register: _pe_stopped_again
+  when:
+    - peering_edge_fips_required | bool
+    - not (peering_edge_fips_waived_reason | default('') | trim | length > 0)
+    - not (_pe_algs.skipped | default(false))
+    - (_pe_algs.rc | default(1) != 0) or not (_pe_algs.stdout | default('') is search('AES_GCM_16\[openssl\]'))
+    - (_pe_was_active.stdout | default('') | trim) != 'active'
+
 - name: peering-edge | refuse a FIPS claim the crypto does not support
   # The check that F-466 existed for: a host can be Pro-attached and FIPS-enabled
   # and STILL encrypt outside the validated module. Asserting on the provider is
@@ -426,6 +456,9 @@
       F-466: Pro attachment alone does not achieve it -- the aesni/aes plugins
       beat openssl to AES_GCM unless disabled. What list-algs reports:
       {{ _pe_algs.stdout_lines | default([]) | select('search', 'AES_GCM_16') | list }}
+      {%- endif %}
+      {%- if _pe_stopped_again | default({}) is changed %}
+      strongSwan was not running before this run, so it is stopped again.
       {%- endif %}
   when:
     - peering_edge_fips_required | bool
