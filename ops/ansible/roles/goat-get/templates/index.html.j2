@@ -144,17 +144,27 @@ done
 cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
   --certificate-identity "https://github.com/{{ goat_get_release_repo }}/.github/workflows/_release-binary.yml@refs/tags/{{ goat_get_release_tag }}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
-shasum -a 256 -c --ignore-missing SHA256SUMS
+if [ "$OS" = darwin ]; then shasum -a 256 -c --ignore-missing SHA256SUMS; else sha256sum -c --ignore-missing SHA256SUMS; fi
 if [ "$OS" = darwin ]; then codesign --force --sign - "$BIN"; fi   # macOS: clears the launch hang, after verification
 sudo mkdir -p /usr/local/bin
 sudo install -m 0755 "$BIN" /usr/local/bin/goat
 /usr/local/bin/goat --version
 )</pre>
-  <p>On Windows, download <a href="SHA256SUMS">SHA256SUMS</a> and
-     <a href="SHA256SUMS.cosign-bundle">SHA256SUMS.cosign-bundle</a> into one
-     directory and run this there. When it prints <code>Verified OK</code>,
-     compare the digest of <code>goat.exe</code> with the list, as above:</p>
-  <pre>cosign verify-blob --bundle SHA256SUMS.cosign-bundle --certificate-identity "https://github.com/{{ goat_get_release_repo }}/.github/workflows/_release-binary.yml@refs/tags/{{ goat_get_release_tag }}" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS</pre>
+{% if 'goat-windows-amd64.exe' in goat_get_assets %}
+  <p>On Windows (Command Prompt), download the binary, the list and its
+     signature once, into one directory, and check them there. The last two
+     lines compare <code>goat.exe</code> with the same <code>SHA256SUMS</code>
+     file the signature check passed, not with a new download:</p>
+  <pre>cd /d %USERPROFILE%
+curl -fsSL https://{{ goat_get_hostname }}/goat-windows-amd64.exe -o goat.exe
+curl -fsSLO https://{{ goat_get_hostname }}/SHA256SUMS
+curl -fsSLO https://{{ goat_get_hostname }}/SHA256SUMS.cosign-bundle
+cosign verify-blob --bundle SHA256SUMS.cosign-bundle --certificate-identity "https://github.com/{{ goat_get_release_repo }}/.github/workflows/_release-binary.yml@refs/tags/{{ goat_get_release_tag }}" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+findstr goat-windows-amd64.exe SHA256SUMS
+certutil -hashfile goat.exe SHA256</pre>
+  <p>When <code>cosign</code> prints <code>Verified OK</code> and the last two
+     lines show the same digest, run <code>%USERPROFILE%\goat.exe --version</code>.</p>
+{% endif %}
 {% endif %}
 
   <h2>Load your profile</h2>

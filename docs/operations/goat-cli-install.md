@@ -147,10 +147,10 @@ ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
   && cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
        --certificate-identity "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml@refs/tags/$VERSION" \
        --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS \
-  && shasum -a 256 -c --ignore-missing SHA256SUMS \
+  && if [ "$OS" = darwin ]; then shasum -a 256 -c --ignore-missing SHA256SUMS; else sha256sum -c --ignore-missing SHA256SUMS; fi \
   && mkdir -p ~/.local/bin && install -m 0755 "goat-${OS}-${ARCH}" ~/.local/bin/goat \
-  && { [ "$OS" != darwin ] || codesign --force --sign - ~/.local/bin/goat; })   # macOS: clear the launch hang
-goat --version
+  && { [ "$OS" != darwin ] || codesign --force --sign - ~/.local/bin/goat; } \
+  && ~/.local/bin/goat --version)
 ```
 
 > Verify the sha256 **before** the `codesign` re-sign — the checksum

@@ -45,12 +45,16 @@ ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')  # amd64 | arm64
   && cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
        --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_release-binary\.yml@refs/tags/goat-cli-v' \
        --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS \
-  && shasum -a 256 -c --ignore-missing SHA256SUMS \
-  && mkdir -p ~/.local/bin && install -m 0755 "goat-${OS}-${ARCH}" ~/.local/bin/goat)
-goat --version
+  && if [ "$OS" = darwin ]; then shasum -a 256 -c --ignore-missing SHA256SUMS; else sha256sum -c --ignore-missing SHA256SUMS; fi \
+  && mkdir -p ~/.local/bin && install -m 0755 "goat-${OS}-${ARCH}" ~/.local/bin/goat \
+  && ~/.local/bin/goat --version)
 ```
 
-On Windows, with `goat.exe` and `SHA256SUMS` downloaded as above, run the same `cosign verify-blob` command in that directory before you run `goat.exe`; download `SHA256SUMS.cosign-bundle` beside them first.
+On Windows, download `SHA256SUMS.cosign-bundle` into your profile directory (`%USERPROFILE%`; in PowerShell `$env:USERPROFILE`) beside `goat.exe` and `SHA256SUMS` from above, then run this there (one line, the same in Command Prompt and PowerShell) before you run `goat.exe`. When it prints `Verified OK`, the `SHA256SUMS` in that directory is the signed list: compare the digest of `goat.exe` with that file, as above, not with a new download.
+
+```text
+cosign verify-blob --bundle SHA256SUMS.cosign-bundle --certificate-identity-regexp "^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_release-binary\.yml@refs/tags/goat-cli-v" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
 
 ## Platforms
 
