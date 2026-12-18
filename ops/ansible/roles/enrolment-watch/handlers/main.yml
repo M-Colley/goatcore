@@ -9,10 +9,17 @@
 - name: reload prometheus for enrolment-watch
   # SIGHUP the running prometheus rather than restarting the stack: a rules
   # change must not bounce scraping for everything else on the host.
+  # A failed signal fails the run: prometheus keeps the rules it loaded last,
+  # so after a teardown EnrolmentWatchMetricsAbsent would go on firing, and a
+  # rerun has no changed file to reload for. The message names the reload to
+  # run by hand.
   ansible.builtin.shell: |
-    set -e
     cid=$(docker ps -q --filter "name=prometheus" | head -1)
-    [ -n "$cid" ] && docker kill -s HUP "$cid" >/dev/null && echo reloaded || echo "no prometheus container — skipped"
+    if [ -z "$cid" ]; then echo "no prometheus container — skipped"; exit 0; fi
+    docker kill -s HUP "$cid" >/dev/null || {
+      echo "prometheus $cid was not reloaded, so it still holds the enrolment-watch rules it loaded last. Reload it by hand: docker kill -s HUP $cid" >&2
+      exit 1
+    }
+    echo reloaded
   changed_when: true
-  failed_when: false
   become: true

@@ -61,9 +61,12 @@
           accepted, and scraped by nothing — the guard would run forever and
           reach no dashboard. Set it in group_vars.
 
+    # follow: a symlink to node_exporter's directory is that directory, as it
+    # is for the script's own -d test; a link to nothing still fails below.
     - name: enrolment-watch | read the textfile dir
       ansible.builtin.stat:
         path: "{{ enrolment_watch_textfile_dir }}"
+        follow: true
       register: ew_textfile_dir
 
     # A path that does not exist is the same silent failure as an empty one:

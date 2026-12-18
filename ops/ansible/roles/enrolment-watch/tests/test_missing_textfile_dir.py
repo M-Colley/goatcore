@@ -8,12 +8,15 @@ alert has a series to fire on. Three places refuse it:
   written; with the directory present it writes enrolment_watch.prom and exits
   0 (no peer stuck) or 1 (a peer stuck), as before;
 - the role's pre-flight fails, naming the path, when the directory does not
-  exist or is a file, and passes when it is a directory (its two tasks taken
-  from tasks/main.yml as they are, run on localhost);
+  exist, is a file or is a link to nothing, and passes when it is a directory
+  or a link to one (its two tasks taken from tasks/main.yml as they are, run on
+  localhost);
 - the alert rules hold an absent() rule on the last-run metric, so a series
   that was never written still alerts;
 - the role's teardown removes those rules and reloads prometheus, so a watch
-  that is turned off does not alert on its own absent metric.
+  that is turned off does not alert on its own absent metric; a reload that
+  fails fails the handler, naming the reload to run by hand, and no prometheus
+  container is not an error.
 
 The script runs against a stand-in docker first on PATH that answers inspect
 and logs. Nothing here needs a container or privilege.
@@ -131,6 +134,47 @@ class Teardown(unittest.TestCase):
         self.assertIn(task["notify"], [h["name"] for h in yaml.safe_load(HANDLERS.read_text())])
 
 
+def run_reload_handler(tmp, ps_out, kill_rc):
+    """Run the reload handler's shell with a stand-in docker that lists ps_out
+    and answers kill with kill_rc."""
+    handler = [h for h in yaml.safe_load(HANDLERS.read_text()) if h.get("name") == "reload prometheus for enrolment-watch"]
+    if len(handler) != 1:
+        raise AssertionError(f"expected one 'reload prometheus for enrolment-watch' handler in {HANDLERS}")
+    b = Path(tmp) / "bin"
+    b.mkdir()
+    (b / "docker").write_text(f'#!/bin/sh\ncase "$1" in\n  ps) printf "%s" "{ps_out}" ;;\n  kill) echo "$*" >> "{b}/kills"; exit {kill_rc} ;;\n  *) exit 64 ;;\nesac\n')
+    (b / "docker").chmod(0o755)
+    env = dict(os.environ, PATH=f"{b}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+    p = subprocess.run(["sh", "-c", handler[0]["ansible.builtin.shell"]], capture_output=True, text=True, env=env, timeout=60)
+    kills = (b / "kills").read_text() if (b / "kills").exists() else ""
+    return p, kills
+
+
+class ReloadHandler(unittest.TestCase):
+    def test_a_failed_reload_fails_and_names_the_manual_reload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p, kills = run_reload_handler(tmp, "abc123\n", 1)
+            self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("docker kill -s HUP abc123", p.stderr)
+            self.assertEqual(kills, "kill -s HUP abc123\n")
+        self.assertNotIn("failed_when", [h for h in yaml.safe_load(HANDLERS.read_text())
+                                         if h.get("name") == "reload prometheus for enrolment-watch"][0])
+
+    def test_a_reload_that_works_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p, kills = run_reload_handler(tmp, "abc123\n", 0)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("reloaded", p.stdout)
+            self.assertEqual(kills, "kill -s HUP abc123\n")
+
+    def test_no_prometheus_container_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p, kills = run_reload_handler(tmp, "", 0)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("skipped", p.stdout)
+            self.assertEqual(kills, "")
+
+
 def role_preflight(path):
     """Run the role's 'read the textfile dir' and 'must be an existing directory'
     tasks against path. Returns (failed, message)."""
@@ -173,6 +217,23 @@ class RolePreflight(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             failed, msg = role_preflight(Path(tmp))
             self.assertFalse(failed, msg)
+
+    def test_a_link_to_a_directory_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "textfile"
+            target.mkdir()
+            link = Path(tmp) / "link"
+            link.symlink_to(target)
+            failed, msg = role_preflight(link)
+            self.assertFalse(failed, msg)
+
+    def test_a_link_to_nothing_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp) / "link"
+            link.symlink_to(Path(tmp) / "no-such-textfile-dir")
+            failed, msg = role_preflight(link)
+            self.assertTrue(failed)
+            self.assertIn(str(link), msg)
 
 
 @unittest.skipIf(shutil.which("ansible-playbook") is None and os.environ.get("GOAT_TEST_REQUIRE_ANSIBLE") != "1",
