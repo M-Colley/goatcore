@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -70,8 +71,20 @@ type Agent struct {
 	op sync.Mutex // serializes changes, pulls and applies
 	mu sync.Mutex // guards the fields below
 
-	gen          *generation.Generation
-	genRaw       []byte
+	gen    *generation.Generation
+	genRaw []byte
+	// floor is the highest generation this pod has kept. It is recorded in the state directory
+	// and next to the live router configuration, apart from generation.json, so that a saved
+	// generation that fell behind is known as such after a restart.
+	floor int64
+	// stale: the saved generation is lower than floor. It is not held and no source is carried
+	// until a generation at or above floor arrives.
+	stale bool
+	// unsaved: the held generation is not, or not wholly, on disk; the save is tried again at
+	// each tick.
+	unsaved bool
+	// stateErr says why stale or unsaved is set; empty otherwise.
+	stateErr     string
 	archive      map[string]rules.Archived
 	lastContact  time.Time
 	lastPull     time.Time
@@ -152,7 +165,33 @@ func portalClient(cfg *config.Config) (*http.Client, error) {
 	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: tc}}, nil
 }
 
-func (a *Agent) genPath() string     { return filepath.Join(a.cfg.StateDir, "generation.json") }
+func (a *Agent) genPath() string { return filepath.Join(a.cfg.StateDir, "generation.json") }
+
+// floorPaths names the two records of the highest generation kept. The second sits beside the
+// live router configuration: a pod that could write the router's files for a removal could
+// write it too, whatever happened to the state directory.
+func (a *Agent) floorPaths() []string {
+	return []string{
+		filepath.Join(a.cfg.StateDir, "generation.floor"),
+		filepath.Join(filepath.Dir(a.cfg.Router.Config), ".carriage-generation.floor"),
+	}
+}
+
+func readFloor(path string) (int64, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 -- derived from the configuration
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("generation floor: %w", err)
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("generation floor %s does not hold a generation number", path)
+	}
+	return n, nil
+}
+
 func (a *Agent) archivePath() string { return filepath.Join(a.cfg.StateDir, "central-archive.json") }
 
 func (a *Agent) loadState() error {
@@ -167,6 +206,27 @@ func (a *Agent) loadState() error {
 			return fmt.Errorf("saved generation %s no longer verifies: %w", a.genPath(), err)
 		}
 		a.gen, a.genRaw = g, raw
+	}
+	for _, p := range a.floorPaths() {
+		n, err := readFloor(p)
+		if err != nil {
+			return err
+		}
+		a.floor = max(a.floor, n)
+	}
+	switch {
+	case a.gen == nil && a.floor > 0:
+		a.stateErr = fmt.Sprintf("no saved generation, and this pod applied generation %d", a.floor)
+	case a.gen != nil && a.gen.Generation < a.floor:
+		a.stateErr = fmt.Sprintf("the saved generation %d is older than generation %d, which this pod applied", a.gen.Generation, a.floor)
+	case a.gen != nil:
+		a.floor = a.gen.Generation
+	}
+	if a.stateErr != "" {
+		// An older generation may admit a source the later one removed: it is refused, signed or not.
+		a.stateErr += fmt.Sprintf("; no source is carried until generation %d or a later one arrives", a.floor)
+		a.gen, a.genRaw, a.stale = nil, nil, true
+		a.Log.Printf("%s", a.stateErr)
 	}
 	if _, err := os.Stat(a.suspendedPath()); err == nil {
 		a.suspended = true
@@ -244,6 +304,11 @@ func (a *Agent) Render() ([]byte, rules.Result, error) {
 	if a.gen != nil {
 		read = a.gen.Read
 	}
+	if a.stale {
+		// Local rules were made under a generation this pod no longer holds; a later one may
+		// have decided them. No source is carried and none reads through the pod.
+		res.Effective, read = nil, nil
+	}
 	a.mu.Unlock()
 	out, err := acl.Render(base, res.Effective, read, acl.Options{
 		PodSlot: a.cfg.PodSlot, HealthKey: a.cfg.HealthKey(), Reserved: reserved,
@@ -256,6 +321,9 @@ func (a *Agent) Render() ([]byte, rules.Result, error) {
 func (a *Agent) Reconcile(ctx context.Context) error {
 	a.op.Lock()
 	defer a.op.Unlock()
+	if err := a.saveHeld(); err != nil {
+		a.Log.Printf("%v", err)
+	}
 	return a.reconcileLocked(ctx)
 }
 
@@ -392,14 +460,18 @@ func (a *Agent) Adopt(ctx context.Context, raw []byte) error {
 	defer a.op.Unlock()
 	a.mu.Lock()
 	prev, prevRaw, rejected := a.gen, a.genRaw, a.rejectedGen
+	floor, wasStale := a.floor, a.stale
 	a.mu.Unlock()
+	if prev == nil && g.Generation < floor {
+		return fmt.Errorf("generation %d is lower than the %d this pod applied", g.Generation, floor)
+	}
 	if prev != nil {
 		switch {
 		case g.Generation < prev.Generation:
 			return fmt.Errorf("generation %d is lower than the %d this pod holds", g.Generation, prev.Generation)
 		case g.Generation == prev.Generation:
 			if a.sameDocument(raw, prevRaw) {
-				return nil
+				return a.saveHeld()
 			}
 			return fmt.Errorf("generation %d differs from the copy this pod holds", g.Generation)
 		}
@@ -411,24 +483,28 @@ func (a *Agent) Adopt(ctx context.Context, raw []byte) error {
 	newArchive := rules.NextArchive(a.archive, prev, g, now, a.cfg.Reactivation())
 	a.mu.Lock()
 	oldArchive := a.archive
-	a.gen, a.genRaw, a.archive = g, raw, newArchive
+	a.gen, a.genRaw, a.archive, a.stale = g, raw, newArchive, false
 	a.mu.Unlock()
 	if a.takesAway() {
-		// Kept even when the router rejects it: going back to the previous generation would
-		// admit a source this one removed.
-		if err := a.persist(raw, newArchive); err != nil {
-			a.Log.Printf("generation %d: %v", g.Generation, err)
+		// Kept even when the router rejects it or the save fails: going back to the previous
+		// generation would admit a source this one removed.
+		saveErr := a.persist(g.Generation, raw, newArchive)
+		if saveErr != nil {
+			a.Log.Printf("generation %d: %v", g.Generation, saveErr)
 		}
 		a.signalRules()
 		if err := a.reconcileLocked(ctx); err != nil {
-			return fmt.Errorf("generation %d adopted, not running: %w", g.Generation, err)
+			return errors.Join(fmt.Errorf("generation %d adopted, not running: %w", g.Generation, err), saveErr)
+		}
+		if saveErr != nil {
+			return fmt.Errorf("generation %d applied to the router, not saved: %w", g.Generation, saveErr)
 		}
 		a.Log.Printf("generation %d adopted (%d sources)", g.Generation, len(g.Sources))
 		return nil
 	}
 	if err := a.reconcileLocked(ctx); err != nil {
 		a.mu.Lock()
-		a.gen, a.genRaw, a.archive, a.rejectedGen = prev, prevRaw, oldArchive, g.Generation
+		a.gen, a.genRaw, a.archive, a.rejectedGen, a.stale = prev, prevRaw, oldArchive, g.Generation, wasStale
 		a.mu.Unlock()
 		// Bring the router back in line with the generation still held.
 		if rerr := a.reconcileLocked(ctx); rerr != nil {
@@ -436,8 +512,8 @@ func (a *Agent) Adopt(ctx context.Context, raw []byte) error {
 		}
 		return fmt.Errorf("generation %d not applied: %w", g.Generation, err)
 	}
-	if err := a.persist(raw, newArchive); err != nil {
-		return err
+	if err := a.persist(g.Generation, raw, newArchive); err != nil {
+		return fmt.Errorf("generation %d applied to the router, not saved: %w", g.Generation, err)
 	}
 	a.signalRules()
 	a.Log.Printf("generation %d adopted (%d sources)", g.Generation, len(g.Sources))
@@ -459,17 +535,48 @@ func (a *Agent) takesAway() bool {
 	return a.suspended || acl.Removes(live, out)
 }
 
-func (a *Agent) persist(raw []byte, archive map[string]rules.Archived) error {
+// persist saves generation n as the one this pod holds: both floor records first, then the
+// generation and the archive. Every write is tried and any failure is returned; the pod then
+// reports state_error and tries again at each tick. With either floor record written, a restart
+// that finds an older generation.json carries no source instead of rendering it.
+func (a *Agent) persist(n int64, raw []byte, archive map[string]rules.Archived) error {
+	var errs []error
+	for _, p := range a.floorPaths() {
+		if err := writeAtomic(p, []byte(strconv.FormatInt(n, 10)+"\n")); err != nil {
+			errs = append(errs, fmt.Errorf("persist generation floor: %w", err))
+		}
+	}
 	if err := writeAtomic(a.genPath(), raw); err != nil {
-		return fmt.Errorf("persist generation: %w", err)
+		errs = append(errs, fmt.Errorf("persist generation: %w", err))
 	}
-	arch, err := json.Marshal(archive)
+	if arch, err := json.Marshal(archive); err != nil {
+		errs = append(errs, err)
+	} else if err := writeAtomic(a.archivePath(), arch); err != nil {
+		errs = append(errs, fmt.Errorf("persist archive: %w", err))
+	}
+	err := errors.Join(errs...)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.floor = max(a.floor, n)
+	a.unsaved, a.stateErr = err != nil, ""
 	if err != nil {
-		return err
+		a.stateErr = fmt.Sprintf("generation %d is held but not saved: %v", n, err)
 	}
-	if err := writeAtomic(a.archivePath(), arch); err != nil {
-		return fmt.Errorf("persist archive: %w", err)
+	return err
+}
+
+// saveHeld saves the held generation again when an earlier save failed.
+func (a *Agent) saveHeld() error {
+	a.mu.Lock()
+	gen, raw, archive, unsaved := a.gen, a.genRaw, a.archive, a.unsaved
+	a.mu.Unlock()
+	if !unsaved || gen == nil {
+		return nil
 	}
+	if err := a.persist(gen.Generation, raw, archive); err != nil {
+		return fmt.Errorf("generation %d not saved: %w", gen.Generation, err)
+	}
+	a.Log.Printf("generation %d saved", gen.Generation)
 	return nil
 }
 
@@ -966,6 +1073,9 @@ type Status struct {
 	GenerationAgeSecs *int64     `json:"generation_age_seconds"`
 	LastApply         *time.Time `json:"last_apply"`
 	LastApplyError    string     `json:"last_apply_error,omitempty"`
+	// StateError: the held generation is not saved, or the saved one is older than a generation
+	// this pod applied and is refused (no source is carried).
+	StateError string `json:"state_error,omitempty"`
 	// Suspended: a removal could not be applied, so the pod carries no source.
 	Suspended bool `json:"suspended"`
 	// SourcesCarried counts the sources the running router admits; null when what it runs is not
@@ -1007,6 +1117,7 @@ func (a *Agent) Status() Status {
 	st := Status{
 		PodSlot: a.cfg.PodSlot, LastContact: tp(a.lastContact), LastPullError: a.lastPullErr,
 		LastApply: tp(a.lastApply), LastApplyError: a.lastApplyErr, LastUploadError: a.uploadErr, Suspended: a.suspended,
+		StateError:  a.stateErr,
 		MaxRuleDays: a.cfg.MaxRuleDays, MaxRuleHours: a.cfg.MaxRuleDays * 24, ReactivationDays: a.cfg.ReactivationDays,
 		LocalAuthority: []generation.Authority{},
 	}
@@ -1160,6 +1271,8 @@ func (a *Agent) Health() HealthEnvelope {
 		h.SampleCount = *st.SourcesCarried
 	}
 	switch {
+	case st.StateError != "":
+		h.OverallColor = "red"
 	case st.Generation == 0:
 		h.OverallColor = "unmetered"
 	case st.LastApplyError != "":
