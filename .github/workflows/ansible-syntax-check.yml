@@ -382,6 +382,9 @@ jobs:
           BASE="$BASE_SHA" bash ops/ansible/roles/spock-hub-directives/tests/portal-reassert.sh
           BASE="$BASE_SHA" bash ops/ansible/roles/budget-notify/tests/unit-render.sh
 
+      - name: spock-hub-directives removes its NetBird token file on a run with no token (localhost only)
+        run: bash ops/ansible/roles/spock-hub-directives/tests/token-absent.sh
+
       - name: Peering leaves read back from the running edge and republisher containers (stand-in docker, localhost only)
         run: bash ops/ansible/tests/leaf-readback/test-leaf-readback.sh
 

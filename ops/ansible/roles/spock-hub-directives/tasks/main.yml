@@ -55,6 +55,15 @@
   become: true
   when: spock_hub_directives_netbird_token | length > 0
 
+# With no token, a file an earlier run wrote would keep netbird_push working;
+# remove it so the directive is refused with GB-575, as the role says.
+- name: Remove this site's NetBird API token file when no token is supplied
+  ansible.builtin.file:
+    path: "{{ spock_hub_directives_netbird_token_file }}"
+    state: absent
+  become: true
+  when: spock_hub_directives_netbird_token | length == 0
+
 - name: Install systemd units
   ansible.builtin.template:
     src: "{{ item }}.j2"

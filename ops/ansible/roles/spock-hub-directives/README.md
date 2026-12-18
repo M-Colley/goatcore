@@ -23,6 +23,7 @@ name) in the goatnet's group_vars. It acts on other sites only by inserting rows
 `https://<public_mgmt_fqdn>`) with the site's existing NetBird API token, `<SITE>_NB_API_TOKEN`
 from the operator's environment when the role runs, which the role writes to
 `/etc/spock-hub-directives.netbird-token` (root, 0600); the env file names only the file.
+A run with no token removes that file, so a token an earlier run wrote is not used.
 With no URL or token the directive is recorded `refused` with GB-575, counted in
 `goat_hub_directives_unconfigured_total`, and the run exits 2: supply the token, re-run the
 role, and issue a new `netbird_push` at the hub. Every site installs the ledger SQL that
