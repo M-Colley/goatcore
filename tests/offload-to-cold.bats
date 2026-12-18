@@ -111,6 +111,8 @@ PY
     mkdir -p "$STORE/${rest[2]}"
     cp -R "$STORE/${rest[1]}/." "$STORE/${rest[2]}/" ;;
   cp)
+    # MC_FAIL_CP_TO=<path>: the upload to that path fails, as an interrupted run would.
+    [ "${rest[2]}" = "${MC_FAIL_CP_TO:-}" ] && exit 1
     mkdir -p "$(dirname "$STORE/${rest[2]}")"
     cp "${rest[1]}" "$STORE/${rest[2]}" ;;
   retention) exit 0 ;;
@@ -223,6 +225,18 @@ for l in open(sys.argv[1]):
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema_version"])' "$TARGET/manifests/${DATASET}.json"
   [ "$output" = 2 ]
+}
+
+@test "a run that stops before the manifest upload leaves the earlier manifest current" {
+  seed_versioned_source
+  mkdir -p "$TARGET/manifests"
+  printf '{"schema_version": 1, "source": {"bucket": "audit-integrity"}, "coverage": {"object_count": 2}}\n' \
+    > "$TARGET/manifests/${DATASET}.json"
+  MC_FAIL_CP_TO="local/${DATASET}-cold-storage/manifests/${DATASET}.json" offload
+  [ "$status" -ne 0 ]
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema_version"])' "$TARGET/manifests/${DATASET}.json"
+  [ "$output" = 1 ]
+  [ -f "$TARGET/manifests/${DATASET}.objects.ndjson" ]
 }
 
 @test "the two printed check commands work for a key that contains a space" {

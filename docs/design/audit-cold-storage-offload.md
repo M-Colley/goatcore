@@ -276,8 +276,13 @@ Each offload writes one manifest sidecar at
 | 2 (built) | the SHA-256 of the object's bytes | `source.object_count`, `source.version_count`, `source.delete_marker_count` |
 | 1 | can be the object's ETag: do not check bytes against it | can be absent; the count is then `coverage.object_count` |
 
-Running the offload again for a version 1 dataset replaces its manifest and
-ledger with version 2.
+Running the offload again for a version 1 dataset makes version 2 its current
+manifest and ledger; the version 1 objects stay as noncurrent versions until
+their retention ends. The script uploads the ledger before the manifest, so a
+run that stops between the two leaves the earlier manifest current; the
+manifest records the digest of the ledger it describes
+(`sha256_of_manifest_of_objects`), so a reader can reject a pair that does not
+match.
 
 The manifest does not yet hold these fields (designed): the first and last
 event times, the vendor keys covered, the site id, the operator's token
