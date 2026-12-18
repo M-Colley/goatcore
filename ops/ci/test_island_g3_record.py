@@ -260,7 +260,7 @@ class Record(unittest.TestCase):
         self.delay_step("        run: ops/postgres/spock/tests/partition-harness/run.sh portal-c1-a\n",
                         "    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n    permissions:\n      contents: read\n",
                         "name: h\non: push\nconcurrency: x\npermissions:\n  contents: read\n")
-        wf.write_text(wf.read_text().replace(DELAY_ENV, DELAY_ENV + "          HARNESS_DELAY_SECONDS: '15'\n"))
+        wf.write_text(wf.read_text().replace(DELAY_ENV, DELAY_ENV + "          HARNESS_DELAY_SECONDS: '25'\n"))
         self.assertEqual(g3.compute()["1"], [])
 
     def test_a_step_before_the_delay_step_only_prepares_the_harness(self):
@@ -313,7 +313,7 @@ class Record(unittest.TestCase):
         "        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true\n"
         "      - name: The postgres-spock image\n"
         "        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness\n")
-    REAL_ENV = "          IMAGE: postgres-spock:harness\n          HARNESS_MODE: delay\n          HARNESS_DELAY_SECONDS: '15'\n"
+    REAL_ENV = "          IMAGE: postgres-spock:harness\n          HARNESS_MODE: delay\n          HARNESS_DELAY_SECONDS: '25'\n"
 
     def real_shape(self, pre=None, env=None):
         run = "        run: ops/postgres/spock/tests/partition-harness/run.sh portal-c1-a\n"
@@ -355,7 +355,7 @@ class Record(unittest.TestCase):
         (self.root / g3.SCENARIOS / "portal-c1-a.sh").write_text("#!/bin/sh\n")
         for why, env in {
             "another image": self.REAL_ENV.replace("IMAGE: postgres-spock:harness", "IMAGE: other:latest"),
-            "another delay": self.REAL_ENV.replace("HARNESS_DELAY_SECONDS: '15'", "HARNESS_DELAY_SECONDS: '1'"),
+            "another delay": self.REAL_ENV.replace("HARNESS_DELAY_SECONDS: '25'", "HARNESS_DELAY_SECONDS: '1'"),
         }.items():
             self.real_shape(env=env)
             with self.assertRaises(g3.Refused, msg=why):

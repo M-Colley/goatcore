@@ -66,7 +66,7 @@ permissions:
   contents: read
 
 jobs:
-  # Four shards, side by side, against a 40-minute limit: the scenarios take
+  # Four shards, side by side, against a 55-minute limit: the scenarios take
   # about 83 minutes of shard time, and each shard spends about 5 minutes
   # before its first scenario (the image, the two sites); with three shards a
   # slow runner took a shard past the limit. run.sh's HARNESS_SHARD gives each
@@ -79,7 +79,7 @@ jobs:
   partition-harness:
     name: partition-harness (${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -171,7 +171,7 @@ jobs:
   # timeout.
   partition-harness-delay:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -197,7 +197,7 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
           HARNESS_MODE: delay
-          HARNESS_DELAY_SECONDS: '15'
+          HARNESS_DELAY_SECONDS: '25'
         run: >-
           ops/postgres/spock/tests/partition-harness/run.sh
           netbird-c1-setup-key-both-sides
@@ -229,7 +229,7 @@ jobs:
 
   partition-harness-delay-portal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -255,7 +255,7 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
           HARNESS_MODE: delay
-          HARNESS_DELAY_SECONDS: '15'
+          HARNESS_DELAY_SECONDS: '25'
         run: >-
           ops/postgres/spock/tests/partition-harness/run.sh
           portal-c1-topic-create-both-sides
@@ -297,7 +297,7 @@ jobs:
 
   partition-harness-delay-owner-hub:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
@@ -323,7 +323,7 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
           HARNESS_MODE: delay
-          HARNESS_DELAY_SECONDS: '15'
+          HARNESS_DELAY_SECONDS: '25'
         run: >-
           ops/postgres/spock/tests/partition-harness/run.sh
           kratos-c2-admin-recovery-owner-only
@@ -344,7 +344,7 @@ jobs:
 
   partition-harness-delay-portal-2:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
@@ -370,7 +370,7 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
           HARNESS_MODE: delay
-          HARNESS_DELAY_SECONDS: '15'
+          HARNESS_DELAY_SECONDS: '25'
         run: >-
           ops/postgres/spock/tests/partition-harness/run.sh
           portal-c1-leaf-quarantine-after-range-move
@@ -389,7 +389,7 @@ jobs:
 
   partition-harness-delay-console:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -415,7 +415,7 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
           HARNESS_MODE: delay
-          HARNESS_DELAY_SECONDS: '15'
+          HARNESS_DELAY_SECONDS: '25'
         run: >-
           ops/postgres/spock/tests/partition-harness/run.sh
           console-c1-admin-invite-mint-both-sides

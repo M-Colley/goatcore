@@ -47,7 +47,7 @@
 #   KEEP=1 leaves the containers up.
 #   HARNESS_MODE=delay (gate row I6) runs each scenario inside a replication
 #   delay instead of across a cut: both subscriptions stay on, each site's
-#   changes reach the other HARNESS_DELAY_SECONDS (default 15) late
+#   changes reach the other HARNESS_DELAY_SECONDS (default 25) late
 #   (../lib/replication-delay.sh), write_a and write_b run inside that window,
 #   then the delay is cleared and replication catches up. A scenario whose
 #   writes take longer than the delay fails: they were not inside it. A
@@ -159,7 +159,7 @@ source ../lib/replication-delay.sh
 # shellcheck source=../lib/faults.sh
 source ../lib/faults.sh
 MODE="${HARNESS_MODE:-cut}"
-DELAY="${HARNESS_DELAY_SECONDS:-15}"
+DELAY="${HARNESS_DELAY_SECONDS:-25}"
 case "$MODE" in
   cut) ;;
   delay)

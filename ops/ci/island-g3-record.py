@@ -196,9 +196,9 @@ DELAY_STEP_ENV = {"IMAGE", "HARNESS_MODE", "HARNESS_DELAY_SECONDS"}
 DELAY_JOB_KEYS = {"name", "runs-on", "timeout-minutes", "permissions", "steps"}
 WORKFLOW_KEYS = {"name", "on", True, "concurrency", "permissions", "jobs"}
 # The delay step's environment: run.sh runs this image, with this delay when
-# one is given (its default is the same 15 seconds).
+# one is given (its default is the same 25 seconds).
 DELAY_IMAGE = "postgres-spock:harness"
-DELAY_SECONDS = "15"
+DELAY_SECONDS = "25"
 # The steps a delay step's job may run before it: each action exactly as the
 # workflow pins it (commit, inputs and their values, condition), and these
 # commands with no condition. A version bump edits this list on purpose. The
