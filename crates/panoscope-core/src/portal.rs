@@ -4217,10 +4217,10 @@ impl PortalClient {
         }
     }
 
-    /// `DELETE /api/vendors/{vendor}/topics/{id}` — retire a topic.
-    /// Portal-side semantics decide soft-vs-hard retention (the goat-
-    /// cli passes `?hard=true` for the operator's explicit purge
-    /// request; the portal may still refuse based on audit-tail policy).
+    /// `DELETE /api/vendors/{vendor}/topics/{id}` — retire a topic: its
+    /// row stays and its key stays taken. With `hard`, `?purge=true`
+    /// removes the row, its schemas and its code examples, and frees the
+    /// key. `purge` is the only query key the portal reads here.
     pub async fn delete_topic(&self, vendor: &str, id: i64, hard: bool) -> Result<(), PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
         let url = self
@@ -4230,7 +4230,7 @@ impl PortalClient {
                     "/{}/topics/{}{}",
                     vendor,
                     id,
-                    if hard { "?hard=true" } else { "" }
+                    if hard { "?purge=true" } else { "" }
                 ),
             )
             .await;

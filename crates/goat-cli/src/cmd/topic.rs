@@ -62,13 +62,13 @@ pub enum TopicCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Delete a topic. Default is soft delete (portal-side semantics);
-    /// `--hard` passes `?hard=true` and the portal may refuse based on
-    /// audit-tail retention policy.
+    /// Delete a topic. By default the portal retires it: the topic leaves
+    /// the list, its record stays and its key stays taken. `--hard` removes
+    /// the record, its schemas and its code examples, and frees the key.
     Delete {
         /// Topic key (e.g. `org11x/observations/v1`).
         key: String,
-        /// Hard delete (default is soft / deprecate).
+        /// Remove the topic for good and free its key (default: retire it).
         #[arg(long)]
         hard: bool,
         /// Skip confirmation prompt.
@@ -576,7 +576,7 @@ async fn delete(
             "dry-run: DELETE <portal>/api/orgs/{}/topics/{}{}",
             topic.vendor_prefix,
             topic.id,
-            if hard { "?hard=true" } else { "" }
+            if hard { "?purge=true" } else { "" }
         );
         return Ok(());
     }
@@ -608,7 +608,7 @@ async fn delete(
     if narrator.is_enabled() {
         let path = if hard {
             format!(
-                "/api/orgs/{}/topics/{}?hard=true",
+                "/api/orgs/{}/topics/{}?purge=true",
                 topic.vendor_prefix, topic.id
             )
         } else {

@@ -1560,7 +1560,7 @@ List, show, create, or delete topics.
 - [`goat topic ls`](#goat-topic-ls) — List topics. Optional prefix arg drilldown (e.g. `org11x` or `org11x/observations`); without it, lists across all orgs
 - [`goat topic show`](#goat-topic-show) — Show one topic's full record (key, format, schema, last publish)
 - [`goat topic create`](#goat-topic-create) — Create a new topic in the portal. Requires the profile's Bearer token to have org-prefix authority server-side
-- [`goat topic delete`](#goat-topic-delete) — Delete a topic. Default is soft delete (portal-side semantics); `--hard` passes `?hard=true` and the portal may refuse based on audit-tail retention policy
+- [`goat topic delete`](#goat-topic-delete) — Delete a topic. By default the portal retires it: the topic leaves the list, its record stays and its key stays taken. `--hard` removes the record, its schemas and its code examples, and frees the key
 - [`goat topic export`](#goat-topic-export) — Export an org's topics as a bulk file (the interactive state-as-code on-ramp). Prints to stdout; redirect to a file
 - [`goat topic import`](#goat-topic-import) — Import topics from a bulk file (the shape `export` produces). Reads from a file or stdin. `--dry-run` previews the diff (create/update/unchanged/retire) without applying
 
@@ -1618,7 +1618,7 @@ Create a new topic in the portal. Requires the profile's Bearer token to have or
 
 ## `goat topic delete`
 
-Delete a topic. Default is soft delete (portal-side semantics); `--hard` passes `?hard=true` and the portal may refuse based on audit-tail retention policy
+Delete a topic. By default the portal retires it: the topic leaves the list, its record stays and its key stays taken. `--hard` removes the record, its schemas and its code examples, and frees the key
 
 **Arguments**
 
@@ -1630,7 +1630,7 @@ Delete a topic. Default is soft delete (portal-side semantics); `--hard` passes 
 
 | Flag | Description | Default |
 |---|---|---|
-| `--hard` | Hard delete (default is soft / deprecate) |  |
+| `--hard` | Remove the topic for good and free its key (default: retire it) |  |
 | `--yes, -y` | Skip confirmation prompt |  |
 | `--dry-run` | Don't actually DELETE — print what would happen and exit 0 |  |
 
@@ -1868,7 +1868,7 @@ Named `org` since the ADR 1052 vendor→org rename; `vendor` stays a hidden alia
 **Subcommands**
 
 - [`goat admin org create`](#goat-admin-org-create) — Create a new org in the portal. Admin-gated server-side
-- [`goat admin org delete`](#goat-admin-org-delete) — Revoke an org. Portal refuses with 409 if the org still has non-retired topics — retire them first via `goat topic delete --hard <key>`
+- [`goat admin org delete`](#goat-admin-org-delete) — Revoke an org. Portal refuses with 409 if the org still has non-retired topics — retire them first via `goat topic delete <key>`
 - [`goat admin org tree`](#goat-admin-org-tree) — Render the org registry as a tree (roots, children indented), with kind/nation/aliases/status. Read-only
 - [`goat admin org suggest`](#goat-admin-org-suggest) — Fuzzy-match a typed org name against the registry (ADR 1112 §7). NEVER auto-merges — similar spelling is not the same org; this ranks candidates for a human to judge. 404 = matching not enabled here
 - [`goat admin org register`](#goat-admin-org-register) — Register an org in the registry (deliberate act; audited). Use `--despite <candidate>` for every suggest candidate you reviewed and judged DISTINCT — recorded as negative pairs so that pairing is never re-suggested as a top candidate
@@ -1899,7 +1899,7 @@ Create a new org in the portal. Admin-gated server-side
 
 ## `goat admin org delete`
 
-Revoke an org. Portal refuses with 409 if the org still has non-retired topics — retire them first via `goat topic delete --hard <key>`
+Revoke an org. Portal refuses with 409 if the org still has non-retired topics — retire them first via `goat topic delete <key>`
 
 **Arguments**
 

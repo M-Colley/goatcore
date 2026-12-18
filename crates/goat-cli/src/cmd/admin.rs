@@ -936,7 +936,7 @@ pub enum VendorCmd {
     },
     /// Revoke an org. Portal refuses with 409 if the org still
     /// has non-retired topics — retire them first via `goat topic
-    /// delete --hard <key>`.
+    /// delete <key>`.
     Delete {
         prefix: String,
         /// Skip confirmation prompt.
@@ -1632,7 +1632,7 @@ pub async fn run(ctx: &super::Ctx, op: AdminCmd) -> anyhow::Result<()> {
                     Err(PortalError::Http { status, .. }) if status.as_u16() == 409 => {
                         anyhow::bail!(
                             "portal refused: org `{prefix}` has non-retired topics — \
-                             retire them first via `goat topic delete --hard <key>`"
+                             retire them first via `goat topic delete <key>`"
                         )
                     }
                     Err(e) => Err(super::vendor::map_portal_err(e)),
