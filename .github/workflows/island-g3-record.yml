@@ -11,6 +11,12 @@ name: island-g3-record
 # (main plus the entries ahead plus this one) against origin/main, so it can
 # be a required check. It reads no pull request context.
 # docs/design/ci-discipline.md, "Merge queue".
+#
+# The public repository does not run the record check (vars.GOAT_PUBLISH is
+# 'true' only there): its GITHUB_TOKEN cannot read the private repository's
+# runs, which the attestations name, and the private merge queue has checked
+# each commit the mirror brings. docs/design/ci-discipline.md, "Jobs that run
+# in one repository only".
 
 on:
   pull_request:
@@ -42,6 +48,7 @@ jobs:
       - name: install the G3 record's YAML reader
         run: python3 -I -m pip install --quiet --require-hashes --no-deps -r ops/ci/pip/requirements-ci-python.txt
       - name: the island write-class G3 record is current
+        if: vars.GOAT_PUBLISH != 'true'
         env:
           # Two Actions API reads per attestation (actions: read), on this step only.
           GITHUB_TOKEN: ${{ github.token }}

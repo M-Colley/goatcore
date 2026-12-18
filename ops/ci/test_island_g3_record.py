@@ -725,14 +725,18 @@ class Record(unittest.TestCase):
         self.assertEqual([s for s in steps if "GITHUB_TOKEN" in (s.get("env") or {})], verify)
         checkout = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
         self.assertEqual(checkout[0]["with"]["fetch-depth"], 0)
-        # Nothing lets the check be skipped or its failure pass.
+        # The check is skipped on the public repository only, whose token cannot
+        # read the private repository's runs; nothing else lets it be skipped
+        # or its failure pass.
+        self.assertEqual(verify[0].get("if"), "vars.GOAT_PUBLISH != 'true'")
         self.assertEqual(verify[0]["run"], "python3 ops/ci/island-g3-record.py --verify")
         # Nor a shell of its own, here or in defaults.
         self.assertEqual(set(wf), {"name", True, "permissions", "concurrency", "jobs"})
         for job in wf["jobs"].values():
             self.assertEqual(set(job), {"runs-on", "timeout-minutes", "steps"})
             for s in job["steps"]:
-                self.assertFalse({"if", "continue-on-error", "shell"} & set(s), s)
+                allowed = {"if"} if s is verify[0] else set()
+                self.assertFalse(({"if", "continue-on-error", "shell"} - allowed) & set(s), s)
 
     def test_every_python_the_harness_and_record_workflows_run_ignores_the_working_directory(self):
         # python3 -m <module> would import <module> from the repository root,
