@@ -28,14 +28,15 @@ BROKEN = {
 
 
 class BrokenManifest(unittest.TestCase):
-    def run_main(self, manifest: bytes | None, *flags: str) -> tuple[int, str, bool]:
+    def run_main(self, manifest: bytes | None, *flags: str,
+                 name: str = "tomas.yml") -> tuple[int, str, bool]:
         """(exit code, stderr, whether either output file was written)."""
         with tempfile.TemporaryDirectory() as td:
             env = Path(td) / "manifests" / "zagros"
             env.mkdir(parents=True)
             (env / "amira.yml").write_text(GOOD)
             if manifest is not None:
-                (env / "tomas.yml").write_bytes(manifest)
+                (env / name).write_bytes(manifest)
             outputs = (Path(td) / "out" / "roster.md", Path(td) / "out" / "roster.json")
             argv = ["gen-roster.py", "--env", "zagros", "--org-source", "manifests",
                     "--manifests-dir", str(env.parent), *flags]
@@ -58,6 +59,10 @@ class BrokenManifest(unittest.TestCase):
                     self.assertEqual((rc, wrote), (2, False))
                     self.assertIn("tomas.yml", err)
                     self.assertNotIn("amira.yml", err)
+
+    def test_a_macos_sidecar_file_is_not_a_manifest(self):
+        rc, err, wrote = self.run_main(b"\x00\x05\x16\x07", name="._amira.yml")
+        self.assertEqual((rc, wrote), (0, True), err)
 
 
 if __name__ == "__main__":

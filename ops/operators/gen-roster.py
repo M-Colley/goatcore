@@ -296,12 +296,14 @@ def _manifest_paths(base: Path, env: str | None = None) -> list[Path]:
     subfolders — the controller-side union. Mirrors validate.py's gatherer.
     """
     if env:
-        return sorted((base / env).glob("*.yml"))
-    paths = list(base.glob("*.yml"))
-    for sub in base.iterdir():
-        if sub.is_dir() and sub.name not in _NON_ENV_SUBDIRS:
-            paths += sub.glob("*.yml")
-    return sorted(paths)
+        paths = list((base / env).glob("*.yml"))
+    else:
+        paths = list(base.glob("*.yml"))
+        for sub in base.iterdir():
+            if sub.is_dir() and sub.name not in _NON_ENV_SUBDIRS:
+                paths += sub.glob("*.yml")
+    # macOS writes a ._<name> file beside a file it copies; it is no manifest.
+    return sorted(p for p in paths if not p.name.startswith("._"))
 
 
 class BrokenManifests(Exception):
