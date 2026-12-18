@@ -25,7 +25,7 @@
 #   - docs/design-assets/, docs/design-system/_origin/
 #   - ops/ci/check-no-agent-references.sh + .github/workflows/agent-references.yml
 #                                       (the guard itself necessarily names the patterns)
-#   - ops/secwatch/internal/analysis/claude.go, ops/scripts/translate-{ftl,po}.py
+#   - ops/secwatch/internal/analysis/claude.go
 #                                       (real integrations; see allowed() for why)
 #
 # NOT guarded here: the words "agent" or "assistant" in ordinary prose, which
@@ -88,8 +88,6 @@ allowed() {
     # split time (does the open repo carry that dependency?), not a scrub.
     # Tracked deliberately here so the list is visible rather than implicit.
     ops/secwatch/internal/analysis/claude.go) return 0 ;;
-    ops/scripts/translate-ftl.py) return 0 ;;
-    ops/scripts/translate-po.py) return 0 ;;
     # The knowledge-pack user guide tells a reader where to sign in to use the
     # pack with an AI assistant; naming the product's site is its purpose, not
     # a session link or an authorship trace.

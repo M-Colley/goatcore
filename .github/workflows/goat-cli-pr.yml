@@ -59,6 +59,7 @@ jobs:
             crates/goat-fun/**
             crates/goat-selfupdate/**
             ops/scripts/translate-ftl.py
+            ops/scripts/model_provider.py
             ops/postgres/spock/revocation-guard/kratos.sql
             ops/postgres/spock/tests/revoke-identity-role/**
             ops/ci/changed-paths.py
@@ -136,7 +137,7 @@ jobs:
           python3 ops/scripts/translate-ftl.py --self-test
           python3 ops/scripts/translate-ftl.py --check --catalog goat-cli --catalog goat-errors || {
             echo "::error::A message in English has no translation in some shipped language (docs/design/goat-cli-i18n.md §CLI catalog currency)."
-            echo "::error::Fill it: ops/scripts/translate-ftl.py --apply --catalog goat-cli --catalog goat-errors   (needs ANTHROPIC_API_KEY; or dispatch docs-translation-gate.yml with apply=true)"
+            echo "::error::Fill it: ops/scripts/translate-ftl.py --apply --catalog goat-cli --catalog goat-errors   (needs a model provider key, see ops/scripts/model_provider.py; or dispatch docs-translation-gate.yml with apply=true)"
             exit 1
           }
 

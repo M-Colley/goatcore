@@ -29,9 +29,6 @@
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
 export ADMIT_AUDIT_PASSWORD=""  # SECRET
 
-# .github/workflows/docs-translation-gate.yml, ops/scripts/translate-ftl.py …
-export ANTHROPIC_API_KEY=""  # SECRET
-
 # ops/rpi-base-image/00-prerequisites.sh, ops/rpi-base-image/01-flash.sh …
 export AUTHORIZED_KEYS_FILE=""  # SECRET
 
@@ -259,6 +256,15 @@ export GOAT_SECRET_STORE=""  # SECRET
 
 # ops/scripts/newsite-secret-store.py
 export GOAT_SECRET_VAULT=""  # SECRET
+
+# .github/workflows/docs-translation-gate.yml, ops/scripts/model_provider.py
+export GOAT_TRANSLATE_AZURE_OPENAI_KEY=""  # SECRET
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_BEDROCK_API_KEY=""  # SECRET
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_VERTEX_ACCESS_TOKEN=""  # SECRET
 
 # ops/enrollment/ca/yubikey_ca_hardware_test.go
 export GOAT_YUBIKEY_TEST_MGMT_KEY=""  # SECRET
@@ -2156,6 +2162,33 @@ export GOAT_STORE_WAIT_SECONDS=""
 
 # ops/enrollment/cmd/wg-cp0/bundle_create_invoke.go
 export GOAT_TLS_TRUST_ANCHOR=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_AZURE_OPENAI_DEPLOYMENT=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_AZURE_OPENAI_ENDPOINT=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_BEDROCK_MODEL=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_BEDROCK_REGION=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_MAX_OUTPUT=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_PROVIDER=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_VERTEX_LOCATION=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_VERTEX_MODEL=""
+
+# ops/scripts/model_provider.py
+export GOAT_TRANSLATE_VERTEX_PROJECT=""
 
 # ops/scripts/goat-image-import.sh
 export GOAT_TRUST_ANCHOR=""

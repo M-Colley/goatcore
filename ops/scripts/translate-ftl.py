@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""translate-ftl.py — Claude-assisted Fluent (.ftl) catalog translator for goat-cli.
+"""translate-ftl.py — machine-assisted Fluent (.ftl) catalog translator for goat-cli.
 
 Closes *binary-string drift*. English is the arbiter catalog
 (`crates/goat-cli/i18n/en/goat_cli.ftl`, ADR 1024). When a release adds new
@@ -11,15 +11,19 @@ show English inside otherwise-translated pages. The currency gate over the prose
 `.po` files can't see this (the drift is in `.ftl`, not the book).
 
 This tool finds the message-ids that exist in English but are missing from each
-locale and, with --apply, fills them via the Anthropic Messages API — preserving
-every contract token verbatim.
+locale and, with --apply, fills them through a model provider
+(ops/scripts/model_provider.py: Azure OpenAI by default, or Vertex AI Gemini, or
+AWS Bedrock with a non-Anthropic model) — preserving every contract token verbatim.
+The project does not use Anthropic model APIs in goat; model_provider.py refuses them.
 
   --check          Report missing ids per locale; exit non-zero if any drift. No API.
-  --apply          Translate the missing ids via Claude and write them back.
-                   Needs ANTHROPIC_API_KEY in the environment.
+  --apply          Translate the missing ids and write them back. Needs the
+                   provider's settings in the environment (model_provider.py).
+  --provider <p>   azure-openai (default) | vertex | bedrock; or GOAT_TRANSLATE_PROVIDER.
   --lang <code>    Restrict to one locale (repeatable). Default: every non-en,
                    non-easter-egg catalog under i18n/.
-  --model <id>     Model override (default: claude-sonnet-5-5).
+  --model <id>     Model, or the Azure deployment (default: the provider's setting, see
+                   model_provider.py).
 
 Machine-surface invariant (ADR 1024): backticked `tokens`, `{ $var }`
 interpolations, message-ids, and Fluent select-expression syntax are reproduced
@@ -28,21 +32,20 @@ carry the *same* contract tokens as its English source; a mismatch is refused an
 never written, so a bad translation fails loud rather than corrupting the catalog
 or leaking a localized command into the machine surface.
 
-Runs locally (operator's ANTHROPIC_API_KEY) or in CI (repo secret). Never shipped
+Runs locally (operator's provider key) or in CI (repo secret). Never shipped
 in the binary — the air-gap invariant (no runtime translation) is unchanged.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sys
-import time
-import urllib.error
-import urllib.request
 from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model_provider  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 # Every Fluent catalog set the CLIs ship (docs/design/goat-cli-i18n.md
@@ -98,8 +101,6 @@ LANG_NAMES = {
 }
 
 MSG_START = re.compile(r"^(-?[A-Za-z][A-Za-z0-9_-]*) *=")
-DEFAULT_MODEL = "claude-sonnet-5-5"
-API_URL = "https://api.anthropic.com/v1/messages"
 
 
 def parse_messages(path: Path) -> "tuple[dict[str, list[str]], list[str]]":
@@ -185,11 +186,11 @@ def locale_dirs(only: "list[str] | None") -> list[str]:
     return found
 
 
-def anthropic_translate(lang_code: str, en_blocks: "list[tuple[str, list[str]]]", model: str) -> dict[str, str]:
+def model_translate(lang_code: str, en_blocks: "list[tuple[str, list[str]]]",
+                    target: "model_provider.Target") -> dict[str, str]:
     """Translate the given English message blocks into lang_code. Returns
     id -> translated single-or-multi-line value text (without the `id = ` prefix
     for single-line; full block text for multiline)."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     lang_name = LANG_NAMES.get(lang_code, lang_code)
 
     source = "\n\n".join("\n".join(block) for _, block in en_blocks)
@@ -207,42 +208,7 @@ def anthropic_translate(lang_code: str, en_blocks: "list[tuple[str, list[str]]]"
         "Output ONLY the translated entries, one per source entry, in the SAME `id = value` "
         "form and SAME order. No commentary, no code fences, no blank-line padding changes."
     )
-    body = json.dumps({
-        "model": model,
-        "max_tokens": 16000,
-        "system": system,
-        "messages": [{"role": "user", "content": source}],
-    }).encode("utf-8")
-    req = urllib.request.Request(API_URL, data=body, method="POST", headers={
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-    })
-    # Retry transient failures (read timeouts, network blips, 429/5xx) with
-    # backoff so one slow locale doesn't abort a 29-locale batch. A 4xx other
-    # than 429 is a real request error — raise immediately, no retry.
-    payload = None
-    last_err = ""
-    for attempt in range(1, 4):
-        try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-            break
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            if e.code not in (429, 500, 502, 503, 529):
-                raise RuntimeError(f"Anthropic API {e.code}: {detail}")
-            last_err = f"{e.code}: {detail}"
-        except urllib.error.URLError as e:
-            last_err = str(e.reason)
-        except TimeoutError as e:
-            last_err = f"read timed out ({e})"
-        if attempt < 3:
-            time.sleep(2 * attempt)
-    if payload is None:
-        raise RuntimeError(f"3 attempts failed: {last_err}")
-
-    text = "".join(part.get("text", "") for part in payload.get("content", []))
+    text = model_provider.complete(target, system, source)
     # Re-parse the returned id = value blocks the same way we parse a catalog.
     out: dict[str, list[str]] = {}
     lines = text.splitlines()
@@ -263,13 +229,15 @@ def anthropic_translate(lang_code: str, en_blocks: "list[tuple[str, list[str]]]"
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Claude-assisted .ftl catalog translator (goat-cli).")
+    ap = argparse.ArgumentParser(description="Machine-assisted .ftl catalog translator (goat-cli).")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="report drift, no API, exit non-zero on drift")
-    mode.add_argument("--apply", action="store_true", help="translate missing ids via Claude and write back")
-    mode.add_argument("--self-test", action="store_true", help="exercise the parser, the contract-token check and drift detection on inline fixtures; no API")
+    mode.add_argument("--apply", action="store_true", help="translate missing ids through the model provider and write back")
+    mode.add_argument("--self-test", action="store_true", help="exercise the parser, the contract-token check, drift detection and the provider refusals on inline fixtures; no API")
     ap.add_argument("--lang", action="append", help="restrict to locale code (repeatable)")
-    ap.add_argument("--model", default=DEFAULT_MODEL, help=f"model id (default {DEFAULT_MODEL})")
+    ap.add_argument("--provider", choices=model_provider.PROVIDERS,
+                    help=f"model provider (default GOAT_TRANSLATE_PROVIDER, else {model_provider.DEFAULT_PROVIDER})")
+    ap.add_argument("--model", help="model id, or the Azure deployment name (default: the provider's setting)")
     ap.add_argument("--catalog", action="append", choices=sorted(CATALOGS) + ["all"],
                     help="which catalog set (repeatable; default goat-cli, the historical behaviour; 'all' = every set)")
     args = ap.parse_args()
@@ -303,6 +271,18 @@ def main() -> int:
     return rc
 
 
+def apply_target(args) -> "model_provider.Target":
+    """The provider target for --apply, or exit with what is missing or refused."""
+    try:
+        provider = model_provider.provider_from_env(args.provider)
+        missing = model_provider.missing_env(provider, args.model)
+        if missing:
+            sys.exit(f"FAIL: --apply with provider {provider} needs {', '.join(missing)} in the environment.")
+        return model_provider.resolve(provider, args.model)
+    except model_provider.Refused as e:
+        sys.exit(f"FAIL: {e}")
+
+
 def run_catalog(args) -> int:
 
     en_path = ARBITER_PATH or (I18N_DIR / ARBITER / FTL_NAME)
@@ -310,8 +290,9 @@ def run_catalog(args) -> int:
         sys.exit(f"FAIL: arbiter catalog missing at {en_path}")
     en_msgs, en_order = parse_messages(en_path)
 
-    if args.apply and not os.environ.get("ANTHROPIC_API_KEY"):
-        sys.exit("FAIL: --apply needs ANTHROPIC_API_KEY in the environment.")
+    target = None
+    if args.apply:
+        target = apply_target(args)
 
     locales = locale_dirs(args.lang)
     total_missing = 0
@@ -336,7 +317,9 @@ def run_catalog(args) -> int:
         api_failed = False
         for k in range(0, len(en_blocks), CHUNK):
             try:
-                translated.update(anthropic_translate(code, en_blocks[k:k + CHUNK], args.model))
+                translated.update(model_translate(code, en_blocks[k:k + CHUNK], target))
+            except model_provider.Refused as e:
+                sys.exit(f"FAIL: {e}")
             except RuntimeError as e:
                 # One chunk's API failure must not abort the batch — record and
                 # move on. --apply is idempotent (fills only missing ids), so a
@@ -372,7 +355,7 @@ def run_catalog(args) -> int:
     if args.check:
         if total_missing:
             print(f"\nDRIFT: {total_missing} missing translation(s) across {len(locales)} locale(s).")
-            print("Fill them: ops/scripts/translate-ftl.py --apply  (needs ANTHROPIC_API_KEY)")
+            print("Fill them: ops/scripts/translate-ftl.py --apply  (needs a model provider key, see ops/scripts/model_provider.py)")
             return 1
         print(f"OK: all {len(locales)} locale catalogs cover the English arbiter.")
         return 0
@@ -427,6 +410,7 @@ def self_test() -> int:
         rendered.unlink(missing_ok=True)
     check(not (CATALOGS["goat-errors"][0] / ARBITER / CATALOGS["goat-errors"][1]).exists(),
           "the error catalog's English is not a committed file")
+    check(model_provider.self_test() == 0, "the model provider refuses what it must and reads each provider")
     print("self-test: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
 

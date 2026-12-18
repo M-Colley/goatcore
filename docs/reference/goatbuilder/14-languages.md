@@ -63,5 +63,11 @@ python3 ops/scripts/translate-ftl.py --catalog goatbuilder --apply
 python3 ops/scripts/translate-ftl.py --catalog all --check
 ```
 
-`--apply` refuses any translation that changes a backticked token or a
-placeholder.
+`--apply` sends the missing messages to a model provider named in the
+environment: Azure OpenAI by default (`GOAT_TRANSLATE_AZURE_OPENAI_KEY`,
+`GOAT_TRANSLATE_AZURE_OPENAI_ENDPOINT`, `GOAT_TRANSLATE_AZURE_OPENAI_DEPLOYMENT`),
+or `--provider vertex` or `--provider bedrock`, which take the model from
+`--model` or their own setting; `ops/scripts/model_provider.py` lists each one's
+settings. The project does not use Anthropic model APIs in
+goat, so the tool refuses an Anthropic or Claude model. `--apply` refuses any
+translation that changes a backticked token or a placeholder.

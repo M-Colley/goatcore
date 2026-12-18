@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""translate-po.py — Claude-assisted gettext (.po) translator for the goat docs book.
+"""translate-po.py — machine-assisted gettext (.po) translator for the goat docs book.
 
 The prose sibling of `translate-ftl.py`. The goat docs site is localized with
 mdbook-i18n-helpers (gettext): `docs/goat-cli-book/src/*.md` is the English
@@ -10,15 +10,19 @@ hard-fails any PR where English moved but a translation did not — so a new or
 edited chapter must land English + all 29 languages together.
 
 The po/README.md calls that the "translation fan-out" but shipped no tool for it.
-This is that tool: it fills the untranslated and fuzzy `msgstr` entries via the
-Anthropic Messages API, preserving every markdown / contract token verbatim.
+This is that tool: it fills the untranslated and fuzzy `msgstr` entries through a
+model provider (ops/scripts/model_provider.py: Azure OpenAI by default, or Vertex
+AI Gemini, or AWS Bedrock with a non-Anthropic model), preserving every markdown /
+contract token verbatim. The project does not use Anthropic model APIs in goat;
+model_provider.py refuses them.
 
   --check          Report, per locale, the POT msgids the catalog is missing;
                    exit non-zero if any. No API. (A lighter mirror of the CI gate.)
-  --apply          Translate the missing msgids via Claude and APPEND them to
-                   each catalog. Needs ANTHROPIC_API_KEY in the environment.
+  --apply          Translate the missing msgids and APPEND them to each catalog.
+                   Needs the provider's settings in the environment.
+  --provider <p>   azure-openai (default) | vertex | bedrock; or GOAT_TRANSLATE_PROVIDER.
   --lang <code>    Restrict to one locale (repeatable). Default: every po/*.po.
-  --model <id>     Model override (default: claude-sonnet-4-6).
+  --model <id>     Model, or the Azure deployment (default: the provider's setting).
 
 Append-only, on purpose: existing entries are left byte-for-byte, so the diff is
 the new translation rather than a whole-file `msgmerge --update` reflow (the
@@ -38,21 +42,19 @@ SAME backtick spans and the SAME link targets as its English source; a mismatch
 is refused and never written, so a bad translation fails loud rather than
 corrupting a command example or a cross-page link.
 
-Needs: polib (`pip install polib`) and ANTHROPIC_API_KEY for --apply. Runs
+Needs: polib (`pip install polib`) and a model provider key for --apply. Runs
 locally or in CI; never shipped in the binary — the docs are a static build
 artifact, no runtime translation.
 """
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import re
 import sys
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model_provider  # noqa: E402
 
 try:
     import polib
@@ -78,8 +80,6 @@ LANG_NAMES = {
     "uk": "Ukrainian",
 }
 
-DEFAULT_MODEL = "claude-sonnet-4-6"
-API_URL = "https://api.anthropic.com/v1/messages"
 
 # release-notes.md is English-only by design (docs/design/goat-cli-hosted-docs.md);
 # the currency gate strips it from the POT, so its entries should never be
@@ -119,11 +119,10 @@ def format_entry(pot_entry: "polib.POEntry", msgstr: str) -> str:
 UNIT_RE = re.compile(r"^<<<GOAT-UNIT (\d+)>>>\s*$", re.MULTILINE)
 
 
-def anthropic_translate(lang_code: str, sources: "list[str]", model: str) -> "list[str]":
+def model_translate(lang_code: str, sources: "list[str]", target: "model_provider.Target") -> "list[str]":
     """Translate the given English strings into lang_code, 1:1 in order. Returns
     the translated strings. Uses sentinel-delimited blocks (not JSON) so
     multi-line Markdown survives without escaping ambiguity."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     lang_name = LANG_NAMES.get(lang_code, lang_code)
     system = (
         "You translate the documentation strings of `goat`, an operator "
@@ -147,37 +146,7 @@ def anthropic_translate(lang_code: str, sources: "list[str]", model: str) -> "li
         "Tone: terse, concrete, operator-facing — match the English register."
     )
     user = "".join(f"<<<GOAT-UNIT {i}>>>\n{s}\n" for i, s in enumerate(sources))
-    body = json.dumps({
-        "model": model,
-        "max_tokens": 16384,
-        "system": system,
-        "messages": [{"role": "user", "content": user}],
-    }).encode("utf-8")
-    req = urllib.request.Request(API_URL, data=body, method="POST", headers={
-        "x-api-key": api_key,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-    })
-    payload = None
-    last_err = ""
-    for attempt in range(1, 4):
-        try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-            break
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            if e.code not in (429, 500, 502, 503, 529):
-                raise RuntimeError(f"Anthropic API {e.code}: {detail}")
-            last_err = f"{e.code}: {detail}"
-        except (urllib.error.URLError, TimeoutError) as e:
-            last_err = str(e)
-        if attempt < 3:
-            time.sleep(2 * attempt)
-    if payload is None:
-        raise RuntimeError(f"3 attempts failed: {last_err}")
-
-    text = "".join(part.get("text", "") for part in payload.get("content", []))
+    text = model_provider.complete(target, system, user)
     # Split on the unit markers; map index -> translated body (verbatim between
     # this marker and the next). rstrip the single trailing newline we added.
     parts = UNIT_RE.split(text)
@@ -213,16 +182,26 @@ def locale_files(only: "list[str] | None") -> "list[Path]":
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Claude-assisted .po book translator (goat docs).")
+    ap = argparse.ArgumentParser(description="Machine-assisted .po book translator (goat docs).")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="report drift, no API, exit non-zero on drift")
-    mode.add_argument("--apply", action="store_true", help="translate untranslated+fuzzy entries via Claude")
+    mode.add_argument("--apply", action="store_true", help="translate untranslated+fuzzy entries through the model provider")
     ap.add_argument("--lang", action="append", help="restrict to locale code (repeatable)")
-    ap.add_argument("--model", default=DEFAULT_MODEL, help=f"model id (default {DEFAULT_MODEL})")
+    ap.add_argument("--provider", choices=model_provider.PROVIDERS,
+                    help=f"model provider (default GOAT_TRANSLATE_PROVIDER, else {model_provider.DEFAULT_PROVIDER})")
+    ap.add_argument("--model", help="model id, or the Azure deployment name (default: the provider's setting)")
     args = ap.parse_args()
 
-    if args.apply and not os.environ.get("ANTHROPIC_API_KEY"):
-        sys.exit("FAIL: --apply needs ANTHROPIC_API_KEY in the environment.")
+    target = None
+    if args.apply:
+        try:
+            provider = model_provider.provider_from_env(args.provider)
+            missing = model_provider.missing_env(provider, args.model)
+            if missing:
+                sys.exit(f"FAIL: --apply with provider {provider} needs {', '.join(missing)} in the environment.")
+            target = model_provider.resolve(provider, args.model)
+        except model_provider.Refused as e:
+            sys.exit(f"FAIL: {e}")
     if not POT.exists():
         sys.exit(f"FAIL: {POT} missing — regenerate it (see this file's header).")
 
@@ -261,7 +240,9 @@ def main() -> int:
 
         sources = [e.msgid for e in todo]
         try:
-            translations = anthropic_translate(code, sources, args.model)
+            translations = model_translate(code, sources, target)
+        except model_provider.Refused as e:
+            sys.exit(f"FAIL: {e}")
         except RuntimeError as e:
             print(f"  ! {code}: API error — {e}; skipping (re-run --apply to retry)")
             failed.append(code)
@@ -284,7 +265,7 @@ def main() -> int:
         if total_drift:
             print(f"\nDRIFT: {total_drift} untranslated/fuzzy entr{'y' if total_drift == 1 else 'ies'} "
                   f"across {len(pos)} locale(s).")
-            print("Fill them: ops/scripts/translate-po.py --apply  (needs ANTHROPIC_API_KEY)")
+            print("Fill them: ops/scripts/translate-po.py --apply  (needs a model provider key, see ops/scripts/model_provider.py)")
             return 1
         print(f"OK: all {len(pos)} locale po files cover the English source.")
         return 0

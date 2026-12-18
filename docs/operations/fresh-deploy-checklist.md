@@ -10,7 +10,6 @@ Everything a new team needs to deploy goat from scratch on new accounts and hard
 |---------|---------|-------|
 | AWS | VPS relays, bridges, SSM, Secrets Manager | Create account, configure `aws-vault add <profile>` |
 | Cloudflare | DNS, TLS certificates, DNSSEC | Register domain, create API token (see below) |
-| Anthropic (optional) | AI analysis in secwatch | An API key from the provider's console, exported as `ANTHROPIC_API_KEY` (below) |
 
 ### Cloudflare API token
 
@@ -83,7 +82,6 @@ export NETBIRD_API_TOKEN=<netbird-pat>           # Personal Access Token from da
 export CF_ZT_ZONE_ID=<cloudflare-zone-id>
 
 # Optional
-export ANTHROPIC_API_KEY=<key>                   # enables secwatch AI analysis
 export TAK_HOST=<tak-mesh-ip>                    # if deploying TAK server
 ```
 

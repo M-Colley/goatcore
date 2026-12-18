@@ -2,7 +2,7 @@ name: docs-translation-gate
 
 # Reports only: translate-ftl.py --check exits 0 on drift (ADR 1024 addendum
 # 2026-11-02), so the check below never holds a release. Dispatch with apply=true
-# to fill the gaps; without the ANTHROPIC_API_KEY secret the fill skips with a
+# to fill the gaps; without the GOAT_TRANSLATE_AZURE_OPENAI_KEY secret the fill skips with a
 # notice.
 #
 # Version-gated docs translation currency (docs/design/goat-cli-hosted-docs.md
@@ -21,7 +21,9 @@ name: docs-translation-gate
 #   * MINOR/MAJOR release (x.Y.z / X.y.z) — we run the .ftl coverage check and
 #     report the drift; a locale that lacks a message renders it in English.
 #
-# Filling the drift uses the Anthropic Messages API (ops/scripts/translate-ftl.py --apply). Because
+# Filling the drift uses Azure OpenAI through ops/scripts/model_provider.py
+# (ops/scripts/translate-ftl.py --apply); the project does not use Anthropic
+# model APIs in goat (ADR 1349). Because
 # the catalogs are committed artifacts built into the binary at the tag, the fill
 # must land BEFORE the tag — so it is a pre-tag step (run locally, or via the
 # workflow_dispatch path below which opens a PR), not an auto-commit on tag push.
@@ -36,7 +38,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: 'Run the machine-translation fill and open a PR (needs ANTHROPIC_API_KEY secret)'
+        description: 'Run the machine-translation fill and open a PR (needs the GOAT_TRANSLATE_AZURE_OPENAI_KEY secret)'
         type: boolean
         default: false
 
@@ -116,10 +118,10 @@ jobs:
       - id: key
         name: is the translation API key configured
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GOAT_TRANSLATE_AZURE_OPENAI_KEY: ${{ secrets.GOAT_TRANSLATE_AZURE_OPENAI_KEY }}
         run: |
-          if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-            echo "::notice title=fill skipped::ANTHROPIC_API_KEY secret is not set in this repository, so the fill does not run here. Run ops/scripts/translate-ftl.py --apply locally, or add the secret."
+          if [ -z "${GOAT_TRANSLATE_AZURE_OPENAI_KEY:-}" ]; then
+            echo "::notice title=fill skipped::GOAT_TRANSLATE_AZURE_OPENAI_KEY secret is not set in this repository, so the fill does not run here. Run ops/scripts/translate-ftl.py --apply locally, or add the secret and the GOAT_TRANSLATE_AZURE_OPENAI_ENDPOINT and GOAT_TRANSLATE_AZURE_OPENAI_DEPLOYMENT variables."
             echo "present=false" >> "$GITHUB_OUTPUT"
           else
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -127,7 +129,10 @@ jobs:
       - name: translate missing ids
         if: steps.key.outputs.present == 'true'
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GOAT_TRANSLATE_PROVIDER: azure-openai
+          GOAT_TRANSLATE_AZURE_OPENAI_KEY: ${{ secrets.GOAT_TRANSLATE_AZURE_OPENAI_KEY }}
+          GOAT_TRANSLATE_AZURE_OPENAI_ENDPOINT: ${{ vars.GOAT_TRANSLATE_AZURE_OPENAI_ENDPOINT }}
+          GOAT_TRANSLATE_AZURE_OPENAI_DEPLOYMENT: ${{ vars.GOAT_TRANSLATE_AZURE_OPENAI_DEPLOYMENT }}
         run: python3 ops/scripts/translate-ftl.py --apply --catalog all
       - name: open a PR with the refreshed catalogs
         if: steps.key.outputs.present == 'true'
