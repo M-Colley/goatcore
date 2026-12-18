@@ -1,3 +1,6 @@
+#[path = "common/coverage.rs"]
+mod coverage;
+
 // Gate row H1: `join-node` runs phases 1 to 15 in order on a node that is not
 // yet enrolled, at a goatnet that already has a joiner, for a third site that
 // declares signal federation off (docs/design/phone-node.md, "What the run
@@ -402,6 +405,7 @@ fn join_node_env(
     let out = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
         .args(&args)
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", path)
         .env("HOME", &s.root)
         .env("GOAT_SECRET_STORE", "env")
@@ -1227,6 +1231,7 @@ fn a_joiners_core_node_runs_its_declared_minio_and_audit_subscriber() {
             "2",
         ])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", path)
         .env("HOME", &s.root)
         .env("GOAT_SECRET_STORE", "env")

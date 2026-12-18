@@ -7,6 +7,8 @@
 //! one stand-in checkout; `with-aws`, which starts every ansible tool, records
 //! its calls and answers for the hosts.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -122,6 +124,7 @@ esac
     fn run(&self, mut c: Command) -> Output {
         let r = self.root.path();
         c.env_clear()
+            .envs(coverage::profile())
             .env(
                 "PATH",
                 format!(

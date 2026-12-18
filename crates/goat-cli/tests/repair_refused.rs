@@ -3,11 +3,15 @@
 //! refuse before the revoke leg starts, or the person loses access and gets
 //! none back.
 
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use std::process::Command;
 
 fn repair(temp: &std::path::Path, dry_run: bool) -> (bool, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_goat"));
     cmd.env_clear()
+        .envs(coverage::profile())
         .env("GOAT_OPERATOR_HANDLE", "fixture")
         // The enroll fence's override clears only the fence; --repair has none.
         .env("GOAT_I_UNDERSTAND_THE_ENROLL_LEG_IS_RETIRED", "true")

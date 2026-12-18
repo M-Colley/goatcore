@@ -2,6 +2,9 @@
 //! `standup` does: a file this goatbuilder cannot read (written for a newer
 //! release) fails the doctor with GB-374 instead of passing it.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -16,6 +19,7 @@ fn doctor(root: &Path) -> (i32, String) {
             root.to_str().unwrap(),
         ])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .env("GOAT_AWS_MODE", "none")

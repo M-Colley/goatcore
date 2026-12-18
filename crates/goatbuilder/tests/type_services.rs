@@ -8,6 +8,8 @@
 //! starts every ansible tool, is a stand-in: it records its calls, and host-b,
 //! the machine's neighbour, is down.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "support/sigstore.rs"]
 mod sigstore;
 
@@ -254,6 +256,7 @@ esac
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap_or_default());
         c.env_clear()
+            .envs(coverage::profile())
             .env("PATH", path)
             .env("HOME", r.join("home"))
             .env("TMPDIR", r.join("tmp"))

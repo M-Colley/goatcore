@@ -3,6 +3,9 @@
 //! phase 12 (GB-543). It runs `docker compose version` there and nothing else:
 //! a stand-in `docker` first on PATH answers for it.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -66,6 +69,7 @@ fn rows(root: &Path, env: &str) -> Vec<serde_json::Value> {
             env,
         ])
         .env_clear()
+        .envs(coverage::profile())
         .env(
             "PATH",
             format!(

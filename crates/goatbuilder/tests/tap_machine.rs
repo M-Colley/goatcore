@@ -5,6 +5,8 @@
 //! and egress drops, where the machine allows one. Elsewhere that part is
 //! skipped, and says so.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -74,6 +76,7 @@ fn run(root: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
     c.args(["-o", "json", args[0], "-C", root.to_str().unwrap()])
         .args(&args[1..])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .env("HOME", root.join("home"))
         .env("GB_CALLS", root.join("calls"))

@@ -1,3 +1,6 @@
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use serde_json::{json, Value};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -18,6 +21,7 @@ async fn run(server: &MockServer, args: &[&str]) -> std::process::Output {
         std::time::Duration::from_secs(10),
         tokio::process::Command::new(env!("CARGO_BIN_EXE_goat"))
             .env_clear()
+            .envs(coverage::profile())
             .args([
                 "--profile-dir",
                 dir.path().to_str().unwrap(),

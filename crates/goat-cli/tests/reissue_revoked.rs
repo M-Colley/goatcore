@@ -1,3 +1,6 @@
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use std::process::Command;
 
 #[test]
@@ -18,6 +21,7 @@ fn revoked_manifest_refuses_both_reissues_before_network_even_in_dry_run() {
         for dry_run in [false, true] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_goat"));
             cmd.env_clear()
+                .envs(coverage::profile())
                 .env("GOAT_OPERATOR_HANDLE", "fixture")
                 .args([
                     "--profile-dir",
@@ -64,6 +68,7 @@ fn a_manifest_without_handset_limit_refuses_the_handset_reissue_before_network()
     for dry_run in [false, true] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_goat"));
         cmd.env_clear()
+            .envs(coverage::profile())
             .env("GOAT_OPERATOR_HANDLE", "fixture")
             .args([
                 "--profile-dir",

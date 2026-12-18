@@ -2,6 +2,9 @@
 //! name snapshot is as new as the cached one. Peers renew their claims while
 //! the snapshot, and so its serial, stays the same (#3539).
 
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use base64::Engine as _;
 use p256::ecdsa::{signature::Signer as _, Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::EncodePublicKey as _;
@@ -88,6 +91,7 @@ async fn status(dir: &Path, server: &MockServer) {
         std::time::Duration::from_secs(60),
         tokio::process::Command::new(env!("CARGO_BIN_EXE_goat"))
             .env_clear()
+            .envs(coverage::profile())
             .env("GOAT_GET_ENDPOINT", server.uri())
             .env("GOAT_DAEMON_NAMES_DIR", "")
             .args(["--profile-dir", dir.to_str().unwrap()])

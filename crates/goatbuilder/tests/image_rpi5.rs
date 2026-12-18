@@ -7,6 +7,8 @@
 //! to run. Where cryptsetup is not installed the machine cannot be made, and
 //! those tests say so and do not run.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -151,6 +153,7 @@ esac
         c.args(["-o", "json", "-C", r.to_str().unwrap(), "image", "rpi5"])
             .args(args)
             .env_clear()
+            .envs(coverage::profile())
             .env(
                 "PATH",
                 format!("{}:/usr/sbin:/usr/bin:/sbin:/bin", r.join("bin").display()),

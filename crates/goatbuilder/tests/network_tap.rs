@@ -5,6 +5,8 @@
 //! or is a skip that says why there is none. The release is a synthetic one, and
 //! nothing here reaches a host: the one real run's play is a stand-in.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "support/sigstore.rs"]
 mod sigstore;
 
@@ -75,6 +77,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, String) {
         .args(["-o", "json", "--yes", args[0], "-C", root.to_str().unwrap()])
         .args(&args[1..])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .env("PYTHONDONTWRITEBYTECODE", "1")
@@ -371,6 +374,7 @@ fn the_gate_and_the_install_run_what_they_print() {
         let o = Command::new("bash")
             .args(["-euo", "pipefail", "-c", cmd])
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", t.path().join("home"))
             .env("GB_CALLS", t.path().join("calls"))
@@ -526,6 +530,7 @@ fn the_gate_refuses_what_deploy_refuses_before_the_node_changes() {
         let o = Command::new("bash")
             .args(["-euo", "pipefail", "-c", cmd])
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", t.path().join("home"))
             .env("GOAT_MESH_PROBE", "0")

@@ -51,7 +51,9 @@ fn new() -> &'static Path {
 fn run_as(bin: &Path, w: &World, extra: &[&str]) -> (Output, serde_json::Value) {
     let c = w.command(extra);
     let mut o = Command::new(bin);
-    o.args(c.get_args()).env_clear();
+    o.args(c.get_args())
+        .env_clear()
+        .envs(federate_world::coverage::profile());
     for (k, v) in c.get_envs() {
         if let Some(v) = v {
             o.env(k, v);

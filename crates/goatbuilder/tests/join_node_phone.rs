@@ -1,3 +1,6 @@
+#[path = "common/coverage.rs"]
+mod coverage;
+
 // Gate rows H3, H4 and H5 (docs/design/goatbuilder-v1-gate.md), on the phone
 // site `delta` of the fixture `ops/goatbuilder/fixtures/join-node-third-site`:
 //
@@ -504,6 +507,7 @@ fn goatbuilder(s: &Site, args: &[&str]) -> (Output, serde_json::Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
         .args(&all)
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", path)
         .env("HOME", &s.root)
         .env("GOAT_SECRET_STORE", "env")

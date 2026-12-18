@@ -1,5 +1,8 @@
 //! Real command regressions: all service traffic stays on a loopback mock and
 //! every command gets a fresh profile, repository, and empty environment.
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use serde_json::{json, Value};
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -105,6 +108,7 @@ async fn exercise(mode: &str, mesh: bool, snapshot: &str, dry_run: bool, token: 
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_goat"));
     command
         .env_clear()
+        .envs(coverage::profile())
         .env("HOME", root)
         .env("GOAT_OPERATOR_HANDLE", "fixture-operator")
         .args([

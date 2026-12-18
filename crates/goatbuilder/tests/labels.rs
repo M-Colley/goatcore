@@ -2,6 +2,9 @@
 //! the shipped example site, the default inventory of a checkout, and the two
 //! refusals, each of which writes nothing.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -14,6 +17,7 @@ fn labels(root: &Path, args: &[&str]) -> Output {
         .args(["labels", "-C", root.to_str().unwrap()])
         .args(args)
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .output()

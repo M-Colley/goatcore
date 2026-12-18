@@ -8,6 +8,8 @@
 //! deployed where, the post-deploy verify reached and its verdict, and the run
 //! record the run leaves.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "common/signed_intent.rs"]
 mod signed_intent;
 
@@ -175,6 +177,7 @@ impl World {
                 "--yes",
             ])
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", {
                 let mut p = std::ffi::OsString::from(r.join("bin"));
                 p.push(":");

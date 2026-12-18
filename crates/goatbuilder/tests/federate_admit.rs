@@ -752,7 +752,7 @@ sys.stdout.buffer.write(seen)
         .arg(PTY)
         .arg(cmd.get_program())
         .args(cmd.get_args());
-    py.env_clear();
+    py.env_clear().envs(federate_world::coverage::profile());
     for (k, v) in cmd.get_envs() {
         if let Some(v) = v {
             py.env(k, v);

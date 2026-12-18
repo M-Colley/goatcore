@@ -5,6 +5,9 @@
 //! `vendor-bridge-deploy.yml` with one. Every run is a dry run, and nothing
 //! reaches a host.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -49,6 +52,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, String) {
         .args(["-o", "json", "--yes", args[0], "-C", root.to_str().unwrap()])
         .args(&args[1..])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .env("PYTHONDONTWRITEBYTECODE", "1")

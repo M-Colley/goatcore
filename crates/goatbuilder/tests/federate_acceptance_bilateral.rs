@@ -145,6 +145,7 @@ fn the_hidden_commands_sign_and_verify_through_the_binary() {
         .arg("--result")
         .arg(&result)
         .env_clear()
+        .envs(federate_world::coverage::profile())
         .env("FED_SIGNING_KEY", keys.join("xab.seed.hex"))
         .output()
         .unwrap();
@@ -170,6 +171,7 @@ fn the_hidden_commands_sign_and_verify_through_the_binary() {
             .arg("--signature")
             .arg(&sig)
             .env_clear()
+            .envs(federate_world::coverage::profile())
             .env("FED_KEYRING", &ring)
             .output()
             .unwrap()
@@ -201,6 +203,7 @@ fn the_hidden_commands_are_not_in_the_help() {
     let help = std::process::Command::new(bin())
         .arg("--help")
         .env_clear()
+        .envs(federate_world::coverage::profile())
         .output()
         .unwrap();
     assert!(!String::from_utf8_lossy(&help.stdout).contains("acceptance-result"));

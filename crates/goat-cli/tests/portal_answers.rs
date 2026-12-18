@@ -5,6 +5,9 @@
 //! Driven through the built binary (`goat topic ls`, whose first request is
 //! `GET /api/catalog`) against a local stub portal.
 
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -29,6 +32,7 @@ async fn goat(portal_endpoint: &str, args: &[&str]) -> std::process::Output {
         std::time::Duration::from_secs(20),
         tokio::process::Command::new(env!("CARGO_BIN_EXE_goat"))
             .env_clear()
+            .envs(coverage::profile())
             .env("RUST_LOG", "off")
             .args([
                 "--profile-dir",
@@ -254,6 +258,7 @@ async fn a_conflicts_show_command_asks_the_portal_that_answered_it() {
             std::time::Duration::from_secs(20),
             tokio::process::Command::new(env!("CARGO_BIN_EXE_goat"))
                 .env_clear()
+                .envs(coverage::profile())
                 .env("RUST_LOG", "off")
                 .args(args)
                 .output(),

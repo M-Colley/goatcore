@@ -4,6 +4,8 @@
 //! every ansible tool, is a stand-in that records its calls and answers as a
 //! host would. ops/e2e/release-file.sh does the same on a real container host.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "support/sigstore.rs"]
 mod sigstore;
 
@@ -187,6 +189,7 @@ esac
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap_or_default());
         c.env_clear()
+            .envs(coverage::profile())
             .env("PATH", path)
             .env("HOME", r.join("home"))
             .env("TMPDIR", r.join("tmp"))

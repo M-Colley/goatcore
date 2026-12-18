@@ -4,6 +4,8 @@
 //! synthetic repository beside it. `with-aws`, which starts every ansible tool,
 //! is a stand-in that records its calls and the roles path it was given.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -178,6 +180,7 @@ esac
     fn run(&self, mut c: Command) -> Output {
         let r = self.root.path();
         c.env_clear()
+            .envs(coverage::profile())
             .env(
                 "PATH",
                 format!(

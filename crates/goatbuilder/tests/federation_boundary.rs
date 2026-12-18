@@ -2,6 +2,9 @@
 //! plans the machine and says that a peering is `federate`'s, the families it
 //! accepts are held, and `standup` builds none. Every run is a dry run.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -60,6 +63,7 @@ fn join(t: &tempfile::TempDir) -> (bool, String) {
             "--dry-run",
         ])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", t.path().join("home"))
         .env("PYTHONDONTWRITEBYTECODE", "1")

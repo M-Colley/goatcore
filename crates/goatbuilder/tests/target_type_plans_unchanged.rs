@@ -15,6 +15,9 @@
 //! in the same change:
 //! `GOATBUILDER_GOLDEN=overwrite cargo test -p goatbuilder --test target_type_plans_unchanged`.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -200,6 +203,7 @@ fn run(dir: &Path, args: &[&str]) -> serde_json::Value {
         .args(&args[1..])
         .arg("--dry-run")
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", &home)
         .env("PYTHONDONTWRITEBYTECODE", "1")

@@ -5,6 +5,9 @@
 //! stubbed ansible that answers the ledger read and the standby read apart. No
 //! host is touched.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -134,6 +137,7 @@ impl World {
                 "--verify-only",
             ])
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", {
                 let mut p = std::ffi::OsString::from(r.join("bin"));
                 p.push(":");

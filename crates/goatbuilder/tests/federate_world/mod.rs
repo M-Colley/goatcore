@@ -7,6 +7,8 @@
 // Each test binary that includes this file uses a different part of it.
 #![allow(dead_code)]
 
+#[path = "../common/coverage.rs"]
+pub mod coverage;
 #[path = "../../src/test_support.rs"]
 pub mod test_support;
 
@@ -276,6 +278,7 @@ impl World {
         let mut c = Command::new(bin());
         c.args(&args)
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", std::env::var("PATH").unwrap())
             .env("HOME", r)
             .env("GOAT_BIN", r.join("bin/goat"))

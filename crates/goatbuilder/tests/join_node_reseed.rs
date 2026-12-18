@@ -1,3 +1,6 @@
+#[path = "common/coverage.rs"]
+mod coverage;
+
 // `goatbuilder join-node <env> --site <site> --node <node> --class phone --reseed`:
 // a node a slot of which was invalidated is rebuilt from its founder in eight
 // steps (docs/operations/spock-site-rebuild.md), and `--slots` is the
@@ -171,6 +174,7 @@ fn reseed(s: &Site, extra: &[&str], refuse: Option<&str>) -> (Output, serde_json
     let mut c = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
     c.args(&args)
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap())
         .env("HOME", &s.root)
         .env("GOAT_NO_FUN", "1");
@@ -325,6 +329,7 @@ fn reseed_is_for_a_node_that_replicates() {
             "--dry-run",
         ])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap())
         .env("HOME", &s.root)
         .env("GOAT_NO_FUN", "1")
@@ -360,6 +365,7 @@ fn slots(s: &Site, extra: &[&str], lost: bool) -> (Output, serde_json::Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
         .args(&args)
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap())
         .env("HOME", &s.root)
         .env("GOAT_NO_FUN", "1")
@@ -508,6 +514,7 @@ fn peer_and_accept_go_with_the_verbs_that_read_them() {
         Command::new(env!("CARGO_BIN_EXE_goatbuilder"))
             .args(&args)
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", std::env::var("PATH").unwrap())
             .env("HOME", &s.root)
             .env("GOAT_NO_FUN", "1")

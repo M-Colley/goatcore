@@ -1,3 +1,6 @@
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use std::process::Command;
 
 #[test]
@@ -20,6 +23,7 @@ fn malformed_catalog_is_refused_before_native_provisioning() {
     for dry_run in [false, true] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_goat"));
         cmd.env_clear()
+            .envs(coverage::profile())
             .env("GOAT_OPERATOR_HANDLE", "onboard-runner-fixture")
             .env("GOAT_ORY_AFF_TRAIT_ENABLED", "true")
             .args([

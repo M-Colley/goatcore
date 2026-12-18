@@ -5,6 +5,9 @@
 //! accepts exactly one SHA256SUMS signed by exactly one identity.
 #![cfg(unix)]
 
+#[path = "../../goatbuilder/tests/common/coverage.rs"]
+mod coverage;
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -242,6 +245,7 @@ impl Env {
             .arg("update")
             .args(extra)
             .env_clear()
+            .envs(coverage::profile())
             .env("HOME", self.dir.path())
             .env("PATH", self.dir.path().join("path"))
             .env("TMPDIR", self.dir.path())

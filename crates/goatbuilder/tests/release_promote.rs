@@ -4,6 +4,8 @@
 //! a stand-in Sigstore and read from a mirror directory. Nothing lands or
 //! deploys here; ops/e2e/release-file.sh runs the whole fastlane.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "support/sigstore.rs"]
 mod sigstore;
 
@@ -127,6 +129,7 @@ impl World {
         let r = self.root.path();
         let o = c
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", r.join("home"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

@@ -404,6 +404,8 @@ It reads the title, the body and the changed paths from the event and from git, 
 
 **A red nightly Rust run opens one issue.** Built. The `report` job of `quality-rust.yml` opens the issue "Nightly Rust quality run is red on main", comments on it while the nightly run stays red, and closes it on the first green one. The text lists each function with a `FAIL` line and its numbers, each scope under its score or not scored, and the run, and names the owning team, `goat-platform`; it assigns and mentions no person. It runs on the schedule only. As in "Merge queue" above, a team mention by `github-actions[bot]` notifies no one: whoever watches the repository's issues sees it.
 
+**A program that a test starts with a cleared environment is counted.** Built. `.envs(coverage::profile())`, from `crates/goatbuilder/tests/common/coverage.rs`, follows each `env_clear()` in the tests of `goatbuilder` and `goat-cli` and hands `LLVM_PROFILE_FILE` on. Without it the lines the program ran read as not covered, and it writes `default_*.profraw` into its working directory.
+
 | Language | Workflow | Schedule | Baseline | Scripts |
 |---|---|---|---|---|
 | Go | `quality-go.yml`: `mutation-full` (four shards) and `crap-full` | nightly 03:47 UTC | `ops/quality/go/baseline.json` (scopes in `scopes.tsv`) | `ops/quality/go/` (`mutate.sh`, gremlins; `crap.sh`, gocyclo and coverage; `quality.py` scoring, tested by `test_quality.py` in `crap-full`) |

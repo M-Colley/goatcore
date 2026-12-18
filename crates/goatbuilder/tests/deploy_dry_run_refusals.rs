@@ -4,6 +4,8 @@
 //! (refused), name the same refusals, print the whole plan, and start nothing
 //! that reaches a host (the stand-in with-aws, netbird and door record calls).
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "common/signed_intent.rs"]
 mod signed_intent;
 
@@ -158,6 +160,7 @@ impl World {
         path.push(":");
         path.push(std::env::var_os("PATH").unwrap_or_default());
         c.env_clear()
+            .envs(coverage::profile())
             .env("PATH", path)
             .env("HOME", r.join("home"))
             .env("TMPDIR", r.join("tmp"))

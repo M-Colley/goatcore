@@ -6,6 +6,9 @@
 //! assembled from goatcore. Nothing here reaches a host: every run is a dry run
 //! or refused before its first phase.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -98,6 +101,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, String) {
         .arg(root)
         .args(&args[1..])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .env("PYTHONDONTWRITEBYTECODE", "1")

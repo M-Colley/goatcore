@@ -5,6 +5,8 @@
 //! ansible tool, is a stand-in that records its calls and the roles path it
 //! was given. A refusal reaches no host: the stand-in records nothing.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -173,7 +175,7 @@ impl World {
     }
 
     fn run(&self, mut c: Command, cwd: &Path) -> Output {
-        c.env_clear();
+        c.env_clear().envs(coverage::profile());
         self.run_keeping(c, cwd)
     }
 
@@ -424,6 +426,7 @@ fn standup_takes_a_phase_14_types_plays_from_its_source() {
             .args(["zagros", "--site", "zagros", "--profile", "lan"])
             .args(extra);
         c.env_clear()
+            .envs(coverage::profile())
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", r.join("home"))
             .env("TMPDIR", r.join("tmp"))
@@ -712,6 +715,7 @@ fn a_source_that_would_change_goatcores_meaning_is_refused_gb420() {
         &format!("[core]\n\tfsmonitor = touch {}\n", marker.display()),
     );
     c.env_clear()
+        .envs(coverage::profile())
         .env("GIT_DIR", decoy.join(".git"))
         .env("GIT_WORK_TREE", &decoy)
         .env("GIT_TEMPLATE_DIR", &template);

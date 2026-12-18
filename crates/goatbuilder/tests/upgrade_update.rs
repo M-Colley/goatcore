@@ -467,7 +467,9 @@ fn e3_back_on_0_5_1_a_journal_from_a_later_build_is_refused_and_kept() {
     let run_as = |bin: &Path, w: &federate_world::World, extra: &[&str]| -> Output {
         let c = w.command(extra);
         let mut o = Command::new(bin);
-        o.args(c.get_args()).env_clear();
+        o.args(c.get_args())
+            .env_clear()
+            .envs(federate_world::coverage::profile());
         for (k, v) in c.get_envs() {
             if let Some(v) = v {
                 o.env(k, v);

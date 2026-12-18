@@ -94,13 +94,6 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
           key: ${{ steps.llvmcov.outputs.cache-primary-key }}
-      - name: coverage files stay out of the tests' git checkouts
-        # Tests that clear a child's environment drop LLVM_PROFILE_FILE, so the
-        # instrumented goatbuilder writes default_*.profraw in its working
-        # directory; a test checkout holding one is not clean (GB-266, GB-278).
-        run: |
-          printf '*.profraw\n' | sudo tee /etc/gitignore-coverage >/dev/null
-          sudo git config --system core.excludesFile /etc/gitignore-coverage
       - name: coverage of the workspace's tests
         working-directory: crates
         run: cargo llvm-cov --workspace --locked --ignore-run-fail --lcov --output-path lcov.info

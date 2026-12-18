@@ -3,6 +3,9 @@
 //! the families it accepts are held, `doctor --target` reads it, and `standup`
 //! builds none. Every run is a dry run or reads the checkout only.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -60,6 +63,7 @@ fn run(t: &tempfile::TempDir, args: &[&str]) -> (i32, String) {
         ])
         .args(&args[1..])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", t.path().join("home"))
         .env("PYTHONDONTWRITEBYTECODE", "1")

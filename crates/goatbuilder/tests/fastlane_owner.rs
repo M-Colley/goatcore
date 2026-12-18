@@ -2,6 +2,8 @@
 //! on both avenues: the binary and the real ops/scripts/fastlane.sh, line for
 //! line, on one checkout and one stand-in `gh` that answers for one owner only.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -95,6 +97,7 @@ fn both_with(fleet: &str, holder: &str, extra: &str, role: bool) -> [(i32, Strin
     let run = |mut c: Command| {
         let o = c
             .env_clear()
+            .envs(coverage::profile())
             .env(
                 "PATH",
                 format!(

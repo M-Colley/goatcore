@@ -5,6 +5,8 @@
 //! is none. The release is a synthetic one, signed by a stand-in Sigstore, and
 //! nothing here reaches a host: the one real run's play driver is a stand-in.
 
+#[path = "common/coverage.rs"]
+mod coverage;
 #[path = "support/sigstore.rs"]
 mod sigstore;
 
@@ -59,6 +61,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, String) {
         .args(["-o", "json", "--yes", args[0], "-C", root.to_str().unwrap()])
         .args(&args[1..])
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .env("PYTHONDONTWRITEBYTECODE", "1")
@@ -233,6 +236,7 @@ fn with_a_pin_phase_3_verifies_the_release_and_phase_13_runs_the_pods_play() {
         let o = Command::new("bash")
             .args(["-euo", "pipefail", "-c", cmd])
             .env_clear()
+            .envs(coverage::profile())
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", t.path().join("home"))
             .env("GB_CALLS", t.path().join("calls"))

@@ -2,6 +2,9 @@
 //! the base check of a site's machines of one target type, through the built
 //! binary. It reads the checkout only: no run here reaches a host.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -41,6 +44,7 @@ fn doctor(root: &Path, args: &[&str]) -> (i32, String) {
         .args(["-o", "json", "doctor", "-C", root.to_str().unwrap()])
         .args(args)
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .env("PYTHONDONTWRITEBYTECODE", "1")

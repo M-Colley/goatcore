@@ -7,6 +7,9 @@
 //! refused: a precondition failed; 2, usage: the command line was wrong, or
 //! names something the config does not declare.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -39,7 +42,7 @@ fn copy(from: &Path, to: &Path) {
 fn run(args: &[&str]) -> (i32, String) {
     let home = tempfile::tempdir().unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
-    c.env_clear();
+    c.env_clear().envs(coverage::profile());
     for k in ["PATH", "TMPDIR"] {
         if let Some(v) = std::env::var_os(k) {
             c.env(k, v);
@@ -224,7 +227,7 @@ fn an_output_that_refuses_the_write_is_gb_366() {
         .open("/dev/full")
         .unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
-    c.env_clear();
+    c.env_clear().envs(coverage::profile());
     if let Some(v) = std::env::var_os("PATH") {
         c.env("PATH", v);
     }

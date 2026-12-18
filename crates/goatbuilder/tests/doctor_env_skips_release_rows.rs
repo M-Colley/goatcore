@@ -4,6 +4,9 @@
 //! preset skips them. `goatbuilder doctor` with no `--env`, run before a
 //! release, still requires them.
 
+#[path = "common/coverage.rs"]
+mod coverage;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -22,6 +25,7 @@ fn rows(root: &Path, args: &[&str]) -> Vec<serde_json::Value> {
         .args(["-o", "json", "doctor", "-C", root.to_str().unwrap()])
         .args(args)
         .env_clear()
+        .envs(coverage::profile())
         .env("PATH", &bin)
         .env("HOME", root.join("home"))
         .env("GOAT_AWS_MODE", "none")
