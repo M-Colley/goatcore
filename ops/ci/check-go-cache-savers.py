@@ -34,6 +34,10 @@ UNCACHED = {
         "Go 1.27.4, the image's toolchain; 99 runs in the 30 days to 2026-12-12 and about 20 s "
         "of build saved by a cache, so a 0.6 GB entry for it would cost more budget than it saves"
     ),
+    ("advisory-watch-image.yml", "fips-probe"): (
+        "Go 1.27.4, the image's toolchain, as admit-audit-image.yml's probe; it runs only when "
+        "ops/advisory-watch or the stand-in changes, so a cache entry would cost more budget than it saves"
+    ),
 }
 
 MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")

@@ -11,7 +11,10 @@ RUN go mod download
 COPY *.go ./
 # The Go Cryptographic Module v1.0.0 (CMVP certificate 5247); fips.go sets fips140=only.
 ENV GOFIPS140=v1.0.0-c2097c7c
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/advisory-watch .
+# The toolchain ships that snapshot as its certified module, and the binary records it.
+RUN test "$(cat "$(go env GOROOT)/lib/fips140/certified.txt")" = "$GOFIPS140"
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/advisory-watch . \
+ && go version -m /out/advisory-watch | grep -qx "	build	GOFIPS140=$GOFIPS140"
 
 FROM ${BASE_RUNTIME_STATIC}
 COPY --from=builder /out/advisory-watch /advisory-watch

@@ -55,6 +55,20 @@
           advisory_watch_interval_min.
         quiet: true
 
+    - name: advisory-watch | is there a node_exporter textfile directory
+      ansible.builtin.stat:
+        path: "{{ advisory_watch_textfile_dir }}"
+      register: _aw_textfile_dir
+
+    - name: advisory-watch | refuse a host with no node_exporter textfile directory
+      ansible.builtin.assert:
+        that: _aw_textfile_dir.stat.isdir | default(false)
+        fail_msg: >-
+          {{ advisory_watch_textfile_dir }} is not a directory. The unit writes the time of
+          its last good run there for AdvisoryWatchNotReporting and AdvisoryWatchStale:
+          install node_exporter's textfile collector first, or set advisory_watch_textfile_dir.
+        quiet: true
+
     - name: advisory-watch | directories
       ansible.builtin.file:
         path: "{{ item.path }}"

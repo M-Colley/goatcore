@@ -8,11 +8,13 @@ on:
     paths:
       - 'ops/advisory-watch/**'
       - '.github/workflows/advisory-watch-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
     tags: ['advisory-watch/v*']
   pull_request:
     paths:
       - 'ops/advisory-watch/**'
       - '.github/workflows/advisory-watch-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
   workflow_dispatch:
 
 # Supersede in-flight runs for the same ref. A push during review used to
@@ -84,7 +86,7 @@ jobs:
           CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
           echo "Files changed in latest push ($BASE_SHA..$HEAD_SHA):"
           echo "$CHANGED" | sed 's/^/  /'
-          if echo "$CHANGED" | grep -qE '^ops/advisory-watch/|^\.github/workflows/advisory-watch-image\.yml$'; then
+          if echo "$CHANGED" | grep -qE '^ops/advisory-watch/|^\.github/workflows/advisory-watch-image\.yml$|^ops/goat-pod-api/tests/tlsprobe/'; then
             echo "→ relevant changes present; running downstream jobs"
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
@@ -109,3 +111,42 @@ jobs:
       context: ops/advisory-watch
       description: "Pages on published advisories that affect a component goat ships (ADR 1340)"
 
+  fips-probe:
+    # tests/probe.sh against the binary built as the image builds it (same toolchain, GOFIPS140),
+    # then against the same source built without GOFIPS140: that negative control must fail
+    # exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (client hops)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/advisory-watch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go-main-cache
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
+        with:
+          # The image's toolchain (Dockerfile build stage).
+          go-version: '1.27.4'
+      - name: Build as the image does
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOFIPS140: v1.0.0-c2097c7c
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/advisory-watch .
+      - name: Probe
+        run: bash tests/probe.sh /tmp/advisory-watch
+      - name: Negative control, the same source built without GOFIPS140
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/advisory-watch-nomodule .
+          set +e
+          bash tests/probe.sh /tmp/advisory-watch-nomodule | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence, the trailing " (...)".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ ([^(]*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails

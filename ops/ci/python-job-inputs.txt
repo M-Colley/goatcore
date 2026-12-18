@@ -185,7 +185,7 @@ ops/federation-e2e/**
 ops/federation-smoke/test-fabric.sh
 ops/federation/**
 ops/goat-id-console/**
-ops/goat-pod-api/tests/probe.sh
+ops/goat-pod-api/**
 ops/goat-relay/canary/iperf3-24h-driver.sh
 ops/goat-relay/canary/ssm-probe-loop.sh
 ops/goat-zenoh-portal/**

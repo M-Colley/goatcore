@@ -10,6 +10,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 TimeoutStartSec=600
+# systemd kills the docker client of a run that outlives the timeout, not its container:
+# clear one left behind, or every later run fails on the name.
+ExecStartPre=-/usr/bin/docker rm -f advisory-watch
 ExecStart=/usr/bin/docker run --rm --name advisory-watch --network host --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
   --env-file /etc/goat/advisory-watch.env \
