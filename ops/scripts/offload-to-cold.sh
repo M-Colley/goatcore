@@ -382,17 +382,18 @@ scp -q "${OBJECTS_NDJSON_LOCAL}" "${MANIFEST_LOCAL}" \
 ssh "${SSH_HOST}" "sudo docker cp '${SCRATCH_DIR}/${DATASET_ID}.json' ${MINIO_CONTAINER}:/tmp/"
 ssh "${SSH_HOST}" "sudo docker cp '${SCRATCH_DIR}/${DATASET_ID}.objects.ndjson' ${MINIO_CONTAINER}:/tmp/"
 
-# The ledger goes first: the manifest names the ledger's digest, so a run that
-# stops between the two uploads leaves the earlier manifest current, never a
-# new manifest beside an earlier ledger.
+# The ledger goes first, and each file's retention is set right after its own
+# upload: the manifest names the ledger's digest, and no manifest is published
+# before the ledger it names is locked. A run that stops before the manifest
+# upload leaves the earlier manifest current; one that stops at the manifest's
+# own retention set leaves the new manifest current under the bucket default,
+# beside the locked ledger it names.
 mc_remote cp "/tmp/${DATASET_ID}.objects.ndjson" \
+  "${TARGET_ALIAS}/${TARGET_BUCKET}/${OBJECTS_KEY}"
+mc_remote retention set "${OBJECT_LOCK}" "${RETENTION_DAYS}d" \
   "${TARGET_ALIAS}/${TARGET_BUCKET}/${OBJECTS_KEY}"
 mc_remote cp "/tmp/${DATASET_ID}.json" \
   "${TARGET_ALIAS}/${TARGET_BUCKET}/${MANIFEST_KEY}"
-
-# Apply object-lock retention to the two manifest files.
-mc_remote retention set "${OBJECT_LOCK}" "${RETENTION_DAYS}d" \
-  "${TARGET_ALIAS}/${TARGET_BUCKET}/${OBJECTS_KEY}"
 mc_remote retention set "${OBJECT_LOCK}" "${RETENTION_DAYS}d" \
   "${TARGET_ALIAS}/${TARGET_BUCKET}/${MANIFEST_KEY}"
 

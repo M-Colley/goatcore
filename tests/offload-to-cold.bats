@@ -115,7 +115,10 @@ PY
     [ "${rest[2]}" = "${MC_FAIL_CP_TO:-}" ] && exit 1
     mkdir -p "$(dirname "$STORE/${rest[2]}")"
     cp "${rest[1]}" "$STORE/${rest[2]}" ;;
-  retention) exit 0 ;;
+  retention)
+    # MC_FAIL_RETENTION_ON=<path>: setting retention on that path fails.
+    [ "${rest[4]}" = "${MC_FAIL_RETENTION_ON:-}" ] && exit 1
+    exit 0 ;;
   *) echo "mc stand-in: unexpected $*" >&2; exit 64 ;;
 esac
 SH
@@ -237,6 +240,17 @@ for l in open(sys.argv[1]):
   run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema_version"])' "$TARGET/manifests/${DATASET}.json"
   [ "$output" = 1 ]
   [ -f "$TARGET/manifests/${DATASET}.objects.ndjson" ]
+}
+
+@test "a run that cannot lock the ledger does not upload the manifest" {
+  seed_versioned_source
+  mkdir -p "$TARGET/manifests"
+  printf '{"schema_version": 1, "source": {"bucket": "audit-integrity"}, "coverage": {"object_count": 2}}\n' \
+    > "$TARGET/manifests/${DATASET}.json"
+  MC_FAIL_RETENTION_ON="local/${DATASET}-cold-storage/manifests/${DATASET}.objects.ndjson" offload
+  [ "$status" -ne 0 ]
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema_version"])' "$TARGET/manifests/${DATASET}.json"
+  [ "$output" = 1 ]
 }
 
 @test "the two printed check commands work for a key that contains a space" {

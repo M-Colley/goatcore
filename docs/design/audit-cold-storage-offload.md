@@ -330,11 +330,14 @@ Each offload writes one manifest sidecar at
 
 Running the offload again for a version 1 dataset makes version 2 its current
 manifest and ledger; the version 1 objects stay as noncurrent versions until
-their retention ends. The script uploads the ledger before the manifest, so a
-run that stops between the two leaves the earlier manifest current; the
-manifest records the digest of the ledger it describes
-(`sha256_of_manifest_of_objects`), so a reader can reject a pair that does not
-match.
+their retention ends. The script uploads the ledger and sets its retention
+before it uploads the manifest and sets the manifest's retention, so no manifest
+is published before the ledger it names is locked. A run that stops before the
+manifest upload leaves the earlier manifest current; one that stops at the
+manifest's own retention set leaves the new manifest current under the bucket's
+default retention, beside the locked ledger it names. The manifest records
+the digest of the ledger it describes (`sha256_of_manifest_of_objects`), so a
+reader can reject a pair that does not match.
 
 The manifest does not yet hold these fields (designed): the first and last
 event times, the vendor keys covered, the site id, the operator's token
@@ -409,10 +412,11 @@ Steps:
    object (sorted by key).
 4. Compute `sha256_of_manifest_of_objects` over the file.
 5. Emit `<dataset-id>.json` manifest.
-6. PUT manifest + objects-list to `s3://<target>/manifests/`.
-7. Apply object-lock retention to the two manifest files (separate
-   call — `mc retention set` for COMPLIANCE + the named retention
-   horizon).
+6. PUT the objects-list to `s3://<target>/manifests/` and apply
+   object-lock retention to it (separate call — `mc retention set` for
+   COMPLIANCE + the named retention horizon).
+7. PUT the manifest to `s3://<target>/manifests/` and apply the same
+   retention to it.
 
 ## Ansible-ization
 
