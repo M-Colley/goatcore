@@ -16,25 +16,63 @@
 #   assert_production_ca_key_in_file  true when the play signs with a key file
 #                                     (an age-encrypted key: dev mode)
 #   goatnet_rung                      the goatnet's rung, as a host play sees it
-#   assert_production_ca_site_vars    optional: a site's group_vars vars.yml, read
-#                                     for goatnet_rung when the play does not see
-#                                     it (a play on localhost)
+#   assert_production_ca_site_vars    optional: a site's group_vars vars.yml; when
+#                                     given, its goatnet_rung is the one checked
+#                                     (a play on localhost, where group_vars/all.yml
+#                                     can hide a site's own rung)
+#   assert_production_ca_group_vars   optional: the group_vars directory a joining
+#                                     site's founder is read from (default:
+#                                     <playbook_dir>/group_vars)
+#
+# A joining site (goatnet_founder: false, join_founder_site: <founder>) that
+# declares no goatnet_rung takes its founder's, as mint-site-certs.sh does. A
+# site that still has none takes the play's goatnet_rung (group_vars/all.yml on
+# localhost). The rung checked is left in _assert_production_ca_rung for the
+# caller to hand the signing tool.
 
-- name: Production CA | read goatnet_rung from the site's group_vars
-  ansible.builtin.include_vars:
-    file: "{{ assert_production_ca_site_vars }}"
-    name: _assert_production_ca_site
-  when:
-    - goatnet_rung is not defined
-    - (assert_production_ca_site_vars | default('')) | length > 0
-    - assert_production_ca_site_vars is file
+# Read with lookup into facts, set on every include, so a play that checks
+# several sites never sees the last one's values.
+- name: Production CA | the site's group_vars, when given
+  ansible.builtin.set_fact:
+    _assert_production_ca_site: >-
+      {{ (lookup('ansible.builtin.file', assert_production_ca_site_vars) | from_yaml)
+         if ((assert_production_ca_site_vars | default('')) | length > 0
+             and assert_production_ca_site_vars is file)
+         else none }}
 
-- name: Production CA | the rung this check applies
+- name: Production CA | the site's rung, founder flag and founder
   ansible.builtin.set_fact:
     _assert_production_ca_rung: >-
-      {{ (goatnet_rung if goatnet_rung is defined
-          else (_assert_production_ca_site | default({})).goatnet_rung | default(''))
-         | string | trim }}
+      {{ ((_assert_production_ca_site.goatnet_rung | default(''))
+          if (_assert_production_ca_site is mapping)
+          else (goatnet_rung | default(''))) | string | trim }}
+    _assert_production_ca_joins: >-
+      {{ ((_assert_production_ca_site.join_founder_site | default(''))
+          if (_assert_production_ca_site is mapping and not (_assert_production_ca_site.goatnet_founder | default(true) | bool))
+          else ((join_founder_site | default(''))
+                if (_assert_production_ca_site is not mapping and not (goatnet_founder | default(true) | bool))
+                else '')) | string | trim }}
+
+- name: Production CA | where the founder's group_vars are
+  ansible.builtin.set_fact:
+    _assert_production_ca_founder_file: >-
+      {{ (assert_production_ca_group_vars | default(playbook_dir ~ '/group_vars'))
+         ~ '/' ~ (_assert_production_ca_joins | replace('-', '_')) ~ '_hosts/vars.yml' }}
+
+- name: Production CA | a joining site without a rung takes its founder's
+  ansible.builtin.set_fact:
+    _assert_production_ca_rung: >-
+      {{ ((lookup('ansible.builtin.file', _assert_production_ca_founder_file) | from_yaml)
+          .goatnet_rung | default('')) | string | trim }}
+  when:
+    - _assert_production_ca_rung | length == 0
+    - _assert_production_ca_joins | length > 0
+    - _assert_production_ca_founder_file is file
+
+- name: Production CA | a site with no rung of its own takes the goatnet's
+  ansible.builtin.set_fact:
+    _assert_production_ca_rung: "{{ goatnet_rung | default('') | string | trim }}"
+  when: _assert_production_ca_rung | length == 0
 
 - name: Production CA | goatnet_rung is one of the four rungs
   ansible.builtin.assert:

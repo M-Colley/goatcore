@@ -782,7 +782,15 @@ impl<'a> Run<'a> {
             }
             if self.o.dry_run {
                 // The command pins::sign_intent runs, from the checkout it runs in.
-                let line = pins::sign_intent_cmd(&self.wt, &i, &src, &key)?.line_from(&self.wt);
+                // A dry run makes no worktree and writes no intent: the rung comes
+                // from the intent it would replace, in the checkout that holds it.
+                let cfg = if self.wt.is_dir() {
+                    &self.wt
+                } else {
+                    &self.root
+                };
+                let rung = pins::goatnet_rung(cfg, &src)?;
+                let line = pins::sign_intent_cmd(&self.wt, &i, &rung, &key).line_from(&self.wt);
                 self.cmd_line(line);
             } else {
                 pins::sign_intent(&self.wt, &i, &key)?;

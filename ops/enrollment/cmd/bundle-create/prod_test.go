@@ -178,7 +178,7 @@ func TestValidateArgs_ProductionGoatnetRefusesADevelopmentCA(t *testing.T) {
 		{"", "dev-zagros-ca", "dev", false},
 	} {
 		a := &runArgs{
-			Site: "zagros", DeviceID: "x", WGCP0Address: "10.99.0.10/24",
+			Site: "zagros", DeviceID: "x", WGCP0Address: "100.127.0.10/24",
 			RelaysPath: "/tmp/r", ACLGroupsRaw: "G",
 			CAID: c.caID, Mode: c.mode, GoatnetRung: c.rung,
 			CAKeyPath: "/tmp/k", AgeIdentityPath: "/tmp/i",

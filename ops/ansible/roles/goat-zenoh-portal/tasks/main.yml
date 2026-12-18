@@ -153,7 +153,9 @@
   vars:
     assert_production_ca_id: "{{ portal_cert_sign_ca_id | trim }}"
     assert_production_ca_key_in_file: true
-  when: not (portal_cert_sign_fake | bool)
+  when:
+    - not (portal_cert_sign_fake | bool)
+    - not (portal_store_only | bool)
 
 # ---------------------------------------------------------------------------
 # ADR 1116 §9 mesh-prefix preflight (machine-enrollment.md §"The mesh half").

@@ -11,6 +11,7 @@
         assert_production_ca_id: "{{ ca }}"
         assert_production_ca_key_in_file: "{{ key_in_file | default(true) }}"
         assert_production_ca_site_vars: "{{ site_vars | default('') }}"
+        assert_production_ca_group_vars: "{{ group_vars_dir | default(playbook_dir ~ '/group_vars') }}"
 
     - name: Report the rung the check applied
       ansible.builtin.debug:

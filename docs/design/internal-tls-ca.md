@@ -184,8 +184,8 @@ A joining site that declares none takes its founder's.
 | `ca-init` | refuses `--mode dev` on prod | built |
 | `ops/scripts/mint-site-certs.sh` | reads the rung from group_vars, refuses on prod before any tool runs (it signs only with an age-file key), hands the rung to `cert-sign` | built |
 | goat-zenoh-portal role | refuses to deploy a portal that would sign with a development CA on prod; puts `GOATNET_RUNG` in the portal's env file, which its `cert-sign` inherits | built |
-| `operator-onboard.yml`, `operator-tier-onboard.yml`, `wg-cp0-rotate-bundles.yml` | `ops/ansible/tasks/assert-production-ca.yml` before they sign; the rung handed to the tool | built |
-| goatbuilder intent signing (`release`, `fastlane`) | hands `intent-sign` the rung of the goatnet's member groups; prod when any member says prod | built |
+| `operator-onboard.yml`, `operator-tier-onboard.yml`, `wg-cp0-rotate-bundles.yml` | `ops/ansible/tasks/assert-production-ca.yml` before they sign (a site without a rung takes its founder's if it joins one, else the goatnet's); the rung handed to the tool | built |
+| goatbuilder intent signing (`release`, `fastlane`) | hands `intent-sign` the rung of the goatnet's member groups, each member's own or else `group_vars/all.yml`'s; prod when any member's is prod; refuses a value outside the four on any member | built |
 | `goatbuilder standup` | stops at its certificate phase, where `mint-site-certs.sh` refuses | built |
 | `goatbuilder pins --check`, a standup check before the first phase | refuse a committed intent signed by a development CA on prod, and a founder's `dev-` CA before anything is changed | designed, not built |
 | production signing with a YubiKey in `cert-sign`, `intent-sign` and `name-snapshot-sign` | the signer a production goatnet uses | designed, not built |

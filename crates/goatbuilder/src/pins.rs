@@ -1676,10 +1676,39 @@ mod decision_tests {
             "goatnet_rung: prod\n",
         );
         assert_eq!(rung(), "prod", "one member on prod makes the goatnet prod");
-        let line = sign::sign_intent_cmd(&d, &intent, &intent, "k")
-            .unwrap()
-            .line_from(&d);
+        let line = sign::sign_intent_cmd(&d, &intent, &rung(), "k").line_from(&d);
         assert!(line.contains("GOATNET_RUNG=prod"), "{line}");
+    }
+
+    #[test]
+    fn a_member_without_a_rung_takes_all_yml_and_a_bad_rung_on_any_member_is_refused() {
+        let d = gv_tree(&["m_a", "m_b"]);
+        let intent = d.join("intent.json");
+        put(&d, "intent.json", r#"{"members": ["m_a", "m_b"]}"#);
+        put(&d, "ops/ansible/group_vars/all.yml", "goatnet_rung: prod\n");
+        put(
+            &d,
+            "ops/ansible/group_vars/m_b/vars.yml",
+            "goatnet_rung: preprod\n",
+        );
+        assert_eq!(
+            sign::goatnet_rung(&d, &intent).unwrap(),
+            "prod",
+            "m_a declares none, so it is prod by all.yml"
+        );
+        for bad in ["production", "false"] {
+            put(
+                &d,
+                "ops/ansible/group_vars/m_b/vars.yml",
+                &format!("goatnet_rung: {bad}\n"),
+            );
+            let e = sign::goatnet_rung(&d, &intent).unwrap_err();
+            let code = e
+                .downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.clone());
+            assert_eq!(code.as_deref(), Some("GB-696"), "{bad}: {e:#}");
+            assert!(format!("{e:#}").contains("group_vars/m_b"), "{bad}: {e:#}");
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ causes:
   - "the site's group_vars declare `goatnet_rung: prod` on a goatnet that is not production"
   - "GOATNET_RUNG in the environment disagrees with the site's group_vars"
 fixes:
-  - "make a production CA with `ca-init --mode prod` and name its id in the goatnet's configuration"
+  - "make a production CA with `ca-init --mode prod` and name its id in the goatnet's configuration; `bundle-create --mode prod` signs with it. `cert-sign`, `intent-sign` and `name-snapshot-sign` cannot sign with a YubiKey yet (designed, not built), so on prod they refuse every CA until they can"
   - "if the goatnet is not production, correct `goatnet_rung` in `ops/ansible/group_vars/<site>_hosts/vars.yml`"
   - "unset GOATNET_RUNG so the group_vars value applies"
 read: docs/design/internal-tls-ca.md

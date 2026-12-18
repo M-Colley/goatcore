@@ -90,3 +90,24 @@ founder_rung() {
   [ "$status" -eq 0 ]
   grep -qx "cert-sign ran rung=" "$BATS_TEST_TMPDIR/ran"
 }
+
+@test "a rung outside the four is refused, a dry run included, and false is not read as none" {
+  for bad in production false; do
+    founder_rung "$bad"
+    for extra in "" --dry-run; do
+      run "$FAKE/ops/scripts/mint-site-certs.sh" meadow $extra
+      [ "$status" -ne 0 ]
+      [[ "$output" == *"GB-696"* ]]
+      [[ "$output" == *"not one of dev, preprod, prod or lab"* ]]
+    done
+  done
+  [ ! -e "$BATS_TEST_TMPDIR/ran" ]
+}
+
+@test "a founder's group_vars that do not parse stop a joiner's run" {
+  printf 'goatnet_rung: [unclosed\n' > "$FAKE/ops/ansible/group_vars/meadow_hosts/vars.yml"
+  run "$FAKE/ops/scripts/mint-site-certs.sh" meadow-b
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot read"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/ran" ]
+}

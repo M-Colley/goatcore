@@ -132,18 +132,28 @@ fi
 # read it from GOATNET_RUNG and refuse a development CA on prod (GB-696). This
 # script signs only with a CA key held in an age file, which is a development
 # CA, so on prod it stops here, before any tool runs, a dry run included.
-rung=""
-[ -f "$GROUP_VARS" ] && rung="$(yq -r '.goatnet_rung // ""' "$GROUP_VARS")"
+# read_rung <vars.yml>: its goatnet_rung as written, empty when absent; a file
+# that does not parse stops the run rather than reading as no rung.
+read_rung() {
+  local v
+  [ -f "$1" ] || return 0
+  v="$(yq -r '.goatnet_rung' "$1")" || die "cannot read $1 as YAML"
+  [ "$v" = null ] || printf '%s' "$v"
+}
+rung="$(read_rung "$GROUP_VARS")" || exit 1
 if [ -z "$rung" ] && [ -n "$founder" ]; then
-  founder_vars="$REPO_ROOT/ops/ansible/group_vars/${founder//-/_}_hosts/vars.yml"
-  [ -f "$founder_vars" ] && rung="$(yq -r '.goatnet_rung // ""' "$founder_vars")"
+  rung="$(read_rung "$REPO_ROOT/ops/ansible/group_vars/${founder//-/_}_hosts/vars.yml")" || exit 1
 fi
 if [ -n "$rung" ] && [ -n "${GOATNET_RUNG:-}" ] && [ "$rung" != "$GOATNET_RUNG" ]; then
   die "GB-696: GOATNET_RUNG is '$GOATNET_RUNG' and $SITE's group_vars declare goatnet_rung: $rung; unset GOATNET_RUNG or correct the group_vars"
 fi
 export GOATNET_RUNG="${rung:-${GOATNET_RUNG:-}}"
+case "$GOATNET_RUNG" in
+  "" | dev | preprod | prod | lab) ;;
+  *) die "GB-696: goatnet_rung '$GOATNET_RUNG' for $SITE is not one of dev, preprod, prod or lab (ADR 1282); correct it in the group_vars" ;;
+esac
 if [ "$GOATNET_RUNG" = prod ]; then
-  die "GB-696: CA '$CA_ID' is a development CA (this script signs only with a CA key in an age file) and $SITE's goatnet declares goatnet_rung: prod. Make a production CA (ca-init --mode prod) and sign the site's leaves with it"
+  die "GB-696: CA '$CA_ID' is a development CA (this script signs only with a CA key in an age file) and $SITE's goatnet declares goatnet_rung: prod. Signing a site's leaves with a production CA is designed, not built (docs/design/internal-tls-ca.md section 4.4)"
 fi
 # Where this machine keeps a project's local state when the manifest names no
 # out_dir: what the project declares (deploy.state_dir in
