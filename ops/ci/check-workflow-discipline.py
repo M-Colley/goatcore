@@ -9,7 +9,11 @@ Rules (docs/design/ci-discipline.md):
       declares a `concurrency` group, on the workflow or on every job (a
       superseded push is cancelled, not finished);
   R3  no schedule fires more than once an hour (the minute field of every
-      cron is one literal minute: `17 6 * * *`, never `*/5` or `2-59/5`);
+      cron is one literal minute: `17 6 * * *`, never `*/5` or `2-59/5`).
+      A workflow whose schedule must run more often is listed in
+      ops/ci/frequent-schedule-workflows.txt with its reason; a listed file
+      whose schedules are all hourly or rarer, or that no longer exists,
+      fails (the list only shrinks);
   R4  a pull_request-triggered workflow with no `paths:` / `paths-ignore:`
       filter is listed in ops/ci/unfiltered-pr-workflows.txt with its reason,
       and every listed file still exists (the list shrinks, it never rots).
@@ -42,6 +46,7 @@ except ImportError:  # pragma: no cover
 WORKFLOW_DIR = ".github/workflows"
 ALLOWLIST = "ops/ci/unfiltered-pr-workflows.txt"
 CACHE_EXCEPTIONS = "ops/ci/gha-cache-export-exceptions.txt"
+FREQUENT = "ops/ci/frequent-schedule-workflows.txt"
 # a cache export to the GitHub Actions cache: the with: key or the buildx argument, then type=gha
 CACHE_TO_GHA = re.compile(r"(?:^|\s|-)cache-to(?::|=|\s)\s*['\"]?type=gha\b")
 PR_EVENTS = ("pull_request", "pull_request_target")
@@ -80,6 +85,7 @@ def check(root: Path) -> list[str]:
     wf_dir = root / WORKFLOW_DIR
     allow = read_allowlist(root / ALLOWLIST)
     cache_exc = read_allowlist(root / CACHE_EXCEPTIONS)
+    frequent = read_allowlist(root / FREQUENT)
     seen: set[str] = set()
 
     for path in sorted(wf_dir.glob("*.yml")) + sorted(wf_dir.glob("*.yaml")):
@@ -110,10 +116,19 @@ def check(root: Path) -> list[str]:
 
         # R3 -- cron floor
         sched = on.get("schedule") or []
+        often = []
         for entry in sched:
             cron = (entry or {}).get("cron", "") if isinstance(entry, dict) else ""
             fields = cron.split()
             if len(fields) != 5 or not MINUTE.match(fields[0]):
+                often.append(cron)
+        if name in frequent:
+            if not frequent[name]:
+                problems.append(f"{name}: listed in {FREQUENT} without a reason (R3)")
+            elif not often:
+                problems.append(f"{FREQUENT}: '{name}' has no schedule more often than hourly now; remove the line (R3)")
+        else:
+            for cron in often:
                 problems.append(f"{name}: cron '{cron}' fires more than once an hour (R3)")
 
         # R4 -- unfiltered PR workflows must be listed, with a reason
@@ -147,6 +162,10 @@ def check(root: Path) -> list[str]:
     for listed in cache_exc:
         if listed not in seen:
             problems.append(f"{CACHE_EXCEPTIONS}: '{listed}' names no workflow file; remove the line (R5)")
+
+    for listed in frequent:
+        if listed not in seen:
+            problems.append(f"{FREQUENT}: '{listed}' names no workflow file; remove the line (R3)")
 
     for listed in allow:
         if listed not in seen:
@@ -196,6 +215,9 @@ jobs:
 # listed as an exception, but it complies: the line must go
 FIXTURE_FIXED = FIXTURE_GOOD.replace("name: good", "name: fixed")
 
+# a listed frequent schedule: allowed
+FIXTURE_OFTEN = FIXTURE_GOOD.replace("name: good", "name: often").replace("'17 6 * * *'", "'*/5 * * * *'")
+
 
 def self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
@@ -205,6 +227,9 @@ def self_test() -> int:
         (root / WORKFLOW_DIR / "good.yml").write_text(FIXTURE_GOOD)
         (root / WORKFLOW_DIR / "bad.yml").write_text(FIXTURE_BAD)
         (root / WORKFLOW_DIR / "fixed.yml").write_text(FIXTURE_FIXED)
+        (root / WORKFLOW_DIR / "often.yml").write_text(FIXTURE_OFTEN)
+        (root / FREQUENT).write_text("often.yml  # must follow its input within minutes\n"
+                                     "fixed.yml  # hourly now\ngone.yml  # a file that no longer exists\n")
         (root / ALLOWLIST).write_text("gone.yml  # a file that no longer exists\n")
         (root / CACHE_EXCEPTIONS).write_text("fixed.yml  # complies now\ngone.yml  # a file that no longer exists\n")
         found = check(root)
@@ -212,6 +237,8 @@ def self_test() -> int:
             "R1": "bad.yml: job 'a' has no timeout-minutes (R1)",
             "R2": "bad.yml: triggered by pull_request/push but declares no concurrency group (R2)",
             "R3": "bad.yml: cron '2-59/5 * * * *' fires more than once an hour (R3)",
+            "R3-complies": f"{FREQUENT}: 'fixed.yml' has no schedule more often than hourly now; remove the line (R3)",
+            "R3-stale": f"{FREQUENT}: 'gone.yml' names no workflow file; remove the line (R3)",
             "R4-unlisted": f"bad.yml: runs on every pull_request with no paths filter and is not listed in {ALLOWLIST} (R4)",
             "R4-stale": f"{ALLOWLIST}: 'gone.yml' names no workflow file; remove the line (R4)",
             "R5-with": "bad.yml:13: cache-to type=gha without ignore-error=true, so a lost cache blob fails the build (R5)",
@@ -230,7 +257,7 @@ def self_test() -> int:
         if extra:
             print(f"  FAIL unexpected: {extra}")
             ok = False
-        if any(p.startswith("good.yml") or p.startswith("fixed.yml") for p in found):
+        if any(p.startswith(("good.yml", "fixed.yml", "often.yml")) for p in found):
             print("  FAIL the clean fixture was flagged")
             ok = False
         print("self-test: " + ("PASS" if ok else "FAIL"))
