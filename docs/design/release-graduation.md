@@ -282,6 +282,23 @@ goatnet passes. Neither `GOAT_SKIP_ANSIBLE_PREFLIGHT` nor deploy-component's
 record stops governing when a reviewed pull request sets its result to
 `retired`. Tests: `tests/ansible-preflight-rehearsal-gate.bats`.
 
+### 5c. One deployment release per climb (ADR 1352)
+
+Designed, not built. Every rung of one change deploys the same signed release, so production installs
+what the lower rungs ran and a merge during the climb changes nothing
+([ADR 1352](../adr/1352-a-rung-deploys-one-signed-deployment-release-judged-once-before-the-first-host.md)).
+
+| Step | What happens | Status |
+|---|---|---|
+| Cut | a signed tag `deploy/v<YYYY>.<MM>.<DD>.<n>` on a commit of the overlay's `main`, whose `goatcore.ref` is the commit of a goatcore release, or a security fix before disclosure built on one | designed |
+| Assemble | the assemble step takes the tag and writes `overlay_release=` to `.goat-assembled` | designed |
+| Judge | `source_of_record.py check` verifies the tag, its signer, that the commit is on `main`, the goatcore commit and the tree's bytes once, then passes the result to every command of the rung | the per-run pin is built in `deploy-component.sh`, `goat-standup.sh` and `goatbuilder`; the rest is designed |
+| Compare | the newest row of each targeted host's release record names the release's commit or an ancestor of it; a host that does not answer is left out and named | designed |
+| Climb | the ladder gate lets a command run when every host it targets on the rung below has a `complete` row for that command and release, and no later rollback of it | designed |
+
+A goatnet opts in with `deploy_from: release` on its row in `ops/pins/fleet-pins.yaml`. Without it, the
+tree is judged against the overlay's `main`, as built today.
+
 ## 6. CI invariants (`graduate.py check`, in the CI of the repository that declares the rungs, unfiltered)
 
 C1 ladder well-formed (the shape in §4, refused before anything else runs),
