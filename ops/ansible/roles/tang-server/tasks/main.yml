@@ -12,21 +12,31 @@
 # NOT public-internet — it qualifies as a private substrate suitable for
 # Tang peer-binding. Pre-flight accepts:
 #   - wg-cp0 internal range (198.18.0.0/24 per Block 22K.7 migration; 10.99.0.0/24 legacy)
-#   - explicit `tang_listen_address_class: lan` opt-in (operator declares LAN bind)
-# Pre-flight rejects everything else (e.g. public IPs, 0.0.0.0).
-- name: Pre-flight — assert listen address is wg-cp0-internal OR explicit-LAN
+#   - explicit `tang_listen_address_class: lan` opt-in (operator declares LAN bind),
+#     for a private IPv4 address only: RFC 1918 (10/8, 172.16/12, 192.168/16)
+#     or RFC 6598 (100.64/10)
+# Pre-flight rejects everything else in every class: public addresses,
+# 0.0.0.0 and host names.
+- name: Pre-flight — assert listen address is wg-cp0-internal OR a private LAN address with class lan
   ansible.builtin.fail:
     msg: >-
-      tang_listen_address={{ tang_listen_address }} is not wg-cp0-internal
-      (198.18.0.0/24 or legacy 10.99.0.0/24) AND
-      tang_listen_address_class is not 'lan'. Block 65C requires Tang on
-      a private substrate; public Tang is rejected. Set the address class
-      explicitly to 'lan' if binding to a same-site LAN IP is intentional.
+      tang_listen_address={{ tang_listen_address }} (class
+      {{ tang_listen_address_class | default('wg-cp0') }}) is not
+      wg-cp0-internal (198.18.0.0/24 or legacy 10.99.0.0/24), and is not a
+      private LAN address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or
+      100.64.0.0/10) with tang_listen_address_class 'lan'. Block 65C
+      requires Tang on a private substrate; public addresses and 0.0.0.0
+      are rejected in every class.
+  vars:
+    _tang_octet: '(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    _tang_private_lan: >-
+      ^(10\.{{ _tang_octet }}\.{{ _tang_octet }}\.{{ _tang_octet }}|172\.(1[6-9]|2[0-9]|3[01])\.{{ _tang_octet }}\.{{ _tang_octet }}|192\.168\.{{ _tang_octet }}\.{{ _tang_octet }}|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.{{ _tang_octet }}\.{{ _tang_octet }})$
   when:
     - tang_listen_address | length > 0
     - not (tang_listen_address is regex('^198\\.18\\.0\\.[0-9]+$'))
     - not (tang_listen_address is regex('^10\\.99\\.0\\.[0-9]+$'))
-    - (tang_listen_address_class | default('wg-cp0')) != 'lan'
+    - not ((tang_listen_address_class | default('wg-cp0')) == 'lan'
+           and tang_listen_address is regex(_tang_private_lan))
 
 - name: Install Tang package
   ansible.builtin.apt:

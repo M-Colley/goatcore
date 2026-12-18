@@ -10,7 +10,9 @@ tang_listen_port: 7500
 # 'lan' (explicit opt-in): accept a same-site private-LAN IP. Use when the
 # wg-cp0 mesh doesn't yet have direct peer-to-peer routing between the
 # Tang server and its clients, but the hosts share a CGNAT-
-# private LAN. Public-internet exposure is still rejected by ADR 0313.
+# private LAN. The address must then be private: 10.0.0.0/8, 172.16.0.0/12,
+# 192.168.0.0/16 or 100.64.0.0/10. Public addresses, 0.0.0.0 and host names
+# are rejected in every class (ADR 0313).
 tang_listen_address_class: wg-cp0
 
 # Ubuntu 22.04 (jammy) tang package 8-2 ships:

@@ -275,6 +275,11 @@ jobs:
           python3 ops/ansible/tests/site-cache-client/test_site_cache_client_play.py
           python3 ops/ansible/tests/encrypt-before-baseline/test_encrypt_before_baseline.py
 
+      - name: Tang's listen address with class lan must be private (localhost only)
+        env:
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: python3 ops/ansible/roles/tang-server/tests/test_lan_class_needs_private_address.py
+
   # The peering, Spock mesh and portal-store role tests: their own job, so
   # neither job comes near its time limit. Same set-up as per-role-syntax-check.
   onboard-runner-disabled-teardown:
