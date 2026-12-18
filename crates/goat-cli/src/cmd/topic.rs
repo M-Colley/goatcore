@@ -581,12 +581,18 @@ async fn delete(
         return Ok(());
     }
     if !yes {
-        eprint!(
-            "Delete topic `{key}` (id={}, org={}, mode={})? [y/N] ",
-            topic.id,
-            topic.vendor_prefix,
-            if hard { "HARD" } else { "soft" }
-        );
+        if hard {
+            eprint!(
+                "Remove topic `{key}` (id={}, org={}), its schemas and its code examples \
+                 for good? This cannot be undone. [y/N] ",
+                topic.id, topic.vendor_prefix
+            );
+        } else {
+            eprint!(
+                "Delete topic `{key}` (id={}, org={}, mode=soft)? [y/N] ",
+                topic.id, topic.vendor_prefix
+            );
+        }
         std::io::stderr().flush().ok();
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;

@@ -12,6 +12,14 @@ const KEY: &str = "zagros/observations/v1";
 /// and accepts any DELETE. Returns the command's stderr and the path and query
 /// of each DELETE request.
 async fn delete(flags: &[&str]) -> (String, Vec<String>) {
+    let (ok, stderr, deletes) = answer(flags, "").await;
+    assert!(ok, "{stderr}");
+    (stderr, deletes)
+}
+
+/// As `delete`, with `reply` typed at the prompt. Also returns whether the
+/// command succeeded.
+async fn answer(flags: &[&str], reply: &str) -> (bool, String, Vec<String>) {
     let server = MockServer::start().await;
     // The client asks this first, to choose `/api/orgs` over `/api/vendors`.
     Mock::given(method("GET"))
@@ -40,6 +48,8 @@ async fn delete(flags: &[&str]) -> (String, Vec<String>) {
     )
     .unwrap();
     std::fs::write(context.join("portal.token"), "synthetic-topic-key").unwrap();
+    let stdin = dir.path().join("reply");
+    std::fs::write(&stdin, reply).unwrap();
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         tokio::process::Command::new(env!("CARGO_BIN_EXE_goat"))
@@ -47,13 +57,13 @@ async fn delete(flags: &[&str]) -> (String, Vec<String>) {
             .args(["--profile-dir", dir.path().to_str().unwrap()])
             .args(["--context", "zagros", "topic", "delete", KEY])
             .args(flags)
+            .stdin(std::fs::File::open(&stdin).unwrap())
             .output(),
     )
     .await
     .expect("delete must finish")
     .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(out.status.success(), "{stderr}");
 
     let deletes = server
         .received_requests()
@@ -66,7 +76,30 @@ async fn delete(flags: &[&str]) -> (String, Vec<String>) {
             None => r.url.path().to_string(),
         })
         .collect();
-    (stderr, deletes)
+    (out.status.success(), stderr, deletes)
+}
+
+#[tokio::test]
+async fn the_hard_prompt_says_the_topic_goes_for_good() {
+    let (ok, stderr, deletes) = answer(&["--hard"], "n\n").await;
+    assert!(!ok, "{stderr}");
+    assert!(
+        stderr.contains("its schemas and its code examples for good? This cannot be undone."),
+        "{stderr}"
+    );
+    assert!(deletes.is_empty(), "{deletes:?}");
+
+    let (ok, stderr, deletes) = answer(&["--hard"], "y\n").await;
+    assert!(ok, "{stderr}");
+    assert_eq!(deletes, ["/api/orgs/zagros/topics/17?purge=true"]);
+}
+
+#[tokio::test]
+async fn the_default_prompt_does_not_say_for_good() {
+    let (ok, stderr, deletes) = answer(&[], "y\n").await;
+    assert!(ok, "{stderr}");
+    assert!(!stderr.contains("for good"), "{stderr}");
+    assert_eq!(deletes, ["/api/orgs/zagros/topics/17"]);
 }
 
 #[tokio::test]
