@@ -45,7 +45,11 @@ stall): [`goat-cli-macos-signing.md`](goat-cli-macos-signing.md).
 
 For anyone already on the NetBird mesh — including vendors who receive an
 onboarding bundle — install from the mesh-internal surface instead of the
-private GitHub release page:
+private GitHub release page. The checksum in this block comes from the same
+host as the binary, so it shows the download is complete, not that the project
+signed it. On a first install, use the block under "Check the release
+signature" on that host's page (`https://<download host>/#signature`) instead: it
+checks the signature over `SHA256SUMS` first, then installs the same way.
 
 ```bash
 # Your goatnet's download host (from your onboarding packet):
@@ -102,6 +106,9 @@ Vendor rollout: [`goat-cli-vendor-rollout.md`](goat-cli-vendor-rollout.md).
 
 ## Quick install (one-liner)
 
+This block checks neither the signature nor the checksum. On a first install,
+use [Verified install](#verified-install-signature-then-checksum) instead.
+
 ```bash
 # Pick latest. Substitute the version + OS/arch for your laptop.
 VERSION=goat-cli-v0.5.21
@@ -120,31 +127,30 @@ goat --version
 
 Add `~/.local/bin` to `PATH` if it isn't already.
 
-## Verified install (sha256-check first)
+## Verified install (signature, then checksum)
 
-The release page attaches per-binary `*.sha256` sidecars plus an
-aggregate `SHA256SUMS`. For air-gapped or
-high-assurance installs, verify before exec:
+Every release signs its `SHA256SUMS` with cosign: the signature is
+`SHA256SUMS.cosign-bundle`, and the signer is this repository's release
+workflow at the release's tag. The block checks the signature, then checks the
+binary against the signed list, and installs only if both pass. `cosign` is one
+binary; [Tutorial 1, section 1](../tutorials/01-new-goatnet.md#1-get-the-binary)
+downloads and checks it.
 
 ```bash
 VERSION=goat-cli-v0.5.21
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 
-cd /tmp
-gh release download "$VERSION" --repo USAREUR-AF/goatcore --clobber \
-  --pattern "goat-${OS}-${ARCH}" --pattern "goat-${OS}-${ARCH}.sha256" --pattern SHA256SUMS
-
-# Per-binary check.
-sha256sum -c "goat-${OS}-${ARCH}.sha256"   # linux
-shasum -a 256 -c "goat-${OS}-${ARCH}.sha256"   # macOS
-
-# Or check against the aggregate manifest.
-grep "goat-${OS}-${ARCH}" SHA256SUMS | sha256sum -c -
-
-install -m 0755 "goat-${OS}-${ARCH}" ~/.local/bin/goat
-rm -f "goat-${OS}-${ARCH}" "goat-${OS}-${ARCH}.sha256" SHA256SUMS
-[ "$OS" = darwin ] && codesign --force --sign - ~/.local/bin/goat   # macOS: clear the launch hang
+(cd "$(mktemp -d)" \
+  && gh release download "$VERSION" --repo USAREUR-AF/goatcore \
+       --pattern "goat-${OS}-${ARCH}" --pattern SHA256SUMS --pattern SHA256SUMS.cosign-bundle \
+  && cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
+       --certificate-identity "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml@refs/tags/$VERSION" \
+       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS \
+  && shasum -a 256 -c --ignore-missing SHA256SUMS \
+  && mkdir -p ~/.local/bin && install -m 0755 "goat-${OS}-${ARCH}" ~/.local/bin/goat \
+  && { [ "$OS" != darwin ] || codesign --force --sign - ~/.local/bin/goat; })   # macOS: clear the launch hang
+goat --version
 ```
 
 > Verify the sha256 **before** the `codesign` re-sign — the checksum
@@ -191,12 +197,14 @@ reports the PQC state as unknown; the mesh itself is unaffected.
 ### Windows install
 
 The repo is private, so download with the GitHub CLI (`gh auth login` first).
-Command Prompt:
+Check the download before you run it. Command Prompt:
 
 ```bat
 set "VERSION=goat-cli-v0.5.21"
 gh release download %VERSION% --repo USAREUR-AF/goatcore --pattern goat-windows-amd64.exe --output "%USERPROFILE%\goat.exe" --clobber
-"%USERPROFILE%\goat.exe" --version
+gh release download %VERSION% --repo USAREUR-AF/goatcore --pattern SHA256SUMS --pattern SHA256SUMS.cosign-bundle --dir "%USERPROFILE%" --clobber
+findstr goat-windows-amd64.exe "%USERPROFILE%\SHA256SUMS"
+certutil -hashfile "%USERPROFILE%\goat.exe" SHA256
 ```
 
 PowerShell:
@@ -204,11 +212,24 @@ PowerShell:
 ```powershell
 $VERSION = "goat-cli-v0.5.21"
 gh release download $VERSION --repo USAREUR-AF/goatcore --pattern goat-windows-amd64.exe --output "$env:USERPROFILE\goat.exe" --clobber
-& "$env:USERPROFILE\goat.exe" --version
+gh release download $VERSION --repo USAREUR-AF/goatcore --pattern SHA256SUMS --pattern SHA256SUMS.cosign-bundle --dir "$env:USERPROFILE" --clobber
+Select-String goat-windows-amd64.exe "$env:USERPROFILE\SHA256SUMS"
+(Get-FileHash "$env:USERPROFILE\goat.exe" -Algorithm SHA256).Hash
 ```
 
-Verify the checksum against `SHA256SUMS` with `certutil -hashfile goat.exe SHA256`
-(PowerShell: `Get-FileHash goat.exe -Algorithm SHA256`), then move `goat.exe`
+The last two lines print the digest the release lists and the digest of the
+file you have; they must be the same, in either letter case. Then check the
+signature over `SHA256SUMS`, with
+[cosign for Windows](https://github.com/sigstore/cosign/releases), in the
+directory the files are in (one line, the same in both shells; put the release's
+tag in place of `<version>`):
+
+```text
+cosign verify-blob --bundle SHA256SUMS.cosign-bundle --certificate-identity "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml@refs/tags/<version>" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+When it prints `Verified OK`, run `"%USERPROFILE%\goat.exe" --version`
+(PowerShell: `& "$env:USERPROFILE\goat.exe" --version`), move `goat.exe`
 somewhere on your `PATH` and open a new window. The profile lives at
 `%USERPROFILE%\.goat`.
 

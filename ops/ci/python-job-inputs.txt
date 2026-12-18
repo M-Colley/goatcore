@@ -73,6 +73,7 @@ docs/design/postgres-18.md
 docs/design/release-candidate-validation.md
 docs/design/replication-consistency-observability.md
 docs/design/signal-federation-pair.md
+docs/goat-cli-book/src/install.md
 docs/measurements/relay-same-machine-comparison-2026-11/scripts/pass2-drive.sh
 docs/measurements/spock-process-cost-2026-12/spock-process-cost.sh
 docs/operations/audit-replay-cutover.md

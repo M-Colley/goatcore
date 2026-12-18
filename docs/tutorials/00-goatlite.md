@@ -147,7 +147,7 @@ The last line must return without asking for a password. A box that accepts only
 
 ### Get the checkout and the two programs
 
-Use the newest goatbuilder release, a checkout of this repository at that release's tag, and the goat release that tag serves to a goatnet's users (its `goat_get_release_tag`). A release reads the checkout's files in the format of its own release, so the checkout and the program match. The first line finds the tag. Lines 5 and 6 download each program and check it against its release's SHA-256 list; each prints a line ending in OK. Every later command runs from the root of the checkout:
+Use the newest goatbuilder release, a checkout of this repository at that release's tag, and the goat release that tag serves to a goatnet's users (its `goat_get_release_tag`). A release reads the checkout's files in the format of its own release, so the checkout and the program match. The first line finds the tag. Lines 5 and 6 download each program and check it against its release's SHA-256 list; each prints a line ending in OK. That shows the download is complete, not that the release is the one the project signed: each list is signed with cosign, and [Tutorial 1, section 1](01-new-goatnet.md#1-get-the-binary) checks that signature for both programs before installing them. To check it, use those lines in place of lines 5 and 6. Every later command runs from the root of the checkout:
 
 ```text
 TAG="$(git ls-remote --tags --sort=-v:refname https://github.com/usareur-af/goatcore.git 'goatbuilder/v*' | sed -n 's#.*refs/tags/\(goatbuilder/v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | head -1)"

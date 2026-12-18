@@ -118,6 +118,7 @@ class Installers(unittest.TestCase):
         cls.rendered = Environment(undefined=StrictUndefined).from_string(source).render(
             goat_get_hostname="download.example.invalid",
             goat_get_release_tag="fixture-v0",
+            goat_get_release_repo="example/fixture",
             goat_get_assets=ASSETS + [a + ".sha256" for a in ASSETS] + ["SHA256SUMS", "SHA256SUMS.cosign-bundle"],
         )
         panels = Panels()
@@ -136,7 +137,12 @@ class Installers(unittest.TestCase):
     def test_windows_and_profile_contracts(self):
         self.assertEqual(self.panels["windows-amd64"],
                          "curl -fsSL https://download.example.invalid/goat-windows-amd64.exe "
-                         "-o %USERPROFILE%\\goat.exe\n%USERPROFILE%\\goat.exe --version")
+                         "-o %USERPROFILE%\\goat.exe\n"
+                         "curl -fsSL https://download.example.invalid/SHA256SUMS | findstr goat-windows-amd64.exe\n"
+                         "certutil -hashfile %USERPROFILE%\\goat.exe SHA256")
+        page = self.rendered
+        self.assertLess(page.index("certutil -hashfile"), page.index("goat.exe --version"),
+                        "the Windows hash check comes before the first run")
         self.assertLess(self.rendered.index("goat ca add"),
                         self.rendered.index("goat profile init"))
         self.assertIn('sudo /usr/local/bin/goat update --profile-dir "$HOME/.goat"', self.docs)

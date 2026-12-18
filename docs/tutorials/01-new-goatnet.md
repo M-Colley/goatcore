@@ -76,13 +76,22 @@ instead, in any checkout: `cd crates && cargo build --release --locked -p goatbu
 
 Install the `goat` client too: phase 12's acceptance probe and the assay's goat
 CLI rows run it on this machine. Take the release the checkout serves to the
-goatnet's users. Run this from the root of the checkout; the download goes to
-`~/.local/bin`, outside the checkout:
+goatnet's users. Run this from the root of the checkout; the download goes to a
+temporary directory and the binary to `~/.local/bin`, both outside the checkout.
+`cosign` checks the signature of the release's `SHA256SUMS` before the binary is
+installed, as above; the signer is the same release workflow, on a `goat-cli-v`
+tag:
 
 ```text
 GOAT_TAG="$(sed -n 's/^goat_get_release_tag: "\(.*\)"$/\1/p' ops/ansible/roles/goat-get/defaults/main.yml)"
 GOAT_REL="https://github.com/usareur-af/goatcore/releases/download/$GOAT_TAG"
-(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goat "$GOAT_REL/goat-<os>-<arch>" && curl -fsSL "$GOAT_REL/SHA256SUMS" | sed -n "s/ goat-<os>-<arch>\$/ goat/p" | shasum -a 256 -c && chmod 0755 goat)
+(cd "$(mktemp -d)" && curl -fsSLO "$GOAT_REL/goat-<os>-<arch>" \
+  && curl -fsSLO "$GOAT_REL/SHA256SUMS" && curl -fsSLO "$GOAT_REL/SHA256SUMS.cosign-bundle" \
+  && cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
+       --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_release-binary\.yml@refs/tags/goat-cli-v' \
+       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS \
+  && shasum -a 256 -c --ignore-missing SHA256SUMS \
+  && mkdir -p ~/.local/bin && install -m 0755 goat-<os>-<arch> ~/.local/bin/goat)
 goat --version
 ```
 

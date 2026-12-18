@@ -66,22 +66,29 @@
 {% if os == 'windows' %}
     <h2>{{ os_name }} · {{ arch_name }} — install (Command Prompt)</h2>
     <pre>curl -fsSL https://{{ goat_get_hostname }}/{{ bin }} -o %USERPROFILE%\goat.exe
-%USERPROFILE%\goat.exe --version</pre>
+curl -fsSL https://{{ goat_get_hostname }}/SHA256SUMS | findstr {{ bin }}
+certutil -hashfile %USERPROFILE%\goat.exe SHA256</pre>
+    <p>The last two lines print the digest the release lists and the digest of
+       your file. If they are the same, run
+       <code>%USERPROFILE%\goat.exe --version</code>. On a first install,
+       <a href="#signature">check the release signature</a> before you run it.</p>
     <p><small>PowerShell:
-       <code>iwr https://{{ goat_get_hostname }}/{{ bin }} -OutFile $env:USERPROFILE\goat.exe</code>
+       <code>iwr https://{{ goat_get_hostname }}/{{ bin }} -OutFile $env:USERPROFILE\goat.exe</code>,
+       compare <code>(Get-FileHash $env:USERPROFILE\goat.exe -Algorithm SHA256).Hash</code>
+       with the <code>{{ bin }}</code> line in <a href="SHA256SUMS">SHA256SUMS</a>,
        then <code>&amp; $env:USERPROFILE\goat.exe --version</code>.
        Same binary either way; run one of them, not both.</small></p>
     <a class="dl" href="{{ bin }}">↓ {{ bin }}</a>
     <p><small>Move <code>goat.exe</code> somewhere on your <code>PATH</code>, then
        close the window and open a new one (PATH changes only apply to new windows).
-       Verify: <code>certutil -hashfile %USERPROFILE%\goat.exe SHA256</code>
-       (PowerShell: <code>(Get-FileHash $env:USERPROFILE\goat.exe -Algorithm SHA256).Hash</code>)
-       against the <code>{{ bin }}</code> line in
-       <a href="SHA256SUMS">SHA256SUMS</a>. The <code>goat client</code>
+       The <code>goat client</code>
        tunnel-daemon commands aren't built for Windows yet — manage the mesh
        tunnel with the NetBird client; every other command works.</small></p>
 {% else %}
     <h2>{{ os_name }} · {{ arch_name }} — install (one-time)</h2>
+    <p>This block checks the binary against a checksum from this host. On a first
+       install, use the block under
+       <a href="#signature">Check the release signature</a> instead.</p>
     <pre>(
 set -eu   # stop on failure without changing your shell options
 GOAT_INSTALL_DIR=$(mktemp -d)
@@ -106,7 +113,7 @@ sudo install -m 0755 {{ bin }} /usr/local/bin/goat
        The checksum verifies only the selected asset,
        {% if os == 'darwin' %}before <code>codesign</code> re-signs it — re-signing changes the
        on-disk hash, so the checksum only matches the as-downloaded bytes —
-       and {% endif %}before it moves into place, so a corrupt or tampered
+       and {% endif %}before it moves into place, so a corrupt or incomplete
        download is caught, not silently installed. Already have a
        <code>goat</code> from an older <code>~/.local/bin</code> install? It
        can shadow this one on <code>PATH</code> — remove it with
@@ -114,6 +121,41 @@ sudo install -m 0755 {{ bin }} /usr/local/bin/goat
 {% endif %}
   </section>
 {% endfor %}
+
+{% if 'SHA256SUMS.cosign-bundle' in goat_get_assets %}
+  <h2 id="signature">Check the release signature</h2>
+  <p>A checksum from this host shows that the download is complete. The release
+     signs <a href="SHA256SUMS">SHA256SUMS</a> with
+     <a href="https://github.com/sigstore/cosign/releases">cosign</a>, a single
+     binary, and <a href="SHA256SUMS.cosign-bundle">SHA256SUMS.cosign-bundle</a>
+     is that signature: it shows that the list, and so the binary, is the one the
+     project released. On macOS and Linux this block checks the signature, then
+     the binary, and installs only if both pass:</p>
+  <pre>(
+set -eu
+GOAT_INSTALL_DIR=$(mktemp -d)
+trap 'rm -rf "$GOAT_INSTALL_DIR"' EXIT
+cd "$GOAT_INSTALL_DIR"
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+BIN="goat-$OS-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+for f in "$BIN" SHA256SUMS SHA256SUMS.cosign-bundle; do
+  curl -fsSL "https://{{ goat_get_hostname }}/$f" -o "$f"
+done
+cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
+  --certificate-identity "https://github.com/{{ goat_get_release_repo }}/.github/workflows/_release-binary.yml@refs/tags/{{ goat_get_release_tag }}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+shasum -a 256 -c --ignore-missing SHA256SUMS
+if [ "$OS" = darwin ]; then codesign --force --sign - "$BIN"; fi   # macOS: clears the launch hang, after verification
+sudo mkdir -p /usr/local/bin
+sudo install -m 0755 "$BIN" /usr/local/bin/goat
+/usr/local/bin/goat --version
+)</pre>
+  <p>On Windows, download <a href="SHA256SUMS">SHA256SUMS</a> and
+     <a href="SHA256SUMS.cosign-bundle">SHA256SUMS.cosign-bundle</a> into one
+     directory and run this there. When it prints <code>Verified OK</code>,
+     compare the digest of <code>goat.exe</code> with the list, as above:</p>
+  <pre>cosign verify-blob --bundle SHA256SUMS.cosign-bundle --certificate-identity "https://github.com/{{ goat_get_release_repo }}/.github/workflows/_release-binary.yml@refs/tags/{{ goat_get_release_tag }}" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS</pre>
+{% endif %}
 
   <h2>Load your profile</h2>
   <p><small><code>goat</code> ships trusting no goatnet, so <code>profile

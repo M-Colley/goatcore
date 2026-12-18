@@ -4,6 +4,8 @@ goat is a single self-contained binary — no runtime, no dependencies. It's ser
 
 ## Quick install
 
+These commands download `goat` without checking it. On a first install, use [Verify the signature, then install](#verify-the-signature-then-install) instead.
+
 **macOS / Linux**
 
 ```bash
@@ -20,23 +22,35 @@ Make sure `~/.local/bin` is on your `PATH`.
 
 ```powershell
 iwr "https://get.<your-goatnet>/goat-windows-amd64.exe" -OutFile "$env:USERPROFILE\goat.exe"
-& "$env:USERPROFILE\goat.exe" --version
+iwr "https://get.<your-goatnet>/SHA256SUMS" -OutFile "$env:USERPROFILE\SHA256SUMS"
+Select-String goat-windows-amd64.exe "$env:USERPROFILE\SHA256SUMS"
+(Get-FileHash "$env:USERPROFILE\goat.exe" -Algorithm SHA256).Hash
 ```
+
+The last two lines must show the same digest, in either letter case. Then run `& "$env:USERPROFILE\goat.exe" --version`.
 
 > Every subcommand works on Windows except `goat client` (the local tunnel daemon), which is Linux/macOS-only.
 
-## Verify the download (recommended)
+## Verify the signature, then install
 
-The download surface publishes a per-binary `*.sha256` and an aggregate `SHA256SUMS`. For a high-assurance install, verify before you run:
+A checksum from the download host shows that the download is complete. It does not show that the binary is the one the project released. The release signs its `SHA256SUMS` with [cosign](https://github.com/sigstore/cosign/releases), a single binary, and the host serves the signature as `SHA256SUMS.cosign-bundle`. This block checks the signature, checks the binary against the signed list, and installs only if both pass:
 
 ```bash
 BASE="https://get.<your-goatnet>"
-curl -fsSL "$BASE/SHA256SUMS" -o SHA256SUMS
-curl -fsSL "$BASE/goat-${OS}-${ARCH}" -o goat
-# macOS: shasum -a 256 -c   ·   Linux: sha256sum -c
-sha256sum -c SHA256SUMS --ignore-missing
-install -m 0755 goat ~/.local/bin/goat
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')              # darwin | linux
+ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')  # amd64 | arm64
+(cd "$(mktemp -d)" \
+  && curl -fsSLO "$BASE/goat-${OS}-${ARCH}" \
+  && curl -fsSLO "$BASE/SHA256SUMS" && curl -fsSLO "$BASE/SHA256SUMS.cosign-bundle" \
+  && cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
+       --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_release-binary\.yml@refs/tags/goat-cli-v' \
+       --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS \
+  && shasum -a 256 -c --ignore-missing SHA256SUMS \
+  && mkdir -p ~/.local/bin && install -m 0755 "goat-${OS}-${ARCH}" ~/.local/bin/goat)
+goat --version
 ```
+
+On Windows, with `goat.exe` and `SHA256SUMS` downloaded as above, run the same `cosign verify-blob` command in that directory before you run `goat.exe`; download `SHA256SUMS.cosign-bundle` beside them first.
 
 ## Platforms
 

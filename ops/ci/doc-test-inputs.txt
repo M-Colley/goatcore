@@ -20,6 +20,7 @@ docs/design/netbird-relay-wire-protocol.md
 docs/design/phoenix-drill.md
 docs/design/phone-node.md
 docs/goat-cli-book/src/reference.md
+docs/goat-cli-book/src/install.md
 docs/operations/audit-replay-cutover.md
 docs/operations/cgnat-validation-runbook.md
 docs/operations/goat-cli-install.md
