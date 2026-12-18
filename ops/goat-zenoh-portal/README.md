@@ -74,7 +74,7 @@ browser's localStorage at key `portalApiKey`).
 | `GET`    | `/api/health`                                 | none     | Liveness probe |
 | `GET`    | `/api/orgs`                                | bearer   | List vendors |
 | `POST`   | `/api/orgs`                                | operator | Register a new vendor (mints cert tarball) |
-| `GET`    | `/api/orgs/{vendor}/topics`                | bearer   | List topics under a vendor |
+| `GET`    | `/api/orgs/{vendor}/topics`                | bearer   | List topics under a vendor; `?retired=true` adds the retired ones |
 | `POST`   | `/api/orgs/{vendor}/topics`                | vendor or operator | Register a new topic |
 | `GET`    | `/api/orgs/{vendor}/topics/{id}`           | bearer   | Topic details |
 | `PATCH`  | `/api/orgs/{vendor}/topics/{id}`           | vendor or operator | Update format / schema ref / description |

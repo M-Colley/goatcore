@@ -995,6 +995,17 @@ func (r *Registry) ListVendorTopics(ctx context.Context, vendor string) ([]Topic
 	return ts, err
 }
 
+// ListVendorTopicsWithRetired returns a vendor's topics, the retired ones
+// included. A retired topic still holds its key, so a caller that frees a key
+// has to find it.
+func (r *Registry) ListVendorTopicsWithRetired(ctx context.Context, vendor string) ([]Topic, error) {
+	var ts []Topic
+	err := r.reader().SelectContext(ctx, &ts,
+		`SELECT * FROM topics WHERE vendor_prefix = $1 ORDER BY key_pattern`,
+		vendor)
+	return ts, err
+}
+
 // UpdateTopic updates format / schema_ref / description / publish_to_storage
 // in place. Other fields are immutable; the caller should retire + re-create
 // for a different key_pattern.

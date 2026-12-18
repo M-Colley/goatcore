@@ -68,7 +68,8 @@ pub enum TopicCmd {
     Delete {
         /// Topic key (e.g. `org11x/observations/v1`).
         key: String,
-        /// Remove the topic for good and free its key (default: retire it).
+        /// Remove the topic for good and free its key, also when it is already
+        /// retired (default: retire it).
         #[arg(long)]
         hard: bool,
         /// Skip confirmation prompt.
@@ -557,6 +558,19 @@ fn map_topic_create_err(
     })
 }
 
+/// The topic with exactly this key, retired or not.
+async fn find_with_retired(portal: &PortalClient, key: &str) -> Result<Option<Topic>, PortalError> {
+    let org = key.split('/').next().unwrap_or("");
+    if org.is_empty() {
+        return Ok(None);
+    }
+    match portal.list_topics_with_retired(org).await {
+        Ok(topics) => Ok(topics.into_iter().find(|t| t.key_pattern == key)),
+        Err(PortalError::NotFound { .. }) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 async fn delete(
     portal: &PortalClient,
     key: &str,
@@ -566,9 +580,13 @@ async fn delete(
     narrate: bool,
     narrate_json: bool,
 ) -> anyhow::Result<()> {
-    let topic = portal
-        .find_topic_by_key(key)
-        .await
+    // A retired topic still holds its key, and only a hard delete frees it.
+    let found = if hard {
+        find_with_retired(portal, key).await
+    } else {
+        portal.find_topic_by_key(key).await
+    };
+    let topic = found
         .map_err(super::vendor::map_catalog_err)?
         .ok_or_else(|| anyhow::anyhow!("topic `{key}` not registered — nothing to delete"))?;
     if dry_run {

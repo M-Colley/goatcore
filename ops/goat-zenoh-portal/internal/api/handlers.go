@@ -957,9 +957,15 @@ func toEntry(t *registry.Topic) topicEntry {
 	}
 }
 
+// listTopics lists an org's topics. Retired topics are left out unless the
+// request says ?retired=true.
 func (s *Server) listTopics(w http.ResponseWriter, r *http.Request) {
 	vendor := r.PathValue("vendor")
-	ts, err := s.reg.ListVendorTopics(r.Context(), vendor)
+	list := s.reg.ListVendorTopics
+	if r.URL.Query().Get("retired") == "true" {
+		list = s.reg.ListVendorTopicsWithRetired
+	}
+	ts, err := list(r.Context(), vendor)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
 		return

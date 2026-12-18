@@ -2330,9 +2330,27 @@ impl PortalClient {
         }
     }
 
+    /// `GET /api/vendors/{vendor}/topics` → the org's topics, without the
+    /// retired ones.
     pub async fn list_topics(&self, vendor: &str) -> Result<Vec<Topic>, PortalError> {
+        self.list_topics_query(vendor, "").await
+    }
+
+    /// As `list_topics`, with the retired topics (`?retired=true`). A portal
+    /// that does not know the query leaves them out.
+    pub async fn list_topics_with_retired(&self, vendor: &str) -> Result<Vec<Topic>, PortalError> {
+        self.list_topics_query(vendor, "?retired=true").await
+    }
+
+    async fn list_topics_query(
+        &self,
+        vendor: &str,
+        query: &str,
+    ) -> Result<Vec<Topic>, PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
-        let url = self.vurl(inner, &format!("/{}/topics", vendor)).await;
+        let url = self
+            .vurl(inner, &format!("/{}/topics{}", vendor, query))
+            .await;
         let resp = inner
             .http
             .get(&url)

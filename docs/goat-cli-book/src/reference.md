@@ -1630,7 +1630,7 @@ Delete a topic. By default the portal retires it: the topic leaves the list, its
 
 | Flag | Description | Default |
 |---|---|---|
-| `--hard` | Remove the topic for good and free its key (default: retire it) |  |
+| `--hard` | Remove the topic for good and free its key, also when it is already retired (default: retire it) |  |
 | `--yes, -y` | Skip confirmation prompt |  |
 | `--dry-run` | Don't actually DELETE — print what would happen and exit 0 |  |
 

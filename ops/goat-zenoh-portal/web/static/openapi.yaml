@@ -2313,12 +2313,24 @@ paths:
       - $ref: "#/components/parameters/VendorPath"
       - $ref: '#/components/parameters/ApiVersion'
     get:
-      summary: List active topics for a vendor
+      summary: List topics for a vendor
       operationId: listTopics
       tags: [topics]
+      description: |
+        Lists the topics that are not retired. With `retired=true` the retired
+        topics are listed too.
+      parameters:
+        - name: retired
+          in: query
+          required: false
+          description: List retired topics as well.
+          schema:
+            type: boolean
+            default: false
+            example: false
       responses:
         "200":
-          description: The active topics.
+          description: The topics that are not retired, and the retired ones with `retired=true`.
           content:
             application/json:
               schema:

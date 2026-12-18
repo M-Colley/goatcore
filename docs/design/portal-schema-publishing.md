@@ -191,6 +191,8 @@ The Topics page renders both as sibling buttons per row with distinct `confirm()
 - `retire` is the soft-delete tombstone — the row remains in the registry for audit; the API hides retired rows from the default list. Use when "we stopped using this topic but the audit trail should reflect that it existed."
 - `delete` is the hard-delete — row gone, descriptor files gone, name available again. Use when "we minted this with a typo / wrong type / wrong cardinality and want to mint it again under the same name."
 
+`GET /api/orgs/{v}/topics` leaves retired topics out unless the request says `?retired=true`; `goat topic delete --hard` asks for them, so it can free the key of a topic that is already retired.
+
 The audit_events row is written **before** the row deletion so the action is reconstructible from `audit_events` after the topic row is gone. The schema-on-disk cleanup is best-effort; orphan directories are harmless (next topic gets a fresh autoincrement id), but the call keeps the schema directory tidy.
 
 `DELETE /api/vendors/{prefix}` (vendor-level cascade) already hard-removes retired topic rows via FK CASCADE — purge is the per-topic analogue with the same shape. The vendor-delete pre-check still refuses if any *active* topics remain.
