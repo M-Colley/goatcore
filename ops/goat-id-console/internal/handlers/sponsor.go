@@ -157,8 +157,8 @@ func (s *Server) resolveSponsorByEmail(ctx context.Context, email string) (*spon
 // portal-resolved sponsors; everyone else is refused. Only the human
 // /onboarding routes use it — every other console page stays behind
 // adminGate, and the machine realm has its own key gate. The operator-key
-// queue is the deliberate exception under /onboarding: it is a credential
-// mint, not an onboarding step, so it takes adminGate (#210).
+// and SSH-key queues are the deliberate exceptions under /onboarding: each
+// decides a credential, not an onboarding step, so they take adminGate (#210).
 func (s *Server) onboardGate(next http.HandlerFunc) http.HandlerFunc {
 	// The write-class check runs once the caller is authenticated
 	// (write_classes.go).

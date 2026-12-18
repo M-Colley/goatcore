@@ -138,8 +138,8 @@ var routeNotTargetVr6w = map[string]string{ //nolint:gosec // behavior kept as r
 	"GET /audit":                               "view only",
 	"GET /onboarding/operator-keys":            "view only (operator-key queue)",
 	"POST /operator-keys/{id}/{action}":        "operator-key request decision; two-person rule in the store",
-	"GET /onboarding/ssh-keys":                 "view only (SSH key queue)",
-	"POST /ssh-keys/{id}/{action}":             "SSH key request decision, not a login identity",
+	"GET /onboarding/ssh-keys":                 "view only (SSH key queue; adminGate, no sponsor session)",
+	"POST /ssh-keys/{id}/{action}":             "SSH key request decision, not a login identity; adminGate, no sponsor session",
 	// Onboarding queue (onboardGate: admins and sponsor-scoped sponsors).
 	"GET /onboarding":                      "queue page, view only",
 	"GET /api/onboard/proposals/counts":    "queue badge counts, sponsor-scoped, no credential",

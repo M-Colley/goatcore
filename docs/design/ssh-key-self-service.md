@@ -272,13 +272,28 @@ signal this feature exists to remove. The raw value is never echoed.
 | what | where |
 |---|---|
 | submit your own key | `GET/POST /ssh-key` |
-| approval queue | `GET /onboarding/ssh-keys` (sponsor-gated, not admin-gated — see the door note below) |
-| decisions | `POST /ssh-keys/{id}/{action}` |
+| approval queue | `GET /onboarding/ssh-keys` (admin only, see below) |
+| decisions | `POST /ssh-keys/{id}/{action}` (admin only, see below) |
 | machine API | `/api/onboard/ssh-keys[/{id}/approve\|reject\|revoke\|installed\|skip-report]` |
 | store + parser | `ops/goat-id-console/internal/onboardstore/sshkeys.go` |
 | scope resolution | `ops/ansible/tasks/operator-ssh-scope.yml` |
 | install | `ops/ansible/operator-ssh-key-install.yml` |
 | revoke | `ops/ansible/operator-onboard.yml` Phase R1.6 |
+
+**Who may open the queue and decide. Built.** Both browser routes are behind
+the console's admin gate: the session's live identity record must hold a group
+that `ops/permissions/group-permissions.yml` grants `admin` on
+`id-admin-console`. A session admitted to the other `/onboarding` pages only
+because the portal resolves it as a sponsor is refused with 403 on the queue
+and on approve, reject and revoke, and the row is left as it was. A sponsor's
+scope is the onboarding proposals of its own organisation; the queue lists
+every person's key and an approval is the decision the installer acts on, so
+neither is inside that scope. The check is in the console and does not depend
+on the oauth2-proxy door described below: on a goatnet whose door admits every
+signed-in person, a non-admin still cannot read or decide the queue. The
+machine API's decisions require an operator key (`requireOperatorPrincipal`).
+A person submits and reads their own key at `/ssh-key`, which stays open to
+any signed-in person.
 
 ## Legacy backfill
 

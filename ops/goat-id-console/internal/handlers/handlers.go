@@ -436,8 +436,12 @@ func (s *Server) Routes() http.Handler {
 	// in the store; the gate is just the outer wall.
 	mux.HandleFunc("GET /onboarding/operator-keys", s.adminGate(s.handleOperatorKeysQueue))
 	mux.HandleFunc("POST /operator-keys/{id}/{action}", s.adminGate(s.handleOperatorKeyDecision))
-	mux.HandleFunc("GET /onboarding/ssh-keys", s.onboardGate(s.handleSSHKeysQueue))
-	mux.HandleFunc("POST /ssh-keys/{id}/{action}", s.onboardGate(s.handleSSHKeyDecision))
+	// The SSH-key queue and its decisions take the same wall. An approval is
+	// the decision the host-key installer acts on, and the queue lists every
+	// person's key, so neither is an onboarding step a sponsor's scope covers:
+	// a sponsorship-authorized session without an admin group is refused both.
+	mux.HandleFunc("GET /onboarding/ssh-keys", s.adminGate(s.handleSSHKeysQueue))
+	mux.HandleFunc("POST /ssh-keys/{id}/{action}", s.adminGate(s.handleSSHKeyDecision))
 	mux.HandleFunc("GET /api/onboard/operator-keys", m(s.apiListOperatorKeys))
 	mux.HandleFunc("POST /api/onboard/operator-keys", m(s.apiRequestOperatorKey))
 	mux.HandleFunc("GET /api/onboard/operator-keys/{id}/collect", m(s.apiCollectOperatorKey))

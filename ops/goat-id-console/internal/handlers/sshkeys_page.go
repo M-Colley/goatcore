@@ -241,9 +241,11 @@ func (s *Server) renderSSHKeyQueue(w http.ResponseWriter, r *http.Request, f *fl
 	installEnvCmd := "'" + strings.ReplaceAll(installEnv, "'", "'\\''") + "'"
 	installPanel := false
 	installHint := false
-	// Panel gate: admins only (onboardGate already admitted them), goatnet
-	// known, and the signed-in email carrying at least one installed key for
-	// this goatnet. Sponsors see neither panel nor hint. Every other admin —
+	// Panel gate: admins only (adminGate already refused everyone else, so a
+	// sponsor session never reaches this page), goatnet known, and the
+	// signed-in email carrying at least one installed key for this goatnet.
+	// A sponsor context, should one ever arrive, sees neither panel nor hint.
+	// Every other admin —
 	// including one on a console with no NOTIFY_GOATNET configured, where the
 	// panel cannot render a command at all — sees the static hint instead of
 	// nothing.
